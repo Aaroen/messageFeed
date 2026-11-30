@@ -115,7 +115,7 @@ func TestNotificationWorkerProcessesSlackProactiveJob(t *testing.T) {
 		t.Fatalf("unexpected worker result: %+v", res)
 	}
 	sent := slackSender.snapshot()
-	if len(sent) != 1 || sent[0].Channel != "C_FEED" || sent[0].ThreadTS != "1700000300.000100" || !strings.Contains(sent[0].Text, "Go 1.26") {
+	if len(sent) != 1 || sent[0].Channel != "C_FEED" || !strings.Contains(sent[0].Text, "Go 1.26") {
 		t.Fatalf("unexpected slack notification: %+v", sent)
 	}
 }

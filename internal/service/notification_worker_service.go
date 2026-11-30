@@ -152,8 +152,6 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 	if slackChannel == "" {
 		slackChannel = s.slackDefaultChannel
 	}
-	slackThreadTS := notificationPayloadString(job.Payload, "thread_ts")
-
 	unsupported := content == ""
 	switch job.Channel {
 	case domain.NotificationChannelWeChatWork:
@@ -186,9 +184,8 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 	var err error
 	if job.Channel == domain.NotificationChannelSlack {
 		res, sendErr := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
-			Channel:  slackChannel,
-			Text:     content,
-			ThreadTS: slackThreadTS,
+			Channel: slackChannel,
+			Text:    content,
 		})
 		sendResult = notifier.WeChatWorkSendResult{MessageID: res.TS, ResponseBody: res.ResponseBody}
 		err = sendErr

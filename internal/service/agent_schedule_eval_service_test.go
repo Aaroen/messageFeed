@@ -619,7 +619,7 @@ func TestAgentScheduleTaskKeepsSlackChannelAndThread(t *testing.T) {
 		worker.SetSlackReportSender(sender, "C999")
 		worker.reportScheduledTask(context.Background(), task, domain.AgentRun{}, "定时报告", "")
 		messages := sender.snapshot()
-		if len(messages) != 1 || messages[0].Channel != task.TargetRef || messages[0].ThreadTS != task.Payload["thread_ts"] {
+		if len(messages) != 1 || messages[0].Channel != task.TargetRef || messages[0].Text != "定时报告" {
 			t.Fatalf("Slack 定时报告发送到错误的目的地：%+v", messages)
 		}
 	}

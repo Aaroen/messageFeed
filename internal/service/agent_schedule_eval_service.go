@@ -307,9 +307,8 @@ func (s *AgentScheduledTaskWorkerService) reportScheduledTask(ctx context.Contex
 		}
 		if channelID != "" {
 			sendResult, err := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
-				Channel:  channelID,
-				Text:     reportText,
-				ThreadTS: agentJSONText(task.Payload, "thread_ts"),
+				Channel: channelID,
+				Text:    reportText,
 			})
 			metadata["slack_ts"] = sendResult.TS
 			metadata["slack_channel"] = channelID

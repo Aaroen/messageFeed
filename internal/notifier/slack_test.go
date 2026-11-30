@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-func TestSlackClientPostMessageSuccess(t *testing.T) {
+func TestSlackClientPostMessageTopLevel(t *testing.T) {
 	var gotAuth string
-	var gotBody slackPostMessageRequest
+	var gotBody map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/chat.postMessage" {
 			t.Fatalf("unexpected path: %s", r.URL.Path)
@@ -35,9 +35,8 @@ func TestSlackClientPostMessageSuccess(t *testing.T) {
 	}
 
 	result, err := client.PostMessage(context.Background(), SlackMessage{
-		Channel:  "C12345",
-		Text:     "hello thread",
-		ThreadTS: "1700000000.000050",
+		Channel: "D12345",
+		Text:    "hello",
 	})
 	if err != nil {
 		t.Fatalf("PostMessage: %v", err)
@@ -45,7 +44,7 @@ func TestSlackClientPostMessageSuccess(t *testing.T) {
 	if gotAuth != "Bearer xoxb-test-token" {
 		t.Fatalf("unexpected auth header: %q", gotAuth)
 	}
-	if gotBody.Channel != "C12345" || gotBody.Text != "hello thread" || gotBody.ThreadTS != "1700000000.000050" {
+	if _, hasThread := gotBody["thread_ts"]; hasThread || gotBody["channel"] != "D12345" || gotBody["text"] != "hello" {
 		t.Fatalf("unexpected request body: %+v", gotBody)
 	}
 	if !result.OK || result.TS != "1700000000.000100" {
