@@ -87,6 +87,7 @@ type Config struct {
 	Observability     ObservabilityConfig
 	Auth              AuthConfig
 	WeChatWork        WeChatWorkConfig
+	Slack             SlackConfig
 	LLM               LLMConfig
 	Embedding         EmbeddingConfig
 	FirecrawlAPIKey   string
@@ -208,6 +209,29 @@ func (cfg AuthConfig) LocalLoginEnabled() bool {
 	return strings.TrimSpace(cfg.OwnerUsername) != "" && strings.TrimSpace(cfg.OwnerPassword) != ""
 }
 
+// SlackConfig 保存 Slack Socket Mode 与出站消息推送所需配置。
+type SlackConfig struct {
+	BotToken         string
+	AppToken         string
+	ConfigSecret     string
+	DefaultChannelID string
+	AllowedUserIDs   []string
+	APIBaseURL       string
+}
+
+// Enabled 表示是否启用了 Slack 通道（配置了任意 Slack 参数即视为启用）。
+func (cfg SlackConfig) Enabled() bool {
+	return strings.TrimSpace(cfg.BotToken) != "" ||
+		strings.TrimSpace(cfg.AppToken) != "" ||
+		strings.TrimSpace(cfg.DefaultChannelID) != "" ||
+		len(cfg.AllowedUserIDs) > 0
+}
+
+// SocketModeEnabled 表示是否具备建立 Slack Socket Mode 长连接的全部凭证。
+func (cfg SlackConfig) SocketModeEnabled() bool {
+	return strings.TrimSpace(cfg.BotToken) != "" && strings.TrimSpace(cfg.AppToken) != ""
+}
+
 // WeChatWorkConfig 保存企业微信自建应用接收消息与回复所需配置。
 type WeChatWorkConfig struct {
 	CorpID         string
@@ -299,6 +323,13 @@ func Load() (Config, error) {
 	cfg.WeChatWork.CallbackToken = envString("WECHAT_WORK_CALLBACK_TOKEN", cfg.WeChatWork.CallbackToken)
 	cfg.WeChatWork.EncodingAESKey = envString("WECHAT_WORK_ENCODING_AES_KEY", cfg.WeChatWork.EncodingAESKey)
 
+	cfg.Slack.BotToken = envString("SLACK_BOT_TOKEN", cfg.Slack.BotToken)
+	cfg.Slack.AppToken = envString("SLACK_APP_TOKEN", cfg.Slack.AppToken)
+	cfg.Slack.ConfigSecret = envString("SLACK_CONFIG_SECRET", cfg.Slack.ConfigSecret)
+	cfg.Slack.DefaultChannelID = envString("SLACK_DEFAULT_CHANNEL_ID", cfg.Slack.DefaultChannelID)
+	cfg.Slack.AllowedUserIDs = envStringList("SLACK_ALLOWED_USER_IDS", cfg.Slack.AllowedUserIDs)
+	cfg.Slack.APIBaseURL = envString("SLACK_API_BASE_URL", cfg.Slack.APIBaseURL)
+
 	cfg.LLM.Provider = strings.ToLower(envString("LLM_PROVIDER", cfg.LLM.Provider))
 	cfg.LLM.APIKey = envString("LLM_API_KEY", cfg.LLM.APIKey)
 	cfg.LLM.BaseURL = envString("LLM_BASE_URL", cfg.LLM.BaseURL)
@@ -368,6 +399,7 @@ func Defaults() Config {
 			ApprovalTokenTTL: DefaultAuthApprovalTokenTTL,
 		},
 		WeChatWork: WeChatWorkConfig{},
+		Slack:      SlackConfig{},
 		LLM:        LLMConfig{},
 		Embedding:  EmbeddingConfig{Dimension: 1536},
 	}
@@ -474,6 +506,9 @@ func (cfg Config) Validate() error {
 	if err := validateWeChatWorkConfig(cfg.WeChatWork); err != nil {
 		return err
 	}
+	if err := validateSlackConfig(cfg.Slack); err != nil {
+		return err
+	}
 	if err := validateLLMConfig(cfg.LLM); err != nil {
 		return err
 	}
@@ -534,6 +569,28 @@ func validateWeChatWorkConfig(cfg WeChatWorkConfig) error {
 	}
 	if _, err := strconv.ParseInt(cfg.AgentID, 10, 64); err != nil {
 		return fmt.Errorf("WECHAT_WORK_AGENT_ID must be an integer: %w", err)
+	}
+	return nil
+}
+
+func validateSlackConfig(cfg SlackConfig) error {
+	if !cfg.Enabled() {
+		return nil
+	}
+	if strings.TrimSpace(cfg.BotToken) == "" {
+		return fmt.Errorf("SLACK_BOT_TOKEN must not be empty when Slack is configured")
+	}
+	if !strings.HasPrefix(strings.TrimSpace(cfg.BotToken), "xoxb-") {
+		return fmt.Errorf("SLACK_BOT_TOKEN must start with xoxb-")
+	}
+	if strings.TrimSpace(cfg.AppToken) != "" && !strings.HasPrefix(strings.TrimSpace(cfg.AppToken), "xapp-") {
+		return fmt.Errorf("SLACK_APP_TOKEN must start with xapp-")
+	}
+	if strings.TrimSpace(cfg.APIBaseURL) != "" {
+		parsed, err := url.Parse(strings.TrimSpace(cfg.APIBaseURL))
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+			return fmt.Errorf("invalid SLACK_API_BASE_URL %q", cfg.APIBaseURL)
+		}
 	}
 	return nil
 }

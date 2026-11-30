@@ -84,7 +84,7 @@ func (s *AgentConversationService) finishTurnWithReply(
 		notificationKind = "failure"
 	}
 	shouldNotify := s.shouldSendWeChatWorkNotification(ctx, account.UserID, input, notificationKind)
-	queueEffects := s.persistentQueue && !s.processInline
+	queueEffects := (s.persistentQueue || input.Provider == domain.AgentProviderSlack) && !s.processInline
 	if shouldNotify || queueEffects && input.Provider == domain.AgentProviderWeb && input.ChatType != "assistant" && plan.ID > 0 && s.sender != nil {
 		turn.DeliveryStatus = "pending"
 	}
@@ -107,7 +107,13 @@ func (s *AgentConversationService) finishTurnWithReply(
 	replyChunks := splitUTF8Bytes(reply, notifier.WeChatWorkTextByteLimit)
 	if shouldNotify && !queueEffects {
 		if completionPlan.ID > 0 {
-			delivery, sendErr := s.sendWeChatWorkFinalReportDelivery(ctx, input.ExternalUserID, plan, reply, string(plan.Status))
+			var delivery agentWeChatFinalReportDeliveryResult
+			var sendErr error
+			if input.Provider == domain.AgentProviderSlack {
+				delivery, sendErr = s.sendSlackFinalReportDelivery(ctx, input, plan, reply)
+			} else {
+				delivery, sendErr = s.sendWeChatWorkFinalReportDelivery(ctx, input.ExternalUserID, plan, reply, string(plan.Status))
+			}
 			finalDelivery = delivery
 			sendResult, sendCount, err = delivery.SendResult, delivery.SendCount, sendErr
 			traceStatus := domain.AgentTraceEventSucceeded
@@ -115,6 +121,8 @@ func (s *AgentConversationService) finishTurnWithReply(
 				traceStatus = domain.AgentTraceEventFailed
 			}
 			s.recordAgentNotificationTraceEvent(ctx, input, account, session, turn, plan, "final_report_delivery", traceStatus, sendCount, sendErr, agentWeChatFinalReportMetadata(delivery))
+		} else if input.Provider == domain.AgentProviderSlack {
+			sendResult, sendCount, err = s.sendSlackReply(ctx, input.ChatID, input.ThreadTS, reply)
 		} else {
 			sendResult, sendCount, err = s.sendWeChatWorkReply(ctx, input.ExternalUserID, reply)
 		}

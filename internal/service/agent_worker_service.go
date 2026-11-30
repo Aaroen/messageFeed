@@ -150,7 +150,7 @@ func (s *AgentConversationService) processClaimedAgentTurnUnlocked(ctx context.C
 		BindingStatus:  domain.ExternalAccountBindingStatusActive,
 	}
 	input := agentInputFromInbound(inbound)
-	if input.Provider == domain.AgentProviderWeChatWorkApp {
+	if input.Provider == domain.AgentProviderWeChatWorkApp || input.Provider == domain.AgentProviderSlack {
 		s.sendWeChatWorkTaskAcceptedFeedback(ctx, account, session, turn, input)
 	}
 
@@ -261,6 +261,7 @@ func agentInputFromInbound(inbound domain.AgentInboundMessage) ReceiveWeChatWork
 		input.EventType, _ = inbound.Payload["event_type"].(string)
 		input.EventKey, _ = inbound.Payload["event_key"].(string)
 		input.RawXML, _ = inbound.Payload["raw_xml"].(string)
+		input.ThreadTS, _ = inbound.Payload["thread_ts"].(string)
 	}
 	return input
 }

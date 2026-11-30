@@ -594,6 +594,37 @@ func TestAgentP0CapabilityExecutorScheduleTaskCreatesScheduledTask(t *testing.T)
 	}
 }
 
+func TestAgentScheduleTaskKeepsSlackChannelAndThread(t *testing.T) {
+	now := time.Date(2026, 6, 24, 12, 30, 0, 0, time.UTC)
+	for _, arguments := range []string{
+		`{"goal":"汇总 AI 新闻","scheduled_at":"2026-06-25T09:00:00+08:00","confirmed":true}`,
+		`{"goal":"汇总 AI 新闻","scheduled_at":"2026-06-25T09:00:00+08:00","confirmed":true,"target_channel":"slack"}`,
+	} {
+		store := &fakeAgentScheduleEvalRepository{}
+		executor := agentP0CapabilityExecutor{scheduledTasks: store, now: func() time.Time { return now }}
+		result, err := executor.CallTool(context.Background(), agent.MCPCallToolInput{
+			Capability: agent.Capability{Key: "agent.schedule_task"}, UserID: 1, SessionID: 2, TurnID: 3,
+			Provider: domain.AgentProviderSlack, ExternalUserID: "U123", ChatID: "C123", ThreadTS: "1700000001.000100",
+			RawArguments: arguments,
+		})
+		if err != nil || result.Observation.Status != "succeeded" || len(store.tasks) != 1 {
+			t.Fatalf("Slack 定时任务创建失败：%v，结果 %+v", err, result.Observation)
+		}
+		task := store.tasks[0]
+		if task.TargetChannel != domain.AgentProviderSlack || task.TargetRef != "C123" || task.Payload["thread_ts"] != "1700000001.000100" {
+			t.Fatalf("Slack 定时任务目的地错误：%+v", task)
+		}
+		sender := &fakeSlackSender{}
+		worker := NewAgentScheduledTaskWorkerService(store)
+		worker.SetSlackReportSender(sender, "C999")
+		worker.reportScheduledTask(context.Background(), task, domain.AgentRun{}, "定时报告", "")
+		messages := sender.snapshot()
+		if len(messages) != 1 || messages[0].Channel != task.TargetRef || messages[0].ThreadTS != task.Payload["thread_ts"] {
+			t.Fatalf("Slack 定时报告发送到错误的目的地：%+v", messages)
+		}
+	}
+}
+
 func TestAgentRunRecordingExecutorSuccessWritesEvidenceRefs(t *testing.T) {
 	now := time.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC)
 	store := &fakeAgentScheduleEvalRepository{}

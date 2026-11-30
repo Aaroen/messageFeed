@@ -6,13 +6,14 @@ type NotificationChannel string
 
 const (
 	NotificationChannelWeChatWork NotificationChannel = "wechat_work"
+	NotificationChannelSlack      NotificationChannel = "slack"
 	NotificationChannelNtfy       NotificationChannel = "ntfy"
 	NotificationChannelInApp      NotificationChannel = "in_app"
 )
 
 func (c NotificationChannel) Valid() bool {
 	switch c {
-	case NotificationChannelWeChatWork, NotificationChannelNtfy, NotificationChannelInApp:
+	case NotificationChannelWeChatWork, NotificationChannelSlack, NotificationChannelNtfy, NotificationChannelInApp:
 		return true
 	default:
 		return false

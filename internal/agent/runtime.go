@@ -238,7 +238,7 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 				},
 				"target_channel": map[string]any{
 					"type":        "string",
-					"description": "结果投递通道，默认 wechat_work_app。",
+					"description": "结果投递通道。Slack 会话默认使用 slack。",
 				},
 				"freshness_policy": map[string]any{
 					"type":        "string",

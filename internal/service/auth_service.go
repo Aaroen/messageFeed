@@ -13,6 +13,7 @@ import (
 	"messagefeed/internal/domain"
 	"messagefeed/internal/observability"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/crypto/bcrypt"
 )
+
+var slackAccountIDPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,63}$`)
 
 const (
 	authSessionTokenBytes     = 32
@@ -884,12 +887,62 @@ func (s *AuthService) ResolveExternalAccount(ctx context.Context, provider strin
 		return domain.ExternalAccount{}, err
 	}
 	if account.BindingStatus != domain.ExternalAccountBindingStatusActive {
+		if provider == domain.AgentProviderSlack {
+			return domain.ExternalAccount{}, domain.ErrNotFound
+		}
 		return domain.ExternalAccount{}, domain.NewAppError(domain.ErrorKindUnavailable, "auth_external_account_disabled", "external account binding is disabled", "service.auth.resolve_external_account", false, nil)
+	}
+	if provider == domain.AgentProviderSlack {
+		user, err := s.repository.GetUserByID(ctx, account.UserID)
+		if err != nil {
+			return domain.ExternalAccount{}, err
+		}
+		if user.Status != domain.UserStatusActive {
+			return domain.ExternalAccount{}, domain.ErrNotFound
+		}
 	}
 	if err := s.repository.TouchExternalAccount(ctx, account.ID, s.now().UTC()); err != nil && domain.ClassifyError(err) != domain.ErrorKindNotFound {
 		return domain.ExternalAccount{}, err
 	}
 	return account, nil
+}
+
+type SlackBindingInput struct {
+	TeamID    string `json:"team_id"`
+	BotUserID string `json:"bot_user_id"`
+	UserID    string `json:"slack_user_id"`
+}
+
+func (s *AuthService) BindSlackAccount(ctx context.Context, auth CurrentAuth, userID int64, input SlackBindingInput) (AuthBindingResponse, error) {
+	if s == nil || s.repository == nil {
+		return AuthBindingResponse{}, domain.NewAppError(domain.ErrorKindUnavailable, "auth_unavailable", "auth service is unavailable", "service.auth.bind_slack", false, nil)
+	}
+	if !auth.Authenticated || auth.User.Role != domain.UserRoleOwner {
+		return AuthBindingResponse{}, domain.NewAppError(domain.ErrorKindInvalidInput, "auth_owner_required", "owner role is required", "service.auth.bind_slack", false, nil)
+	}
+	teamID := strings.TrimSpace(input.TeamID)
+	botUserID := strings.TrimSpace(input.BotUserID)
+	slackUserID := strings.TrimSpace(input.UserID)
+	if userID < 1 || !slackAccountIDPattern.MatchString(teamID) || !slackAccountIDPattern.MatchString(botUserID) || !slackAccountIDPattern.MatchString(slackUserID) || botUserID == slackUserID {
+		return AuthBindingResponse{}, fmt.Errorf("%w: valid Slack team, bot user and member IDs are required", domain.ErrInvalidInput)
+	}
+	user, err := s.repository.GetUserByID(ctx, userID)
+	if err != nil {
+		return AuthBindingResponse{}, err
+	}
+	if user.Status != domain.UserStatusActive {
+		return AuthBindingResponse{}, fmt.Errorf("%w: user is not active", domain.ErrInvalidInput)
+	}
+	now := s.now().UTC()
+	account, err := s.repository.BindExternalAccount(ctx, domain.ExternalAccount{
+		UserID: userID, Provider: domain.AgentProviderSlack, CorpID: teamID, AgentID: botUserID,
+		ExternalUserID: slackUserID, DisplayName: "Slack:" + slackUserID,
+		BindingStatus: domain.ExternalAccountBindingStatusActive, VerifiedAt: &now,
+	})
+	if err != nil {
+		return AuthBindingResponse{}, err
+	}
+	return bindingResponse(account), nil
 }
 
 func (s *AuthService) BuildWeChatWorkOAuthURL(ctx context.Context, input WeChatWorkOAuthURLInput) (WeChatWorkOAuthURLResult, error) {

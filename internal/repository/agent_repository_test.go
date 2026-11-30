@@ -128,6 +128,112 @@ func TestAgentLLMCallSnapshotsStayOutsideFactRecall(test *testing.T) {
 	}
 }
 
+func TestSlackQueueAndNotificationPostgres(test *testing.T) {
+	databaseURL := strings.TrimSpace(os.Getenv("AGENT_COMPLETION_DATABASE_URL"))
+	if databaseURL == "" {
+		test.Skip("设置 AGENT_COMPLETION_DATABASE_URL 后验证 Slack 数据库事务")
+	}
+	database, err := gorm.Open(postgres.Open(databaseURL), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		test.Fatal(err)
+	}
+	connection, err := database.DB()
+	if err != nil {
+		test.Fatal(err)
+	}
+	defer connection.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	transaction := database.WithContext(ctx).Begin()
+	if transaction.Error != nil {
+		test.Fatal(transaction.Error)
+	}
+	defer transaction.Rollback()
+
+	now := time.Now().UTC()
+	identity := fmt.Sprintf("slack-acceptance-%d", now.UnixNano())
+	auth := NewAuthRepository(transaction)
+	account, err := auth.BindExternalAccount(ctx, domain.ExternalAccount{
+		UserID: 1, Provider: domain.AgentProviderSlack, CorpID: "T123", AgentID: "U123",
+		ExternalUserID: identity, BindingStatus: domain.ExternalAccountBindingStatusActive,
+	})
+	if err != nil {
+		test.Fatal(err)
+	}
+	accountForAnotherUser := account
+	accountForAnotherUser.ID = 0
+	accountForAnotherUser.UserID = 2
+	if _, err := auth.BindExternalAccount(ctx, accountForAnotherUser); !errors.Is(err, domain.ErrConflict) {
+		test.Fatalf("同一 Slack 身份绑定到其他用户：%v", err)
+	}
+
+	store := NewAgentRepository(transaction)
+	inbound := domain.AgentInboundMessage{UserID: account.UserID, ExternalAccountID: account.ID, Provider: account.Provider,
+		ProviderMessageID: identity, ChatID: "C123", TextContent: "队列验收", Payload: domain.AgentJSON{"thread_ts": "1700000001.000100"}}
+	session := domain.AgentSession{UserID: account.UserID, ExternalAccountID: account.ID, Provider: account.Provider, ChannelSessionKey: identity}
+	turn := domain.AgentTurn{UserID: account.UserID, Status: domain.AgentTurnStatusQueued, InputText: inbound.TextContent, StartedAt: now}
+	entry := domain.AgentTranscriptEntry{UserID: account.UserID, Role: domain.AgentTranscriptRoleUser, Content: inbound.TextContent, CreatedAt: now}
+	if _, _, _, err := store.EnqueueSlackInbound(ctx, inbound, session, turn, domain.AgentTranscriptEntry{UserID: -1}); err == nil {
+		test.Fatal("无效的会话记录未触发事务回滚")
+	}
+	savedInbound, savedSession, savedTurn, err := store.EnqueueSlackInbound(ctx, inbound, session, turn, entry)
+	if err != nil || savedTurn.Status != domain.AgentTurnStatusQueued || savedTurn.SessionID != savedSession.ID || savedTurn.InboundMessageID != savedInbound.ID {
+		test.Fatalf("Slack 任务入队失败：%v，任务 %+v", err, savedTurn)
+	}
+	duplicate, _, duplicateTurn, err := store.EnqueueSlackInbound(ctx, inbound, session, turn, entry)
+	if err != nil || duplicate.ID != savedInbound.ID || duplicateTurn.ID != 0 {
+		test.Fatalf("重复 Slack 事件未去重：%v，任务 %+v", err, duplicateTurn)
+	}
+	claim := domain.AgentTurnClaimInput{WorkerID: "slack-acceptance-first", Now: now, Limit: 1, LeaseDuration: time.Minute}
+	claimed, err := store.ClaimQueuedAgentTurns(ctx, claim)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != savedTurn.ID || claimed[0].LeaseUntil == nil {
+		test.Fatalf("Slack 任务未获得租约：%v，任务 %+v", err, claimed)
+	}
+	claim.WorkerID = "slack-acceptance-second"
+	claim.Now = now.Add(2 * time.Minute)
+	claimed, err = store.ClaimQueuedAgentTurns(ctx, claim)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != savedTurn.ID || claimed[0].LockedBy != claim.WorkerID || claimed[0].AttemptCount != 2 {
+		test.Fatalf("Slack 任务在租约过期后未恢复：%v，任务 %+v", err, claimed)
+	}
+
+	notifications := NewNotificationRepository(transaction)
+	job, err := notifications.CreateJob(ctx, domain.NotificationJob{
+		UserID: account.UserID, Channel: domain.NotificationChannelSlack, Status: domain.NotificationJobStatusQueued,
+		DedupeKey: identity, ScheduledAt: now, MaxAttempts: 3, Payload: domain.NotificationPayload{"channel": "C123", "content": "通知验收"},
+	})
+	if err != nil || job.Channel != domain.NotificationChannelSlack {
+		test.Fatalf("Slack 通知任务写入失败：%v", err)
+	}
+	delivery, err := notifications.CreateDelivery(ctx, domain.NotificationDelivery{
+		NotificationJobID: job.ID, UserID: account.UserID, Channel: domain.NotificationChannelSlack, Status: domain.NotificationDeliveryStatusSucceeded,
+	})
+	if err != nil || delivery.Channel != domain.NotificationChannelSlack {
+		test.Fatalf("Slack 投递记录写入失败：%v", err)
+	}
+
+	settings := NewSlackSettingsRepository(transaction)
+	if _, err := settings.SlackSettings(ctx); !errors.Is(err, domain.ErrNotFound) {
+		test.Fatalf("未配置 Slack 时应返回未找到：%v", err)
+	}
+	firstSettings := domain.SlackSettings{BotTokenCiphertext: "cipher-bot", AppTokenCiphertext: "cipher-app", TeamID: "T123", BotUserID: "U123"}
+	if err := settings.SaveSlackSettings(ctx, firstSettings); err != nil {
+		test.Fatal(err)
+	}
+	firstSettings.AppTokenCiphertext = "cipher-rotated"
+	if err := settings.SaveSlackSettings(ctx, firstSettings); err != nil {
+		test.Fatal(err)
+	}
+	otherTeam := firstSettings
+	otherTeam.TeamID = "T999"
+	if err := settings.SaveSlackSettings(ctx, otherTeam); !errors.Is(err, domain.ErrConflict) {
+		test.Fatalf("已配置的 Slack 工作区被覆盖：%v", err)
+	}
+	storedSettings, err := settings.SlackSettings(ctx)
+	if err != nil || storedSettings.TeamID != firstSettings.TeamID || storedSettings.AppTokenCiphertext != firstSettings.AppTokenCiphertext {
+		test.Fatalf("Slack 凭据更新结果错误：%v", err)
+	}
+}
+
 func TestAgentTurnCompletionDatabaseTransaction(test *testing.T) {
 	databaseURL := strings.TrimSpace(os.Getenv("AGENT_COMPLETION_DATABASE_URL"))
 	if databaseURL == "" {

@@ -24,6 +24,7 @@ type workerSet struct {
 	embedding      *service.AgentEmbeddingWorkerService
 	itemEvent      *service.ItemEventWorkerService
 	agent          *service.AgentConversationService
+	slackSocket    *service.SlackSettingsService
 }
 
 func (workers workerSet) validate(role config.AppRole, plan RolePlan) error {
@@ -87,6 +88,11 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 		})
 		for _, operation := range []string{"memory", "delivery"} {
 			start(config.AppRoleAgentWorker, func() { runAgentTurnEffects(ctx, logger, workers.agent, operation) })
+		}
+		if workers.slackSocket != nil {
+			start(config.AppRoleAgentWorker, func() {
+				workers.slackSocket.RunSocket(ctx, workers.agent.ReceiveSlackEvent, logger)
+			})
 		}
 	}
 }

@@ -58,7 +58,7 @@ const settingsRoutes = [
   { path: 'account', name: 'settings-account', title: '账户', section: 'account' },
   { path: 'profile', name: 'settings-profile', title: '资料', section: 'profile' },
   { path: 'security', name: 'settings-security', title: '安全', section: 'security' },
-  { path: 'wechat', name: 'settings-wechat', title: '企业微信', section: 'wechat' },
+  { path: 'notifications/:channel(slack)?', name: 'settings-notifications', title: '即时通知', section: 'notifications' },
   { path: 'preferences', name: 'settings-preferences', title: '偏好', section: 'preferences' },
   { path: 'model', name: 'settings-model', title: '模型配置', section: 'model' },
   { path: 'overview', name: 'settings-overview', title: '系统概览', section: 'overview', ownerOnly: true },
@@ -90,7 +90,7 @@ const router = createRouter({
     },
     {
       path: '/auth/bindings',
-      redirect: '/settings/wechat',
+      redirect: '/settings/notifications',
     },
     {
       path: '/agent/approvals/:token',
@@ -171,6 +171,14 @@ const router = createRouter({
     {
       path: '/settings',
       redirect: '/settings/account',
+    },
+    {
+      path: '/settings/wechat',
+      redirect: '/settings/notifications',
+    },
+    {
+      path: '/settings/slack',
+      redirect: '/settings/notifications/slack',
     },
     ...settingsRoutes.map((route) => ({
       path: `/settings/${route.path}`,

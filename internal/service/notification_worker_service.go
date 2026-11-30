@@ -30,9 +30,11 @@ type NotificationSender interface {
 }
 
 type NotificationWorkerService struct {
-	store  NotificationWorkerStore
-	sender NotificationSender
-	now    func() time.Time
+	store               NotificationWorkerStore
+	sender              NotificationSender
+	slackSender         AgentSlackSender
+	slackDefaultChannel string
+	now                 func() time.Time
 }
 
 type NotificationWorkerServiceOption func(*NotificationWorkerService)
@@ -42,6 +44,18 @@ func WithNotificationWorkerNow(now func() time.Time) NotificationWorkerServiceOp
 		if now != nil {
 			service.now = now
 		}
+	}
+}
+
+func WithNotificationWorkerSlackSender(sender AgentSlackSender) NotificationWorkerServiceOption {
+	return func(service *NotificationWorkerService) {
+		service.slackSender = sender
+	}
+}
+
+func WithNotificationWorkerSlackDefaultChannel(channelID string) NotificationWorkerServiceOption {
+	return func(service *NotificationWorkerService) {
+		service.slackDefaultChannel = strings.TrimSpace(channelID)
 	}
 }
 
@@ -79,7 +93,7 @@ func (s *NotificationWorkerService) RunOnce(ctx context.Context, input RunNotifi
 	var opErr error
 	defer func() { observability.EndSpan(span, opErr) }()
 
-	if s == nil || s.store == nil || s.sender == nil {
+	if s == nil || s.store == nil || (s.sender == nil && s.slackSender == nil) {
 		opErr = fmt.Errorf("notification worker service is not configured")
 		return RunNotificationWorkerOnceResult{}, opErr
 	}
@@ -131,7 +145,29 @@ func (s *NotificationWorkerService) RunOnce(ctx context.Context, input RunNotifi
 func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.NotificationJob, now time.Time) (domain.NotificationJobStatus, error) {
 	content := notificationPayloadString(job.Payload, "content")
 	toUser := notificationPayloadString(job.Payload, "to_user")
-	if content == "" || toUser == "" || job.Channel != domain.NotificationChannelWeChatWork {
+	slackChannel := notificationPayloadString(job.Payload, "channel")
+	if slackChannel == "" {
+		slackChannel = toUser
+	}
+	if slackChannel == "" {
+		slackChannel = s.slackDefaultChannel
+	}
+	slackThreadTS := notificationPayloadString(job.Payload, "thread_ts")
+
+	unsupported := content == ""
+	switch job.Channel {
+	case domain.NotificationChannelWeChatWork:
+		if toUser == "" || s.sender == nil {
+			unsupported = true
+		}
+	case domain.NotificationChannelSlack:
+		if slackChannel == "" || s.slackSender == nil {
+			unsupported = true
+		}
+	default:
+		unsupported = true
+	}
+	if unsupported {
 		workerID := job.LockedBy
 		job.Status = domain.NotificationJobStatusFailed
 		job.LastError = "unsupported or incomplete notification job"
@@ -146,10 +182,22 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 		}
 		return job.Status, err
 	}
-	sendResult, err := s.sender.SendText(ctx, notifier.WeChatWorkTextMessage{
-		ToUser:  toUser,
-		Content: content,
-	})
+	var sendResult notifier.WeChatWorkSendResult
+	var err error
+	if job.Channel == domain.NotificationChannelSlack {
+		res, sendErr := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
+			Channel:  slackChannel,
+			Text:     content,
+			ThreadTS: slackThreadTS,
+		})
+		sendResult = notifier.WeChatWorkSendResult{MessageID: res.TS, ResponseBody: res.ResponseBody}
+		err = sendErr
+	} else {
+		sendResult, err = s.sender.SendText(ctx, notifier.WeChatWorkTextMessage{
+			ToUser:  toUser,
+			Content: content,
+		})
+	}
 	deliveryStatus := domain.NotificationDeliveryStatusSucceeded
 	errorMessage := ""
 	if err != nil {

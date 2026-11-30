@@ -65,6 +65,9 @@ type MCPCallToolInput struct {
 	ControllerRunID int64
 	Message         string
 	ExternalUserID  string
+	Provider        string
+	ChatID          string
+	ThreadTS        string
 	CallID          string
 	Name            string
 	RawArguments    string

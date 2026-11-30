@@ -36,6 +36,7 @@ type authEndpointService interface {
 	ListUsers(ctx context.Context, auth service.CurrentAuth) ([]service.AdminUserResponse, error)
 	DeactivateUser(ctx context.Context, auth service.CurrentAuth, userID int64) (service.AdminUserResponse, error)
 	RestoreUser(ctx context.Context, auth service.CurrentAuth, userID int64) (service.AdminUserResponse, error)
+	BindSlackAccount(ctx context.Context, auth service.CurrentAuth, userID int64, input service.SlackBindingInput) (service.AuthBindingResponse, error)
 	CookieMaxAge() int
 	CookieSecure() bool
 }
@@ -119,6 +120,7 @@ func registerAuthRoutes(router *gin.RouterGroup, authService authEndpointService
 	admin.GET("/users", requireAuth(authService), handler.listUsers)
 	admin.DELETE("/users/:id", requireAuth(authService), handler.deactivateUser)
 	admin.POST("/users/:id/restore", requireAuth(authService), handler.restoreUser)
+	admin.POST("/users/:id/slack-binding", requireAuth(authService), handler.bindSlackAccount)
 }
 
 func (h authHandler) me(c *gin.Context) {
@@ -507,6 +509,30 @@ func (h authHandler) restoreUser(c *gin.Context) {
 	result, err := h.service.RestoreUser(c.Request.Context(), currentAuth(c), userID)
 	if err != nil {
 		RenderError(c, err, "restore user failed")
+		return
+	}
+	Success(c, result)
+}
+
+func (h authHandler) bindSlackAccount(c *gin.Context) {
+	if h.service == nil {
+		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "auth service unavailable")
+		return
+	}
+	if c.ContentType() != "application/json" {
+		Error(c, http.StatusUnsupportedMediaType, http.StatusUnsupportedMediaType, "application/json required")
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	userID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	var input service.SlackBindingInput
+	if err != nil || userID < 1 || c.ShouldBindJSON(&input) != nil {
+		Error(c, http.StatusBadRequest, http.StatusBadRequest, "invalid Slack binding request")
+		return
+	}
+	result, err := h.service.BindSlackAccount(c.Request.Context(), currentAuth(c), userID, input)
+	if err != nil {
+		RenderError(c, err, "bind Slack account failed")
 		return
 	}
 	Success(c, result)

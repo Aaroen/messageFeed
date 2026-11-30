@@ -40,6 +40,7 @@ type RouterOptions struct {
 	WeChatWorkAppCallback wechatWorkAppCallback
 	WeChatWorkReceiver    wechatWorkInboundReceiver
 	AdminConfigService    adminConfigService
+	SlackSettingsService  *service.SlackSettingsService
 	AgentApprovalService  agentApprovalService
 	AgentSessionService   agentSessionService
 	AgentTaskService      agentTaskService
@@ -93,6 +94,7 @@ func NewRouter(options RouterOptions) *gin.Engine {
 	registerFeedViewRoutes(protectedAPI, options.FeedViewService)
 	registerWeChatWorkRoutes(apiV1, options.WeChatWorkAppCallback, options.WeChatWorkReceiver)
 	registerAdminConfigRoutes(protectedAPI, options.AdminConfigService)
+	registerSlackSettingsRoutes(protectedAPI, options.SlackSettingsService)
 	registerAgentApprovalRoutes(protectedAPI, options.AgentApprovalService)
 	registerAgentSessionRoutes(protectedAPI, options.AgentSessionService, options.AuthService)
 	registerAgentTaskRoutes(protectedAPI, options.AgentTaskService)

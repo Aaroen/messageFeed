@@ -135,6 +135,7 @@ func normalizeReceiveWeChatWorkInput(input ReceiveWeChatWorkAppMessageInput) Rec
 	if input.ChatType == "" {
 		input.ChatType = "direct"
 	}
+	input.ThreadTS = strings.TrimSpace(input.ThreadTS)
 	input.MsgType = strings.TrimSpace(input.MsgType)
 	input.TextContent = strings.TrimSpace(input.TextContent)
 	input.EventType = strings.TrimSpace(input.EventType)
@@ -171,8 +172,13 @@ func weChatWorkSessionKey(input ReceiveWeChatWorkAppMessageInput) string {
 }
 
 func (s *AgentConversationService) shouldSendWeChatWorkReply(input ReceiveWeChatWorkAppMessageInput) bool {
-	return s != nil &&
-		s.sender != nil &&
+	if s == nil {
+		return false
+	}
+	if input.Provider == domain.AgentProviderSlack {
+		return s.slackSender != nil && strings.TrimSpace(input.ChatID) != ""
+	}
+	return s.sender != nil &&
 		input.Provider == domain.AgentProviderWeChatWorkApp &&
 		strings.TrimSpace(input.ExternalUserID) != ""
 }

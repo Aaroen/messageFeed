@@ -1080,16 +1080,24 @@ func (e agentP0CapabilityExecutor) scheduleMessage(ctx context.Context, input ag
 		observation.Summary = "unsupported scheduled task type"
 		return agent.NewMCPTextCallToolResult("不支持该定时任务类型。", true, observation), nil
 	}
+	channel := domain.NotificationChannelWeChatWork
+	targetRef := strings.TrimSpace(input.ExternalUserID)
+	threadTS := ""
+	if input.Provider == domain.AgentProviderSlack {
+		channel = domain.NotificationChannelSlack
+		targetRef = strings.TrimSpace(input.ChatID)
+		threadTS = strings.TrimSpace(input.ThreadTS)
+	}
 	content := strings.TrimSpace(args.Content)
 	if content == "" {
 		observation.Status = "failed"
 		observation.Summary = "scheduled content is empty"
 		return agent.NewMCPTextCallToolResult("定时消息内容不能为空。", true, observation), nil
 	}
-	if strings.TrimSpace(input.ExternalUserID) == "" {
+	if targetRef == "" {
 		observation.Status = "failed"
-		observation.Summary = "wechat work recipient is missing"
-		return agent.NewMCPTextCallToolResult("无法确定当前企微接收人，不能创建定时消息。", true, observation), nil
+		observation.Summary = "notification destination is missing"
+		return agent.NewMCPTextCallToolResult("无法确定接收人或频道，不能创建定时消息。", true, observation), nil
 	}
 	scheduledAt, parseResult := parseScheduleInstant(args.ScheduledAt, args.TimeHint, args.TimeZone, e.currentTime())
 	if scheduledAt.IsZero() {
@@ -1111,17 +1119,19 @@ func (e agentP0CapabilityExecutor) scheduleMessage(ctx context.Context, input ag
 	job := domain.NotificationJob{
 		UserID:  input.UserID,
 		Status:  domain.NotificationJobStatusQueued,
-		Channel: domain.NotificationChannelWeChatWork,
+		Channel: channel,
 		PolicyDecision: domain.AlertPolicyDecision{
 			Status:     domain.AlertPolicyDecisionStatusAllow,
 			AutoNotify: true,
 			Reasons:    []string{"agent scheduled message confirmed by user"},
-			Channel:    string(domain.NotificationChannelWeChatWork),
+			Channel:    string(channel),
 		},
 		Payload: domain.NotificationPayload{
 			"task_type":        args.TaskType,
 			"content":          content,
-			"to_user":          strings.TrimSpace(input.ExternalUserID),
+			"to_user":          targetRef,
+			"channel":          targetRef,
+			"thread_ts":        threadTS,
 			"scheduled_at":     scheduledAt.UTC().Format(time.RFC3339),
 			"time_hint":        args.TimeHint,
 			"time_zone":        parseResult.TimeZone,
@@ -1134,7 +1144,7 @@ func (e agentP0CapabilityExecutor) scheduleMessage(ctx context.Context, input ag
 		},
 		RequestID:   input.RequestID,
 		TraceID:     input.TraceID,
-		DedupeKey:   scheduledMessageDedupeKey(input.UserID, input.ExternalUserID, args.TaskType, content, scheduledAt),
+		DedupeKey:   scheduledMessageDedupeKey(input.UserID, targetRef+threadTS, args.TaskType, content, scheduledAt),
 		ScheduledAt: scheduledAt.UTC(),
 		MaxAttempts: 3,
 		CreatedAt:   now,
@@ -1194,10 +1204,31 @@ func (e agentP0CapabilityExecutor) scheduleTask(ctx context.Context, input agent
 		return agent.NewMCPTextCallToolResult(fmt.Sprintf("工具状态：requires_confirmation\n计划时间：%s\n任务目标：%s\n说明：需要用户明确确认后才能创建；用户确认后必须再次调用 agent.schedule_task，并传 confirmed=true。", scheduledAt.In(agentTimeLocation()).Format("2006-01-02 15:04"), goal), false, observation), nil
 	}
 	targetChannel := args.TargetChannel
+	targetRef := strings.TrimSpace(input.ExternalUserID)
+	if input.Provider == domain.AgentProviderSlack && targetChannel == "" {
+		targetChannel = domain.AgentProviderSlack
+	}
 	if targetChannel == "" {
 		targetChannel = "web"
 		if strings.TrimSpace(input.ExternalUserID) != "" {
 			targetChannel = "wechat_work_app"
+		}
+	}
+	threadTS := ""
+	switch targetChannel {
+	case domain.AgentProviderSlack:
+		targetRef = strings.TrimSpace(input.ChatID)
+		if input.Provider != domain.AgentProviderSlack || targetRef == "" {
+			observation.Status = "failed"
+			observation.Summary = "Slack report requires a source channel"
+			return agent.NewMCPTextCallToolResult("无法确定 Slack 目标频道，请在对应的 Slack 频道或私聊中创建任务。", true, observation), nil
+		}
+		threadTS = strings.TrimSpace(input.ThreadTS)
+	case domain.AgentProviderWeChatWorkApp:
+		if input.Provider == domain.AgentProviderSlack {
+			observation.Status = "failed"
+			observation.Summary = "WeChat Work recipient is unavailable for Slack conversation"
+			return agent.NewMCPTextCallToolResult("无法从当前 Slack 会话确定企业微信接收人。", true, observation), nil
 		}
 	}
 	freshnessPolicy := args.FreshnessPolicy
@@ -1218,7 +1249,7 @@ func (e agentP0CapabilityExecutor) scheduleTask(ctx context.Context, input agent
 		TaskType:            args.TaskType,
 		Goal:                goal,
 		TargetChannel:       targetChannel,
-		TargetRef:           strings.TrimSpace(input.ExternalUserID),
+		TargetRef:           targetRef,
 		ScheduledAt:         scheduledAt.UTC(),
 		FreshnessPolicy:     freshnessPolicy,
 		AllowedCapabilities: allowedCapabilities,
@@ -1230,6 +1261,7 @@ func (e agentP0CapabilityExecutor) scheduleTask(ctx context.Context, input agent
 			"on_failure":   "report_to_user",
 		},
 		Payload: domain.AgentJSON{
+			"thread_ts":       threadTS,
 			"content":         content,
 			"time_hint":       args.TimeHint,
 			"time_zone":       parseResult.TimeZone,
