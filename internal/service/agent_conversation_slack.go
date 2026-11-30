@@ -279,46 +279,13 @@ func (s *AgentConversationService) sendSlackReply(ctx context.Context, channelID
 	return lastResult, len(chunks), nil
 }
 
-func (s *AgentConversationService) sendSlackProgressDelivery(ctx context.Context, input ReceiveWeChatWorkAppMessageInput, plan domain.AgentPlan, fallbackText string) agentWeChatProgressDeliveryResult {
-	text := strings.TrimSpace(fallbackText)
-	progressURL := s.agentPlanURL(plan.ID)
-	if progressURL != "" && !strings.Contains(text, progressURL) {
-		text = text + "\n详情：" + progressURL
-	}
-	sendResult, sendCount, err := s.sendSlackReply(ctx, input.ChatID, text)
-	result := agentWeChatProgressDeliveryResult{
-		SendResult:     sendResult,
-		SendCount:      sendCount,
-		DeliveryMode:   "slack_top_level",
-		TemplateStatus: "unsupported",
-		FallbackStatus: "succeeded",
-	}
-	if err != nil {
-		result.FallbackStatus = "failed"
-		result.FallbackError = strings.TrimSpace(err.Error())
-	}
-	return result
-}
-
-func (s *AgentConversationService) sendSlackFinalReportDelivery(ctx context.Context, input ReceiveWeChatWorkAppMessageInput, plan domain.AgentPlan, reply string) (agentWeChatFinalReportDeliveryResult, error) {
-	progressURL := ""
-	if plan.ID > 0 {
-		progressURL = s.agentPlanURL(plan.ID)
-	}
+func (s *AgentConversationService) sendSlackFinalReportDelivery(ctx context.Context, input ReceiveWeChatWorkAppMessageInput, reply string) (agentWeChatFinalReportDeliveryResult, error) {
 	text := strings.TrimSpace(reply)
-	if progressURL != "" && !strings.Contains(text, progressURL) {
-		if text == "" {
-			text = "详情：" + progressURL
-		} else {
-			text = text + "\n\n详情：" + progressURL
-		}
-	}
 	chunks := splitUTF8Bytes(text, notifier.SlackTextByteLimit)
 	result := agentWeChatFinalReportDeliveryResult{
 		DeliveryMode:   "slack_top_level",
 		TemplateStatus: "unsupported",
 		TextStatus:     "not_attempted",
-		ProgressURL:    progressURL,
 		ReplyBytes:     len([]byte(text)),
 		TextChunkCount: len(chunks),
 		TextChunkBytes: utf8ByteLengths(chunks),

@@ -35,6 +35,29 @@ func (f *fakeSlackSender) snapshot() []notifier.SlackMessage {
 	return out
 }
 
+func TestSlackSkipsTaskAcceptanceAndPlanProgress(t *testing.T) {
+	ctx := context.Background()
+	service := &AgentConversationService{
+		slackSender:            &notifier.SlackClient{},
+		progressNotifyInterval: time.Minute,
+	}
+	input := ReceiveWeChatWorkAppMessageInput{Provider: domain.AgentProviderSlack, ChatID: "D123"}
+	account := domain.ExternalAccount{UserID: 1}
+	session := domain.AgentSession{ID: 2}
+	turn := domain.AgentTurn{ID: 3}
+	plan := domain.AgentPlan{ID: 4}
+	if !service.shouldSendWeChatWorkNotification(ctx, account.UserID, input, "final") {
+		t.Fatal("Slack 最终回复应保持启用")
+	}
+	if reply, _, count := service.sendWeChatWorkTaskAcceptedFeedback(ctx, account, session, turn, input); reply != "" || count != 0 {
+		t.Fatalf("Slack 不应发送受理回执：%q，发送次数：%d", reply, count)
+	}
+	service.sendPlanStartedFeedback(ctx, account, session, turn, input, plan)
+	for _, stage := range []string{"approval_waiting", "periodic_progress", "step_failed", "subagent_stage_completed"} {
+		service.sendPlanProgressNotification(ctx, account, session, turn, input, plan, stage, stage)
+	}
+}
+
 func TestReceiveSlackMessageRequiresBindingWithoutAllowlist(t *testing.T) {
 	repo := newFakeAgentConversationRepository()
 	svc := NewAgentConversationService(

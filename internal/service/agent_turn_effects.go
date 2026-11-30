@@ -94,7 +94,7 @@ func (s *AgentConversationService) applyAgentTurnEffect(ctx context.Context, sto
 	if s.shouldSendWeChatWorkNotification(ctx, turn.UserID, input, kind) {
 		if input.Provider == domain.AgentProviderSlack {
 			if plan.TurnID == turn.ID {
-				_, err = s.sendSlackFinalReportDelivery(ctx, input, plan, turn.OutputText)
+				_, err = s.sendSlackFinalReportDelivery(ctx, input, turn.OutputText)
 			} else {
 				_, _, err = s.sendSlackReply(ctx, input.ChatID, turn.OutputText)
 			}
