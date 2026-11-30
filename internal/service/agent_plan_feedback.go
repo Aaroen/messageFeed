@@ -211,7 +211,7 @@ func (s *AgentConversationService) sendWeChatWorkTaskAcceptedFeedback(
 	var sendCount int
 	var err error
 	if input.Provider == domain.AgentProviderSlack {
-		sendResult, sendCount, err = s.sendSlackReply(ctx, input.ChatID, input.ThreadTS, reply)
+		sendResult, sendCount, err = s.sendSlackReply(ctx, input.ChatID, reply)
 	} else {
 		sendResult, sendCount, err = s.sendWeChatWorkReply(ctx, input.ExternalUserID, reply)
 	}

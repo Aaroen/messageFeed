@@ -41,9 +41,8 @@ type SlackClient struct {
 }
 
 type SlackMessage struct {
-	Channel  string
-	Text     string
-	ThreadTS string
+	Channel string
+	Text    string
 }
 
 type SlackSendResult struct {
@@ -64,9 +63,8 @@ type SlackAuthInfo struct {
 }
 
 type slackPostMessageRequest struct {
-	Channel  string `json:"channel"`
-	Text     string `json:"text"`
-	ThreadTS string `json:"thread_ts,omitempty"`
+	Channel string `json:"channel"`
+	Text    string `json:"text"`
 }
 
 type slackPostMessageResponse struct {
@@ -127,7 +125,6 @@ func (c *SlackClient) PostMessage(ctx context.Context, message SlackMessage) (Sl
 	startedAt := time.Now()
 	ctx, span := observability.StartSpan(ctx, "notifier.slack.post_message",
 		attribute.String("notification.channel", slackChannelMetric),
-		attribute.Bool("slack.has_thread_ts", strings.TrimSpace(message.ThreadTS) != ""),
 	)
 	status := "failed"
 	var sendErr error
@@ -144,7 +141,6 @@ func (c *SlackClient) PostMessage(ctx context.Context, message SlackMessage) (Sl
 	}
 	channel := strings.TrimSpace(message.Channel)
 	text := strings.TrimSpace(message.Text)
-	threadTS := strings.TrimSpace(message.ThreadTS)
 	if channel == "" {
 		sendErr = domain.NewAppError(domain.ErrorKindInvalidInput, "slack_missing_channel", "slack channel is required", "notifier.slack.post_message", false, nil)
 		return SlackSendResult{}, sendErr
@@ -155,9 +151,8 @@ func (c *SlackClient) PostMessage(ctx context.Context, message SlackMessage) (Sl
 	}
 
 	payload, err := json.Marshal(slackPostMessageRequest{
-		Channel:  channel,
-		Text:     truncateUTF8Bytes(text, SlackTextByteLimit),
-		ThreadTS: threadTS,
+		Channel: channel,
+		Text:    truncateUTF8Bytes(text, SlackTextByteLimit),
 	})
 	if err != nil {
 		sendErr = err

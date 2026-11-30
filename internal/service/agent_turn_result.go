@@ -122,7 +122,7 @@ func (s *AgentConversationService) finishTurnWithReply(
 			}
 			s.recordAgentNotificationTraceEvent(ctx, input, account, session, turn, plan, "final_report_delivery", traceStatus, sendCount, sendErr, agentWeChatFinalReportMetadata(delivery))
 		} else if input.Provider == domain.AgentProviderSlack {
-			sendResult, sendCount, err = s.sendSlackReply(ctx, input.ChatID, input.ThreadTS, reply)
+			sendResult, sendCount, err = s.sendSlackReply(ctx, input.ChatID, reply)
 		} else {
 			sendResult, sendCount, err = s.sendWeChatWorkReply(ctx, input.ExternalUserID, reply)
 		}

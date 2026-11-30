@@ -60,7 +60,7 @@ func (s *AgentConversationService) ReceiveSlackEvent(ctx context.Context, event 
 		RequestID:         event.EventID,
 	})
 	if err == nil && result.Reply != "" && s.slackSender != nil {
-		_, _, _ = s.sendSlackReply(ctx, event.ChannelID, event.ThreadTS, result.Reply)
+		_, _, _ = s.sendSlackReply(ctx, event.ChannelID, result.Reply)
 	}
 	return err
 }
@@ -243,7 +243,7 @@ func (s *AgentConversationService) isSlackUserAllowed(externalUserID string) boo
 	return ok
 }
 
-func (s *AgentConversationService) sendSlackReply(ctx context.Context, channelID string, threadTS string, reply string) (notifier.WeChatWorkSendResult, int, error) {
+func (s *AgentConversationService) sendSlackReply(ctx context.Context, channelID string, reply string) (notifier.WeChatWorkSendResult, int, error) {
 	chunks := splitUTF8Bytes(reply, notifier.SlackTextByteLimit)
 	ctx, span := observability.StartSpan(ctx, "service.agent.send_slack_reply",
 		attribute.Int("agent.reply_chunks", len(chunks)),
@@ -264,9 +264,8 @@ func (s *AgentConversationService) sendSlackReply(ctx context.Context, channelID
 	var lastResult notifier.WeChatWorkSendResult
 	for i, chunk := range chunks {
 		res, err := s.slackSender.PostMessage(sendCtx, notifier.SlackMessage{
-			Channel:  strings.TrimSpace(channelID),
-			Text:     chunk,
-			ThreadTS: strings.TrimSpace(threadTS),
+			Channel: strings.TrimSpace(channelID),
+			Text:    chunk,
 		})
 		lastResult = notifier.WeChatWorkSendResult{
 			MessageID:    res.TS,
@@ -286,11 +285,11 @@ func (s *AgentConversationService) sendSlackProgressDelivery(ctx context.Context
 	if progressURL != "" && !strings.Contains(text, progressURL) {
 		text = text + "\n详情：" + progressURL
 	}
-	sendResult, sendCount, err := s.sendSlackReply(ctx, input.ChatID, input.ThreadTS, text)
+	sendResult, sendCount, err := s.sendSlackReply(ctx, input.ChatID, text)
 	result := agentWeChatProgressDeliveryResult{
 		SendResult:     sendResult,
 		SendCount:      sendCount,
-		DeliveryMode:   "slack_thread",
+		DeliveryMode:   "slack_top_level",
 		TemplateStatus: "unsupported",
 		FallbackStatus: "succeeded",
 	}
@@ -316,7 +315,7 @@ func (s *AgentConversationService) sendSlackFinalReportDelivery(ctx context.Cont
 	}
 	chunks := splitUTF8Bytes(text, notifier.SlackTextByteLimit)
 	result := agentWeChatFinalReportDeliveryResult{
-		DeliveryMode:   "slack_thread",
+		DeliveryMode:   "slack_top_level",
 		TemplateStatus: "unsupported",
 		TextStatus:     "not_attempted",
 		ProgressURL:    progressURL,
@@ -324,7 +323,7 @@ func (s *AgentConversationService) sendSlackFinalReportDelivery(ctx context.Cont
 		TextChunkCount: len(chunks),
 		TextChunkBytes: utf8ByteLengths(chunks),
 	}
-	sendResult, sendCount, err := s.sendSlackReply(ctx, input.ChatID, input.ThreadTS, text)
+	sendResult, sendCount, err := s.sendSlackReply(ctx, input.ChatID, text)
 	result.SendResult = sendResult
 	result.SendCount = sendCount
 	if err != nil {

@@ -96,7 +96,7 @@ func (s *AgentConversationService) applyAgentTurnEffect(ctx context.Context, sto
 			if plan.TurnID == turn.ID {
 				_, err = s.sendSlackFinalReportDelivery(ctx, input, plan, turn.OutputText)
 			} else {
-				_, _, err = s.sendSlackReply(ctx, input.ChatID, input.ThreadTS, turn.OutputText)
+				_, _, err = s.sendSlackReply(ctx, input.ChatID, turn.OutputText)
 			}
 		} else if plan.TurnID == turn.ID {
 			_, err = s.sendWeChatWorkFinalReportDelivery(ctx, input.ExternalUserID, plan, turn.OutputText, string(plan.Status))
