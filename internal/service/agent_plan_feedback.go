@@ -29,7 +29,7 @@ func (s *AgentConversationService) sendPlanStartedFeedback(
 	input ReceiveWeChatWorkAppMessageInput,
 	plan domain.AgentPlan,
 ) {
-	if s == nil || plan.ID == 0 || !s.shouldSendWeChatWorkNotification(ctx, account.UserID, input, "process") {
+	if s == nil || input.Provider != domain.AgentProviderWeChatWorkApp || plan.ID == 0 || !s.shouldSendWeChatWorkNotification(ctx, account.UserID, input, "process") {
 		return
 	}
 	s.sendPlanProgressNotification(ctx, account, session, turn, input, plan, "started", "started")
@@ -43,7 +43,7 @@ func (s *AgentConversationService) startPlanPeriodicProgressNotifications(
 	input ReceiveWeChatWorkAppMessageInput,
 	plan domain.AgentPlan,
 ) context.CancelFunc {
-	if s == nil || s.processInline || plan.ID == 0 || s.progressNotifyInterval <= 0 {
+	if s == nil || input.Provider != domain.AgentProviderWeChatWorkApp || s.processInline || plan.ID == 0 || s.progressNotifyInterval <= 0 {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -80,7 +80,7 @@ func (s *AgentConversationService) sendPlanProgressNotification(
 	stage string,
 	title string,
 ) {
-	if s == nil || plan.ID == 0 {
+	if s == nil || input.Provider != domain.AgentProviderWeChatWorkApp || plan.ID == 0 {
 		return
 	}
 	notificationKind := "process"
@@ -97,12 +97,7 @@ func (s *AgentConversationService) sendPlanProgressNotification(
 	progressURL := s.agentPlanURL(plan.ID)
 	currentStep := planProgressNotificationStep(plan)
 	reply := s.agentPlanProgressNotificationText(ctx, input, plan, currentStep, stage, title)
-	var delivery agentWeChatProgressDeliveryResult
-	if input.Provider == domain.AgentProviderSlack {
-		delivery = s.sendSlackProgressDelivery(ctx, input, plan, reply)
-	} else {
-		delivery = s.sendWeChatWorkProgressDelivery(ctx, input.ExternalUserID, plan, stage, title, reply)
-	}
+	delivery := s.sendWeChatWorkProgressDelivery(ctx, input.ExternalUserID, plan, stage, title, reply)
 	status := "succeeded"
 	message := "agent plan progress notification sent"
 	if delivery.FallbackStatus == "failed" {
@@ -203,18 +198,11 @@ func (s *AgentConversationService) sendWeChatWorkTaskAcceptedFeedback(
 		Stage:       "accepted",
 		UserMessage: input.TextContent,
 	}
-	if s == nil || !s.shouldSendWeChatWorkNotification(ctx, account.UserID, input, "process") {
+	if s == nil || input.Provider != domain.AgentProviderWeChatWorkApp || !s.shouldSendWeChatWorkNotification(ctx, account.UserID, input, "process") {
 		return "", notifier.WeChatWorkSendResult{}, 0
 	}
 	reply := s.generateAgentWeChatFeedbackText(ctx, request)
-	var sendResult notifier.WeChatWorkSendResult
-	var sendCount int
-	var err error
-	if input.Provider == domain.AgentProviderSlack {
-		sendResult, sendCount, err = s.sendSlackReply(ctx, input.ChatID, reply)
-	} else {
-		sendResult, sendCount, err = s.sendWeChatWorkReply(ctx, input.ExternalUserID, reply)
-	}
+	sendResult, sendCount, err := s.sendWeChatWorkReply(ctx, input.ExternalUserID, reply)
 	status := "succeeded"
 	message := "wechat work task acceptance feedback sent"
 	if err != nil {

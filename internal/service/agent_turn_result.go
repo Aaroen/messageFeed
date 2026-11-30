@@ -110,7 +110,7 @@ func (s *AgentConversationService) finishTurnWithReply(
 			var delivery agentWeChatFinalReportDeliveryResult
 			var sendErr error
 			if input.Provider == domain.AgentProviderSlack {
-				delivery, sendErr = s.sendSlackFinalReportDelivery(ctx, input, plan, reply)
+				delivery, sendErr = s.sendSlackFinalReportDelivery(ctx, input, reply)
 			} else {
 				delivery, sendErr = s.sendWeChatWorkFinalReportDelivery(ctx, input.ExternalUserID, plan, reply, string(plan.Status))
 			}
