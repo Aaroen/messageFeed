@@ -36,6 +36,8 @@ type AgentConversationService struct {
 	embeddingClient        llm.EmbeddingClient
 	embeddingModel         string
 	sender                 AgentConversationSender
+	slackSender            AgentSlackSender
+	slackAllowedUsers      map[string]struct{}
 	resolver               AgentExternalAccountResolver
 	userCtx                AgentUserContextProvider
 	recentItems            AgentRecentItemsProvider

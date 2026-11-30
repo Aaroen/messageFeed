@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"messagefeed/internal/agent"
+	slackchannel "messagefeed/internal/channel/slack"
 	"messagefeed/internal/channel/wechatwork"
 	"messagefeed/internal/config"
 	"messagefeed/internal/fetcher"
@@ -42,8 +43,20 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 			}
 		}
 	}
-	if plan.NotificationWorker && sender == nil {
-		return dependencies{}, fmt.Errorf("notification worker requires WeChat Work sender configuration")
+	var slackClient *notifier.SlackClient
+	if (plan.API || plan.NotificationWorker || plan.AgentSchedulerWorker || plan.AgentWorker) && cfg.Slack.Enabled() {
+		var err error
+		slackClient, err = notifier.NewSlackClient(notifier.SlackConfig{
+			BotToken:   cfg.Slack.BotToken,
+			AppToken:   cfg.Slack.AppToken,
+			APIBaseURL: cfg.Slack.APIBaseURL,
+		})
+		if err != nil {
+			return dependencies{}, fmt.Errorf("initialize slack client: %w", err)
+		}
+	}
+	if plan.NotificationWorker && sender == nil && slackClient == nil {
+		return dependencies{}, fmt.Errorf("notification worker requires WeChat Work or Slack sender configuration")
 	}
 	if plan.AgentWorker && sender == nil && cfg.WeChatWork.Enabled() {
 		return dependencies{}, fmt.Errorf("agent worker requires WeChat Work sender configuration when WeChat Work is enabled")
@@ -110,12 +123,22 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 			service.WithSourceSyncTaskLocker(repository.NewTaskLockRepository(database)),
 		)
 	}
-	if plan.NotificationWorker && sender != nil {
-		result.workers.notification = service.NewNotificationWorkerService(repository.NewNotificationRepository(database), sender)
+	if plan.NotificationWorker && (sender != nil || slackClient != nil) {
+		var notifOpts []service.NotificationWorkerServiceOption
+		if slackClient != nil {
+			notifOpts = append(notifOpts,
+				service.WithNotificationWorkerSlackSender(slackClient),
+				service.WithNotificationWorkerSlackDefaultChannel(cfg.Slack.DefaultChannelID),
+			)
+		}
+		result.workers.notification = service.NewNotificationWorkerService(repository.NewNotificationRepository(database), sender, notifOpts...)
 	}
 	if plan.AgentSchedulerWorker {
 		result.workers.agentScheduler = service.NewAgentScheduledTaskWorkerService(repository.NewAgentRepository(database))
 		result.workers.agentScheduler.SetReportSender(sender)
+		if slackClient != nil {
+			result.workers.agentScheduler.SetSlackReportSender(slackClient, cfg.Slack.DefaultChannelID)
+		}
 	}
 	if plan.EmbeddingWorker && embeddingClient != nil {
 		result.workers.embedding = service.NewAgentEmbeddingWorkerService(repository.NewAgentRepository(database), embeddingClient, cfg.Embedding.Model, time.Now)
@@ -170,7 +193,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithAgentLLMRuntimeModelCatalog(agentLLMConfigService),
 		service.WithAgentLLMRuntimeRunManager(agent.NewRunManager(agent.RunManagerOptions{Store: agentRepository})),
 	)
-	agentConversationService := service.NewAgentConversationService(agentRepository,
+	conversationOpts := []service.AgentConversationServiceOption{
 		service.WithAgentConversationLLM(agentLLMRuntime),
 		service.WithAgentConversationFirecrawl(cfg.FirecrawlAPIKey),
 		service.WithAgentConversationSender(sender),
@@ -182,25 +205,26 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithAgentConversationSessionTaskLocker(taskLockRepository),
 		service.WithAgentConversationPublicBaseURL(cfg.Runtime.PublicBaseURL),
 		service.WithAgentConversationEmbeddingClient(embeddingClient, cfg.Embedding.Model),
-	)
-	if plan.API {
-		agentConversationService = service.NewAgentConversationService(agentRepository,
-			service.WithAgentConversationLLM(agentLLMRuntime),
-			service.WithAgentConversationFirecrawl(cfg.FirecrawlAPIKey),
-			service.WithAgentConversationSender(sender),
-			service.WithAgentConversationExternalAccountResolver(authService),
-			service.WithAgentConversationUserContextProvider(authService),
-			service.WithAgentConversationRecentItemsProvider(timelineService),
-			service.WithAgentConversationSourceProvider(sourceService),
-			service.WithAgentConversationNotificationJobStore(notificationRepository),
-			service.WithAgentConversationSessionTaskLocker(taskLockRepository),
-			service.WithAgentConversationPublicBaseURL(cfg.Runtime.PublicBaseURL),
-			service.WithAgentConversationEmbeddingClient(embeddingClient, cfg.Embedding.Model),
-			service.WithAgentConversationPersistentQueue(true),
+	}
+	if slackClient != nil {
+		conversationOpts = append(conversationOpts,
+			service.WithAgentConversationSlackSender(slackClient),
+			service.WithAgentConversationSlackAllowedUsers(cfg.Slack.AllowedUserIDs),
 		)
 	}
+	if plan.API {
+		conversationOpts = append(conversationOpts, service.WithAgentConversationPersistentQueue(true))
+	}
+	agentConversationService := service.NewAgentConversationService(agentRepository, conversationOpts...)
 	if plan.AgentWorker {
 		result.workers.agent = agentConversationService
+		if slackClient != nil && cfg.Slack.SocketModeEnabled() {
+			result.workers.slackSocket = slackchannel.NewSocketModeRunner(
+				slackClient,
+				agentConversationService.ReceiveSlackEvent,
+				slackchannel.WithSocketModeLogger(logger),
+			)
+		}
 	}
 	if !plan.API {
 		return result, nil

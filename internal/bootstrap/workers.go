@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	slackchannel "messagefeed/internal/channel/slack"
 	"messagefeed/internal/config"
 	"messagefeed/internal/db"
 	"messagefeed/internal/metrics"
@@ -24,6 +25,7 @@ type workerSet struct {
 	embedding      *service.AgentEmbeddingWorkerService
 	itemEvent      *service.ItemEventWorkerService
 	agent          *service.AgentConversationService
+	slackSocket    *slackchannel.SocketModeRunner
 }
 
 func (workers workerSet) validate(role config.AppRole, plan RolePlan) error {
@@ -87,6 +89,13 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 		})
 		for _, operation := range []string{"memory", "delivery"} {
 			start(config.AppRoleAgentWorker, func() { runAgentTurnEffects(ctx, logger, workers.agent, operation) })
+		}
+		if workers.slackSocket != nil {
+			start(config.AppRoleAgentWorker, func() {
+				if err := workers.slackSocket.Run(ctx); err != nil && ctx.Err() == nil {
+					logger.Warn("slack socket mode loop exited with error", "error", err)
+				}
+			})
 		}
 	}
 }

@@ -97,7 +97,12 @@ func (s *AgentConversationService) sendPlanProgressNotification(
 	progressURL := s.agentPlanURL(plan.ID)
 	currentStep := planProgressNotificationStep(plan)
 	reply := s.agentPlanProgressNotificationText(ctx, input, plan, currentStep, stage, title)
-	delivery := s.sendWeChatWorkProgressDelivery(ctx, input.ExternalUserID, plan, stage, title, reply)
+	var delivery agentWeChatProgressDeliveryResult
+	if input.Provider == domain.AgentProviderSlack {
+		delivery = s.sendSlackProgressDelivery(ctx, input, plan, reply)
+	} else {
+		delivery = s.sendWeChatWorkProgressDelivery(ctx, input.ExternalUserID, plan, stage, title, reply)
+	}
 	status := "succeeded"
 	message := "agent plan progress notification sent"
 	if delivery.FallbackStatus == "failed" {
@@ -202,7 +207,14 @@ func (s *AgentConversationService) sendWeChatWorkTaskAcceptedFeedback(
 		return "", notifier.WeChatWorkSendResult{}, 0
 	}
 	reply := s.generateAgentWeChatFeedbackText(ctx, request)
-	sendResult, sendCount, err := s.sendWeChatWorkReply(ctx, input.ExternalUserID, reply)
+	var sendResult notifier.WeChatWorkSendResult
+	var sendCount int
+	var err error
+	if input.Provider == domain.AgentProviderSlack {
+		sendResult, sendCount, err = s.sendSlackReply(ctx, input.ChatID, input.ThreadTS, reply)
+	} else {
+		sendResult, sendCount, err = s.sendWeChatWorkReply(ctx, input.ExternalUserID, reply)
+	}
 	status := "succeeded"
 	message := "wechat work task acceptance feedback sent"
 	if err != nil {

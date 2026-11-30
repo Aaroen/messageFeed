@@ -145,6 +145,7 @@ type ReceiveWeChatWorkAppMessageInput struct {
 	ExternalUserID    string
 	ChatID            string
 	ChatType          string
+	ThreadTS          string
 	MsgType           string
 	TextContent       string
 	EventType         string

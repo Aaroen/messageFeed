@@ -5,6 +5,7 @@ import "time"
 const (
 	AgentProviderWeChatWorkApp = "wechat_work_app"
 	AgentProviderWeb           = "web"
+	AgentProviderSlack         = "slack"
 )
 
 type ExternalAccountBindingStatus string

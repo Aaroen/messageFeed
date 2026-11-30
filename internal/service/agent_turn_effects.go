@@ -64,7 +64,7 @@ func (s *AgentConversationService) applyAgentTurnEffect(ctx context.Context, sto
 	if turn.DeliveryStatus == "succeeded" || turn.DeliveryStatus == "not_required" {
 		return nil
 	}
-	if s.sender == nil {
+	if s.sender == nil && s.slackSender == nil {
 		return fmt.Errorf("notification sender is unavailable")
 	}
 	var plan domain.AgentPlan
@@ -92,7 +92,13 @@ func (s *AgentConversationService) applyAgentTurnEffect(ctx context.Context, sto
 	}
 	status, message := "not_required", ""
 	if s.shouldSendWeChatWorkNotification(ctx, turn.UserID, input, kind) {
-		if plan.TurnID == turn.ID {
+		if input.Provider == domain.AgentProviderSlack {
+			if plan.TurnID == turn.ID {
+				_, err = s.sendSlackFinalReportDelivery(ctx, input, plan, turn.OutputText)
+			} else {
+				_, _, err = s.sendSlackReply(ctx, input.ChatID, input.ThreadTS, turn.OutputText)
+			}
+		} else if plan.TurnID == turn.ID {
 			_, err = s.sendWeChatWorkFinalReportDelivery(ctx, input.ExternalUserID, plan, turn.OutputText, string(plan.Status))
 		} else {
 			_, _, err = s.sendWeChatWorkReply(ctx, input.ExternalUserID, turn.OutputText)

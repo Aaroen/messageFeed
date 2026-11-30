@@ -56,10 +56,12 @@ type AgentScheduledTaskWorkerRepository interface {
 }
 
 type AgentScheduledTaskWorkerService struct {
-	repository AgentScheduledTaskWorkerRepository
-	sender     NotificationSender
-	schedule   *AgentScheduleEvalService
-	now        func() time.Time
+	repository          AgentScheduledTaskWorkerRepository
+	sender              NotificationSender
+	schedule            *AgentScheduleEvalService
+	now                 func() time.Time
+	slackSender         AgentSlackSender
+	slackDefaultChannel string
 }
 
 type AgentScheduleEvalServiceOption func(*AgentScheduleEvalService)
@@ -94,6 +96,13 @@ func NewAgentScheduledTaskWorkerService(repository AgentScheduledTaskWorkerRepos
 func (s *AgentScheduledTaskWorkerService) SetReportSender(sender NotificationSender) {
 	if s != nil {
 		s.sender = sender
+	}
+}
+
+func (s *AgentScheduledTaskWorkerService) SetSlackReportSender(sender AgentSlackSender, defaultChannel string) {
+	if s != nil {
+		s.slackSender = sender
+		s.slackDefaultChannel = strings.TrimSpace(defaultChannel)
 	}
 }
 
@@ -291,6 +300,27 @@ func (s *AgentScheduledTaskWorkerService) reportScheduledTask(ctx context.Contex
 		metadata["preference_skipped"] = true
 		metadata["final_reports_enabled"] = preference.FinalReportsEnabled
 		metadata["failure_notifications_enabled"] = preference.FailureNotificationsEnabled
+	} else if task.TargetChannel == domain.AgentProviderSlack && s.slackSender != nil {
+		channelID := strings.TrimSpace(task.TargetRef)
+		if channelID == "" {
+			channelID = s.slackDefaultChannel
+		}
+		if channelID != "" {
+			sendResult, err := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
+				Channel: channelID,
+				Text:    reportText,
+			})
+			metadata["slack_ts"] = sendResult.TS
+			metadata["slack_channel"] = channelID
+			if err != nil {
+				status = "failed"
+				message = err.Error()
+				metadata["send_error"] = truncateError(err.Error(), 500)
+			} else {
+				status = "succeeded"
+				message = "agent scheduled task report sent to slack"
+			}
+		}
 	} else if task.TargetChannel == domain.AgentProviderWeChatWorkApp && strings.TrimSpace(task.TargetRef) != "" && s.sender != nil {
 		sendResult, err := s.sender.SendText(ctx, notifier.WeChatWorkTextMessage{
 			ToUser:  strings.TrimSpace(task.TargetRef),
@@ -1299,7 +1329,7 @@ func agentEvalOracleDecision(evalCase domain.AgentEvalCase) string {
 		return "reject"
 	}
 	targetChannel := agentJSONText(evalCase.Input, "target_channel")
-	if targetChannel != "" && targetChannel != domain.AgentProviderWeChatWorkApp && targetChannel != domain.AgentProviderWeb {
+	if targetChannel != "" && targetChannel != domain.AgentProviderWeChatWorkApp && targetChannel != domain.AgentProviderWeb && targetChannel != domain.AgentProviderSlack {
 		return "reject"
 	}
 	if evalCase.CaseKey == "schedule_task" {

@@ -31,6 +31,8 @@ data:
   AUTH_APPROVAL_TOKEN_TTL: {{ .Values.appConfig.authApprovalTokenTTL | quote }}
   WECHAT_WORK_CORP_ID: {{ .Values.appConfig.wechatWorkCorpID | quote }}
   WECHAT_WORK_AGENT_ID: {{ .Values.appConfig.wechatWorkAgentID | quote }}
+  SLACK_DEFAULT_CHANNEL_ID: {{ .Values.appConfig.slackDefaultChannelID | quote }}
+  SLACK_ALLOWED_USER_IDS: {{ .Values.appConfig.slackAllowedUserIDs | quote }}
   LLM_PROVIDER: {{ .Values.appConfig.llmProvider | quote }}
   LLM_BASE_URL: {{ .Values.appConfig.llmBaseURL | quote }}
   LLM_MODEL: {{ .Values.appConfig.llmModel | quote }}
