@@ -168,12 +168,6 @@ func validateReceiveWeChatWorkInput(input ReceiveWeChatWorkAppMessageInput) erro
 }
 
 func weChatWorkSessionKey(input ReceiveWeChatWorkAppMessageInput) string {
-	if input.Provider == domain.AgentProviderSlack {
-		if strings.TrimSpace(input.ThreadTS) != "" {
-			return "slack:" + input.CorpID + ":" + input.ChatID + ":" + input.ThreadTS
-		}
-		return "slack:" + input.CorpID + ":" + input.ChatID
-	}
 	return input.CorpID + ":" + input.AgentID + ":" + input.ExternalUserID
 }
 

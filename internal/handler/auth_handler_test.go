@@ -121,6 +121,10 @@ func (fakeAuthEndpointService) CookieMaxAge() int {
 	return int(time.Hour.Seconds())
 }
 
+func (fakeAuthEndpointService) BindSlackAccount(context.Context, service.CurrentAuth, int64, service.SlackBindingInput) (service.AuthBindingResponse, error) {
+	return service.AuthBindingResponse{}, nil
+}
+
 func (fakeAuthEndpointService) CookieSecure() bool {
 	return false
 }

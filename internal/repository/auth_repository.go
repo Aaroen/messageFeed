@@ -572,26 +572,32 @@ func (r *AuthRepository) BindExternalAccount(ctx context.Context, account domain
 	account = normalizeExternalAccount(account)
 	model := externalAccountModelFromDomain(account)
 	now := time.Now().UTC()
-	err := r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns: []clause.Column{
-				{Name: "provider"},
-				{Name: "corp_id"},
-				{Name: "agent_id"},
-				{Name: "external_user_id"},
-			},
-			DoUpdates: clause.Assignments(map[string]any{
-				"user_id":        model.UserID,
-				"display_name":   model.DisplayName,
-				"binding_status": string(domain.ExternalAccountBindingStatusActive),
-				"verified_at":    model.VerifiedAt,
-				"last_seen_at":   model.LastSeenAt,
-				"updated_at":     now,
-			}),
-		}).
-		Create(&model).Error
-	if err != nil {
-		opErr = mapRepositoryError(err)
+	conflict := clause.OnConflict{
+		Columns: []clause.Column{
+			{Name: "provider"},
+			{Name: "corp_id"},
+			{Name: "agent_id"},
+			{Name: "external_user_id"},
+		},
+		DoUpdates: clause.Assignments(map[string]any{
+			"user_id":        model.UserID,
+			"display_name":   model.DisplayName,
+			"binding_status": string(domain.ExternalAccountBindingStatusActive),
+			"verified_at":    model.VerifiedAt,
+			"last_seen_at":   model.LastSeenAt,
+			"updated_at":     now,
+		}),
+	}
+	if account.Provider == domain.AgentProviderSlack {
+		conflict.Where = clause.Where{Exprs: []clause.Expression{clause.Eq{Column: clause.Column{Table: "external_accounts", Name: "user_id"}, Value: model.UserID}}}
+	}
+	result := r.db.WithContext(ctx).Clauses(conflict).Create(&model)
+	if result.Error != nil {
+		opErr = mapRepositoryError(result.Error)
+		return domain.ExternalAccount{}, opErr
+	}
+	if result.RowsAffected == 0 {
+		opErr = domain.ErrConflict
 		return domain.ExternalAccount{}, opErr
 	}
 

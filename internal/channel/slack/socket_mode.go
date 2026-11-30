@@ -5,19 +5,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
 	"messagefeed/internal/notifier"
 
-	"golang.org/x/net/websocket"
+	"github.com/gorilla/websocket"
 )
 
 const (
 	defaultReconnectMinBackoff = 1 * time.Second
 	defaultReconnectMaxBackoff = 30 * time.Second
 	defaultSocketOrigin        = "https://slack.com"
+	socketReadIdleTimeout      = 2 * time.Minute
+	socketAdmissionTimeout     = 2 * time.Second
+	socketAckTimeout           = 500 * time.Millisecond
 )
 
 var botMentionPrefixPattern = regexp.MustCompile(`^\s*<@([A-Z0-9_]+)(?:\|[^>]+)?>[\s,:：，-]*`)
@@ -44,14 +48,12 @@ type SocketModeClientAPI interface {
 type InboundEventHandler func(ctx context.Context, event InboundEvent) error
 
 type SocketModeRunner struct {
-	client            SocketModeClientAPI
-	handler           InboundEventHandler
-	logger            *slog.Logger
-	origin            string
-	minBackoff        time.Duration
-	maxBackoff        time.Duration
-	readIdleTimeout   time.Duration
-	reconnectAttempts int
+	client     SocketModeClientAPI
+	handler    InboundEventHandler
+	logger     *slog.Logger
+	origin     string
+	minBackoff time.Duration
+	maxBackoff time.Duration
 }
 
 type SocketModeOption func(*SocketModeRunner)
@@ -164,15 +166,23 @@ func (r *SocketModeRunner) runSession(ctx context.Context) error {
 		return fmt.Errorf("slack apps.connections.open: %w", err)
 	}
 
-	wsCfg, err := websocket.NewConfig(wsURL, r.origin)
+	dialer := websocket.Dialer{HandshakeTimeout: 15 * time.Second}
+	conn, response, err := dialer.DialContext(ctx, wsURL, http.Header{"Origin": []string{r.origin}})
 	if err != nil {
-		return fmt.Errorf("slack websocket config: %w", err)
-	}
-	conn, err := websocket.DialConfig(wsCfg)
-	if err != nil {
+		if response != nil {
+			return fmt.Errorf("slack websocket handshake returned http %d", response.StatusCode)
+		}
 		return fmt.Errorf("slack websocket dial: %w", err)
 	}
 	defer conn.Close()
+	conn.SetReadLimit(1 << 20)
+	handlePing := conn.PingHandler()
+	conn.SetPingHandler(func(message string) error {
+		if err := conn.SetReadDeadline(time.Now().Add(socketReadIdleTimeout)); err != nil {
+			return err
+		}
+		return handlePing(message)
+	})
 
 	// 当 ctx 取消时主动关闭连接，解除阻塞读取。
 	done := make(chan struct{})
@@ -188,22 +198,20 @@ func (r *SocketModeRunner) runSession(ctx context.Context) error {
 	r.logger.Info("slack socket mode connected", "team_id", authInfo.TeamID, "bot_user_id", authInfo.UserID)
 
 	for {
-		var raw string
-		if err := websocket.Message.Receive(conn, &raw); err != nil {
+		if err := conn.SetReadDeadline(time.Now().Add(socketReadIdleTimeout)); err != nil {
+			return err
+		}
+		_, raw, err := conn.ReadMessage()
+		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			return fmt.Errorf("slack websocket read: %w", err)
 		}
 		var env socketEnvelope
-		if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		if err := json.Unmarshal(raw, &env); err != nil {
 			r.logger.Warn("failed to decode slack socket envelope", "error", err)
 			continue
-		}
-		if env.EnvelopeID != "" {
-			if err := websocket.JSON.Send(conn, socketAck{EnvelopeID: env.EnvelopeID}); err != nil {
-				return fmt.Errorf("slack websocket ack: %w", err)
-			}
 		}
 		switch env.Type {
 		case "hello":
@@ -213,18 +221,22 @@ func (r *SocketModeRunner) runSession(ctx context.Context) error {
 			return nil
 		case "events_api":
 			event, ok := ParseEventsAPIPayload(env.Payload, authInfo)
-			if !ok {
-				continue
-			}
-			if r.handler != nil {
-				if err := r.handler(ctx, event); err != nil {
-					r.logger.Warn("slack inbound event handler failed",
-						"event_id", event.EventID,
-						"channel_id", event.ChannelID,
-						"thread_ts", event.ThreadTS,
-						"error", err,
-					)
+			if ok && r.handler != nil {
+				admissionCtx, cancel := context.WithTimeout(ctx, socketAdmissionTimeout)
+				err := r.handler(admissionCtx, event)
+				cancel()
+				if err != nil {
+					r.logger.Warn("slack inbound event handler failed", "event_id", event.EventID, "error", err)
+					continue
 				}
+			}
+		}
+		if env.EnvelopeID != "" {
+			if err := conn.SetWriteDeadline(time.Now().Add(socketAckTimeout)); err != nil {
+				return err
+			}
+			if err := conn.WriteJSON(socketAck{EnvelopeID: env.EnvelopeID}); err != nil {
+				return fmt.Errorf("slack websocket ack: %w", err)
 			}
 		}
 	}
@@ -281,12 +293,9 @@ func ParseEventsAPIPayload(payload json.RawMessage, authInfo notifier.SlackAuthI
 	if teamID == "" {
 		teamID = strings.TrimSpace(authInfo.TeamID)
 	}
-	if teamID == "" {
-		teamID = "slack"
-	}
 	botUserID := strings.TrimSpace(authInfo.UserID)
-	if botUserID == "" {
-		botUserID = "slack-bot"
+	if teamID == "" || botUserID == "" || (authInfo.TeamID != "" && teamID != authInfo.TeamID) {
+		return InboundEvent{}, false
 	}
 
 	return InboundEvent{

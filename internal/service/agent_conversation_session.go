@@ -20,17 +20,13 @@ func (s *AgentConversationService) resolveConversationSession(ctx context.Contex
 			return domain.AgentSession{}, err
 		}
 	}
-	title := "企业微信对话"
-	if input.Provider == domain.AgentProviderSlack {
-		title = "Slack 对话"
-	}
 	return s.repository.GetOrCreateSession(ctx, domain.AgentSession{
 		UserID:            account.UserID,
 		ExternalAccountID: account.ID,
 		Provider:          input.Provider,
 		ChannelSessionKey: weChatWorkSessionKey(input),
 		Status:            domain.AgentSessionStatusActive,
-		Title:             title,
+		Title:             "企业微信对话",
 		StartedAt:         now,
 		LastActiveAt:      now,
 	})

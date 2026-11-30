@@ -367,6 +367,7 @@ appSecret:
   wechatWorkEncodingAESKey: ""
   slackBotToken: ""
   slackAppToken: ""
+  slackConfigSecret: ""
   llmAPIKey: "local"
   llmConfigSecret: ""
   embeddingAPIKey: ""

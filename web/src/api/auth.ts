@@ -230,6 +230,29 @@ export async function listAuthBindings() {
   return response.data.data
 }
 
+export interface SlackSettingsStatus {
+  can_save: boolean
+  configured: boolean
+  team_id?: string
+  bot_user_id?: string
+}
+
+export async function getSlackSettings() {
+  const response = await apiClient.get<APIEnvelope<SlackSettingsStatus>>('/api/v1/admin/config/slack')
+  return response.data.data
+}
+
+export async function saveSlackSettings(input: { bot_token: string; app_token: string }) {
+  const response = await apiClient.post<APIEnvelope<SlackSettingsStatus>>('/api/v1/admin/config/slack', input, { timeout: 25000 })
+  return response.data.data
+}
+
+export async function bindSlackAccount(userID: number, input: { team_id: string; bot_user_id: string; slack_user_id: string }) {
+  const response = await apiClient.post<APIEnvelope<AuthBinding>>(`/api/v1/admin/users/${userID}/slack-binding`, input)
+  invalidateCurrentAuthCache()
+  return response.data.data
+}
+
 export async function disableAuthBinding(id: number) {
   const response = await apiClient.post<APIEnvelope<AuthBinding>>(`/api/v1/auth/bindings/${id}/disable`)
   invalidateCurrentAuthCache()

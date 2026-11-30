@@ -814,6 +814,7 @@ func (r *TurnRunner) executeToolCall(ctx context.Context, input TurnRunInput, ca
 			Capability: key, Decision: string(PolicyDecisionForbidden), Status: "failed", Summary: err.Error(),
 		}), nil
 	}
+	threadTS, _ := input.InboundMessage.Payload["thread_ts"].(string)
 	return r.toolExecutor.CallTool(ctx, MCPCallToolInput{
 		Capability:      capability,
 		Tool:            tool,
@@ -823,6 +824,9 @@ func (r *TurnRunner) executeToolCall(ctx context.Context, input TurnRunInput, ca
 		ControllerRunID: input.ControllerRunID,
 		Message:         input.MessageText,
 		ExternalUserID:  input.InboundMessage.ExternalUserID,
+		Provider:        input.InboundMessage.Provider,
+		ChatID:          input.InboundMessage.ChatID,
+		ThreadTS:        threadTS,
 		CallID:          call.ID,
 		Name:            tool.Name,
 		RawArguments:    call.Arguments,

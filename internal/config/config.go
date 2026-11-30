@@ -213,6 +213,7 @@ func (cfg AuthConfig) LocalLoginEnabled() bool {
 type SlackConfig struct {
 	BotToken         string
 	AppToken         string
+	ConfigSecret     string
 	DefaultChannelID string
 	AllowedUserIDs   []string
 	APIBaseURL       string
@@ -324,6 +325,7 @@ func Load() (Config, error) {
 
 	cfg.Slack.BotToken = envString("SLACK_BOT_TOKEN", cfg.Slack.BotToken)
 	cfg.Slack.AppToken = envString("SLACK_APP_TOKEN", cfg.Slack.AppToken)
+	cfg.Slack.ConfigSecret = envString("SLACK_CONFIG_SECRET", cfg.Slack.ConfigSecret)
 	cfg.Slack.DefaultChannelID = envString("SLACK_DEFAULT_CHANNEL_ID", cfg.Slack.DefaultChannelID)
 	cfg.Slack.AllowedUserIDs = envStringList("SLACK_ALLOWED_USER_IDS", cfg.Slack.AllowedUserIDs)
 	cfg.Slack.APIBaseURL = envString("SLACK_API_BASE_URL", cfg.Slack.APIBaseURL)

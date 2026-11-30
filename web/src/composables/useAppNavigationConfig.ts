@@ -38,7 +38,7 @@ export function useAppNavigationConfig() {
     { key: 'settings-account', label: '账户', path: '/settings/account', icon: IconUser },
     { key: 'settings-profile', label: '资料', path: '/settings/profile', icon: IconIdcard },
     { key: 'settings-security', label: '安全', path: '/settings/security', icon: IconLock },
-    { key: 'settings-wechat', label: '企业微信', path: '/settings/wechat', icon: IconMessage },
+    { key: 'settings-notifications', label: '即时通知', path: '/settings/notifications', icon: IconMessage },
     { key: 'settings-preferences', label: '偏好', path: '/settings/preferences', icon: IconSettings },
     { key: 'settings-model', label: '模型配置', path: '/settings/model', icon: IconCode },
     { key: 'settings-overview', label: '系统概览', path: '/settings/overview', icon: IconDashboard, ownerOnly: true },

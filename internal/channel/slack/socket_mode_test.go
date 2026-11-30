@@ -3,6 +3,7 @@ package slack
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -96,21 +97,26 @@ func TestSocketModeRunnerReceivesAndAcksEvents(t *testing.T) {
 	wsServer := httptest.NewServer(websocket.Handler(func(ws *websocket.Conn) {
 		defer ws.Close()
 		_ = websocket.JSON.Send(ws, map[string]any{"type": "hello"})
-		_ = websocket.JSON.Send(ws, map[string]any{
-			"envelope_id": "env-123",
-			"type":        "events_api",
-			"payload": map[string]any{
-				"team_id":  "T123",
-				"event_id": "Ev99",
-				"event": map[string]any{
-					"type":    "app_mention",
-					"user":    "U_OWNER",
-					"text":    "<@U_BOT> 执行日报",
-					"channel": "C_HUB",
-					"ts":      "1700000100.000100",
-				},
+		payload := map[string]any{
+			"team_id":  "T123",
+			"event_id": "EvRetry",
+			"event": map[string]any{
+				"type":    "app_mention",
+				"user":    "U_OWNER",
+				"text":    "<@U_BOT> 执行日报",
+				"channel": "C_HUB",
+				"ts":      "1700000100.000100",
 			},
-		})
+		}
+		envelope := map[string]any{
+			"envelope_id": "env-retry",
+			"type":        "events_api",
+			"payload":     payload,
+		}
+		_ = websocket.JSON.Send(ws, envelope)
+		envelope["envelope_id"] = "env-123"
+		payload["event_id"] = "Ev99"
+		_ = websocket.JSON.Send(ws, envelope)
 		var ack socketAck
 		if err := websocket.JSON.Receive(ws, &ack); err == nil {
 			mu.Lock()
@@ -128,8 +134,10 @@ func TestSocketModeRunnerReceivesAndAcksEvents(t *testing.T) {
 	runner := NewSocketModeRunner(
 		fakeSocketModeAPI{authInfo: notifier.SlackAuthInfo{TeamID: "T123", UserID: "U_BOT"}, wsURL: wsURL},
 		func(_ context.Context, event InboundEvent) error {
+			if event.EventID == "EvRetry" {
+				return errors.New("persistence failed")
+			}
 			receivedCh <- event
-			cancel()
 			return nil
 		},
 		WithSocketModeBackoff(10*time.Millisecond, 50*time.Millisecond),
@@ -145,7 +153,6 @@ func TestSocketModeRunnerReceivesAndAcksEvents(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatalf("timed out waiting for slack socket mode event")
 	}
-
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		mu.Lock()

@@ -7,9 +7,7 @@ import (
 	"testing"
 	"time"
 
-	slackchannel "messagefeed/internal/channel/slack"
 	"messagefeed/internal/domain"
-	"messagefeed/internal/llm"
 	"messagefeed/internal/notifier"
 )
 
@@ -37,58 +35,18 @@ func (f *fakeSlackSender) snapshot() []notifier.SlackMessage {
 	return out
 }
 
-func TestReceiveSlackEventRepliesInThreadAndDeduplicates(t *testing.T) {
-	now := time.Date(2026, 11, 30, 8, 0, 0, 0, time.UTC)
+func TestReceiveSlackMessageRequiresBindingWithoutAllowlist(t *testing.T) {
 	repo := newFakeAgentConversationRepository()
-	slackSender := &fakeSlackSender{}
-	llmClient := &fakeAgentConversationLLM{
-		response: llm.ChatResponse{
-			Provider: "openai",
-			Model:    "gpt-test",
-			Content:  "今日摘要已生成。",
-		},
-	}
-
 	svc := NewAgentConversationService(
 		repo,
-		WithAgentConversationLLM(llmClient),
-		WithAgentConversationSlackSender(slackSender),
-		WithAgentConversationSlackAllowedUsers([]string{"U_OWNER"}),
-		WithAgentConversationInlineProcessing(true),
-		WithAgentConversationNow(func() time.Time { return now }),
+		WithAgentConversationExternalAccountResolver(&fakeAgentExternalAccountResolver{err: domain.ErrNotFound}),
 	)
-
-	event := slackchannel.InboundEvent{
-		EventID:        "Ev001",
-		TeamID:         "T_TEAM",
-		BotUserID:      "U_BOT",
-		ExternalUserID: "U_OWNER",
-		ChannelID:      "C_HUB",
-		ChatType:       "group",
-		ThreadTS:       "1700000100.000100",
-		MessageTS:      "1700000100.000100",
-		Text:           "给我今天的新闻摘要",
-		EventType:      "app_mention",
-	}
-
-	if err := svc.ReceiveSlackEvent(context.Background(), event); err != nil {
-		t.Fatalf("ReceiveSlackEvent: %v", err)
-	}
-	// 相同 channel + ts 重复事件应被幂等忽略
-	if err := svc.ReceiveSlackEvent(context.Background(), event); err != nil {
-		t.Fatalf("duplicate ReceiveSlackEvent: %v", err)
-	}
-
-	sent := slackSender.snapshot()
-	if len(sent) == 0 {
-		t.Fatalf("expected at least one slack reply")
-	}
-	last := sent[len(sent)-1]
-	if last.Channel != "C_HUB" || last.ThreadTS != "1700000100.000100" {
-		t.Fatalf("expected reply in thread C_HUB/1700000100.000100, got %+v", last)
-	}
-	if !strings.Contains(last.Text, "今日摘要已生成") {
-		t.Fatalf("unexpected reply text: %q", last.Text)
+	result, err := svc.ReceiveSlackMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+		ProviderMessageID: "slack:T123:C123:1700000100.000100", CorpID: "T123", AgentID: "U123",
+		ExternalUserID: "U456", ChatID: "C123", ThreadTS: "1700000100.000100", TextContent: "今日摘要",
+	})
+	if err != nil || !result.BindingRequired || repo.account.ID != 0 || len(repo.turns) != 0 {
+		t.Fatalf("Unbound Slack user was admitted: result=%+v, err=%v", result, err)
 	}
 }
 
@@ -120,9 +78,8 @@ func TestReceiveSlackMessageRejectsUnauthorizedUser(t *testing.T) {
 	if !res.BindingRequired {
 		t.Fatalf("expected BindingRequired=true for unauthorized user")
 	}
-	sent := slackSender.snapshot()
-	if len(sent) != 1 || sent[0].ThreadTS != "1700000200.000100" {
-		t.Fatalf("expected 1 rejection message in thread, got %+v", sent)
+	if res.Reply == "" || repo.inbound.ID != 0 {
+		t.Fatalf("expected rejection before queueing, got %+v", res)
 	}
 }
 

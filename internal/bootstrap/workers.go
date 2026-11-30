@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	slackchannel "messagefeed/internal/channel/slack"
 	"messagefeed/internal/config"
 	"messagefeed/internal/db"
 	"messagefeed/internal/metrics"
@@ -25,7 +24,7 @@ type workerSet struct {
 	embedding      *service.AgentEmbeddingWorkerService
 	itemEvent      *service.ItemEventWorkerService
 	agent          *service.AgentConversationService
-	slackSocket    *slackchannel.SocketModeRunner
+	slackSocket    *service.SlackSettingsService
 }
 
 func (workers workerSet) validate(role config.AppRole, plan RolePlan) error {
@@ -92,9 +91,7 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 		}
 		if workers.slackSocket != nil {
 			start(config.AppRoleAgentWorker, func() {
-				if err := workers.slackSocket.Run(ctx); err != nil && ctx.Err() == nil {
-					logger.Warn("slack socket mode loop exited with error", "error", err)
-				}
+				workers.slackSocket.RunSocket(ctx, workers.agent.ReceiveSlackEvent, logger)
 			})
 		}
 	}
