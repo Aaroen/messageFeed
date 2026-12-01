@@ -317,6 +317,7 @@ type agentP0CapabilityExecutor struct {
 	scheduledTasks   AgentScheduleEvalRepository
 	webFetcher       agentWebFetcher
 	firecrawl        *firecrawlMCP
+	xConnector       *XConnector
 	factRetriever    *agentFactRetriever
 	now              func() time.Time
 }
@@ -387,6 +388,10 @@ func (e agentP0CapabilityExecutor) CallTool(ctx context.Context, input agent.MCP
 		return e.repoSearch(ctx, input)
 	case "repo.inspect_remote":
 		return e.repoInspectRemote(ctx, input)
+	case "x.follow_user":
+		return e.executeXFollowAction(ctx, input, true)
+	case "x.unfollow_user":
+		return e.executeXFollowAction(ctx, input, false)
 	case "content.summarize_text":
 		return e.summarizeTextTool(input), nil
 	default:

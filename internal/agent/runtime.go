@@ -155,6 +155,54 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 		},
 	})
 	registry.Register(Capability{
+		Key:            "x.follow_user",
+		Name:           "关注 X 用户",
+		Description:    "通过受控 X Bridge 关注指定 X 用户名（关注后将进入 X 关注动态 RSS）。属于外部写操作，除非用户已明确确认，否则 confirmed 必须为 false。",
+		Mode:           CapabilityModeDeferred,
+		Risk:           CapabilityRiskMedium,
+		DataDomain:     "x_account",
+		Mutates:        true,
+		ExternalAccess: true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"handle": map[string]any{
+					"type":        "string",
+					"description": "要关注的 X 用户名（可带或不带 @ 前缀）。",
+				},
+				"confirmed": map[string]any{
+					"type":        "boolean",
+					"description": "仅当用户明确确认执行关注操作时设为 true。",
+				},
+			},
+			"required": []string{"handle"},
+		},
+	})
+	registry.Register(Capability{
+		Key:            "x.unfollow_user",
+		Name:           "取消关注 X 用户",
+		Description:    "通过受控 X Bridge 取消关注指定 X 用户名（取关后将不再出现在 X 关注动态 RSS）。属于外部写操作，除非用户已明确确认，否则 confirmed 必须为 false。",
+		Mode:           CapabilityModeDeferred,
+		Risk:           CapabilityRiskMedium,
+		DataDomain:     "x_account",
+		Mutates:        true,
+		ExternalAccess: true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"handle": map[string]any{
+					"type":        "string",
+					"description": "要取消关注的 X 用户名（可带或不带 @ 前缀）。",
+				},
+				"confirmed": map[string]any{
+					"type":        "boolean",
+					"description": "仅当用户明确确认执行取关操作时设为 true。",
+				},
+			},
+			"required": []string{"handle"},
+		},
+	})
+	registry.Register(Capability{
 		Key:         "agent.schedule_message",
 		Name:        "定时发送消息",
 		Description: "兼容旧入口：创建当前企微用户的定时提醒或定时发送消息任务。新任务应优先使用 agent.schedule_task。",

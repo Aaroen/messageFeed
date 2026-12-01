@@ -89,7 +89,7 @@ spec:
                   name: {{ $root.Values.communitySources.wechatBindingSecret | quote }}
                   key: WECHAT_RSS_BINDINGS
             {{- end }}
-            {{- if and (eq $role "source-worker") $root.Values.communitySources.xBrowserBindingSecret }}
+            {{- if and (or (eq $role "source-worker") (eq $role "agent-worker")) $root.Values.communitySources.xBrowserBindingSecret }}
             - name: X_BROWSER_BINDINGS
               valueFrom:
                 secretKeyRef:

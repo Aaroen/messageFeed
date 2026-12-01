@@ -25,7 +25,20 @@ import (
 const xSourcePrefix = "https://x.com/"
 
 var xAccountName = regexp.MustCompile(`^[a-z0-9_]{1,15}$`)
+var xListIDPattern = regexp.MustCompile(`^[0-9]{1,24}$`)
 var xPostPath = regexp.MustCompile(`^/(?:[A-Za-z0-9_]{1,15}/status|i/web/status|i/status)/([0-9]{1,24})/?$`)
+
+type XWriteResult struct {
+	OK             bool   `json:"ok"`
+	Action         string `json:"action"`
+	Handle         string `json:"handle"`
+	UserID         string `json:"user_id"`
+	ListID         string `json:"list_id,omitempty"`
+	Following      bool   `json:"following,omitempty"`
+	DailyRemaining int    `json:"daily_remaining"`
+	Error          string `json:"error,omitempty"`
+}
+
 var ErrXAuthorization = errors.New("请在订阅管理中授权 X 账号")
 var ErrXInputFocus = errors.New("请先选中 X 登录窗口中的输入框")
 
@@ -89,12 +102,80 @@ func (connection *XConnector) InsertText(ctx context.Context, userID int64, text
 	return err
 }
 
+func normalizeXHandle(raw string) (string, error) {
+	handle := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), "@"))
+	if !xAccountName.MatchString(handle) || handle == "home" {
+		return "", fmt.Errorf("%w: 请输入有效的 X 用户名", domain.ErrInvalidInput)
+	}
+	return handle, nil
+}
+
+func (connection *XConnector) postXWrite(ctx context.Context, userID int64, path string, payload map[string]string) (XWriteResult, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return XWriteResult{}, err
+	}
+	data, err := connection.request(ctx, userID, http.MethodPost, path, bytes.NewReader(body))
+	if err != nil {
+		return XWriteResult{}, err
+	}
+	var result XWriteResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		return XWriteResult{}, errors.New("X 服务返回的写操作结果无法解析")
+	}
+	return result, nil
+}
+
+func (connection *XConnector) FollowUser(ctx context.Context, userID int64, handle string) (XWriteResult, error) {
+	normalized, err := normalizeXHandle(handle)
+	if err != nil {
+		return XWriteResult{}, err
+	}
+	return connection.postXWrite(ctx, userID, "/x/follow", map[string]string{"handle": normalized})
+}
+
+func (connection *XConnector) UnfollowUser(ctx context.Context, userID int64, handle string) (XWriteResult, error) {
+	normalized, err := normalizeXHandle(handle)
+	if err != nil {
+		return XWriteResult{}, err
+	}
+	return connection.postXWrite(ctx, userID, "/x/unfollow", map[string]string{"handle": normalized})
+}
+
+func (connection *XConnector) AddListMember(ctx context.Context, userID int64, listID string, handle string) (XWriteResult, error) {
+	cleanListID := strings.TrimSpace(listID)
+	if !xListIDPattern.MatchString(cleanListID) {
+		return XWriteResult{}, fmt.Errorf("%w: 请输入有效的 X List ID", domain.ErrInvalidInput)
+	}
+	normalized, err := normalizeXHandle(handle)
+	if err != nil {
+		return XWriteResult{}, err
+	}
+	return connection.postXWrite(ctx, userID, "/x/list/add", map[string]string{"list_id": cleanListID, "handle": normalized})
+}
+
+func (connection *XConnector) RemoveListMember(ctx context.Context, userID int64, listID string, handle string) (XWriteResult, error) {
+	cleanListID := strings.TrimSpace(listID)
+	if !xListIDPattern.MatchString(cleanListID) {
+		return XWriteResult{}, fmt.Errorf("%w: 请输入有效的 X List ID", domain.ErrInvalidInput)
+	}
+	normalized, err := normalizeXHandle(handle)
+	if err != nil {
+		return XWriteResult{}, err
+	}
+	return connection.postXWrite(ctx, userID, "/x/list/remove", map[string]string{"list_id": cleanListID, "handle": normalized})
+}
+
 func (connection *XConnector) request(ctx context.Context, userID int64, method string, path string, body io.Reader) ([]byte, error) {
 	endpoint := connection.BrowserEndpoints[userID]
 	if endpoint == nil {
 		return nil, ErrXAuthorization
 	}
-	address := url.URL{Scheme: "http", Host: net.JoinHostPort(endpoint.Hostname(), "1201"), Path: path}
+	port := endpoint.Port()
+	if port == "" {
+		port = "1201"
+	}
+	address := url.URL{Scheme: "http", Host: net.JoinHostPort(endpoint.Hostname(), port), Path: path}
 	request, err := http.NewRequestWithContext(ctx, method, address.String(), body)
 	if err != nil {
 		return nil, err
@@ -129,10 +210,25 @@ func (connection *XConnector) request(ctx context.Context, userID int64, method 
 }
 
 func xSubscription(value string) (sourceURL string, route string, name string, err error) {
-	account := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(value), "@"))
-	if account == "" && strings.TrimSpace(value) == "" {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
 		return xSourcePrefix + "home", "/twitter/home_latest", "X 关注动态", nil
 	}
+	if listID, ok := strings.CutPrefix(strings.ToLower(trimmed), "list:"); ok {
+		listID = strings.TrimSpace(listID)
+		if !xListIDPattern.MatchString(listID) {
+			return "", "", "", fmt.Errorf("%w: 请输入有效的 X List ID", domain.ErrInvalidInput)
+		}
+		return xSourcePrefix + "i/lists/" + listID, "/twitter/list/" + listID, "X List #" + listID, nil
+	}
+	if listID, ok := strings.CutPrefix(strings.ToLower(trimmed), "i/lists/"); ok {
+		listID = strings.TrimSpace(strings.TrimSuffix(listID, "/"))
+		if !xListIDPattern.MatchString(listID) {
+			return "", "", "", fmt.Errorf("%w: 请输入有效的 X List ID", domain.ErrInvalidInput)
+		}
+		return xSourcePrefix + "i/lists/" + listID, "/twitter/list/" + listID, "X List #" + listID, nil
+	}
+	account := strings.ToLower(strings.TrimPrefix(trimmed, "@"))
 	if !xAccountName.MatchString(account) || account == "home" {
 		return "", "", "", fmt.Errorf("%w: 请输入有效的 X 用户名", domain.ErrInvalidInput)
 	}

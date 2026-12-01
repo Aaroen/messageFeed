@@ -177,6 +177,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	conversationOpts := []service.AgentConversationServiceOption{
 		service.WithAgentConversationLLM(agentLLMRuntime),
 		service.WithAgentConversationFirecrawl(cfg.FirecrawlAPIKey),
+		service.WithAgentConversationXConnector(xConnector),
 		service.WithAgentConversationSender(sender),
 		service.WithAgentConversationExternalAccountResolver(authService),
 		service.WithAgentConversationUserContextProvider(authService),
