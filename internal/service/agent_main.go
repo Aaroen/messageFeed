@@ -47,6 +47,7 @@ type AgentConversationService struct {
 	sessionTaskLocker      AgentSessionTaskLocker
 	webFetcher             agentWebFetcher
 	firecrawl              *firecrawlMCP
+	xConnector             *XConnector
 	contextBuilder         *agent.DefaultContextBuilder
 	turnRunner             *agent.TurnRunner
 	runManager             *agent.RunManager
@@ -136,6 +137,12 @@ func WithAgentConversationSessionTaskLocker(locker AgentSessionTaskLocker) Agent
 func WithAgentConversationWebFetcher(fetcher func(context.Context, string) ([]byte, string, int, string, error)) AgentConversationServiceOption {
 	return func(service *AgentConversationService) {
 		service.webFetcher = agentWebFetcher(fetcher)
+	}
+}
+
+func WithAgentConversationXConnector(connector *XConnector) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.xConnector = connector
 	}
 }
 
@@ -265,7 +272,7 @@ func (s *AgentConversationService) rebuildTurnRunner() {
 		ContextBuilder: s.contextBuilder,
 		ToolExecutor:   s.agentCapabilityExecutor(),
 		ToolRegistry:   s.capabilityRegistry,
-		ToolKeys:       []string{"feed.query_recent_items", "source.query_latest_items", "conversation.query_history", "memory.fact_recall", "agent.schedule_task", "agent.schedule_message", "web.search", "web.fetch_page", "web.extract_page", "repo.search", "repo.inspect_remote", "content.summarize_text"},
+		ToolKeys:       s.configuredToolKeys(),
 		LLMClient:      s.llmClient,
 		Now:            s.now,
 		SystemPrompt:   llm.MessageFeedAgentSystemPrompt,
@@ -284,10 +291,20 @@ func (s *AgentConversationService) agentCapabilityExecutor() agentRunRecordingEx
 			scheduledTasks:   s.scheduledTasks,
 			webFetcher:       s.webFetcher,
 			firecrawl:        s.firecrawl,
+			xConnector:       s.xConnector,
+			xApprovalURL:     s.agentApprovalURL,
 			factRetriever:    newAgentFactRetriever(s.repository, s.embeddingClient, s.embeddingModel, s.now),
 			now:              s.now,
 		},
 		runManager: s.runManager,
 		now:        s.now,
 	}
+}
+
+func (s *AgentConversationService) configuredToolKeys() []string {
+	keys := []string{"feed.query_recent_items", "source.query_latest_items", "conversation.query_history", "memory.fact_recall", "agent.schedule_task", "agent.schedule_message", "web.search", "web.fetch_page", "web.extract_page", "repo.search", "repo.inspect_remote", "content.summarize_text"}
+	if s != nil && s.xConnector.hasBridge() {
+		keys = append(keys, "x.follow_user", "x.unfollow_user")
+	}
+	return keys
 }

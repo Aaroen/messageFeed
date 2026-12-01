@@ -369,6 +369,7 @@ func (r *TurnRunner) chatWithTools(ctx context.Context, input TurnRunInput, snap
 			ResponseItems:    response.ResponseItems,
 			ReasoningContent: response.ReasoningContent,
 		})
+		var approvalReplies []string
 		for _, call := range response.ToolCalls {
 			toolInteractionObserved = true
 			result, callErr := r.executeToolCall(ctx, input, call)
@@ -389,6 +390,9 @@ func (r *TurnRunner) chatWithTools(ctx context.Context, input TurnRunInput, snap
 				return llm.ChatResponse{}, snapshot, err
 			}
 			content := strings.TrimSpace(result.TextContent())
+			if capability, ok := r.toolRegistry.Get(observation.Capability); ok && capability.createsXApproval() && outcome.Status == "approval_created" && content != "" {
+				approvalReplies = append(approvalReplies, content)
+			}
 			if content == "" {
 				content = emptyMCPToolResultPrompt()
 			}
@@ -399,6 +403,9 @@ func (r *TurnRunner) chatWithTools(ctx context.Context, input TurnRunInput, snap
 				Name:       call.Name,
 				Content:    content,
 			})
+		}
+		if len(approvalReplies) > 0 {
+			return llm.ChatResponse{Provider: response.Provider, Model: response.Model, Content: strings.Join(approvalReplies, "\n\n")}, snapshot, nil
 		}
 		if hasObservationForMCPTools(snapshot.Observations, tools) {
 			observedToolRounds++
@@ -805,7 +812,7 @@ func (r *TurnRunner) executeToolCall(ctx context.Context, input TurnRunInput, ca
 			Summary:    summary,
 		}), nil
 	}
-	if (capability.Mutates && !capability.Schedulable) || capability.Risk == CapabilityRiskHigh {
+	if (capability.Mutates && !capability.Schedulable && !capability.createsXApproval()) || capability.Risk == CapabilityRiskHigh {
 		return MCPCallToolResult{}, domain.NewAppError(domain.ErrorKindInvalidInput, "agent_tool_not_allowed", "agent tool is not allowed in current policy", "agent.turn_runner.tools", false, nil)
 	}
 	tool := capability.MCPDescriptor()
@@ -884,7 +891,7 @@ func (r *TurnRunner) listMCPTools(scopedKeys []string) []MCPToolDescriptor {
 			continue
 		}
 		capability, ok := r.toolRegistry.Get(key)
-		if !ok || (capability.Mutates && !capability.Schedulable) || capability.Risk == CapabilityRiskHigh {
+		if !ok || (capability.Mutates && !capability.Schedulable && !capability.createsXApproval()) || capability.Risk == CapabilityRiskHigh {
 			continue
 		}
 		tools = append(tools, capability.MCPDescriptor())

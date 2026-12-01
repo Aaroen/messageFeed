@@ -78,6 +78,25 @@ func TestTurnRunnerExecutesToolCallAndContinuesChat(t *testing.T) {
 	}
 }
 
+func TestTurnRunnerReturnsXApprovalLinkWithoutRegeneratingIt(t *testing.T) {
+	const reply = "请打开审批链接确认关注 @openai：https://messagefeed.example/agent/approvals/example"
+	chat := &runnerFakeChatClient{responses: []llm.ChatResponse{{
+		ToolCalls: []llm.ToolCall{{ID: "call-1", Name: "x__follow_user", Arguments: `{"handle":"openai"}`}},
+	}}}
+	runner := NewTurnRunner(TurnRunnerOptions{
+		Store:        &runnerFakeTurnStore{},
+		ToolExecutor: &runnerFakeToolExecutor{content: reply, status: "approval_created"},
+		LLMClient:    chat,
+	})
+	result, err := runner.Run(context.Background(), TurnRunInput{
+		UserID: 1, MessageType: "text", MessageText: "关注 @openai",
+		AllowedToolKeys: []string{"x.follow_user"},
+	})
+	if err != nil || result.Reply != reply || chat.calls != 1 {
+		t.Fatalf("审批回复 = %q，模型请求次数 = %d，错误 = %v", result.Reply, chat.calls, err)
+	}
+}
+
 func TestTurnRunnerRetriesWhenModelSkipsRequiredTool(t *testing.T) {
 	now := time.Date(2026, 6, 28, 18, 20, 0, 0, time.UTC)
 	chat := &runnerFakeChatClient{
@@ -909,14 +928,19 @@ func (b runnerFakeContextBuilder) Build(_ context.Context, input ContextBuildInp
 type runnerFakeToolExecutor struct {
 	input   MCPCallToolInput
 	content string
+	status  string
 }
 
 func (e *runnerFakeToolExecutor) CallTool(_ context.Context, input MCPCallToolInput) (MCPCallToolResult, error) {
 	e.input = input
+	status := e.status
+	if status == "" {
+		status = "succeeded"
+	}
 	return NewMCPTextCallToolResult(e.content, false, CapabilityObservation{
 		Capability: input.Capability.Key,
 		Decision:   string(PolicyDecisionAllow),
-		Status:     "succeeded",
+		Status:     status,
 		Summary:    "loaded 1 history messages",
 	}), nil
 }

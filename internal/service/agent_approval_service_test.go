@@ -155,3 +155,8 @@ func (s *fakeAgentApprovalStore) CreateAuditLog(_ context.Context, log domain.Ag
 	s.audits = append(s.audits, log)
 	return log, nil
 }
+
+func (s *fakeAgentApprovalStore) SaveXApprovalOutcome(_ context.Context, approval domain.AgentApproval) error {
+	s.approval.Metadata = cloneApprovalMetadata(approval.Metadata)
+	return nil
+}

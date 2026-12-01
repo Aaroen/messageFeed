@@ -61,19 +61,40 @@ func registerXBrowserRoutes(router *gin.RouterGroup, connector *service.XConnect
 			c.AbortWithStatus(http.StatusForbidden)
 			return
 		}
-		if proxies[currentUserID(c)] == nil {
+		if proxies[currentUserID(c)] == nil && !connector.Lightweight(currentUserID(c)) {
 			c.AbortWithStatus(http.StatusNotFound)
 			return
 		}
 		c.Next()
 	})
 	browser.GET("", func(c *gin.Context) {
-		connected, err := connector.Connected(c.Request.Context(), currentUserID(c))
+		status, err := connector.Status(c.Request.Context(), currentUserID(c))
 		if err != nil {
 			respondXError(c, err)
 			return
 		}
-		Success(c, gin.H{"connected": connected})
+		Success(c, status)
+	})
+	browser.POST("/credentials", func(c *gin.Context) {
+		if c.ContentType() != "application/json" {
+			c.Status(http.StatusUnsupportedMediaType)
+			return
+		}
+		var input struct {
+			AuthToken string `json:"auth_token"`
+			CT0       string `json:"ct0"`
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+		if c.ShouldBindJSON(&input) != nil {
+			Error(c, http.StatusBadRequest, http.StatusBadRequest, "凭据格式无效")
+			return
+		}
+		status, err := connector.SaveCredentials(c.Request.Context(), currentUserID(c), input.AuthToken, input.CT0)
+		if err != nil {
+			respondXError(c, err)
+			return
+		}
+		Success(c, status)
 	})
 	browser.POST("/input", func(c *gin.Context) {
 		var input struct {
@@ -107,6 +128,11 @@ func registerXBrowserRoutes(router *gin.RouterGroup, connector *service.XConnect
 		Success(c, gin.H{"source": sourceResponseFromDomain(result.Source), "item_count": result.ItemCount})
 	})
 	browser.GET("/browser/*asset", func(c *gin.Context) {
+		proxy := proxies[currentUserID(c)]
+		if proxy == nil || connector.Lightweight(currentUserID(c)) {
+			c.Status(http.StatusNotFound)
+			return
+		}
 		asset := c.Param("asset")
 		if path.Clean(asset) != asset || strings.Contains(asset, "\\") {
 			c.Status(http.StatusNotFound)
@@ -131,7 +157,7 @@ func registerXBrowserRoutes(router *gin.RouterGroup, connector *service.XConnect
 		request := c.Request.Clone(ctx)
 		request.URL.Path = asset
 		request.URL.RawPath = ""
-		proxies[currentUserID(c)].ServeHTTP(c.Writer, request)
+		proxy.ServeHTTP(c.Writer, request)
 	})
 }
 
@@ -146,6 +172,8 @@ func respondXError(c *gin.Context, err error) {
 		status = http.StatusConflict
 	case errors.Is(err, domain.ErrNotFound):
 		status = http.StatusNotFound
+	case domain.ClassifyError(err) == domain.ErrorKindRateLimited:
+		status = http.StatusTooManyRequests
 	}
 	Error(c, status, status, err.Error())
 }

@@ -31,6 +31,20 @@ func TestAgentApprovalRouteDecidesByID(t *testing.T) {
 	}
 }
 
+func TestAgentApprovalRoutesRejectCrossOriginDecisions(t *testing.T) {
+	router := gin.New()
+	registerAgentApprovalRoutes(router.Group("/api/v1"), nil)
+	for _, path := range []string{"/agent/approvals/example/approve", "/agent/approval-records/7/approve"} {
+		request := httptest.NewRequest(http.MethodPost, "/api/v1"+path, nil)
+		request.Header.Set("Origin", "https://example.org")
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusForbidden {
+			t.Fatalf("跨来源审批 %s 返回 %d", path, recorder.Code)
+		}
+	}
+}
+
 type fakeAgentApprovalDecisionService struct {
 	approvalID int64
 	decision   string

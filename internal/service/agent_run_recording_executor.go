@@ -107,15 +107,18 @@ func (e agentRunRecordingExecutor) CallTool(ctx context.Context, input agent.MCP
 	result, callErr := e.base.CallTool(ctx, input)
 	result, executionErr := agent.NormalizeToolResult(result, callErr)
 	var recordErr error
+	output := result.TextContent()
 	bodies := result.EvidenceBodies
-	if len(bodies) == 0 {
+	if result.Observation.Status == "approval_created" {
+		output, bodies = result.Observation.Summary, nil
+	} else if len(bodies) == 0 {
 		for _, block := range result.Result.Content {
 			if block.Type == "text" {
 				bodies = append(bodies, block.Text)
 			}
 		}
 	}
-	result.Observation, recordErr = e.recordExecutorResult(ctx, run, input.Capability.Key, input.RawArguments, result.Observation, result.TextContent(), executionErr, bodies...)
+	result.Observation, recordErr = e.recordExecutorResult(ctx, run, input.Capability.Key, input.RawArguments, result.Observation, output, executionErr, bodies...)
 	traceErr := e.recordToolTraceEvent(ctx, agentToolTraceEventInput{
 		UserID:          input.UserID,
 		SessionID:       input.SessionID,
@@ -125,7 +128,7 @@ func (e agentRunRecordingExecutor) CallTool(ctx context.Context, input agent.MCP
 		CapabilityKey:   input.Capability.Key,
 		ToolName:        firstNonEmptyString(input.Name, input.Tool.Name, input.Capability.Key),
 		InputSummary:    input.RawArguments,
-		OutputSummary:   result.TextContent(),
+		OutputSummary:   output,
 		Metadata:        result.Observation.Metadata,
 		StartedAt:       startedAt,
 		RequestID:       input.RequestID,

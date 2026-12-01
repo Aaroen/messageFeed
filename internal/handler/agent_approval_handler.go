@@ -3,7 +3,9 @@ package handler
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"messagefeed/internal/service"
 
@@ -22,11 +24,29 @@ type agentApprovalHandler struct {
 
 func registerAgentApprovalRoutes(router *gin.RouterGroup, approvalService agentApprovalService) {
 	handler := agentApprovalHandler{service: approvalService}
-	router.GET("/agent/approvals/:token", handler.get)
-	router.POST("/agent/approvals/:token/approve", handler.approve)
-	router.POST("/agent/approvals/:token/reject", handler.reject)
-	router.POST("/agent/approval-records/:id/approve", handler.approveByID)
-	router.POST("/agent/approval-records/:id/reject", handler.rejectByID)
+	approvals := router.Group("/agent", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if c.Request.Method == http.MethodPost {
+			site := c.GetHeader("Sec-Fetch-Site")
+			if site != "" && site != "same-origin" && site != "none" {
+				c.AbortWithStatus(http.StatusForbidden)
+				return
+			}
+			if value := c.GetHeader("Origin"); value != "" {
+				origin, err := url.Parse(value)
+				if err != nil || !strings.EqualFold(origin.Host, c.Request.Host) || (origin.Scheme != "https" && origin.Scheme != "http") {
+					c.AbortWithStatus(http.StatusForbidden)
+					return
+				}
+			}
+		}
+		c.Next()
+	})
+	approvals.GET("/approvals/:token", handler.get)
+	approvals.POST("/approvals/:token/approve", handler.approve)
+	approvals.POST("/approvals/:token/reject", handler.reject)
+	approvals.POST("/approval-records/:id/approve", handler.approveByID)
+	approvals.POST("/approval-records/:id/reject", handler.rejectByID)
 }
 
 func (h agentApprovalHandler) get(c *gin.Context) {

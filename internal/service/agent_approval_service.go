@@ -17,15 +17,21 @@ type AgentApprovalStore interface {
 	Decide(ctx context.Context, userID int64, tokenHash string, status domain.AgentApprovalStatus, now time.Time) (domain.AgentApproval, error)
 	DecideByID(ctx context.Context, userID int64, approvalID int64, status domain.AgentApprovalStatus, now time.Time) (domain.AgentApproval, error)
 	UpdateAgentPlanStatusForApproval(ctx context.Context, userID int64, planID int64, status domain.AgentPlanStatus, now time.Time) error
+	SaveXApprovalOutcome(ctx context.Context, approval domain.AgentApproval) error
 	CreateAuditLog(ctx context.Context, log domain.AgentAuditLog) (domain.AgentAuditLog, error)
 }
 
 type AgentApprovalService struct {
-	store AgentApprovalStore
-	now   func() time.Time
+	store      AgentApprovalStore
+	now        func() time.Time
+	xConnector *XConnector
 }
 
 type AgentApprovalServiceOption func(*AgentApprovalService)
+
+func WithAgentApprovalXConnector(connector *XConnector) AgentApprovalServiceOption {
+	return func(service *AgentApprovalService) { service.xConnector = connector }
+}
 
 func WithAgentApprovalNow(now func() time.Time) AgentApprovalServiceOption {
 	return func(service *AgentApprovalService) {
@@ -102,7 +108,7 @@ func (s *AgentApprovalService) DecideByID(ctx context.Context, userID int64, app
 		}
 		return AgentApprovalDetail{}, err
 	}
-	if err := s.applyPlanDecision(ctx, approval, status); err != nil {
+	if err := s.applyDecision(ctx, &approval, status); err != nil {
 		return AgentApprovalDetail{}, err
 	}
 	s.recordDecisionAudit(ctx, approval, status)
@@ -139,18 +145,19 @@ func (s *AgentApprovalService) Decide(ctx context.Context, userID int64, token s
 		opErr = err
 		return AgentApprovalDetail{}, err
 	}
-	if approval.PlanID != nil && *approval.PlanID > 0 {
-		if err := s.applyPlanDecision(ctx, approval, status); err != nil {
-			opErr = err
-			return AgentApprovalDetail{}, err
-		}
+	if err := s.applyDecision(ctx, &approval, status); err != nil {
+		opErr = err
+		return AgentApprovalDetail{}, err
 	}
 	s.recordDecisionAudit(ctx, approval, status)
 	span.SetAttributes(attribute.Int64("agent.approval_id", approval.ID))
 	return s.detail(approval), nil
 }
 
-func (s *AgentApprovalService) applyPlanDecision(ctx context.Context, approval domain.AgentApproval, status domain.AgentApprovalStatus) error {
+func (s *AgentApprovalService) applyDecision(ctx context.Context, approval *domain.AgentApproval, status domain.AgentApprovalStatus) error {
+	if status == domain.AgentApprovalStatusApproved && approval.PlanID == nil && approval.Metadata["x_action"] != nil {
+		return s.applyXApproval(ctx, approval)
+	}
 	if approval.PlanID == nil || *approval.PlanID < 1 {
 		return nil
 	}
@@ -159,6 +166,50 @@ func (s *AgentApprovalService) applyPlanDecision(ctx context.Context, approval d
 		planStatus = domain.AgentPlanStatusRejected
 	}
 	return s.store.UpdateAgentPlanStatusForApproval(ctx, approval.UserID, *approval.PlanID, planStatus, s.now().UTC())
+}
+
+func (s *AgentApprovalService) applyXApproval(ctx context.Context, approval *domain.AgentApproval) error {
+	action, _ := approval.Metadata["x_action"].(string)
+	handle, _ := approval.Metadata["handle"].(string)
+	target, _ := approval.Metadata["x_target_id"].(string)
+	accountID, _ := approval.Metadata["x_account_id"].(string)
+	if !s.xConnector.Lightweight(approval.UserID) || !xAccountName.MatchString(handle) || !xListIDPattern.MatchString(target) || !xListIDPattern.MatchString(accountID) {
+		return domain.ErrInvalidInput
+	}
+	var path string
+	switch action {
+	case "x.follow_user":
+		path = "/x/follow"
+	case "x.unfollow_user":
+		path = "/x/unfollow"
+	default:
+		return domain.ErrInvalidInput
+	}
+	audit := domain.AgentAuditLog{UserID: approval.UserID, EventType: action, Status: "started", Message: "已批准 X 操作",
+		Metadata:  domain.AgentJSON{"approval_id": approval.ID, "handle": handle, "x_user_id": target},
+		RequestID: approval.RequestID, TraceID: approval.TraceID, CreatedAt: s.now().UTC()}
+	if _, err := s.store.CreateAuditLog(ctx, audit); err != nil {
+		return err
+	}
+	result, err := s.xConnector.postXWrite(ctx, approval.UserID, path, map[string]string{"handle": handle, "target_id": target, "account_id": accountID})
+	audit.Status = "succeeded"
+	if err != nil {
+		audit.Status, audit.Message = "failed", err.Error()
+		switch domain.ClassifyError(err) {
+		case domain.ErrorKindConflict, domain.ErrorKindNotFound, domain.ErrorKindInvalidInput, domain.ErrorKindRateLimited:
+		default:
+			audit.Status = "unconfirmed"
+		}
+	} else {
+		audit.Metadata["daily_remaining"] = result.DailyRemaining
+	}
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, auditErr := s.store.CreateAuditLog(auditCtx, audit); auditErr != nil {
+		return auditErr
+	}
+	approval.Metadata["x_execution"] = audit.Status
+	return s.store.SaveXApprovalOutcome(auditCtx, *approval)
 }
 
 func (s *AgentApprovalService) recordDecisionAudit(ctx context.Context, approval domain.AgentApproval, status domain.AgentApprovalStatus) {

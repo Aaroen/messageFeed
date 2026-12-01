@@ -25,13 +25,90 @@ import (
 const xSourcePrefix = "https://x.com/"
 
 var xAccountName = regexp.MustCompile(`^[a-z0-9_]{1,15}$`)
+var xListIDPattern = regexp.MustCompile(`^[0-9]{1,24}$`)
 var xPostPath = regexp.MustCompile(`^/(?:[A-Za-z0-9_]{1,15}/status|i/web/status|i/status)/([0-9]{1,24})/?$`)
+
+type XWriteResult struct {
+	OK             bool   `json:"ok"`
+	Action         string `json:"action"`
+	Handle         string `json:"handle"`
+	UserID         string `json:"user_id"`
+	ListID         string `json:"list_id,omitempty"`
+	Following      bool   `json:"following,omitempty"`
+	DailyRemaining int    `json:"daily_remaining"`
+	Error          string `json:"error,omitempty"`
+}
+
 var ErrXAuthorization = errors.New("请在订阅管理中授权 X 账号")
 var ErrXInputFocus = errors.New("请先选中 X 登录窗口中的输入框")
 
 type XConnector struct {
 	BrowserEndpoints map[int64]*url.URL
 	client           *http.Client
+	bridge           map[int64]xBridgeBinding
+	writeTokens      map[int64]string
+}
+
+type xBridgeBinding struct {
+	URL       string `json:"url"`
+	ReadToken string `json:"read_token"`
+	endpoint  *url.URL
+}
+
+type XConnectionStatus struct {
+	Connected bool   `json:"connected"`
+	Mode      string `json:"mode"`
+	Handle    string `json:"handle,omitempty"`
+}
+
+func (connection *XConnector) ConfigureBridge(bindings, writeTokens string) error {
+	if strings.TrimSpace(bindings) == "" && strings.TrimSpace(writeTokens) == "" {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(bindings), &connection.bridge); err != nil || len(connection.bridge) == 0 {
+		return errors.New("X_BRIDGE_BINDINGS 的配置无效")
+	}
+	if strings.TrimSpace(writeTokens) != "" {
+		if err := json.Unmarshal([]byte(writeTokens), &connection.writeTokens); err != nil || len(connection.writeTokens) != len(connection.bridge) {
+			return errors.New("X_BRIDGE_WRITE_TOKENS 的配置无效")
+		}
+	}
+	hosts, tokens := map[string]bool{}, map[string]bool{}
+	for userID, binding := range connection.bridge {
+		endpoint, err := url.Parse(binding.URL)
+		if err != nil || userID < 1 || endpoint.Scheme != "http" || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Path != "" || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" {
+			return fmt.Errorf("用户 %d 的 X Bridge 地址无效", userID)
+		}
+		host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
+		if hosts[host] || !validXCredential(binding.ReadToken) || len(binding.ReadToken) < 32 || tokens[binding.ReadToken] {
+			return errors.New("每个用户必须使用独立的 X Bridge 地址和令牌")
+		}
+		hosts[host], tokens[binding.ReadToken] = true, true
+		if connection.writeTokens != nil {
+			token := connection.writeTokens[userID]
+			if !validXCredential(token) || len(token) < 32 || tokens[token] {
+				return errors.New("每个用户必须使用独立的 X Bridge 读取与写入令牌")
+			}
+			tokens[token] = true
+		}
+		binding.endpoint = endpoint
+		connection.bridge[userID] = binding
+	}
+	return nil
+}
+
+func validXCredential(value string) bool {
+	return value != "" && len(value) <= 512 && strings.IndexFunc(value, func(char rune) bool {
+		return char < 33 || char > 126 || char == ';' || char == ','
+	}) < 0
+}
+
+func (connection *XConnector) hasBridge() bool {
+	return connection != nil && len(connection.bridge) > 0
+}
+
+func (connection *XConnector) Lightweight(userID int64) bool {
+	return connection.hasBridge() && connection.bridge[userID].endpoint != nil
 }
 
 func NewXConnector(bindings string) (*XConnector, error) {
@@ -66,18 +143,49 @@ func NewXConnector(bindings string) (*XConnector, error) {
 }
 
 func (connection *XConnector) Connected(ctx context.Context, userID int64) (bool, error) {
-	body, err := connection.request(ctx, userID, http.MethodGet, "/status", nil)
-	if err != nil {
-		return false, err
-	}
-	var status struct {
-		Connected bool `json:"connected"`
-	}
-	err = json.Unmarshal(body, &status)
+	status, err := connection.Status(ctx, userID)
 	return status.Connected, err
 }
 
+func (connection *XConnector) Status(ctx context.Context, userID int64) (XConnectionStatus, error) {
+	body, err := connection.request(ctx, userID, http.MethodGet, "/status", nil)
+	if err != nil {
+		return XConnectionStatus{}, err
+	}
+	var status XConnectionStatus
+	err = json.Unmarshal(body, &status)
+	status.Mode = "browser"
+	if connection.Lightweight(userID) {
+		status.Mode = "lightweight"
+	}
+	return status, err
+}
+
+func (connection *XConnector) SaveCredentials(ctx context.Context, userID int64, authToken, csrfToken string) (XConnectionStatus, error) {
+	if !connection.Lightweight(userID) {
+		return XConnectionStatus{}, fmt.Errorf("%w: 当前 X 连接模式不支持会话凭据", domain.ErrInvalidInput)
+	}
+	if !validXCredential(authToken) || !validXCredential(csrfToken) {
+		return XConnectionStatus{}, fmt.Errorf("%w: 请填写有效的 auth_token 和 ct0", domain.ErrInvalidInput)
+	}
+	body, err := json.Marshal(map[string]string{"auth_token": authToken, "ct0": csrfToken})
+	if err != nil {
+		return XConnectionStatus{}, err
+	}
+	data, err := connection.request(ctx, userID, http.MethodPut, "/credentials", bytes.NewReader(body))
+	if err != nil {
+		return XConnectionStatus{}, err
+	}
+	var status XConnectionStatus
+	err = json.Unmarshal(data, &status)
+	status.Mode = "lightweight"
+	return status, err
+}
+
 func (connection *XConnector) InsertText(ctx context.Context, userID int64, text string) error {
+	if connection.Lightweight(userID) {
+		return fmt.Errorf("%w: 当前 X 连接模式不支持浏览器输入", domain.ErrInvalidInput)
+	}
 	if text == "" || utf8.RuneCountInString(text) > 1024 || strings.ContainsAny(text, "\r\n\x00") {
 		return fmt.Errorf("%w: 请输入不超过 1024 个字符的单行文本", domain.ErrInvalidInput)
 	}
@@ -89,18 +197,122 @@ func (connection *XConnector) InsertText(ctx context.Context, userID int64, text
 	return err
 }
 
+func normalizeXHandle(raw string) (string, error) {
+	handle := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), "@"))
+	if !xAccountName.MatchString(handle) || handle == "home" {
+		return "", fmt.Errorf("%w: 请输入有效的 X 用户名", domain.ErrInvalidInput)
+	}
+	return handle, nil
+}
+
+func (connection *XConnector) postXWrite(ctx context.Context, userID int64, path string, payload map[string]string) (XWriteResult, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return XWriteResult{}, err
+	}
+	data, err := connection.request(ctx, userID, http.MethodPost, path, bytes.NewReader(body))
+	if err != nil {
+		return XWriteResult{}, err
+	}
+	var result XWriteResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		return XWriteResult{}, errors.New("X 服务返回的写操作结果无法解析")
+	}
+	if !result.OK || result.UserID == "" || (payload["target_id"] != "" && result.UserID != payload["target_id"]) {
+		return XWriteResult{}, errors.New("X 未确认写入操作")
+	}
+	return result, nil
+}
+
+func (connection *XConnector) resolveTarget(ctx context.Context, userID int64, handle string) (targetID, accountID string, err error) {
+	data, err := connection.request(ctx, userID, http.MethodGet, "/x/user/"+handle, nil)
+	if err != nil {
+		return "", "", err
+	}
+	var result struct {
+		TargetID  string `json:"user_id"`
+		AccountID string `json:"account_id"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil || !xListIDPattern.MatchString(result.TargetID) || !xListIDPattern.MatchString(result.AccountID) {
+		return "", "", errors.New("X 未返回有效的绑定账号和目标账号")
+	}
+	return result.TargetID, result.AccountID, nil
+}
+
+func (connection *XConnector) FollowUser(ctx context.Context, userID int64, handle string) (XWriteResult, error) {
+	normalized, err := normalizeXHandle(handle)
+	if err != nil {
+		return XWriteResult{}, err
+	}
+	return connection.postXWrite(ctx, userID, "/x/follow", map[string]string{"handle": normalized})
+}
+
+func (connection *XConnector) UnfollowUser(ctx context.Context, userID int64, handle string) (XWriteResult, error) {
+	normalized, err := normalizeXHandle(handle)
+	if err != nil {
+		return XWriteResult{}, err
+	}
+	return connection.postXWrite(ctx, userID, "/x/unfollow", map[string]string{"handle": normalized})
+}
+
+func (connection *XConnector) AddListMember(ctx context.Context, userID int64, listID string, handle string) (XWriteResult, error) {
+	cleanListID := strings.TrimSpace(listID)
+	if !xListIDPattern.MatchString(cleanListID) {
+		return XWriteResult{}, fmt.Errorf("%w: 请输入有效的 X List ID", domain.ErrInvalidInput)
+	}
+	normalized, err := normalizeXHandle(handle)
+	if err != nil {
+		return XWriteResult{}, err
+	}
+	return connection.postXWrite(ctx, userID, "/x/list/add", map[string]string{"list_id": cleanListID, "handle": normalized})
+}
+
+func (connection *XConnector) RemoveListMember(ctx context.Context, userID int64, listID string, handle string) (XWriteResult, error) {
+	cleanListID := strings.TrimSpace(listID)
+	if !xListIDPattern.MatchString(cleanListID) {
+		return XWriteResult{}, fmt.Errorf("%w: 请输入有效的 X List ID", domain.ErrInvalidInput)
+	}
+	normalized, err := normalizeXHandle(handle)
+	if err != nil {
+		return XWriteResult{}, err
+	}
+	return connection.postXWrite(ctx, userID, "/x/list/remove", map[string]string{"list_id": cleanListID, "handle": normalized})
+}
+
 func (connection *XConnector) request(ctx context.Context, userID int64, method string, path string, body io.Reader) ([]byte, error) {
+	return connection.requestWithQuery(ctx, userID, method, path, "", body)
+}
+
+func (connection *XConnector) requestWithQuery(ctx context.Context, userID int64, method string, path string, query string, body io.Reader) ([]byte, error) {
 	endpoint := connection.BrowserEndpoints[userID]
+	port, token := "1201", ""
+	if binding, ok := connection.bridge[userID]; ok {
+		endpoint, token = binding.endpoint, binding.ReadToken
+		if endpoint.Port() != "" {
+			port = endpoint.Port()
+		}
+		if method != http.MethodGet {
+			token = connection.writeTokens[userID]
+			if token == "" {
+				return nil, ErrXAuthorization
+			}
+		}
+	} else if path == "/credentials" || strings.HasPrefix(path, "/x/") || strings.HasPrefix(path, "/twitter/list/") {
+		return nil, fmt.Errorf("%w: 当前 X 连接模式不支持此操作", domain.ErrInvalidInput)
+	}
 	if endpoint == nil {
 		return nil, ErrXAuthorization
 	}
-	address := url.URL{Scheme: "http", Host: net.JoinHostPort(endpoint.Hostname(), "1201"), Path: path}
+	address := url.URL{Scheme: "http", Host: net.JoinHostPort(endpoint.Hostname(), port), Path: path, RawQuery: query}
 	request, err := http.NewRequestWithContext(ctx, method, address.String(), body)
 	if err != nil {
 		return nil, err
 	}
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
 	}
 	response, err := connection.client.Do(request)
 	if err != nil {
@@ -112,11 +324,16 @@ func (connection *XConnector) request(ctx context.Context, userID int64, method 
 	case http.StatusUnauthorized:
 		return nil, ErrXAuthorization
 	case http.StatusConflict:
+		if connection.Lightweight(userID) {
+			return nil, fmt.Errorf("%w: X 账号与当前绑定或审批不一致", domain.ErrConflict)
+		}
 		return nil, ErrXInputFocus
+	case http.StatusBadRequest:
+		return nil, fmt.Errorf("%w: X 未接受提交的参数", domain.ErrInvalidInput)
 	case http.StatusNotFound:
 		return nil, fmt.Errorf("%w: X 未返回此账号的时间线", domain.ErrNotFound)
 	case http.StatusTooManyRequests:
-		return nil, errors.New("X 暂时限制刷新频率，请稍后再试")
+		return nil, domain.NewAppError(domain.ErrorKindRateLimited, "x_rate_limited", "X 暂时限制请求频率，请稍后再试", "service.x.request", true, nil)
 	default:
 		return nil, errors.New("暂时无法从 X 读取数据，请稍后重试")
 	}
@@ -129,10 +346,25 @@ func (connection *XConnector) request(ctx context.Context, userID int64, method 
 }
 
 func xSubscription(value string) (sourceURL string, route string, name string, err error) {
-	account := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(value), "@"))
-	if account == "" && strings.TrimSpace(value) == "" {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
 		return xSourcePrefix + "home", "/twitter/home_latest", "X 关注动态", nil
 	}
+	if listID, ok := strings.CutPrefix(strings.ToLower(trimmed), "list:"); ok {
+		listID = strings.TrimSpace(listID)
+		if !xListIDPattern.MatchString(listID) {
+			return "", "", "", fmt.Errorf("%w: 请输入有效的 X List ID", domain.ErrInvalidInput)
+		}
+		return xSourcePrefix + "i/lists/" + listID, "/twitter/list/" + listID, "X List #" + listID, nil
+	}
+	if listID, ok := strings.CutPrefix(strings.ToLower(trimmed), "i/lists/"); ok {
+		listID = strings.TrimSpace(strings.TrimSuffix(listID, "/"))
+		if !xListIDPattern.MatchString(listID) {
+			return "", "", "", fmt.Errorf("%w: 请输入有效的 X List ID", domain.ErrInvalidInput)
+		}
+		return xSourcePrefix + "i/lists/" + listID, "/twitter/list/" + listID, "X List #" + listID, nil
+	}
+	account := strings.ToLower(strings.TrimPrefix(trimmed, "@"))
 	if !xAccountName.MatchString(account) || account == "home" {
 		return "", "", "", fmt.Errorf("%w: 请输入有效的 X 用户名", domain.ErrInvalidInput)
 	}
@@ -140,9 +372,12 @@ func xSubscription(value string) (sourceURL string, route string, name string, e
 }
 
 func (s *SourceService) SubscribeX(ctx context.Context, connection *XConnector, userID int64, account string) (FetchSourceResult, error) {
-	address, _, name, err := xSubscription(account)
+	address, route, name, err := xSubscription(account)
 	if err != nil {
 		return FetchSourceResult{}, err
+	}
+	if strings.HasPrefix(route, "/twitter/list/") && !connection.Lightweight(userID) {
+		return FetchSourceResult{}, fmt.Errorf("%w: 当前 X 连接模式不支持列表订阅", domain.ErrInvalidInput)
 	}
 	connected, err := connection.Connected(ctx, userID)
 	if err != nil {
@@ -167,10 +402,11 @@ func (s *SourceService) SubscribeX(ctx context.Context, connection *XConnector, 
 type xSourceFetcher struct {
 	connection *XConnector
 	public     FeedFetcher
+	latestID   func(context.Context, int64, int64) (string, error)
 }
 
-func WithXSourceFetcher(public FeedFetcher, connection *XConnector) FeedFetcher {
-	return xSourceFetcher{connection: connection, public: public}
+func WithXSourceFetcher(public FeedFetcher, connection *XConnector, latestID func(context.Context, int64, int64) (string, error)) FeedFetcher {
+	return xSourceFetcher{connection: connection, public: public, latestID: latestID}
 }
 
 func (fetcher xSourceFetcher) Fetch(ctx context.Context, source domain.Source) (domain.FeedFetchResult, error) {
@@ -185,7 +421,17 @@ func (fetcher xSourceFetcher) Fetch(ctx context.Context, source domain.Source) (
 	if err != nil {
 		return domain.FeedFetchResult{}, err
 	}
-	body, err := fetcher.connection.request(ctx, source.UserID, http.MethodGet, route, nil)
+	var query string
+	if fetcher.connection.Lightweight(source.UserID) {
+		cursor, err := fetcher.latestID(ctx, source.UserID, source.ID)
+		if err != nil {
+			return domain.FeedFetchResult{}, err
+		}
+		if cursor != "" {
+			query = url.Values{"after": {cursor}}.Encode()
+		}
+	}
+	body, err := fetcher.connection.requestWithQuery(ctx, source.UserID, http.MethodGet, route, query, nil)
 	if err != nil {
 		return domain.FeedFetchResult{}, err
 	}

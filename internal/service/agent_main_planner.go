@@ -276,7 +276,7 @@ func (s *AgentConversationService) mainAgentPlanSpecRequest(
 		"message_type":      input.MsgType,
 		"user_message":      input.TextContent,
 		"current_time":      s.now().UTC().Format("2006-01-02T15:04:05Z07:00"),
-		"capabilities":      s.mainAgentCapabilityCatalog(),
+		"capabilities":      s.mainAgentCapabilityCatalog(account.UserID),
 		"required_schema":   mainAgentPlanSpecSchemaHint(),
 		"output_language":   "zh-CN",
 		"reply_constraints": mainAgentPlanSpecReplyConstraints(),
@@ -366,7 +366,7 @@ func mainAgentSemanticUnitProjection(unit agent.ContextSemanticUnit) domain.Agen
 
 // mainAgentCapabilityCatalog 将后端已注册能力转换为模型可读目录。
 // 模型只能基于该目录选择 capability，后续仍会执行注册、权限和预算校验。
-func (s *AgentConversationService) mainAgentCapabilityCatalog() []domain.AgentJSON {
+func (s *AgentConversationService) mainAgentCapabilityCatalog(userID int64) []domain.AgentJSON {
 	if s == nil || s.capabilityRegistry == nil {
 		return nil
 	}
@@ -375,6 +375,9 @@ func (s *AgentConversationService) mainAgentCapabilityCatalog() []domain.AgentJS
 	for _, capability := range capabilities {
 		// 隐藏能力不下发给模型，防止模型规划到内部专用或非用户可见入口。
 		if capability.Mode == agent.CapabilityModeHidden {
+			continue
+		}
+		if (capability.Key == "x.follow_user" || capability.Key == "x.unfollow_user") && !s.xConnector.Lightweight(userID) {
 			continue
 		}
 		tool := capability.MCPDescriptor()
