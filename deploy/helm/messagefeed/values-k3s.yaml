@@ -112,6 +112,10 @@ postgresql:
 appSecret:
   existingSecret: messagefeed-app-secret
 
+communitySources:
+  xBrowserUsers: []
+  xBrowserBindingSecret: ""
+
 # gateway 继续引用现有 Caddy 证书和 CA bundle Secret。
 gateway:
   replicaCount: 2
