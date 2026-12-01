@@ -292,6 +292,7 @@ func (s *AgentConversationService) agentCapabilityExecutor() agentRunRecordingEx
 			webFetcher:       s.webFetcher,
 			firecrawl:        s.firecrawl,
 			xConnector:       s.xConnector,
+			xApprovalURL:     s.agentApprovalURL,
 			factRetriever:    newAgentFactRetriever(s.repository, s.embeddingClient, s.embeddingModel, s.now),
 			now:              s.now,
 		},
@@ -302,7 +303,7 @@ func (s *AgentConversationService) agentCapabilityExecutor() agentRunRecordingEx
 
 func (s *AgentConversationService) configuredToolKeys() []string {
 	keys := []string{"feed.query_recent_items", "source.query_latest_items", "conversation.query_history", "memory.fact_recall", "agent.schedule_task", "agent.schedule_message", "web.search", "web.fetch_page", "web.extract_page", "repo.search", "repo.inspect_remote", "content.summarize_text"}
-	if s != nil && s.xConnector != nil {
+	if s != nil && s.xConnector.hasBridge() {
 		keys = append(keys, "x.follow_user", "x.unfollow_user")
 	}
 	return keys

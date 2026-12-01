@@ -157,7 +157,7 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 	registry.Register(Capability{
 		Key:            "x.follow_user",
 		Name:           "关注 X 用户",
-		Description:    "通过受控 X Bridge 关注指定 X 用户名（关注后将进入 X 关注动态 RSS）。属于外部写操作，除非用户已明确确认，否则 confirmed 必须为 false。",
+		Description:    "为关注指定 X 用户创建审批，请把审批链接原样交给用户。",
 		Mode:           CapabilityModeDeferred,
 		Risk:           CapabilityRiskMedium,
 		DataDomain:     "x_account",
@@ -170,10 +170,6 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 					"type":        "string",
 					"description": "要关注的 X 用户名（可带或不带 @ 前缀）。",
 				},
-				"confirmed": map[string]any{
-					"type":        "boolean",
-					"description": "仅当用户明确确认执行关注操作时设为 true。",
-				},
 			},
 			"required": []string{"handle"},
 		},
@@ -181,7 +177,7 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 	registry.Register(Capability{
 		Key:            "x.unfollow_user",
 		Name:           "取消关注 X 用户",
-		Description:    "通过受控 X Bridge 取消关注指定 X 用户名（取关后将不再出现在 X 关注动态 RSS）。属于外部写操作，除非用户已明确确认，否则 confirmed 必须为 false。",
+		Description:    "为取消关注指定 X 用户创建审批，请把审批链接原样交给用户。",
 		Mode:           CapabilityModeDeferred,
 		Risk:           CapabilityRiskMedium,
 		DataDomain:     "x_account",
@@ -193,10 +189,6 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 				"handle": map[string]any{
 					"type":        "string",
 					"description": "要取消关注的 X 用户名（可带或不带 @ 前缀）。",
-				},
-				"confirmed": map[string]any{
-					"type":        "boolean",
-					"description": "仅当用户明确确认执行取关操作时设为 true。",
 				},
 			},
 			"required": []string{"handle"},
@@ -553,6 +545,9 @@ func (e *PolicyEngine) Decide(_ context.Context, input PolicyInput) PolicyResult
 	if strings.TrimSpace(input.Capability.Key) == "" {
 		return PolicyResult{Decision: PolicyDecisionForbidden, Reason: "capability is not registered"}
 	}
+	if input.Capability.createsXApproval() {
+		return PolicyResult{Decision: PolicyDecisionAllow, Reason: "only creates a user approval request"}
+	}
 	// 非高风险且带 confirmed 参数的变更能力由工具自身执行二次确认校验；计划层允许先运行到确认检查点。
 	// 高风险能力始终保留计划/对话框复核确认，避免后续订阅编辑等敏感操作绕过人工确认。
 	if input.Capability.Risk != CapabilityRiskHigh &&
@@ -584,4 +579,8 @@ func capabilityUsesToolConfirmation(capability Capability) bool {
 	}
 	_, ok = properties["confirmed"]
 	return ok
+}
+
+func (capability Capability) createsXApproval() bool {
+	return capability.Key == "x.follow_user" || capability.Key == "x.unfollow_user"
 }

@@ -60,8 +60,8 @@ func TestFeedVisibilityAndCursorPostgres(test *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	items := []domain.Item{
-		{SourceID: publicSource, Title: "First", URL: publicURL + "/1", NormalizedURL: publicURL + "/1", PublishedAt: &now, CreatedAt: now},
-		{SourceID: publicSource, Title: "Second", URL: publicURL + "/2", NormalizedURL: publicURL + "/2", SourceUpdatedAt: &now, CreatedAt: now},
+		{SourceID: publicSource, Title: "First", URL: publicURL + "/1", NormalizedURL: publicURL + "/1", RawGUID: "99", PublishedAt: &now, CreatedAt: now},
+		{SourceID: publicSource, Title: "Second", URL: publicURL + "/2", NormalizedURL: publicURL + "/2", RawGUID: "100", SourceUpdatedAt: &now, CreatedAt: now},
 		{SourceID: publicSource, Title: "Internal", URL: "messagefeed://ai/agent_operation_log/internal", NormalizedURL: "messagefeed://ai/agent_operation_log/internal", CreatedAt: now},
 		{SourceID: privateSource, Title: "Private", URL: publicURL + "/3", NormalizedURL: publicURL + "/3", CreatedAt: now},
 		{SourceID: memberSource, Title: "Member", URL: publicURL + "/4", NormalizedURL: publicURL + "/4", CreatedAt: now},
@@ -69,6 +69,12 @@ func TestFeedVisibilityAndCursorPostgres(test *testing.T) {
 	created, err := repo.UpsertMany(ctx, items)
 	if err != nil {
 		test.Fatal(err)
+	}
+	if cursor, err := repo.LatestXPostID(ctx, ownerID, publicSource); err != nil || cursor != "100" {
+		test.Fatalf("X 同步检查点：%q，错误 %v", cursor, err)
+	}
+	if cursor, err := repo.LatestXPostID(ctx, memberID, publicSource); err != nil || cursor != "" {
+		test.Fatalf("其他用户的 X 同步检查点：%q，错误 %v", cursor, err)
 	}
 	for _, item := range created.CreatedItems[2:] {
 		if _, err := repo.GetByIDPublic(ctx, item.ID); err != domain.ErrNotFound {

@@ -115,6 +115,8 @@ appSecret:
 communitySources:
   xBrowserUsers: []
   xBrowserBindingSecret: ""
+  xNodeSelector:
+    kubernetes.io/hostname: aroen
 
 # gateway 继续引用现有 Caddy 证书和 CA bundle Secret。
 gateway:

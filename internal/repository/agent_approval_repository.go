@@ -164,6 +164,19 @@ func (r *AgentApprovalRepository) UpdateAgentPlanStatusForApproval(ctx context.C
 	return nil
 }
 
+func (r *AgentApprovalRepository) SaveXApprovalOutcome(ctx context.Context, approval domain.AgentApproval) error {
+	result := r.db.WithContext(ctx).Model(&agentApprovalModel{}).
+		Where("id = ? AND user_id = ? AND status = ?", approval.ID, approval.UserID, domain.AgentApprovalStatusApproved).
+		Update("metadata_json", gorm.Expr("jsonb_set(metadata_json, '{x_execution}', to_jsonb(CAST(? AS text)))", approval.Metadata["x_execution"]))
+	if result.Error != nil {
+		return mapRepositoryError(result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
 func (r *AgentApprovalRepository) CreateAuditLog(ctx context.Context, log domain.AgentAuditLog) (domain.AgentAuditLog, error) {
 	ctx, finish := traceRepositoryOperation(ctx, "repository.agent_approval.audit.create", "insert", "agent_audit_logs")
 	var opErr error

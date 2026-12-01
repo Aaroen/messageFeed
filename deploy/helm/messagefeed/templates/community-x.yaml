@@ -8,6 +8,15 @@
 }
 {{- end }}
 {{- if .Values.communitySources.xBrowserUsers }}
+{{- $mode := .Values.communitySources.xMode | default "browser" }}
+{{- if not (has $mode (list "lightweight" "browser")) }}
+{{- fail "communitySources.xMode must be browser or lightweight" }}
+{{- end }}
+{{- $lightweight := eq $mode "lightweight" }}
+{{- if and (not $lightweight) (not .Values.communitySources.xBrowserBindingSecret) (not .Values.appSecret.existingSecret) }}
+{{- fail "communitySources.xBrowserBindingSecret must be set when browser X is enabled without an existing application Secret" }}
+{{- end }}
+{{- if not $lightweight }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -17,15 +26,41 @@ data:
 {{ include "messagefeed.xChromiumPolicy" . | indent 4 }}
   bridge.mjs: |
 {{ .Files.Get "files/x-bridge.mjs" | indent 4 }}
+{{- end }}
 {{- range $id := .Values.communitySources.xBrowserUsers }}
 {{- $name := printf "x-browser-%v" $id }}
+{{- if $lightweight }}
+{{- $name = printf "x-rss-%v" $id }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-state
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  storageClassName: {{ $.Values.storageClass.name | quote }}
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi
+{{- end }}
 ---
 apiVersion: apps/v1
+{{- if $lightweight }}
+kind: Deployment
+{{- else }}
 kind: StatefulSet
+{{- end }}
 metadata:
   name: {{ $name }}
 spec:
+  {{- if $lightweight }}
+  strategy:
+    type: Recreate
+  {{- else }}
   serviceName: {{ $name }}
+  {{- end }}
   replicas: 1
   selector:
     matchLabels:
@@ -35,9 +70,11 @@ spec:
       labels:
         app.kubernetes.io/name: {{ $name }}
         messagefeed.io/community-source: x-browser
+      {{- if not $lightweight }}
       annotations:
         checksum/x-bridge: {{ $.Files.Get "files/x-bridge.mjs" | sha256sum }}
         checksum/x-policy: {{ include "messagefeed.xChromiumPolicy" $ | sha256sum }}
+      {{- end }}
     spec:
       automountServiceAccountToken: false
       {{- with $.Values.imagePullSecrets }}
@@ -48,7 +85,9 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if eq ($.Values.communitySources.xMode | default "browser") "lightweight" }}
+      {{- if $lightweight }}
+      securityContext:
+        fsGroup: 1000
       containers:
         - name: x-rss-bridge
           image: {{ required "communitySources.xBridgeImage must be set when xMode=lightweight" $.Values.communitySources.xBridgeImage | quote }}
@@ -60,11 +99,13 @@ spec:
               drop: [ALL]
           ports:
             - {name: feed, containerPort: 1201}
-          {{- if $.Values.communitySources.xBridgeCookiesSecret }}
           envFrom:
             - secretRef:
-                name: {{ $.Values.communitySources.xBridgeCookiesSecret | quote }}
-          {{- end }}
+                name: {{ printf "%s-%v" $.Values.communitySources.xBridgeSecretPrefix $id | quote }}
+          env:
+            - {name: X_BRIDGE_STATE_DB, value: "state/bridge.sqlite3"}
+          volumeMounts:
+            - {name: bridge-state, mountPath: /app/state}
           readinessProbe:
             httpGet: {path: /healthz, port: feed}
             timeoutSeconds: 5
@@ -75,6 +116,10 @@ spec:
           resources:
             requests: {cpu: 25m, memory: 64Mi}
             limits: {cpu: 250m, memory: 256Mi}
+      volumes:
+        - name: bridge-state
+          persistentVolumeClaim:
+            claimName: {{ $name }}-state
       {{- else }}
       containers:
         - name: firefox
@@ -122,7 +167,6 @@ spec:
             limits: {cpu: "1", memory: 512Mi}
           volumeMounts:
             - {name: browser-policy, mountPath: /messagefeed, readOnly: true}
-      {{- end }}
       volumes:
         - name: browser-policy
           configMap:
@@ -137,6 +181,7 @@ spec:
         resources:
           requests:
             storage: 1Gi
+  {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -147,7 +192,9 @@ spec:
   selector:
     app.kubernetes.io/name: {{ $name }}
   ports:
+    {{- if not $lightweight }}
     - {name: http, port: 5800, targetPort: http}
+    {{- end }}
     - {name: feed, port: 1201, targetPort: feed}
 {{- end }}
 ---

@@ -24,6 +24,10 @@ func ToolOutcomeForStatus(status string) (ToolOutcome, error) {
 		outcome.TraceStatus = domain.AgentTraceEventSucceeded
 		outcome.PlanStepStatus = domain.AgentPlanStepStatusCompleted
 		outcome.EvidenceUsable = true
+	case "approval_created":
+		outcome.RunStatus = domain.AgentRunStatusSucceeded
+		outcome.TraceStatus = domain.AgentTraceEventSucceeded
+		outcome.PlanStepStatus = domain.AgentPlanStepStatusCompleted
 	case "empty":
 		outcome.RunStatus = domain.AgentRunStatusSucceeded
 		outcome.TraceStatus = domain.AgentTraceEventSucceeded

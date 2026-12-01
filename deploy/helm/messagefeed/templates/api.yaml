@@ -89,6 +89,19 @@ spec:
                   name: {{ . | quote }}
                   key: X_BROWSER_BINDINGS
             {{- end }}
+            {{- if and .Values.communitySources.xBrowserUsers (eq .Values.communitySources.xMode "lightweight") }}
+            {{- $secret := required "communitySources.xBridgeBindingSecret must be set when lightweight X is enabled" .Values.communitySources.xBridgeBindingSecret }}
+            - name: X_BRIDGE_BINDINGS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: X_BRIDGE_BINDINGS
+            - name: X_BRIDGE_WRITE_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: X_BRIDGE_WRITE_TOKENS
+            {{- end }}
             - name: APP_ROLE
               value: api
             - name: OTEL_SERVICE_NAME

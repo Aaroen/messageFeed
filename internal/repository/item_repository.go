@@ -72,6 +72,19 @@ func (itemModel) TableName() string {
 	return "items"
 }
 
+func (r *ItemRepository) LatestXPostID(ctx context.Context, userID, sourceID int64) (string, error) {
+	var cursor string
+	err := r.db.WithContext(ctx).Table("items").
+		Select("COALESCE(MAX(LPAD(items.raw_guid, 24, '0')), '')").
+		Joins("JOIN sources ON sources.id = items.source_id").
+		Where("items.source_id = ? AND sources.user_id = ? AND items.raw_guid ~ '^[0-9]{1,24}$'", sourceID, userID).
+		Scan(&cursor).Error
+	if err != nil {
+		return "", mapRepositoryError(err)
+	}
+	return strings.TrimLeft(cursor, "0"), nil
+}
+
 func (r *ItemRepository) UpsertMany(ctx context.Context, items []domain.Item) (domain.ItemUpsertResult, error) {
 	ctx, finish := traceRepositoryOperation(ctx, "repository.item.upsert_many", "upsert", "items")
 	var opErr error

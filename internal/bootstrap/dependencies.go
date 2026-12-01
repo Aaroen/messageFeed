@@ -94,8 +94,11 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	if err != nil {
 		return dependencies{}, err
 	}
+	if err := xConnector.ConfigureBridge(cfg.XBridgeBindings, cfg.XBridgeWriteTokens); err != nil {
+		return dependencies{}, err
+	}
 	feedFetcher := fetcher.NewClient()
-	sourceFetcher := service.WithXSourceFetcher(service.WithWeChatSourceFetcher(feedFetcher, weChatRSS), xConnector)
+	sourceFetcher := service.WithXSourceFetcher(service.WithWeChatSourceFetcher(feedFetcher, weChatRSS), xConnector, repository.NewItemRepository(database).LatestXPostID)
 
 	// 各 worker 角色只构造自己消费的仓储；仓储无状态，多角色进程（APP_ROLE=all）重复构造无害。
 	if plan.SourceWorker {
@@ -212,7 +215,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		item:              service.NewItemService(repository.NewUserItemStateRepository(database)),
 		feedView:          service.NewFeedViewService(repository.NewFeedViewPreferenceRepository(database)),
 		agentConversation: agentConversationService,
-		agentApproval:     service.NewAgentApprovalService(repository.NewAgentApprovalRepository(database)),
+		agentApproval:     service.NewAgentApprovalService(repository.NewAgentApprovalRepository(database), service.WithAgentApprovalXConnector(xConnector)),
 		agentSession:      service.NewAgentSessionService(agentRepository, service.WithAgentSessionEmbeddingClient(embeddingClient, cfg.Embedding.Model)),
 		agentSchedule:     service.NewAgentScheduleEvalService(agentRepository),
 		agentLLMConfig:    agentLLMConfigService,

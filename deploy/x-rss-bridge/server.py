@@ -1,32 +1,31 @@
-"""Lightweight self-hosted X (Twitter) RSS 2.0 bridge & controlled write API.
-
-Designed as a low-memory (~80MB) replacement for Chromium+VNC+RSSHub inside
-messageFeed K3s clusters. Exposes standard RSS 2.0 XML feeds compatible with
-internal/service/community_x.go on port 1201 plus rate-limited write endpoints
-for controlled Agent follow/unfollow and List curation.
-"""
-
 from __future__ import annotations
 
 import asyncio
 import email.utils
+import hmac
 import html
 import json
 import logging
 import os
 import re
+import sqlite3
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Protocol
-from xml.sax.saxutils import escape as xml_escape
+from typing import Any, Awaitable, Callable
+from xml.sax.saxutils import escape
 
 from aiohttp import web
+from cryptography.fernet import Fernet
+from twikit import Client
+from twikit.errors import AccountLocked, AccountSuspended, Forbidden, NotFound, TooManyRequests, Unauthorized, UserNotFound, UserUnavailable
 
 HANDLE_PATTERN = re.compile(r"^[A-Za-z0-9_]{1,15}$")
 LIST_ID_PATTERN = re.compile(r"^[0-9]{1,24}$")
+INVALID_XML_CHARACTERS = re.compile(r"[^\x09\x0A\x0D\x20-\uD7FF\uE000-\uFFFD\U00010000-\U0010FFFF]")
 
 DEFAULT_PORT = 1201
 DEFAULT_CACHE_TTL_SECONDS = 180
@@ -64,17 +63,6 @@ class XBridgeError(Exception):
         super().__init__(message)
         self.status = status
         self.message = message
-
-
-class XBackend(Protocol):
-    async def is_connected(self) -> bool: ...
-    async def get_home_latest(self, count: int) -> list[TweetItem]: ...
-    async def get_user_tweets(self, handle: str, count: int) -> tuple[XUserRef, list[TweetItem]]: ...
-    async def get_list_tweets(self, list_id: str, count: int) -> list[TweetItem]: ...
-    async def follow_user(self, handle: str) -> XUserRef: ...
-    async def unfollow_user(self, handle: str) -> XUserRef: ...
-    async def add_list_member(self, list_id: str, handle: str) -> XUserRef: ...
-    async def remove_list_member(self, list_id: str, handle: str) -> XUserRef: ...
 
 
 def parse_cookies_source(
@@ -135,6 +123,10 @@ def parse_x_datetime(value: Any) -> datetime:
         return datetime.now(timezone.utc)
 
 
+def xml_escape(value: str) -> str:
+    return escape(INVALID_XML_CHARACTERS.sub("", value))
+
+
 def render_rss_xml(
     *,
     title: str,
@@ -191,18 +183,17 @@ def render_rss_xml(
 
 
 def _classify_twikit_error(exc: Exception) -> XBridgeError:
-    status_code = getattr(exc, "status", None) or getattr(exc, "status_code", None)
-    msg = str(exc)
-    lower = msg.lower()
-    if status_code in (401, 403) or any(
-        k in lower for k in ("unauthorized", "could not authenticate", "invalid or expired", "account is locked")
-    ):
-        return XBridgeError(HTTPStatus.UNAUTHORIZED, f"X authentication failed: {msg}")
-    if status_code == 429 or "rate limit" in lower or "too many requests" in lower:
-        return XBridgeError(HTTPStatus.TOO_MANY_REQUESTS, f"X rate limited: {msg}")
-    if status_code == 404 or "not found" in lower or "doesn't exist" in lower:
-        return XBridgeError(HTTPStatus.NOT_FOUND, f"X resource not found: {msg}")
-    return XBridgeError(HTTPStatus.BAD_GATEWAY, f"X upstream error: {msg}")
+    if isinstance(exc, XBridgeError):
+        return exc
+    if isinstance(exc, (Unauthorized, AccountLocked, AccountSuspended)):
+        return XBridgeError(HTTPStatus.UNAUTHORIZED, "X authentication failed")
+    if isinstance(exc, Forbidden):
+        return XBridgeError(HTTPStatus.FORBIDDEN, "X denied access")
+    if isinstance(exc, TooManyRequests):
+        return XBridgeError(HTTPStatus.TOO_MANY_REQUESTS, "X rate limited")
+    if isinstance(exc, (NotFound, UserNotFound, UserUnavailable)):
+        return XBridgeError(HTTPStatus.NOT_FOUND, "X resource not found")
+    return XBridgeError(HTTPStatus.BAD_GATEWAY, "X upstream request failed")
 
 
 def _tweet_from_twikit(raw: Any) -> TweetItem:
@@ -212,7 +203,7 @@ def _tweet_from_twikit(raw: Any) -> TweetItem:
     name = str(getattr(user, "name", "") or handle).strip()
     text = str(getattr(raw, "full_text", None) or getattr(raw, "text", None) or "").strip()
     created_at = parse_x_datetime(getattr(raw, "created_at_datetime", None) or getattr(raw, "created_at", None))
-    url = f"https://x.com/{handle}/status/{tweet_id}" if tweet_id else f"https://x.com/{handle}"
+    url = f"https://x.com/i/web/status/{tweet_id}"
 
     media_urls: list[str] = []
     for media in getattr(raw, "media", None) or ():
@@ -246,60 +237,142 @@ def _tweet_from_twikit(raw: Any) -> TweetItem:
     )
 
 
-class TwikitBackend:
-    """Thin adapter around unclecode/twikit (maintained 2026 fork of d60/twikit)."""
+async def collect_posts(page: Any, after: int) -> list[TweetItem]:
+    posts: dict[str, TweetItem] = {}
+    cursors: set[str] = set()
+    reached = False
+    while True:
+        has_newer = False
+        for tweet in page:
+            item = _tweet_from_twikit(tweet)
+            if not LIST_ID_PATTERN.fullmatch(item.tweet_id):
+                raise XBridgeError(HTTPStatus.BAD_GATEWAY, "X returned an invalid post ID")
+            if int(item.tweet_id) <= after:
+                reached = True
+            else:
+                has_newer = True
+                posts[item.tweet_id] = item
+        if not after or (cursors and reached and not has_newer and (page or not page.next_cursor)):
+            return list(posts.values())
+        if not page.next_cursor:
+            if reached or not posts:
+                return list(posts.values())
+            raise XBridgeError(HTTPStatus.BAD_GATEWAY, "X pagination did not reach the saved checkpoint")
+        if len(cursors) >= 49 or page.next_cursor in cursors:
+            raise XBridgeError(HTTPStatus.BAD_GATEWAY, "X pagination did not reach the saved checkpoint")
+        cursors.add(page.next_cursor)
+        page = await page.next()
 
-    def __init__(self, cookies: dict[str, str], locale: str = "en-US"):
+
+class TwikitBackend:
+    def __init__(self, cookies: dict[str, str], locale: str = "en-US", state: sqlite3.Connection | None = None, cipher: Fernet | None = None):
         self._cookies = dict(cookies)
         self._locale = locale
-        self._client: Any = None
-        self._init_lock = asyncio.Lock()
+        self._client: Client | None = None
+        self._state = state
+        self._cipher = cipher
+        self._identity: XUserRef | None = None
+        self._verified_until = 0.0
+        self._account_id = ""
+        if state is not None and cipher is not None:
+            state.execute("CREATE TABLE IF NOT EXISTS credentials (id INTEGER PRIMARY KEY, account_id TEXT NOT NULL, ciphertext BLOB NOT NULL)")
+            saved = state.execute("SELECT account_id, ciphertext FROM credentials WHERE id = 1").fetchone()
+            if saved:
+                self._account_id, ciphertext = saved
+                self._cookies = json.loads(cipher.decrypt(ciphertext))
 
-    async def _ensure_client(self) -> Any:
-        if not self._cookies.get("auth_token"):
-            raise XBridgeError(HTTPStatus.UNAUTHORIZED, "missing X auth_token cookie")
-        async with self._init_lock:
-            if self._client is not None:
-                return self._client
-            try:
-                from twikit import Client  # type: ignore[import-not-found]
-            except ImportError as exc:
-                raise XBridgeError(HTTPStatus.BAD_GATEWAY, f"twikit is not installed: {exc}") from exc
-            client = Client(self._locale)
-            client.set_cookies(self._cookies)
-            self._client = client
-            return client
+    def _new_client(self, cookies: dict[str, str]) -> Client:
+        if not all(valid_cookie(cookies.get(name)) for name in ("auth_token", "ct0")):
+            raise XBridgeError(HTTPStatus.UNAUTHORIZED, "X credentials are missing")
+        client = Client(self._locale, timeout=10.0)
+        client.set_cookies(cookies)
+        return client
 
-    async def is_connected(self) -> bool:
-        return bool(self._cookies.get("auth_token"))
+    async def _ensure_client(self) -> Client:
+        if self._client is None:
+            self._client = self._new_client(self._cookies)
+        return self._client
 
-    async def get_home_latest(self, count: int) -> list[TweetItem]:
+    async def _verify(self, client: Client) -> XUserRef:
+        settings, _ = await client.v11.settings()
+        user = await client.get_user_by_screen_name(settings["screen_name"])
+        return XUserRef(str(user.id), user.screen_name, user.name)
+
+    def _save(self, cookies: dict[str, str], identity: XUserRef) -> None:
+        if self._account_id and self._account_id != identity.user_id:
+            raise XBridgeError(HTTPStatus.CONFLICT, "X credentials belong to a different account")
+        if self._state is not None and self._cipher is not None:
+            with self._state:
+                self._state.execute(
+                    "INSERT INTO credentials VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET ciphertext = excluded.ciphertext",
+                    (identity.user_id, self._cipher.encrypt(json.dumps(cookies).encode())),
+                )
+        self._account_id = identity.user_id
+        self._cookies = cookies
+
+    async def connection(self) -> XUserRef | None:
+        if time.monotonic() < self._verified_until:
+            return self._identity
+        try:
+            client = await self._ensure_client()
+            identity = await self._verify(client)
+            if not self._account_id:
+                self._save(self._cookies, identity)
+            elif identity.user_id != self._account_id:
+                raise XBridgeError(HTTPStatus.CONFLICT, "X credentials belong to a different account")
+        except Exception as exc:
+            classified = _classify_twikit_error(exc)
+            if classified.status not in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
+                raise classified from exc
+            identity = None
+        self._identity = identity
+        self._verified_until = time.monotonic() + 60
+        return identity
+
+    async def replace_credentials(self, cookies: dict[str, str]) -> XUserRef:
+        if self._cookies.get("auth_token") and not self._account_id:
+            await self.connection()
+        client = self._new_client(cookies)
+        try:
+            identity = await self._verify(client)
+            self._save(cookies, identity)
+        finally:
+            await client.http.aclose()
+        if self._client is not None:
+            await self._client.http.aclose()
+        self._client = None
+        self._identity = identity
+        self._verified_until = time.monotonic() + 60
+        return identity
+
+    def invalidate_status(self) -> None:
+        self._verified_until = 0
+
+    async def get_home_latest(self, count: int, after: int = 0) -> list[TweetItem]:
         client = await self._ensure_client()
         try:
-            tweets = await client.get_latest_timeline(count=count)
+            return await collect_posts(await client.get_latest_timeline(count=count), after)
         except Exception as exc:
             raise _classify_twikit_error(exc) from exc
-        return [_tweet_from_twikit(t) for t in tweets]
 
-    async def get_user_tweets(self, handle: str, count: int) -> tuple[XUserRef, list[TweetItem]]:
+    async def get_user_tweets(self, handle: str, count: int, after: int = 0) -> tuple[XUserRef, list[TweetItem]]:
         client = await self._ensure_client()
         try:
             user = await client.get_user_by_screen_name(handle)
-            tweets = await user.get_tweets("Tweets", count=count)
+            tweets = await collect_posts(await user.get_tweets("Tweets", count=count), after)
         except Exception as exc:
             raise _classify_twikit_error(exc) from exc
         ref = XUserRef(user_id=str(user.id), handle=str(user.screen_name), name=str(getattr(user, "name", "") or ""))
-        return ref, [_tweet_from_twikit(t) for t in tweets]
+        return ref, tweets
 
-    async def get_list_tweets(self, list_id: str, count: int) -> list[TweetItem]:
+    async def get_list_tweets(self, list_id: str, count: int, after: int = 0) -> list[TweetItem]:
         client = await self._ensure_client()
         try:
-            tweets = await client.get_list_tweets(list_id, count=count)
+            return await collect_posts(await client.get_list_tweets(list_id, count=count), after)
         except Exception as exc:
             raise _classify_twikit_error(exc) from exc
-        return [_tweet_from_twikit(t) for t in tweets]
 
-    async def _resolve_user(self, handle: str) -> XUserRef:
+    async def resolve_user(self, handle: str) -> XUserRef:
         client = await self._ensure_client()
         try:
             user = await client.get_user_by_screen_name(handle)
@@ -307,18 +380,22 @@ class TwikitBackend:
             raise _classify_twikit_error(exc) from exc
         return XUserRef(user_id=str(user.id), handle=str(user.screen_name), name=str(getattr(user, "name", "") or ""))
 
-    async def follow_user(self, handle: str) -> XUserRef:
+    async def follow_user(self, handle: str, target_id: str = "") -> XUserRef:
         client = await self._ensure_client()
-        ref = await self._resolve_user(handle)
+        ref = await self.resolve_user(handle)
+        if target_id and ref.user_id != target_id:
+            raise XBridgeError(HTTPStatus.CONFLICT, "X target changed after approval")
         try:
             await client.follow_user(ref.user_id)
         except Exception as exc:
             raise _classify_twikit_error(exc) from exc
         return ref
 
-    async def unfollow_user(self, handle: str) -> XUserRef:
+    async def unfollow_user(self, handle: str, target_id: str = "") -> XUserRef:
         client = await self._ensure_client()
-        ref = await self._resolve_user(handle)
+        ref = await self.resolve_user(handle)
+        if target_id and ref.user_id != target_id:
+            raise XBridgeError(HTTPStatus.CONFLICT, "X target changed after approval")
         try:
             await client.unfollow_user(ref.user_id)
         except Exception as exc:
@@ -327,7 +404,7 @@ class TwikitBackend:
 
     async def add_list_member(self, list_id: str, handle: str) -> XUserRef:
         client = await self._ensure_client()
-        ref = await self._resolve_user(handle)
+        ref = await self.resolve_user(handle)
         try:
             await client.add_list_member(list_id, ref.user_id)
         except Exception as exc:
@@ -336,7 +413,7 @@ class TwikitBackend:
 
     async def remove_list_member(self, list_id: str, handle: str) -> XUserRef:
         client = await self._ensure_client()
-        ref = await self._resolve_user(handle)
+        ref = await self.resolve_user(handle)
         try:
             await client.remove_list_member(list_id, ref.user_id)
         except Exception as exc:
@@ -357,10 +434,15 @@ class _WriteGuard:
     daily_unfollow_limit: int = DEFAULT_DAILY_UNFOLLOW_LIMIT
     clock: Callable[[], float] = time.monotonic
     now_utc: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
+    state: sqlite3.Connection | None = None
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _last_write_at: float = 0.0
     _day_key: str = ""
     _counts: dict[str, int] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.state is not None:
+            self.state.execute("CREATE TABLE IF NOT EXISTS write_quota (action TEXT PRIMARY KEY, day TEXT NOT NULL, used INTEGER NOT NULL, attempted_at REAL NOT NULL)")
 
     def _roll_day(self) -> None:
         today = self.now_utc().strftime("%Y-%m-%d")
@@ -373,16 +455,28 @@ class _WriteGuard:
             self._roll_day()
             limit = self.daily_follow_limit if action == "follow" else self.daily_unfollow_limit if action == "unfollow" else 100
             used = self._counts.get(action, 0)
+            now_wall = self.now_utc().timestamp()
+            if self.state is not None:
+                row = self.state.execute("SELECT day, used FROM write_quota WHERE action = ?", (action,)).fetchone()
+                used = row[1] if row and row[0] == self._day_key else 0
+                last_attempt = self.state.execute("SELECT COALESCE(MAX(attempted_at), 0) FROM write_quota").fetchone()[0]
+                if now_wall - last_attempt < self.cooldown_seconds:
+                    raise XBridgeError(HTTPStatus.TOO_MANY_REQUESTS, "write cooldown active")
             if used >= limit:
                 raise XBridgeError(HTTPStatus.TOO_MANY_REQUESTS, f"daily {action} limit reached ({used}/{limit})")
             now_mono = self.clock()
             if self._last_write_at > 0 and (now_mono - self._last_write_at) < self.cooldown_seconds:
                 remaining = self.cooldown_seconds - (now_mono - self._last_write_at)
                 raise XBridgeError(HTTPStatus.TOO_MANY_REQUESTS, f"write cooldown active, retry in {remaining:.1f}s")
-            ref = await fn()
-            self._last_write_at = self.clock()
             self._counts[action] = used + 1
-            return ref, max(0, limit - self._counts[action])
+            self._last_write_at = now_mono
+            if self.state is not None:
+                with self.state:
+                    self.state.execute(
+                        "INSERT INTO write_quota VALUES (?, ?, ?, ?) ON CONFLICT(action) DO UPDATE SET day = excluded.day, used = excluded.used, attempted_at = excluded.attempted_at",
+                        (action, self._day_key, used + 1, now_wall),
+                    )
+            return await fn(), limit - used - 1
 
 
 def normalize_handle(raw: str) -> str:
@@ -399,9 +493,23 @@ def normalize_list_id(raw: str) -> str:
     return list_id
 
 
+def valid_cookie(value: Any) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9._%+=~/-]{1,512}", value))
+
+
+async def request_object(request: web.Request) -> dict[str, Any]:
+    value = await request.json()
+    if not isinstance(value, dict):
+        raise XBridgeError(HTTPStatus.BAD_REQUEST, "expected a JSON object")
+    return value
+
+
 def create_app(
-    backend: XBackend,
+    backend: TwikitBackend,
     *,
+    read_token: str,
+    write_token: str,
+    state: sqlite3.Connection | None = None,
     cache_ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS,
     write_cooldown_seconds: float = DEFAULT_WRITE_COOLDOWN_SECONDS,
     daily_follow_limit: int = DEFAULT_DAILY_FOLLOW_LIMIT,
@@ -410,56 +518,88 @@ def create_app(
     clock: Callable[[], float] = time.monotonic,
     now_utc: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> web.Application:
-    cache: dict[str, _CacheEntry] = {}
-    inflight: dict[str, asyncio.Lock] = {}
+    if not all(valid_cookie(token) and len(token) >= 32 for token in (read_token, write_token)) or read_token == write_token:
+        raise ValueError("X Bridge requires distinct read and write tokens")
+    if not 1 <= feed_count <= 100 or not 0 <= cache_ttl_seconds <= 300 or not 10 <= write_cooldown_seconds <= 3600:
+        raise ValueError("X Bridge limits or intervals are invalid")
+    cache: OrderedDict[tuple[str, int], _CacheEntry] = OrderedDict()
+    operation_lock = asyncio.Lock()
     write_guard = _WriteGuard(
         cooldown_seconds=write_cooldown_seconds,
         daily_follow_limit=daily_follow_limit,
         daily_unfollow_limit=daily_unfollow_limit,
         clock=clock,
         now_utc=now_utc,
+        state=state,
     )
 
-    async def cached_rss(key: str, builder: Callable[[], Awaitable[str]]) -> web.Response:
-        now_mono = clock()
-        entry = cache.get(key)
-        if entry and entry.expires_at > now_mono:
-            return web.Response(text=entry.xml, content_type="application/rss+xml", charset="utf-8", headers={"Cache-Control": "no-store"})
-        lock = inflight.setdefault(key, asyncio.Lock())
-        async with lock:
-            now_mono = clock()
-            entry = cache.get(key)
-            if entry and entry.expires_at > now_mono:
-                return web.Response(text=entry.xml, content_type="application/rss+xml", charset="utf-8", headers={"Cache-Control": "no-store"})
-            xml = await builder()
+    async def cached_rss(key: str, request: web.Request, builder: Callable[[int], Awaitable[str]]) -> web.Response:
+        after = int(normalize_list_id(request.query.get("after", "0")))
+        cache_key = (key, after)
+        entry = cache.pop(cache_key, None)
+        if entry and entry.expires_at > clock():
+            xml = entry.xml
+            cache[cache_key] = entry
+        else:
+            xml = await builder(after)
             if cache_ttl_seconds > 0:
-                cache[key] = _CacheEntry(xml=xml, expires_at=clock() + cache_ttl_seconds)
-            return web.Response(text=xml, content_type="application/rss+xml", charset="utf-8", headers={"Cache-Control": "no-store"})
+                cache[cache_key] = _CacheEntry(xml=xml, expires_at=clock() + cache_ttl_seconds)
+                if len(cache) > 32:
+                    cache.popitem(last=False)
+        return web.Response(text=xml, content_type="application/rss+xml", charset="utf-8", headers={"Cache-Control": "no-store"})
 
     @web.middleware
     async def error_middleware(request: web.Request, handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> web.StreamResponse:
         try:
-            return await handler(request)
+            if request.path == "/healthz":
+                return await handler(request)
+            expected = read_token if request.method in ("GET", "HEAD") else write_token
+            supplied = request.headers.get("Authorization", "").encode()
+            if not hmac.compare_digest(supplied, f"Bearer {expected}".encode()):
+                raise XBridgeError(HTTPStatus.UNAUTHORIZED, "bridge authorization required")
+            async with asyncio.timeout(35), operation_lock:
+                if request.path not in ("/status", "/credentials"):
+                    identity = await backend.connection()
+                    if identity is None:
+                        raise XBridgeError(HTTPStatus.UNAUTHORIZED, "X credentials are not connected")
+                    request["x_account_id"] = identity.user_id
+                return await handler(request)
         except XBridgeError as exc:
+            if exc.status == HTTPStatus.UNAUTHORIZED and exc.message != "bridge authorization required":
+                backend.invalidate_status()
+                cache.clear()
             return web.json_response({"ok": False, "error": exc.message}, status=exc.status, headers={"Cache-Control": "no-store"})
         except json.JSONDecodeError:
             return web.json_response({"ok": False, "error": "invalid json body"}, status=HTTPStatus.BAD_REQUEST, headers={"Cache-Control": "no-store"})
         except web.HTTPException:
             raise
         except Exception as exc:
-            logger.exception("unhandled bridge error: %s", exc)
-            return web.json_response({"ok": False, "error": "internal bridge error"}, status=HTTPStatus.BAD_GATEWAY, headers={"Cache-Control": "no-store"})
+            classified = _classify_twikit_error(exc)
+            logger.warning("X Bridge 请求失败，异常类型为 %s", type(exc).__name__)
+            return web.json_response({"ok": False, "error": classified.message}, status=classified.status, headers={"Cache-Control": "no-store"})
 
     async def healthz(_: web.Request) -> web.Response:
         return web.json_response({"ok": True}, headers={"Cache-Control": "no-store"})
 
     async def status(_: web.Request) -> web.Response:
-        connected = await backend.is_connected()
-        return web.json_response({"connected": connected, "mode": "twikit"}, headers={"Cache-Control": "no-store"})
+        identity = await backend.connection()
+        return web.json_response({"connected": identity is not None, "handle": identity.handle if identity else ""}, headers={"Cache-Control": "no-store"})
 
-    async def home_latest(_: web.Request) -> web.Response:
-        async def build() -> str:
-            items = await backend.get_home_latest(feed_count)
+    async def credentials(request: web.Request) -> web.Response:
+        body = await request_object(request)
+        if not all(valid_cookie(body.get(name)) for name in ("auth_token", "ct0")):
+            raise XBridgeError(HTTPStatus.BAD_REQUEST, "auth_token and ct0 are required")
+        identity = await backend.replace_credentials({name: body[name] for name in ("auth_token", "ct0")})
+        cache.clear()
+        return web.json_response({"connected": True, "handle": identity.handle}, headers={"Cache-Control": "no-store"})
+
+    async def resolve_user(request: web.Request) -> web.Response:
+        ref = await backend.resolve_user(normalize_handle(request.match_info["handle"]))
+        return web.json_response({"user_id": ref.user_id, "handle": ref.handle, "account_id": request["x_account_id"]}, headers={"Cache-Control": "no-store"})
+
+    async def home_latest(request: web.Request) -> web.Response:
+        async def build(after: int) -> str:
+            items = await backend.get_home_latest(feed_count, after)
             return render_rss_xml(
                 title="X Following (Latest)",
                 link="https://x.com/home",
@@ -467,12 +607,12 @@ def create_app(
                 items=items,
                 now=now_utc(),
             )
-        return await cached_rss("home_latest", build)
+        return await cached_rss("home_latest", request, build)
 
     async def user_feed(request: web.Request) -> web.Response:
         handle = normalize_handle(request.match_info["handle"])
-        async def build() -> str:
-            ref, items = await backend.get_user_tweets(handle, feed_count)
+        async def build(after: int) -> str:
+            ref, items = await backend.get_user_tweets(handle, feed_count, after)
             display = f"{ref.name} (@{ref.handle})" if ref.name else f"@{ref.handle}"
             return render_rss_xml(
                 title=f"X - {display}",
@@ -481,12 +621,12 @@ def create_app(
                 items=items,
                 now=now_utc(),
             )
-        return await cached_rss(f"user:{handle}", build)
+        return await cached_rss(f"user:{handle}", request, build)
 
     async def list_feed(request: web.Request) -> web.Response:
         list_id = normalize_list_id(request.match_info["list_id"])
-        async def build() -> str:
-            items = await backend.get_list_tweets(list_id, feed_count)
+        async def build(after: int) -> str:
+            items = await backend.get_list_tweets(list_id, feed_count, after)
             return render_rss_xml(
                 title=f"X List #{list_id}",
                 link=f"https://x.com/i/lists/{list_id}",
@@ -494,53 +634,61 @@ def create_app(
                 items=items,
                 now=now_utc(),
             )
-        return await cached_rss(f"list:{list_id}", build)
+        return await cached_rss(f"list:{list_id}", request, build)
 
     async def follow_user(request: web.Request) -> web.Response:
-        body = await request.json()
+        body = await request_object(request)
+        if "account_id" in body and body["account_id"] != request["x_account_id"]:
+            raise XBridgeError(HTTPStatus.CONFLICT, "X account changed after approval")
         handle = normalize_handle(body.get("handle", ""))
-        ref, remaining = await write_guard.run("follow", lambda: backend.follow_user(handle))
-        cache.pop("home_latest", None)
+        target = normalize_list_id(body["target_id"]) if "target_id" in body else ""
+        ref, remaining = await write_guard.run("follow", lambda: backend.follow_user(handle, target))
+        cache.clear()
         return web.json_response(
             {"ok": True, "action": "follow", "handle": ref.handle, "user_id": ref.user_id, "following": True, "daily_remaining": remaining},
             headers={"Cache-Control": "no-store"},
         )
 
     async def unfollow_user(request: web.Request) -> web.Response:
-        body = await request.json()
+        body = await request_object(request)
+        if "account_id" in body and body["account_id"] != request["x_account_id"]:
+            raise XBridgeError(HTTPStatus.CONFLICT, "X account changed after approval")
         handle = normalize_handle(body.get("handle", ""))
-        ref, remaining = await write_guard.run("unfollow", lambda: backend.unfollow_user(handle))
-        cache.pop("home_latest", None)
+        target = normalize_list_id(body["target_id"]) if "target_id" in body else ""
+        ref, remaining = await write_guard.run("unfollow", lambda: backend.unfollow_user(handle, target))
+        cache.clear()
         return web.json_response(
             {"ok": True, "action": "unfollow", "handle": ref.handle, "user_id": ref.user_id, "following": False, "daily_remaining": remaining},
             headers={"Cache-Control": "no-store"},
         )
 
     async def list_add(request: web.Request) -> web.Response:
-        body = await request.json()
+        body = await request_object(request)
         list_id = normalize_list_id(body.get("list_id", ""))
         handle = normalize_handle(body.get("handle", ""))
         ref, remaining = await write_guard.run("list_add", lambda: backend.add_list_member(list_id, handle))
-        cache.pop(f"list:{list_id}", None)
+        cache.clear()
         return web.json_response(
             {"ok": True, "action": "list_add", "list_id": list_id, "handle": ref.handle, "user_id": ref.user_id, "daily_remaining": remaining},
             headers={"Cache-Control": "no-store"},
         )
 
     async def list_remove(request: web.Request) -> web.Response:
-        body = await request.json()
+        body = await request_object(request)
         list_id = normalize_list_id(body.get("list_id", ""))
         handle = normalize_handle(body.get("handle", ""))
         ref, remaining = await write_guard.run("list_remove", lambda: backend.remove_list_member(list_id, handle))
-        cache.pop(f"list:{list_id}", None)
+        cache.clear()
         return web.json_response(
             {"ok": True, "action": "list_remove", "list_id": list_id, "handle": ref.handle, "user_id": ref.user_id, "daily_remaining": remaining},
             headers={"Cache-Control": "no-store"},
         )
 
-    app = web.Application(middlewares=[error_middleware])
+    app = web.Application(middlewares=[error_middleware], client_max_size=4096)
     app.router.add_get("/healthz", healthz)
     app.router.add_get("/status", status)
+    app.router.add_put("/credentials", credentials)
+    app.router.add_get("/x/user/{handle}", resolve_user)
     app.router.add_get("/twitter/home_latest", home_latest)
     app.router.add_get("/twitter/user/{handle}", user_feed)
     app.router.add_get("/twitter/list/{list_id}", list_feed)
@@ -559,9 +707,14 @@ def main() -> None:
         auth_token=os.environ.get("X_AUTH_TOKEN", ""),
         ct0=os.environ.get("X_CT0", ""),
     )
-    backend = TwikitBackend(cookies=cookies, locale=os.environ.get("X_LOCALE", "en-US"))
+    cipher = Fernet(os.environ["X_BRIDGE_STATE_KEY"].encode())
+    state = sqlite3.connect(os.environ["X_BRIDGE_STATE_DB"])
+    backend = TwikitBackend(cookies=cookies, locale=os.environ.get("X_LOCALE", "en-US"), state=state, cipher=cipher)
     app = create_app(
         backend,
+        read_token=os.environ["X_BRIDGE_READ_TOKEN"],
+        write_token=os.environ["X_BRIDGE_WRITE_TOKEN"],
+        state=state,
         cache_ttl_seconds=float(os.environ.get("X_CACHE_TTL_SECONDS", str(DEFAULT_CACHE_TTL_SECONDS))),
         write_cooldown_seconds=float(os.environ.get("X_WRITE_COOLDOWN_SECONDS", str(DEFAULT_WRITE_COOLDOWN_SECONDS))),
         daily_follow_limit=int(os.environ.get("X_DAILY_FOLLOW_LIMIT", str(DEFAULT_DAILY_FOLLOW_LIMIT))),

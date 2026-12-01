@@ -43,6 +43,7 @@ jobs:
         run: |
           docker run --rm --network host -v "${GITHUB_WORKSPACE}/migrations:/migrations:ro" migrate/migrate:v4.19.1 -path /migrations -database "$AGENT_COMPLETION_DATABASE_URL" up
           go test ./internal/repository -run '^(TestAgentTurnCompletionDatabaseTransaction|TestFeedVisibilityAndCursorPostgres|TestSlackQueueAndNotificationPostgres)$' -count=1 -v
+          go test ./internal/service -run '^TestXApprovalOwnershipExecutionAndPersistencePostgres$' -count=1 -v
       - run: go vet ./...
       # 官方 v1.64.8 二进制是 go1.24 构建的，拒绝分析 go1.26 模块；用仓库工具链源码安装同版本。
       - name: Install golangci-lint
@@ -56,6 +57,21 @@ jobs:
       - run: npm run build --prefix web
       - run: helm lint deploy/helm/messagefeed -f deploy/helm/messagefeed/values-k3s.yaml
       - run: helm template messagefeed deploy/helm/messagefeed --namespace messagefeed -f deploy/helm/messagefeed/values-k3s.yaml >/dev/null
+      - name: Render enabled X modes
+        run: |
+          helm template messagefeed deploy/helm/messagefeed -f deploy/helm/messagefeed/values-k3s.yaml \
+            --set 'communitySources.xBrowserUsers={1}' --set-string communitySources.xBrowserImage=browser:ci \
+            --set-string communitySources.xBrowserBindingSecret=x-browser-bindings >/dev/null
+          helm template messagefeed deploy/helm/messagefeed -f deploy/helm/messagefeed/values-k3s.yaml \
+            --set 'communitySources.xBrowserUsers={1,2}' --set-string communitySources.xMode=lightweight \
+            --set-string communitySources.xBridgeImage=messagefeed-x-rss-bridge:ci \
+            --set-string communitySources.xBridgeBindingSecret=x-bridge-bindings >/dev/null
+      - name: Build and test X RSS bridge
+        run: |
+          docker build -t messagefeed-x-rss-bridge:ci deploy/x-rss-bridge
+          docker run --rm --network none --entrypoint python3 \
+            -v "$PWD/deploy/x-rss-bridge/test_server.py:/app/test_server.py:ro" \
+            messagefeed-x-rss-bridge:ci -B -m unittest -v test_server
 
   publish:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -89,6 +105,11 @@ jobs:
           target: web
           push: true
           tags: ${{ env.IMAGE_REGISTRY }}/messagefeed-web:${{ env.IMAGE_TAG }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: deploy/x-rss-bridge
+          push: true
+          tags: ${{ env.IMAGE_REGISTRY }}/messagefeed-x-rss-bridge:${{ env.IMAGE_TAG }}
 
   deploy-staging:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -138,6 +159,14 @@ jobs:
       # staging 范围：不用生产 Tunnel（避免双连接器分流）、不跑观测栈、单副本减负载；
       # StorageClass 是集群级资源，归生产 release 所有，staging 不接管。
       - run: |
+          x_bridge_args=()
+          if [[ -n "$X_BRIDGE_USERS" ]]; then
+            [[ "$X_BRIDGE_USERS" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]]
+            [[ "$X_BRIDGE_BINDING_SECRET" =~ ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$ ]]
+            x_bridge_args=(--set-string communitySources.xMode=lightweight
+              --set "communitySources.xBrowserUsers={$X_BRIDGE_USERS}"
+              --set-string "communitySources.xBridgeBindingSecret=$X_BRIDGE_BINDING_SECRET")
+          fi
           helm upgrade --install messagefeed-staging deploy/helm/messagefeed \
             --namespace messagefeed-staging --create-namespace \
             --reset-then-reuse-values \
@@ -160,8 +189,13 @@ jobs:
             --set workers.notification.image.tag="$IMAGE_TAG" \
             --set web.image.repository="$IMAGE_REGISTRY/messagefeed-web" \
             --set web.image.tag="$IMAGE_TAG" \
+            --set-string communitySources.xBridgeImage="$IMAGE_REGISTRY/messagefeed-x-rss-bridge:$IMAGE_TAG" \
+            "${x_bridge_args[@]}" \
             --set imagePullSecrets[0].name=ghcr-pull \
             --atomic --wait --wait-for-jobs --timeout 10m
+        env:
+          X_BRIDGE_USERS: ${{ vars.MESSAGEFEED_X_BRIDGE_USERS }}
+          X_BRIDGE_BINDING_SECRET: ${{ vars.MESSAGEFEED_X_BRIDGE_BINDING_SECRET }}
       # 冒烟失败即回滚到上一 revision（--atomic 只覆盖升级过程本身的失败）。
       - name: Smoke check (rollback on failure)
         run: |
@@ -212,6 +246,14 @@ jobs:
             --dry-run=client -o yaml | kubectl apply -f -
       # 生产发布：保留 values-k3s 生产值（双副本、Tunnel、观测栈、迁移），仅将镜像切换为 CI 不可变产物。
       - run: |
+          x_bridge_args=()
+          if [[ -n "$X_BRIDGE_USERS" ]]; then
+            [[ "$X_BRIDGE_USERS" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]]
+            [[ "$X_BRIDGE_BINDING_SECRET" =~ ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$ ]]
+            x_bridge_args=(--set-string communitySources.xMode=lightweight
+              --set "communitySources.xBrowserUsers={$X_BRIDGE_USERS}"
+              --set-string "communitySources.xBridgeBindingSecret=$X_BRIDGE_BINDING_SECRET")
+          fi
           helm upgrade --install messagefeed deploy/helm/messagefeed \
             --namespace messagefeed \
             --reset-then-reuse-values \
@@ -222,8 +264,13 @@ jobs:
             --set workers.notification.image.tag="$IMAGE_TAG" \
             --set web.image.repository="$IMAGE_REGISTRY/messagefeed-web" \
             --set web.image.tag="$IMAGE_TAG" \
+            --set-string communitySources.xBridgeImage="$IMAGE_REGISTRY/messagefeed-x-rss-bridge:$IMAGE_TAG" \
+            "${x_bridge_args[@]}" \
             --set imagePullSecrets[0].name=ghcr-pull \
             --atomic --wait --wait-for-jobs --timeout 10m
+        env:
+          X_BRIDGE_USERS: ${{ vars.MESSAGEFEED_X_BRIDGE_USERS }}
+          X_BRIDGE_BINDING_SECRET: ${{ vars.MESSAGEFEED_X_BRIDGE_BINDING_SECRET }}
       - name: Smoke check (rollback on failure)
         run: |
           if ! kubectl -n messagefeed rollout status deployment/messagefeed-api --timeout=240s; then

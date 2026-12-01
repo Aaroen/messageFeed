@@ -20,7 +20,7 @@ export async function getAgentApproval(token: string) {
 }
 
 export async function approveAgentApproval(token: string) {
-  const response = await apiClient.post<APIEnvelope<AgentApprovalDetail>>(`/api/v1/agent/approvals/${token}/approve`)
+  const response = await apiClient.post<APIEnvelope<AgentApprovalDetail>>(`/api/v1/agent/approvals/${token}/approve`, undefined, { timeout: 50000 })
   return response.data.data
 }
 
@@ -30,7 +30,7 @@ export async function rejectAgentApproval(token: string) {
 }
 
 export async function approveAgentApprovalRecord(id: number) {
-  const response = await apiClient.post<APIEnvelope<AgentApprovalDetail>>(`/api/v1/agent/approval-records/${id}/approve`)
+  const response = await apiClient.post<APIEnvelope<AgentApprovalDetail>>(`/api/v1/agent/approval-records/${id}/approve`, undefined, { timeout: 50000 })
   return response.data.data
 }
 

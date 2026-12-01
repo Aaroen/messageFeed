@@ -376,9 +376,10 @@ communitySources:
   wechatImage: ghcr.io/rachelos/we-mp-rss@sha256:125472e8a58a05f02b930ba2b958575ffc87378743d9491383b13390f709215e
   wechatUsers: []
   wechatBindingSecret: ""
-  xMode: "lightweight"
+  xMode: "browser"
   xBridgeImage: ""
-  xBridgeCookiesSecret: ""
+  xBridgeBindingSecret: ""
+  xBridgeSecretPrefix: "messagefeed-x-bridge"
   xNodeSelector: {}
   xBrowserImage: ""
   xRSSHubImage: diygod/rsshub@sha256:0a590539bd1eb6d67ce48fb9ae440567d3b6bb85a97f6cbf0f52691530c9a0bb

@@ -318,6 +318,7 @@ type agentP0CapabilityExecutor struct {
 	webFetcher       agentWebFetcher
 	firecrawl        *firecrawlMCP
 	xConnector       *XConnector
+	xApprovalURL     func(string) string
 	factRetriever    *agentFactRetriever
 	now              func() time.Time
 }

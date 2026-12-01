@@ -72,6 +72,7 @@ func TestToolOutcomeForStatus(t *testing.T) {
 		evidenceUsable bool
 	}{
 		{"succeeded", "succeeded", domain.AgentRunStatusSucceeded, domain.AgentTraceEventSucceeded, domain.AgentPlanStepStatusCompleted, false, true},
+		{"approval_created", "approval_created", domain.AgentRunStatusSucceeded, domain.AgentTraceEventSucceeded, domain.AgentPlanStepStatusCompleted, false, false},
 		{"empty", "empty", domain.AgentRunStatusSucceeded, domain.AgentTraceEventSucceeded, domain.AgentPlanStepStatusSkipped, false, false},
 		{"skipped", "skipped", domain.AgentRunStatusCanceled, domain.AgentTraceEventSkipped, domain.AgentPlanStepStatusSkipped, false, false},
 		{"failed", "failed", domain.AgentRunStatusFailed, domain.AgentTraceEventFailed, domain.AgentPlanStepStatusFailed, true, false},

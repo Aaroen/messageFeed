@@ -1,15 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useId } from 'vue'
 import { AxiosError } from 'axios'
 import { apiClient, formatAPIError } from '@/api/client'
 
 const endpoint = '/api/v1/community/x'
 type Envelope<Value> = { data: Value }
 type Subscription = { source: { id: number; name: string }; item_count: number }
+type Connection = { connected: boolean; mode: 'browser' | 'lightweight'; handle?: string }
 const emit = defineEmits<{ subscribed: []; openSource: [source: { id: number; name: string; kind: 'subscriptions' }] }>()
 const props = defineProps<{ followingSubscribed: boolean }>()
 const available = ref(false)
 const connected = ref(false)
+const mode = ref<Connection['mode']>()
+const handle = ref('')
+const credentialsOpen = ref(false)
+const credentialPending = ref(false)
+const credentialID = useId()
 const error = ref('')
 const pending = ref(false)
 const account = ref('')
@@ -19,15 +25,42 @@ const dialog = ref<HTMLDialogElement | null>(null)
 const clipboardInput = ref<HTMLInputElement | null>(null)
 const pasteFeedback = ref('')
 const pasting = ref(false)
-const displayStatus = computed(() => connected.value ? '已连接。推文显示在订阅信息流中。' : '连接 X 账号，同步关注动态和指定账号的推文。')
+const displayStatus = computed(() => connected.value ? (handle.value ? `已连接 @${handle.value}。` : '已连接 X。') : '连接 X 账号后可以订阅关注动态和指定账号。')
 const lifecycle = new AbortController()
 let login: AbortController | undefined
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 
 async function readStatus(signal: AbortSignal) {
-  const response = await apiClient.get<Envelope<{ connected: boolean }>>(endpoint, { signal })
-  connected.value = response.data.data.connected
+  const response = await apiClient.get<Envelope<Connection>>(endpoint, { signal, timeout: 43000 })
+  applyStatus(response.data.data)
   return connected.value
+}
+
+function applyStatus(status: Connection) {
+  connected.value = status.connected
+  mode.value = status.mode
+  handle.value = status.handle || ''
+}
+
+async function saveCredentials(event: SubmitEvent) {
+  const form = event.currentTarget as HTMLFormElement
+  if (credentialPending.value) return
+  const fields = new FormData(form)
+  credentialPending.value = true
+  error.value = ''
+  try {
+    const response = await apiClient.post<Envelope<Connection>>(`${endpoint}/credentials`, {
+      auth_token: String(fields.get('auth_token') || '').trim(),
+      ct0: String(fields.get('ct0') || '').trim(),
+    }, { signal: lifecycle.signal, timeout: 43000 })
+    applyStatus(response.data.data)
+    credentialsOpen.value = false
+  } catch (cause) {
+    if (!lifecycle.signal.aborted) error.value = formatAPIError(cause)
+  } finally {
+    form.reset()
+    credentialPending.value = false
+  }
 }
 
 onMounted(async () => {
@@ -164,13 +197,25 @@ async function subscribe(name: string) {
       <h2>X</h2>
       <p role="status">{{ displayStatus }}</p>
     </div>
-    <button v-if="available && !connected" class="sources-button" type="button" @click="openBrowser">连接 X</button>
+    <button v-if="available && mode === 'browser' && !connected" class="sources-button" type="button" @click="openBrowser">连接 X</button>
+    <button v-if="mode === 'lightweight'" class="sources-button" type="button" :aria-expanded="credentialsOpen" :aria-controls="credentialID" :disabled="credentialPending" @click="credentialsOpen = !credentialsOpen">
+      {{ credentialsOpen ? '关闭凭据表单' : connected ? '更新 X 凭据' : '绑定 X 账号' }}
+    </button>
+    <form v-if="credentialsOpen" :id="credentialID" class="x-browser__credentials" :action="`${endpoint}/credentials`" method="post" :aria-labelledby="`${credentialID}-title`" :aria-describedby="`${credentialID}-help`" @submit.prevent="saveCredentials">
+      <strong :id="`${credentialID}-title`">X 账号凭据</strong>
+      <p :id="`${credentialID}-help`">填写同一个 X 账号的两个会话 Cookie。凭据经验证后加密保存，仅用于该账号的订阅和已批准操作。</p>
+      <label :for="`${credentialID}-auth`">auth_token（必填）</label>
+      <input :id="`${credentialID}-auth`" class="sources-input" type="password" name="auth_token" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="512" required />
+      <label :for="`${credentialID}-ct0`">ct0（必填）</label>
+      <input :id="`${credentialID}-ct0`" class="sources-input" type="password" name="ct0" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="512" required />
+      <button class="sources-button" type="submit" :disabled="credentialPending">{{ credentialPending ? '正在验证…' : '验证并保存' }}</button>
+    </form>
     <button v-if="connected" class="sources-button" type="button" :disabled="pending" @click="subscribe('')">
       {{ followingSubscribed ? '刷新关注动态' : '订阅关注动态' }}
     </button>
     <form v-if="connected" class="x-browser__row" @submit.prevent="subscribe(account)">
-      <input v-model.trim="account" class="sources-input" aria-label="X 用户名" placeholder="@用户名" maxlength="16" autocapitalize="none" :spellcheck="false" required />
-      <button class="sources-button" type="submit" :disabled="pending || !account">订阅此账号</button>
+      <input v-model.trim="account" class="sources-input" :aria-label="mode === 'lightweight' ? 'X 用户名或列表 ID' : 'X 用户名'" :placeholder="mode === 'lightweight' ? '@用户名 或 list:列表ID' : '@用户名'" :maxlength="mode === 'lightweight' ? 29 : 16" autocapitalize="none" :spellcheck="false" required />
+      <button class="sources-button" type="submit" :disabled="pending">{{ mode === 'lightweight' ? '添加订阅' : '订阅此账号' }}</button>
     </form>
     <p v-if="error" class="x-browser__wide" role="alert">{{ error }}</p>
     <p v-if="pending" class="x-browser__wide" role="status">正在同步推文…</p>
@@ -224,6 +269,22 @@ async function subscribe(name: string) {
   flex: 1 1 200px;
   min-width: 0;
   font-size: max(16px, 1em);
+}
+
+.x-browser__credentials {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+
+.x-browser__credentials input {
+  min-width: 0;
+  min-height: 48px;
+  font-size: max(1rem, 1em);
+}
+
+.x-browser__credentials button {
+  justify-self: start;
 }
 
 .x-browser__wide {

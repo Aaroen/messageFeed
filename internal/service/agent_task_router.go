@@ -98,7 +98,7 @@ func (s *AgentConversationService) classifyAgentTaskRoute(ctx context.Context, a
 		"message_type":       input.MsgType,
 		"user_message":       strings.TrimSpace(input.TextContent),
 		"current_time":       s.now().UTC().Format(time.RFC3339),
-		"capabilities":       s.mainAgentCapabilityCatalog(),
+		"capabilities":       s.mainAgentCapabilityCatalog(account.UserID),
 		"context_projection": contextProjection,
 	}
 	routeCtx := WithAgentLLMCallContext(ctx, AgentLLMCallContext{
