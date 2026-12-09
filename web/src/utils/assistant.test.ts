@@ -84,10 +84,10 @@ describe('助理事件与执行树', () => {
     } finally { app.unmount() }
   })
 
-  it('执行详情收起时仍然显示规划阶段的模型思考', async () => {
+  it('执行详情收起时仍然显示规划阶段的模型思考，并在执行详情展示耗时', async () => {
     const runs: AgentActivity[] = Array.from({ length: 7 }, (_, index) => ({
       id: index + 1, parent_run_id: 0, turn_id: 1, kind: 'model', status: 'succeeded', stage: 'planning',
-      started_at: '2026-11-17T00:00:00Z', updated_at: '2026-11-17T00:00:00Z',
+      started_at: '2026-11-17T00:00:00Z', completed_at: '2026-11-17T00:00:04Z', updated_at: '2026-11-17T00:00:04Z',
     }))
     const items = [{ run_id: 7, turn_id: 1, item_id: 'thinking', kind: 'reasoning', content: '正在制定检索计划。', stage: 'planning', name: '', phase: '', model_key: '' }] as AgentStreamItem[]
     const element = document.createElement('div')
@@ -95,11 +95,19 @@ describe('助理事件与执行树', () => {
     app.mount(element)
     try {
       await nextTick()
+      expect(element.querySelector('.turn-progress-strip')).toBeNull()
       const [reasoning, execution] = element.querySelectorAll('details')
       expect(reasoning?.open).toBe(true)
       expect(reasoning?.textContent).toContain('正在制定检索计划。')
       expect(execution?.open).toBe(false)
+      expect(execution?.querySelector('summary')?.textContent).toContain('7 项活动 · 4 秒')
       expect(execution?.querySelector('.agent-details-content')).toBeNull()
+      execution!.open = true
+      execution!.dispatchEvent(new Event('toggle'))
+      await nextTick()
+      const durations = element.querySelectorAll('.agent-node-duration')
+      expect(durations.length).toBe(7)
+      expect(durations[0]?.textContent).toBe('4 秒')
     } finally { app.unmount() }
   })
 

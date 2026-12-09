@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { CheckCircle2, Clock, XCircle } from '@lucide/vue'
 import { getAgentActivity, type AgentActivity, type AgentStreamItem } from '@/api/assistant'
 import { formatAPIError } from '@/api/client'
-import { formatDuration, isActiveStatus, readableActivityText, runLabel, statusLabel } from '@/utils/assistant'
+import { formatDuration, isActiveStatus, readableActivityText } from '@/utils/assistant'
 import AgentActivityDisclosure from './AgentActivityDisclosure.vue'
 import AgentReasoningStream from './AgentReasoningStream.vue'
 import AgentRunDetails from './AgentRunDetails.vue'
@@ -17,9 +16,36 @@ const error = ref('')
 let version = 0
 const privateStages = ['evaluation', 'memory_classification', 'repair', 'rerank', 'feedback']
 const activities = computed(() => props.runs.filter((run) => ['model', 'tool'].includes(run.kind) && !privateStages.includes(run.stage ?? '')))
-const progressSteps = computed(() => {
-  const stepRuns = props.runs.filter((run) => !privateStages.includes(run.stage ?? '') && (run.kind === 'tool' || run.kind === 'subagent' || Boolean(run.stage)))
-  return stepRuns.slice(-6)
+const executionDuration = computed(() => {
+  if (!activities.value.length) return ''
+  let earliestStart = ''
+  let earliestMs = Infinity
+  let latestEnd = ''
+  let latestMs = -Infinity
+  let hasActive = false
+  for (const run of activities.value) {
+    const startMs = new Date(run.started_at).getTime()
+    if (Number.isFinite(startMs) && startMs < earliestMs) {
+      earliestMs = startMs
+      earliestStart = run.started_at
+    }
+    if (isActiveStatus(run.status) || !run.completed_at) {
+      hasActive = true
+      continue
+    }
+    const endMs = new Date(run.completed_at).getTime()
+    if (Number.isFinite(endMs) && endMs > latestMs) {
+      latestMs = endMs
+      latestEnd = run.completed_at
+    }
+  }
+  if (!earliestStart) return ''
+  return hasActive || !latestEnd ? formatDuration(earliestStart) : formatDuration(earliestStart, latestEnd)
+})
+const executionMeta = computed(() => {
+  const countText = `${activities.value.length} 项活动`
+  if (!executionDuration.value || executionDuration.value === '—') return countText
+  return `${countText} · ${executionDuration.value}`
 })
 const reasoning = computed(() => props.items
   .filter((item) => item.kind === 'reasoning' && item.content && !privateStages.includes(item.stage))
@@ -44,25 +70,9 @@ watch(() => props.runs.find((run) => run.id === selectedID.value)?.updated_at, (
 </script>
 
 <template>
-  <div v-if="reasoning || activities.length || progressSteps.length" class="turn-activity" aria-label="回复活动">
-    <div v-if="progressSteps.length" class="turn-progress-strip" role="list" aria-label="执行步骤">
-      <div
-        v-for="step in progressSteps"
-        :key="step.id"
-        class="turn-progress-pill"
-        :class="{ active: isActiveStatus(step.status), failed: step.status === 'failed' }"
-        role="listitem"
-        :title="`${runLabel(step)} · ${statusLabel(step.status)}`"
-      >
-        <Clock v-if="isActiveStatus(step.status)" class="turn-progress-icon spinning" aria-hidden="true" />
-        <CheckCircle2 v-else-if="step.status === 'succeeded' || step.status === 'completed'" class="turn-progress-icon ok" aria-hidden="true" />
-        <XCircle v-else class="turn-progress-icon bad" aria-hidden="true" />
-        <span class="turn-progress-label">{{ runLabel(step) }}</span>
-        <span class="turn-progress-time">{{ formatDuration(step.started_at, step.completed_at) }}</span>
-      </div>
-    </div>
+  <div v-if="reasoning || activities.length" class="turn-activity" aria-label="回复活动">
     <AgentReasoningStream v-if="reasoning" :content="reasoning" :active="isActiveStatus(status) && !replying" />
-    <AgentActivityDisclosure v-if="activities.length" kind="execution" :meta="`${activities.length} 项活动`" @toggle-open="executionOpen = $event">
+    <AgentActivityDisclosure v-if="activities.length" kind="execution" :meta="executionMeta" @toggle-open="executionOpen = $event">
       <AgentRunDetails v-if="executionOpen" :runs="activities" :selected-i-d="selectedID" :detail="detail" :loading="loading" :error="error" @select="select" />
     </AgentActivityDisclosure>
   </div>
@@ -70,37 +80,4 @@ watch(() => props.runs.find((run) => run.id === selectedID.value)?.updated_at, (
 
 <style scoped>
 .turn-activity { margin: 0 0 17px; }
-.turn-progress-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-.turn-progress-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--mf-border);
-  background: color-mix(in oklab, var(--mf-surface-muted) 60%, var(--mf-surface));
-  color: var(--mf-text-muted);
-  font-size: 12px;
-  line-height: 1.4;
-}
-.turn-progress-pill.active {
-  border-color: var(--mf-accent-border);
-  background: var(--mf-accent-soft);
-  color: var(--mf-primary-strong);
-}
-.turn-progress-pill.failed {
-  border-color: var(--mf-danger-border);
-  background: var(--mf-danger-bg);
-  color: var(--mf-danger);
-}
-.turn-progress-icon { width: 13px; height: 13px; flex: none; }
-.turn-progress-icon.ok { color: var(--mf-success); }
-.turn-progress-icon.bad { color: var(--mf-danger); }
-.turn-progress-time { opacity: 0.78; font-variant-numeric: tabular-nums; }
-.turn-progress-label { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

@@ -19,6 +19,7 @@ const results = computed(() => (selected.value?.results || []).map(readableActiv
       <button v-for="entry in tree" :key="entry.run.id" type="button" class="agent-run-node" :class="{ selected: selectedID === entry.run.id }" :style="{ paddingLeft: `${12 + Math.min(entry.depth, 6) * 14}px` }" :aria-pressed="selectedID === entry.run.id" @click="emit('select', entry.run.id)">
         <component :is="entry.run.status === 'succeeded' ? Check : isActiveStatus(entry.run.status) ? Clock : X" class="agent-node-icon" aria-hidden="true" />
         <span class="agent-node-copy"><strong>{{ runLabel(entry.run) }}</strong></span>
+        <span class="agent-node-duration">{{ formatDuration(entry.run.started_at, entry.run.completed_at) }}</span>
         <span class="agent-node-state">{{ statusLabel(entry.run.status) }}</span>
       </button>
     </div>
@@ -43,6 +44,7 @@ const results = computed(() => (selected.value?.results || []).map(readableActiv
 .agent-node-icon { color: var(--mf-primary-strong); flex: none; }
 .agent-node-copy { display: grid; gap: 4px; flex: 1; min-width: 0; }
 .agent-node-copy strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-node-duration { color: var(--mf-text-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agent-node-state { color: var(--mf-text-muted); font-size: 12px; white-space: nowrap; }
 .agent-selected-detail { border-top: 1px solid var(--mf-border); padding: 18px; }
 .agent-selected-detail h3 { margin: 0 0 18px; font-size: 14px; font-weight: 600; }
