@@ -50,6 +50,8 @@ describe('api client helpers', () => {
     expect(isBackendUnavailableError(makeAxiosError({ status: 404 }))).toBe(false)
     expect(isBackendUnavailableError(makeAxiosError({ status: 500 }))).toBe(false)
     expect(isBackendUnavailableError(makeAxiosError({ code: 'ERR_CANCELED' }))).toBe(false)
+    expect(isBackendUnavailableError(makeAxiosError({ code: 'ECONNABORTED' }))).toBe(false)
+    expect(formatAPIError(makeAxiosError({ code: 'ECONNABORTED' }))).toBe('请求超时')
   })
 
   it('formats maintenance errors and updates reactive state', () => {

@@ -36,6 +36,7 @@
   --mf-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
 }
 
+html[data-theme='dark'],
 body[data-theme='dark'] {
   color-scheme: dark;
   --mf-page: #111318;

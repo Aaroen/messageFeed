@@ -1,19 +1,41 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 
 import { backendMaintenanceState, checkBackendRecovery } from '@/api/client'
 
 const dismissed = ref(false)
 const retrying = ref(false)
+let recoveryTimer: ReturnType<typeof window.setInterval> | null = null
+
+function stopRecoveryTimer() {
+  if (recoveryTimer !== null) {
+    window.clearInterval(recoveryTimer)
+    recoveryTimer = null
+  }
+}
 
 watch(
   () => backendMaintenanceState.unavailable,
   (unavailable) => {
     if (unavailable) {
       dismissed.value = false
+      if (recoveryTimer === null) {
+        recoveryTimer = window.setInterval(() => {
+          if (!retrying.value) {
+            void checkBackendRecovery()
+          }
+        }, 8000)
+      }
+      return
     }
+    stopRecoveryTimer()
   },
+  { immediate: true },
 )
+
+onBeforeUnmount(() => {
+  stopRecoveryTimer()
+})
 
 async function handleRetry() {
   if (retrying.value) {

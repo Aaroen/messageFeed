@@ -19,7 +19,7 @@ export function apiUrl(path: string, baseURL = API_BASE_URL): string {
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 8000,
+  timeout: 20000,
   withCredentials: true,
 })
 
@@ -42,7 +42,7 @@ export function isBackendUnavailableError(error: unknown): boolean {
     if (status !== undefined) {
       return maintenanceStatusCodes.has(status)
     }
-    return error.code === 'ERR_NETWORK' || error.code === 'ECONNABORTED' || error.message === 'Network Error'
+    return error.code === 'ERR_NETWORK' || error.message === 'Network Error'
   }
   if (error instanceof TypeError) {
     const msg = error.message.toLowerCase()

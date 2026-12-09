@@ -8,9 +8,11 @@ function applyTheme(nextDark: boolean) {
     return
   }
   if (nextDark) {
+    document.documentElement.setAttribute('data-theme', 'dark')
     document.body.setAttribute('data-theme', 'dark')
     return
   }
+  document.documentElement.removeAttribute('data-theme')
   document.body.removeAttribute('data-theme')
 }
 
@@ -31,7 +33,15 @@ export function useThemeState() {
   }
 
   function load() {
-    const storedDark = typeof localStorage !== 'undefined' && localStorage.getItem(themeStorageKey) === 'dark'
+    let storedDark = false
+    if (typeof localStorage !== 'undefined') {
+      const stored = localStorage.getItem(themeStorageKey)
+      if (stored === 'dark') {
+        storedDark = true
+      } else if (stored === null && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        storedDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+      }
+    }
     setDark(storedDark, { persist: false })
   }
 

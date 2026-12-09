@@ -124,6 +124,16 @@ onErrorCaptured((error) => {
   color: var(--mf-amber);
 }
 
+html[data-theme='dark'] .app-boot-card,
+body[data-theme='dark'] .app-boot-card {
+  box-shadow: 0 18px 52px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme='dark'] .app-boot-mark,
+body[data-theme='dark'] .app-boot-mark {
+  background: rgba(96, 165, 250, 0.16);
+}
+
 .app-boot-title {
   font-size: 16px;
   font-weight: 700;
