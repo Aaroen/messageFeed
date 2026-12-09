@@ -327,6 +327,9 @@ func (s *AgentConversationService) ReceiveWebAgentTask(ctx context.Context, auth
 	if selection != nil {
 		payload["model_selection"] = selection
 	}
+	if contextItem := normalizeAgentContextItemInput(input.ContextItem); contextItem != nil {
+		payload["context_item"] = contextItem
+	}
 	inbound, created, err := s.repository.CreateInboundMessage(ctx, domain.AgentInboundMessage{
 		UserID:            account.UserID,
 		ExternalAccountID: account.ID,
@@ -449,3 +452,21 @@ func (s *AgentConversationService) createAgentTurnFromInbound(ctx context.Contex
 	entry, err = s.repository.AppendTranscriptEntry(ctx, entry)
 	return turn, entry, err
 }
+
+func normalizeAgentContextItemInput(item *AgentContextItemInput) *AgentContextItemInput {
+	if item == nil {
+		return nil
+	}
+	out := &AgentContextItemInput{
+		ID:         item.ID,
+		Title:      truncateRunes(strings.TrimSpace(item.Title), 300),
+		SourceName: truncateRunes(strings.TrimSpace(item.SourceName), 160),
+		URL:        truncateRunes(strings.TrimSpace(item.URL), 1000),
+		Summary:    truncateRunes(strings.TrimSpace(item.Summary), 3000),
+	}
+	if out.ID == 0 && out.Title == "" && out.URL == "" && out.Summary == "" {
+		return nil
+	}
+	return out
+}
+

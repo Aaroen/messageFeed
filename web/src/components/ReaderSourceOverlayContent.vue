@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ComponentPublicInstance, StyleValue } from 'vue'
-import { IconMenuUnfold } from '@arco-design/web-vue/es/icon'
+import { PanelLeftOpen } from '@lucide/vue'
 
 import type { FeedItem } from '@/api/feed'
 import type { ChromePhase } from '@/composables/useChromeState'
@@ -119,7 +119,7 @@ function setContentRef(value: Element | ComponentPublicInstance | null) {
       :tabindex="chromeInteractive ? undefined : -1"
       @click="emit('open-navigation')"
     >
-      <IconMenuUnfold />
+      <PanelLeftOpen />
     </button>
     <ReaderSourceChromeContent
       :source-name="sourceName"

@@ -332,6 +332,10 @@ func (f *fakeAgentProgressService) ClearContext(context.Context, service.Current
 	return service.AgentSessionStats{}, nil
 }
 
+func (f *fakeAgentProgressService) RenameSession(_ context.Context, _ service.CurrentAuth, sessionID int64, title string) (service.AgentSessionResponse, error) {
+	return service.AgentSessionResponse{ID: sessionID, Title: title}, nil
+}
+
 func (f *fakeAgentProgressService) DeleteSession(context.Context, service.CurrentAuth, int64) error {
 	return nil
 }

@@ -69,6 +69,16 @@ export function sanitizeDetailHTML(value: string) {
         element.removeAttribute(attribute.name)
       }
     }
+    if (tagName === 'img') {
+      if (!element.hasAttribute('loading')) element.setAttribute('loading', 'lazy')
+      if (!element.hasAttribute('decoding')) element.setAttribute('decoding', 'async')
+    } else if (tagName === 'a') {
+      const href = (element.getAttribute('href') || '').trim()
+      if (/^https?:\/\//i.test(href)) {
+        element.setAttribute('target', '_blank')
+        element.setAttribute('rel', 'noopener noreferrer')
+      }
+    }
   })
   return documentFragment.body.innerHTML.trim()
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { StyleValue } from 'vue'
-import { IconApps, IconBook, IconCompass } from '@arco-design/web-vue/es/icon'
+import { LayoutGrid, BookOpen, Compass } from '@lucide/vue'
 
 import RefreshStatusLayer from '@/components/RefreshStatusLayer.vue'
 
@@ -10,7 +10,7 @@ type FeedTab = {
   path: string
 }
 
-const tabIcons = { subscriptions: IconBook, recommendations: IconCompass, agent: IconApps }
+const tabIcons = { subscriptions: BookOpen, recommendations: Compass, agent: LayoutGrid }
 
 withDefaults(
   defineProps<{
@@ -89,7 +89,7 @@ const emit = defineEmits<{
       :aria-hidden="!chromeInteractive || detailReaderOpen || feedPullActive ? 'true' : undefined"
     >
       <button class="feed-header-brand" type="button" aria-label="MessageFeed 推荐" :tabindex="!chromeInteractive || detailReaderOpen || feedPullActive ? -1 : undefined" @pointerdown.stop @click="emit('navigate', '/recommendations')">
-        <IconApps aria-hidden="true" /> MessageFeed
+        <LayoutGrid aria-hidden="true" /> MessageFeed
       </button>
       <div class="feed-tabs" role="tablist" aria-label="阅读视图">
         <button

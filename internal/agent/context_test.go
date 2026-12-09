@@ -551,3 +551,37 @@ func (e fakeCapabilityExecutor) Execute(_ context.Context, input CapabilityExecu
 		},
 	}, nil
 }
+
+func TestContextBuilderInjectsAttachedFeedItemBlock(t *testing.T) {
+	builder := NewDefaultContextBuilder(DefaultContextBuilderOptions{})
+	snapshot, err := builder.Build(context.Background(), ContextBuildInput{
+		UserID:      1,
+		SessionID:   2,
+		TurnID:      3,
+		MessageText: "总结这篇文章的核心要点",
+		InboundPayload: domain.AgentJSON{
+			"context_item": map[string]any{
+				"id":          42,
+				"title":       "Go 1.25 Release Notes",
+				"source_name": "Go Blog",
+				"url":         "https://go.dev/doc/go1.25",
+				"summary":     "Key compiler and runtime improvements.",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("build context: %v", err)
+	}
+	found := false
+	for _, block := range snapshot.Bundle.SystemBlocks {
+		if block.CapabilityKey == "feed.attached_item" {
+			found = true
+			if !strings.Contains(block.Content, "Go 1.25 Release Notes") || !strings.Contains(block.Content, "Go Blog") {
+				t.Fatalf("unexpected attached block content: %q", block.Content)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected feed.attached_item in SystemBlocks, got %#v", snapshot.Bundle.SystemBlocks)
+	}
+}

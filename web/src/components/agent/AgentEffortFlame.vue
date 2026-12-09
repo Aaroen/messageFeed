@@ -134,7 +134,7 @@ onMounted(() => {
   const unwatchActive = watch(() => props.active, active => {
     if (active) {
       startedAt = performance.now()
-      gl.uniform1f(uniforms.dark!, Number(document.body.getAttribute('arco-theme') === 'dark'))
+      gl.uniform1f(uniforms.dark!, Number(document.body.getAttribute('data-theme') === 'dark'))
       schedule()
     } else stop()
   }, { immediate: true })

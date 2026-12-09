@@ -1,9 +1,20 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
-import { IconApps, IconBranch, IconClockCircle, IconClose, IconFullscreen, IconFullscreenExit, IconMenuFold, IconMessage, IconPlus } from '@arco-design/web-vue/es/icon'
+import { LayoutGrid, GitBranch, Clock, X, Maximize2, Minimize2, PanelLeftClose, MessageSquare, Plus, Pencil, Trash2, Check } from '@lucide/vue'
 
-defineProps<{ title: string; sessions: { id: number; title: string }[]; activeID: number; sessionBusy?: boolean }>()
-const emit = defineEmits<{ selectSession: [id: number]; toggleDetails: [] }>()
+defineProps<{
+  title: string
+  sessions: { id: number; title: string }[]
+  activeID: number
+  sessionBusy?: boolean
+  canManageSessions?: boolean
+}>()
+const emit = defineEmits<{
+  selectSession: [id: number]
+  toggleDetails: []
+  renameSession: [id: number, title: string]
+  deleteSession: [id: number]
+}>()
 const fullscreen = defineModel<boolean>('fullscreen', { required: true })
 const sessionsID = useId()
 const detailsID = useId()
@@ -17,6 +28,37 @@ const drawer = ref<'sessions' | 'details' | null>(null)
 const sessionsDialog = ref<HTMLDialogElement | null>(null)
 const detailsDialog = ref<HTMLDialogElement | null>(null)
 const detailsToggle = ref<HTMLButtonElement | null>(null)
+
+const editingSessionID = ref(0)
+const editingTitle = ref('')
+const confirmingDeleteID = ref(0)
+
+function startRename(session: { id: number; title: string }) {
+  confirmingDeleteID.value = 0
+  editingSessionID.value = session.id
+  editingTitle.value = session.title
+}
+
+function submitRename(id: number) {
+  const title = editingTitle.value.trim()
+  if (title) emit('renameSession', id, title)
+  editingSessionID.value = 0
+}
+
+function cancelRename() {
+  editingSessionID.value = 0
+  editingTitle.value = ''
+}
+
+function requestDelete(id: number) {
+  editingSessionID.value = 0
+  if (confirmingDeleteID.value === id) {
+    confirmingDeleteID.value = 0
+    emit('deleteSession', id)
+  } else {
+    confirmingDeleteID.value = id
+  }
+}
 
 function syncViewport() {
   if (leftMedia.matches) sessionsDialog.value?.close()
@@ -68,6 +110,8 @@ function dismissOutside(event: MouseEvent) {
 }
 
 function selectSession(id: number) {
+  confirmingDeleteID.value = 0
+  editingSessionID.value = 0
   sessionsDialog.value?.close()
   emit('selectSession', id)
 }
@@ -89,24 +133,44 @@ defineExpose({ openDetails, closePanels })
   <section class="assistant-shell" :class="{ 'has-sessions': leftDocked && sessionsOpen, 'has-details': rightDocked && detailsOpen }" aria-label="助理工作区" @touchstart.stop @touchmove.stop @touchend.stop @pointerdown.stop>
     <section class="assistant-shell-conversation" aria-label="当前对话">
       <header class="assistant-shell-toolbar">
-        <button type="button" class="assistant-shell-button" :aria-label="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :title="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :aria-expanded="leftDocked ? sessionsOpen : drawer === 'sessions'" :aria-controls="sessionsID" @click="toggleSessions"><IconMenuFold aria-hidden="true" /></button>
+        <button type="button" class="assistant-shell-button" :aria-label="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :title="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :aria-expanded="leftDocked ? sessionsOpen : drawer === 'sessions'" :aria-controls="sessionsID" @click="toggleSessions"><PanelLeftClose aria-hidden="true" /></button>
         <div class="assistant-shell-title"><h1>{{ title }}</h1><slot name="title-meta" /></div>
-        <button type="button" class="assistant-shell-button" :aria-label="fullscreen ? '退出全屏' : '全屏打开助理'" :title="fullscreen ? '退出全屏' : '全屏打开助理'" @click="fullscreen = !fullscreen"><IconFullscreenExit v-if="fullscreen" aria-hidden="true" /><IconFullscreen v-else aria-hidden="true" /></button>
-        <button ref="detailsToggle" type="button" class="assistant-shell-button assistant-shell-details-toggle" :aria-label="rightDocked && detailsOpen ? '收起子代理侧栏' : '打开子代理面板'" :title="rightDocked && detailsOpen ? '收起子代理侧栏' : '打开子代理面板'" :aria-expanded="rightDocked ? detailsOpen : drawer === 'details'" :aria-controls="detailsID" @click="toggleDetails"><IconBranch aria-hidden="true" /><span>子代理</span></button>
+        <slot name="toolbar-actions" />
+        <button type="button" class="assistant-shell-button" :aria-label="fullscreen ? '退出全屏' : '全屏打开助理'" :title="fullscreen ? '退出全屏' : '全屏打开助理'" @click="fullscreen = !fullscreen"><Minimize2 v-if="fullscreen" aria-hidden="true" /><Maximize2 v-else aria-hidden="true" /></button>
+        <button ref="detailsToggle" type="button" class="assistant-shell-button assistant-shell-details-toggle" :aria-label="rightDocked && detailsOpen ? '收起子代理侧栏' : '打开子代理面板'" :title="rightDocked && detailsOpen ? '收起子代理侧栏' : '打开子代理面板'" :aria-expanded="rightDocked ? detailsOpen : drawer === 'details'" :aria-controls="detailsID" @click="toggleDetails"><GitBranch aria-hidden="true" /><span>子代理</span></button>
       </header>
       <slot />
     </section>
 
-    <dialog ref="sessionsDialog" class="assistant-shell-dialog from-left" aria-label="会话列表" @click="dismissOutside" @close="drawer === 'sessions' && (drawer = null)"></dialog>
-    <dialog ref="detailsDialog" class="assistant-shell-dialog from-right" aria-label="子代理" @click="dismissOutside" @close="drawer === 'details' && (drawer = null)"></dialog>
+    <dialog ref="sessionsDialog" class="assistant-shell-dialog from-left" aria-label="会话列表" @click="dismissOutside" @close="drawer = drawer === 'sessions' ? null : drawer" />
+    <dialog ref="detailsDialog" class="assistant-shell-dialog from-right" aria-label="子代理详情" @click="dismissOutside" @close="drawer = drawer === 'details' ? null : drawer" />
 
     <Teleport :to="sessionsDialog ?? 'body'" :disabled="leftDocked || !sessionsDialog">
       <aside :id="sessionsID" class="assistant-shell-sidebar assistant-shell-sessions" :inert="leftDocked && !sessionsOpen" aria-label="会话列表">
-        <header class="assistant-shell-sidebar-header"><span class="assistant-shell-mark" aria-hidden="true"><IconApps /></span><div class="assistant-shell-brand"><strong>MessageFeed</strong><span>助理工作区</span></div><button v-if="!leftDocked" type="button" class="assistant-shell-button" aria-label="关闭会话列表" title="关闭会话列表" autofocus @click="sessionsDialog?.close()"><IconClose aria-hidden="true" /></button></header>
-        <button class="assistant-shell-new-session" type="button" :disabled="sessionBusy" @click="selectSession(0)"><IconPlus aria-hidden="true" />新建对话</button>
-        <h2 class="assistant-shell-section-label"><IconClockCircle aria-hidden="true" />最近对话</h2>
-        <nav class="assistant-shell-history" aria-label="最近对话">
-          <button v-for="session in sessions" :key="session.id" type="button" class="assistant-shell-session" :aria-current="session.id === activeID ? 'true' : undefined" :title="session.title" :disabled="sessionBusy" @click="selectSession(session.id)"><IconMessage aria-hidden="true" /><span>{{ session.title }}</span></button>
+        <header class="assistant-shell-sidebar-header"><span class="assistant-shell-mark" aria-hidden="true"><LayoutGrid /></span><div class="assistant-shell-brand"><strong>MessageFeed</strong><span>助理工作区</span></div><button v-if="!leftDocked" type="button" class="assistant-shell-button" aria-label="关闭会话列表" title="关闭会话列表" autofocus @click="sessionsDialog?.close()"><X aria-hidden="true" /></button></header>
+        <button class="assistant-shell-new-session" type="button" :disabled="sessionBusy" @click="selectSession(0)"><Plus aria-hidden="true" />新建对话</button>
+        <h2 class="assistant-shell-section-label"><Clock aria-hidden="true" />最近对话</h2>
+        <nav class="assistant-shell-history" aria-label="历史会话">
+          <div v-for="session in sessions" :key="session.id" class="assistant-shell-session-row" :class="{ active: session.id === activeID }">
+            <form v-if="editingSessionID === session.id" class="assistant-shell-rename-form" @submit.prevent="submitRename(session.id)">
+              <input v-model="editingTitle" class="assistant-shell-rename-input" type="text" maxlength="120" aria-label="会话标题" autofocus @keydown.escape.prevent="cancelRename" />
+              <button type="submit" class="assistant-shell-session-op" aria-label="保存标题" title="保存标题"><Check aria-hidden="true" /></button>
+              <button type="button" class="assistant-shell-session-op" aria-label="取消重命名" title="取消重命名" @click="cancelRename"><X aria-hidden="true" /></button>
+            </form>
+            <template v-else>
+              <button type="button" class="assistant-shell-session" :aria-current="session.id === activeID ? 'true' : undefined" :title="session.title" :disabled="sessionBusy" @click="selectSession(session.id)"><MessageSquare aria-hidden="true" /><span>{{ session.title }}</span></button>
+              <div v-if="canManageSessions" class="assistant-shell-session-ops" :class="{ confirming: confirmingDeleteID === session.id }">
+                <template v-if="confirmingDeleteID === session.id">
+                  <button type="button" class="assistant-shell-session-confirm" :disabled="sessionBusy" @click.stop="requestDelete(session.id)">确认删除</button>
+                  <button type="button" class="assistant-shell-session-op" aria-label="取消删除" @click.stop="confirmingDeleteID = 0"><X aria-hidden="true" /></button>
+                </template>
+                <template v-else>
+                  <button type="button" class="assistant-shell-session-op" :disabled="sessionBusy" aria-label="重命名会话" title="重命名" @click.stop="startRename(session)"><Pencil aria-hidden="true" /></button>
+                  <button type="button" class="assistant-shell-session-op danger" :disabled="sessionBusy" aria-label="删除会话" title="删除" @click.stop="requestDelete(session.id)"><Trash2 aria-hidden="true" /></button>
+                </template>
+              </div>
+            </template>
+          </div>
           <p v-if="!sessions.length" class="assistant-shell-empty">暂无会话记录</p>
         </nav>
         <div class="assistant-shell-foot"><slot name="sessions-footer" /></div>
@@ -115,7 +179,7 @@ defineExpose({ openDetails, closePanels })
 
     <Teleport :to="detailsDialog ?? 'body'" :disabled="rightDocked || !detailsDialog">
       <aside :id="detailsID" class="assistant-shell-sidebar assistant-shell-details" :inert="rightDocked && !detailsOpen" aria-label="子代理详情">
-        <header class="assistant-shell-sidebar-header assistant-shell-details-header"><h2><IconBranch aria-hidden="true" />子代理</h2><button type="button" class="assistant-shell-button" aria-label="关闭子代理面板" title="关闭子代理面板" :autofocus="!rightDocked" @click="closeDetails"><IconClose aria-hidden="true" /></button></header>
+        <header class="assistant-shell-sidebar-header assistant-shell-details-header"><h2><GitBranch aria-hidden="true" />子代理</h2><button type="button" class="assistant-shell-button" aria-label="关闭子代理面板" title="关闭子代理面板" :autofocus="!rightDocked" @click="closeDetails"><X aria-hidden="true" /></button></header>
         <slot name="details" />
       </aside>
     </Teleport>
@@ -126,35 +190,46 @@ defineExpose({ openDetails, closePanels })
 
 <style scoped>
 .assistant-shell { --assistant-left: 0px; --assistant-right: 0px; --assistant-panel-motion: 190ms cubic-bezier(.2, .75, .25, 1); position: relative; isolation: isolate; display: grid; grid-template-columns: var(--assistant-left) minmax(0, 1fr) var(--assistant-right); flex: 1; min-height: 0; height: 100%; overflow: clip; background: var(--mf-surface); color: var(--mf-text); font: 14px/1.5 var(--mf-font-family); }
-.has-sessions { --assistant-left: 236px; }
+.has-sessions { --assistant-left: 248px; }
 .has-details { --assistant-right: var(--assistant-panel-width, 288px); }
 .assistant-shell-conversation { display: flex; flex-direction: column; grid-column: 2; min-width: 0; min-height: 0; container-type: inline-size; }
-.assistant-shell-toolbar { display: flex; align-items: center; gap: 12px; flex: none; min-width: 0; min-height: 63px; padding-inline: 18px; }
+.assistant-shell-toolbar { display: flex; align-items: center; gap: 10px; flex: none; min-width: 0; min-height: 63px; padding-inline: 18px; }
 .assistant-shell-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; }
-.assistant-shell-title h1 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 650; }
+.assistant-shell-title h1 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 650; }
 .assistant-shell-button, .assistant-shell-session, .assistant-shell-new-session { padding: 0; border: 0; background: transparent; color: var(--mf-text-muted); font: inherit; cursor: pointer; }
 .assistant-shell-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; min-width: 34px; min-height: 34px; border-radius: 6px; }
 .assistant-shell-button svg { width: 17px; height: 17px; }
-.assistant-shell-button:hover, .assistant-shell-session:hover:not(:disabled), .assistant-shell-foot :slotted(a:hover) { background: color-mix(in oklab, var(--mf-text-muted) 12%, var(--mf-surface)); color: var(--mf-text); }
+.assistant-shell-button:hover, .assistant-shell-session-row:hover .assistant-shell-session:not(:disabled), .assistant-shell-foot :slotted(a:hover) { background: color-mix(in oklab, var(--mf-text-muted) 12%, var(--mf-surface)); color: var(--mf-text); }
 .assistant-shell-details-toggle { padding-inline: 8px; white-space: nowrap; font-size: 13px; }
 .assistant-shell-sidebar { position: absolute; z-index: 2; inset-block: 0; display: flex; flex-direction: column; min-height: 0; overflow: clip; background: var(--mf-surface-muted); }
-.assistant-shell-sessions { --assistant-shadow-offset: 4px; inset-inline-start: 0; width: 236px; transform: translateX(-100%); }
+.assistant-shell-sessions { --assistant-shadow-offset: 4px; inset-inline-start: 0; width: 248px; transform: translateX(-100%); }
 .assistant-shell-details { --assistant-shadow-offset: -4px; inset-inline-end: 0; width: var(--assistant-panel-width, 288px); transform: translateX(100%); }
 .has-sessions > .assistant-shell-sessions, .has-details > .assistant-shell-details { transform: translateX(0); box-shadow: var(--assistant-shadow-offset) 0 12px -6px rgb(0 0 0 / 22%); }
 .assistant-shell-sidebar-header { flex: none; display: flex; align-items: center; gap: 10px; min-height: 70px; padding: 12px 17px; }
 .assistant-shell-mark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 7px; color: var(--mf-primary-strong); background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); font-size: 18px; }
 .assistant-shell-brand { flex: 1; display: grid; min-width: 0; }
 .assistant-shell-brand strong { font-size: 15px; font-weight: 700; }
-.assistant-shell-brand > span { margin-top: 1px; font-size: 11px; color: var(--mf-text-muted); }
+.assistant-shell-brand > span { margin-top: 1px; font-size: 12px; color: var(--mf-text-muted); }
 .assistant-shell-new-session { flex: none; display: flex; align-items: center; gap: 8px; min-height: 37px; margin: 5px 12px 0; padding-inline: 10px; border-radius: 8px; background: var(--mf-surface); color: var(--mf-text); text-align: start; font-weight: 600; }
 .assistant-shell-new-session:hover:not(:disabled), .assistant-shell-session[aria-current] { background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); color: var(--mf-primary-strong); }
 .assistant-shell-section-label, .assistant-shell-foot, .assistant-shell-empty { display: flex; align-items: center; gap: 8px; padding-inline: 17px; color: var(--mf-text-muted); font-size: 12px; font-weight: 550; }
-.assistant-shell-section-label { margin: 25px 0 8px; }
-.assistant-shell-history { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 12px; }
-.assistant-shell-session { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 37px; margin-bottom: 3px; padding: 5px 9px; border-radius: 6px; text-align: start; }
+.assistant-shell-section-label { margin: 22px 0 8px; }
+.assistant-shell-history { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 10px; }
+.assistant-shell-session-row { display: flex; align-items: center; gap: 2px; margin-bottom: 3px; border-radius: 6px; }
+.assistant-shell-session-row.active .assistant-shell-session { background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); color: var(--mf-primary-strong); font-weight: 650; }
+.assistant-shell-session { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 37px; padding: 5px 8px; border-radius: 6px; text-align: start; }
 .assistant-shell-session svg { flex: none; }
 .assistant-shell-session span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.assistant-shell-session[aria-current] { font-weight: 650; }
+.assistant-shell-session-ops { display: none; align-items: center; gap: 2px; flex: none; padding-inline-end: 4px; }
+.assistant-shell-session-row:hover .assistant-shell-session-ops,
+.assistant-shell-session-row:focus-within .assistant-shell-session-ops,
+.assistant-shell-session-ops.confirming { display: flex; }
+.assistant-shell-session-op { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 5px; background: transparent; color: var(--mf-text-muted); cursor: pointer; font-size: 13px; }
+.assistant-shell-session-op:hover { background: var(--mf-surface); color: var(--mf-text); }
+.assistant-shell-session-op.danger:hover { color: var(--mf-danger); }
+.assistant-shell-session-confirm { border: 0; border-radius: 5px; padding: 3px 7px; background: var(--mf-danger-bg); color: var(--mf-danger); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.assistant-shell-rename-form { display: flex; align-items: center; gap: 3px; width: 100%; padding: 3px 4px; }
+.assistant-shell-rename-input { flex: 1; min-width: 0; height: 30px; padding: 2px 7px; border: 1px solid var(--mf-accent-border, var(--mf-primary)); border-radius: 5px; background: var(--mf-surface); color: var(--mf-text); font: inherit; font-size: 13px; }
 .assistant-shell-session:disabled, .assistant-shell-new-session:disabled { opacity: .65; cursor: default; }
 .assistant-shell-empty { margin: 0; padding: 10px 9px; }
 .assistant-shell-foot { min-height: 52px; margin-top: auto; padding-bottom: env(safe-area-inset-bottom, 0px); }
@@ -175,6 +250,8 @@ defineExpose({ openDetails, closePanels })
 @media (max-width: 799px), (pointer: coarse) {
   .assistant-shell-button { min-width: 44px; min-height: 44px; }
   .assistant-shell-session, .assistant-shell-new-session { min-height: 44px; }
+  .assistant-shell-session-ops { display: flex; }
+  .assistant-shell-session-op { width: 34px; height: 34px; }
   .assistant-shell-sidebar-header .assistant-shell-button { margin-inline-end: -5px; }
 }
 @media (prefers-reduced-motion: no-preference) {

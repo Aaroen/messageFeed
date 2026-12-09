@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { IconApps, IconArrowUp, IconBranch, IconClose, IconCode, IconCopy, IconHistory, IconStop } from '@arco-design/web-vue/es/icon'
-import type { AgentTurn } from '@/api/agent'
+import { LayoutGrid, ArrowUp, GitBranch, X, Code2, Copy, History, Square, RotateCcw, Eraser, Sparkles } from '@lucide/vue'
+import type { AgentContextItemInput, AgentTurn } from '@/api/agent'
 import { cancelAgentTurn, getAgentActivity, type AgentActivity } from '@/api/assistant'
 import { formatAPIError } from '@/api/client'
 import { getCurrentAuth } from '@/api/auth'
+import { getFeedItem, type FeedItem } from '@/api/feed'
+import { plainPreviewText } from '@/utils/readerContent'
 import AgentModelSelect from '@/components/agent/AgentModelSelect.vue'
 import AgentGuestChat from '@/components/agent/AgentGuestChat.vue'
 import AgentComposer from '@/components/agent/AgentComposer.vue'
@@ -39,9 +41,15 @@ const loadingOlder = ref(false)
 const { followBottom, handleScroll, scrollBottom } = useAgentScroll(messageList)
 const detailWidth = ref(288)
 const copiedTurnID = ref(0)
+const clearingContext = ref(false)
+const confirmClearContext = ref(false)
+const statusNotice = ref('')
+const attachedItem = ref<FeedItem | null>(null)
+const loadingAttachedItem = ref(false)
 let detailVersion = 0
 let resizeCleanup: (() => void) | null = null
 let copyTimer: ReturnType<typeof setTimeout> | null = null
+let noticeTimer: ReturnType<typeof setTimeout> | null = null
 
 const turns = computed(() => store.workspace?.turns || [])
 const latestTurn = computed(() => turns.value[turns.value.length - 1])
@@ -60,6 +68,19 @@ const sessions = computed(() => store.sessions.map((session) => ({ id: session.i
 const title = computed(() => store.workspace?.session.title || '新建对话')
 const pendingVisible = computed(() => store.pendingMessage && !turns.value.some((turn) => turn.input_text === store.pendingMessage && isActiveStatus(turn.status)))
 
+const welcomeSuggestions = [
+  { label: '总结今日重要订阅', prompt: '请总结今日订阅源中最重要的更新与要点。' },
+  { label: '按主题梳理近3天热点', prompt: '请按主题梳理最近 3 天各订阅源的主要动向与热点。' },
+  { label: '查看最近任务进展', prompt: '查看当前任务的执行情况与历史安排。' },
+  { label: '回顾重点收藏内容', prompt: '结合我近期的关注方向，帮我整理重要资讯线索。' },
+]
+
+const attachedItemPrompts = [
+  '总结核心要点',
+  '分析关键观点与影响',
+  '结合近期订阅补充背景',
+]
+
 function turnRuns(turnID: number) { return runsByTurn.value.get(turnID) || [] }
 function turnText(turn: AgentTurn) {
   if (turn.output_text.trim()) return turn.output_text
@@ -72,9 +93,58 @@ function modelName(turn: AgentTurn) {
 function turnState(turn: AgentTurn) { return turn.cancel_requested && isActiveStatus(turn.status) ? '正在停止' : turn.error_message === '用户停止执行' ? '已停止' : statusLabel(turn.status) }
 function turnItems(turnID: number) { return itemsByTurn.value.get(turnID) || [] }
 
+function showTransientNotice(text: string) {
+  statusNotice.value = text
+  if (noticeTimer) clearTimeout(noticeTimer)
+  noticeTimer = setTimeout(() => { statusNotice.value = '' }, 2500)
+}
+
+function buildContextItemPayload(): AgentContextItemInput | undefined {
+  const item = attachedItem.value
+  if (!item) return undefined
+  const excerpt = plainPreviewText(item.content_text, item.content_html, item.content_snippet, item.summary).slice(0, 3000)
+  return {
+    id: item.id,
+    title: item.title,
+    source_name: item.source_name || undefined,
+    url: item.url,
+    summary: excerpt || undefined,
+  }
+}
+
+function dismissAttachedItem() {
+  attachedItem.value = null
+  if (route.query.feed_item) {
+    const nextQuery = { ...route.query }
+    delete nextQuery.feed_item
+    void router.replace({ name: 'agent', query: nextQuery })
+  }
+}
+
+async function loadAttachedFeedItem() {
+  const raw = route.query.feed_item
+  const id = Number(Array.isArray(raw) ? raw[0] : raw)
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return
+  }
+  if (attachedItem.value?.id === id) return
+  loadingAttachedItem.value = true
+  try {
+    attachedItem.value = await getFeedItem(id)
+    composer.value?.focus()
+  } catch (cause) {
+    store.error = `无法读取附带文章：${formatAPIError(cause)}`
+  } finally {
+    loadingAttachedItem.value = false
+  }
+}
+
 async function selectSession(id: number) {
   if (store.sending) return
-  await router.replace({ name: 'agent', query: id ? { session: id } : { session: '0' } })
+  confirmClearContext.value = false
+  const nextQuery: Record<string, string> = { session: id ? String(id) : '0' }
+  if (route.query.feed_item) nextQuery.feed_item = String(route.query.feed_item)
+  await router.replace({ name: 'agent', query: nextQuery })
 }
 
 async function loadSession(id: number) {
@@ -86,10 +156,52 @@ async function loadSession(id: number) {
   runDetail.value = null
   detailError.value = ''
   detailLoading.value = false
+  confirmClearContext.value = false
   ++detailVersion
   followBottom.value = true
   await store.selectSession(id)
   if (store.sessionID === id) scrollBottom()
+}
+
+async function handleRenameSession(id: number, nextTitle: string) {
+  try {
+    await store.renameSession(id, nextTitle)
+    showTransientNotice('会话名称已更新')
+  } catch (cause) {
+    store.error = formatAPIError(cause)
+  }
+}
+
+async function handleDeleteSession(id: number) {
+  try {
+    const wasCurrent = store.sessionID === id
+    await store.deleteSession(id)
+    drafts.delete(id)
+    if (wasCurrent) {
+      await router.replace({ name: 'agent', query: store.sessionID ? { session: String(store.sessionID) } : { session: '0' } })
+    }
+    showTransientNotice('会话已删除')
+  } catch (cause) {
+    store.error = formatAPIError(cause)
+  }
+}
+
+async function handleClearContext() {
+  if (!store.sessionID || clearingContext.value) return
+  if (!confirmClearContext.value) {
+    confirmClearContext.value = true
+    return
+  }
+  confirmClearContext.value = false
+  clearingContext.value = true
+  try {
+    await store.clearContext(store.sessionID)
+    showTransientNotice('当前会话记忆上下文已清空')
+  } catch (cause) {
+    store.error = formatAPIError(cause)
+  } finally {
+    clearingContext.value = false
+  }
 }
 
 async function loadDetail(id: number) {
@@ -129,30 +241,58 @@ function toggleRun(id: number) {
   }
 }
 
-async function sendMessage() {
-  const message = draft.value.trim()
-  if (!message || store.sending || store.active) return
+async function sendText(rawMessage: string, contextItem?: AgentContextItemInput) {
+  const message = rawMessage.trim()
+  if (!message || store.sending || store.active) return false
   const startSession = store.sessionID
   const startRouteSession = route.query.session
-  draft.value = ''
-  drafts.delete(store.sessionID)
   selectedRunID.value = 0
   selectedTurnID.value = 0
   runDetail.value = null
+  confirmClearContext.value = false
   ++detailVersion
   followBottom.value = true
-  const succeeded = await store.send(message, reasoningEffort.value)
+  const succeeded = await store.send(message, reasoningEffort.value, contextItem)
   if (route.name !== 'agent' || route.query.session !== startRouteSession) {
     if (!succeeded) drafts.set(startSession, message)
-    return
+    return succeeded
   }
-  if (!succeeded) draft.value = message
   if (store.sessionID) {
-    await router.replace({ name: 'agent', query: { session: store.sessionID } })
+    await router.replace({ name: 'agent', query: { session: String(store.sessionID) } })
   }
   await nextTick()
   scrollBottom()
   composer.value?.focus()
+  return succeeded
+}
+
+async function sendMessage() {
+  const message = draft.value.trim()
+  if (!message || store.sending || store.active) return
+  const contextPayload = buildContextItemPayload()
+  const savedAttached = attachedItem.value
+  draft.value = ''
+  drafts.delete(store.sessionID)
+  attachedItem.value = null
+  const succeeded = await sendText(message, contextPayload)
+  if (!succeeded) {
+    draft.value = message
+    attachedItem.value = savedAttached
+  } else if (route.query.feed_item) {
+    const nextQuery: Record<string, string> = store.sessionID ? { session: String(store.sessionID) } : {}
+    await router.replace({ name: 'agent', query: nextQuery })
+  }
+}
+
+async function sendQuickPrompt(prompt: string) {
+  if (store.sending || store.active) return
+  draft.value = prompt
+  await sendMessage()
+}
+
+async function regenerateTurn(turn: AgentTurn) {
+  if (store.sending || store.active || !turn.input_text.trim()) return
+  await sendText(turn.input_text)
 }
 
 async function loadOlder() {
@@ -224,6 +364,9 @@ function currentRouteSession() {
 watch(() => route.query.session, () => {
   if (authenticated.value && route.name === 'agent') void loadSession(currentRouteSession())
 })
+watch(() => route.query.feed_item, () => {
+  if (authenticated.value && route.name === 'agent') void loadAttachedFeedItem()
+})
 watch(() => store.workspace?.runs, (runs) => {
   const selected = runs?.find((run) => run.id === selectedRunID.value)
   if (selected && runDetail.value && runDetail.value.updated_at !== selected.updated_at) void loadDetail(selected.id)
@@ -238,18 +381,58 @@ onMounted(async () => {
     await store.loadModels()
     await store.loadSessions()
     await loadSession(currentRouteSession())
+    await loadAttachedFeedItem()
   } catch (cause) { store.error = formatAPIError(cause) }
 })
 
-onBeforeUnmount(() => { store.reset(); ++detailVersion; resizeCleanup?.(); if (copyTimer) clearTimeout(copyTimer) })
+onBeforeUnmount(() => {
+  store.reset()
+  ++detailVersion
+  resizeCleanup?.()
+  if (copyTimer) clearTimeout(copyTimer)
+  if (noticeTimer) clearTimeout(noticeTimer)
+})
 defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.sessionID) : store.loadSessions() })
 </script>
 
 <template>
   <AgentGuestChat v-if="authLoaded && !authenticated" v-model:fullscreen="fullscreen" />
-  <p v-else-if="!authLoaded" role="status">{{ store.error || '正在加载助理…' }}</p>
-  <AgentWorkspaceShell v-else ref="shell" v-model:fullscreen="fullscreen" :title="title" :sessions="sessions" :active-i-d="store.sessionID" :session-busy="store.sending" :style="{ '--assistant-panel-width': `${detailWidth}px` }" @select-session="selectSession" @toggle-details="showDetails(0, false)">
-    <template #sessions-footer><router-link :to="{ name: 'agent-plans' }"><IconHistory aria-hidden="true" />任务与执行记录</router-link></template>
+  <p v-else-if="!authLoaded" class="assistant-auth-loading" role="status">{{ store.error || '正在加载助理…' }}</p>
+  <AgentWorkspaceShell
+    v-else
+    ref="shell"
+    v-model:fullscreen="fullscreen"
+    :title="title"
+    :sessions="sessions"
+    :active-i-d="store.sessionID"
+    :session-busy="store.sending"
+    can-manage-sessions
+    :style="{ '--assistant-panel-width': `${detailWidth}px` }"
+    @select-session="selectSession"
+    @toggle-details="showDetails(0, false)"
+    @rename-session="handleRenameSession"
+    @delete-session="handleDeleteSession"
+  >
+    <template #toolbar-actions>
+      <div v-if="store.sessionID && turns.length" class="assistant-toolbar-ops">
+        <template v-if="confirmClearContext">
+          <button type="button" class="assistant-context-confirm" :disabled="clearingContext || store.active" @click="handleClearContext">{{ clearingContext ? '清空中…' : '确认清空上下文' }}</button>
+          <button type="button" class="assistant-shell-button" aria-label="取消清空上下文" @click="confirmClearContext = false"><X aria-hidden="true" /></button>
+        </template>
+        <button
+          v-else
+          type="button"
+          class="assistant-shell-button assistant-context-clear"
+          :disabled="clearingContext || store.active"
+          aria-label="清空会话上下文"
+          title="清空会话上下文"
+          @click="handleClearContext"
+        >
+          <Eraser aria-hidden="true" />
+        </button>
+      </div>
+    </template>
+    <template #sessions-footer><router-link :to="{ name: 'agent-plans' }"><History aria-hidden="true" />任务与执行记录</router-link></template>
     <template #details>
       <AgentSubagentList :entries="detailEntries" :selected-i-d="selectedRunID" :heading="detailHeading" @select="toggleRun">
         <template #result>
@@ -261,23 +444,37 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
       </AgentSubagentList>
     </template>
     <template #resize-handle><div class="assistant-resizer" role="separator" aria-label="调整子代理侧栏宽度" aria-orientation="vertical" :aria-valuenow="detailWidth" :aria-valuemin="280" :aria-valuemax="560" tabindex="0" @pointerdown="beginResize" @keydown.left.prevent="detailWidth = Math.min(560, detailWidth + 20)" @keydown.right.prevent="detailWidth = Math.max(280, detailWidth - 20)" /></template>
-      <div v-if="store.error" class="assistant-error" role="alert"><span>{{ assistantErrorMessage(store.error) }}</span><button class="assistant-icon-button" type="button" aria-label="关闭错误提示" @click="store.error = ''"><IconClose /></button></div>
+      <div v-if="statusNotice" class="assistant-notice" role="status">{{ statusNotice }}</div>
+      <div v-if="store.reconnecting" class="assistant-reconnect" role="status">连接中断，正在尝试恢复实时对话…</div>
+      <div v-if="store.error" class="assistant-error" role="alert"><span>{{ assistantErrorMessage(store.error) }}</span><div class="assistant-error-actions"><button type="button" class="assistant-retry-stream" @click="store.reconnectStream()">重连</button><button class="assistant-icon-button" type="button" aria-label="关闭错误提示" @click="store.error = ''"><X /></button></div></div>
       <div ref="messageList" class="assistant-message-list" aria-label="对话消息" @scroll.passive="handleScroll">
         <div v-if="store.loading && !turns.length" class="assistant-state-note" role="status">正在读取对话…</div>
-        <div v-else-if="!turns.length && !store.pendingMessage" class="assistant-welcome"><span class="assistant-welcome-symbol"><IconCode /></span><h1>有什么需要处理？</h1><p>继续已有对话，或者开始新的任务。<br />执行过程随回答实时显示，子代理活动可在右侧查看。</p><div class="assistant-suggestions"><button type="button" @click="draft = '整理最近订阅中的重要信息'; composer?.focus()">整理最近订阅</button><button type="button" @click="draft = '查看当前任务的执行情况'; composer?.focus()">查看任务进展</button></div></div>
+        <div v-else-if="!turns.length && !store.pendingMessage" class="assistant-welcome">
+          <span class="assistant-welcome-symbol"><Code2 /></span>
+          <h1>有什么需要处理？</h1>
+          <p>继续已有对话，或者开始新的任务。<br />执行步骤随回答实时显示，子代理详情可在右侧查看。</p>
+          <div class="assistant-suggestions">
+            <button v-for="item in welcomeSuggestions" :key="item.label" type="button" @click="draft = item.prompt; composer?.focus()">{{ item.label }}</button>
+          </div>
+        </div>
         <div v-if="store.workspace?.has_more" class="assistant-load-older"><button type="button" :disabled="loadingOlder" @click="loadOlder">{{ loadingOlder ? '正在读取…' : '读取更早的对话' }}</button></div>
         <div class="assistant-message-column">
           <article v-for="turn in turns" :key="turn.id" class="assistant-turn">
             <div class="assistant-user-message"><p>{{ turn.input_text }}</p></div>
-            <div class="assistant-answer"><div class="assistant-answer-heading"><span class="assistant-avatar"><IconApps aria-hidden="true" /></span><strong>助理</strong><small v-if="turn.model">{{ modelName(turn) }}</small></div>
+            <div class="assistant-answer"><div class="assistant-answer-heading"><span class="assistant-avatar"><LayoutGrid aria-hidden="true" /></span><strong>助理</strong><small v-if="turn.model">{{ modelName(turn) }}</small></div>
               <AgentTurnActivity v-if="turnRuns(turn.id).length || turnItems(turn.id).some((item) => item.kind === 'reasoning')" :runs="turnRuns(turn.id)" :items="turnItems(turn.id)" :status="turn.status" :replying="Boolean(turnText(turn))" />
-              <AgentMarkdown v-if="turnText(turn)" :content="turnText(turn)" />
+              <AgentMarkdown v-if="turnText(turn)" :content="turnText(turn)" :streaming="isActiveStatus(turn.status)" />
               <p v-else-if="missingAnswer(turn)" class="assistant-turn-error" role="alert">没有收到回答正文，请重试。</p>
               <div v-else-if="isActiveStatus(turn.status)" class="assistant-state-note" role="status"><span class="assistant-thinking-dot" />{{ turnState(turn) }}…</div>
               <p v-if="turn.error_message" class="assistant-turn-error" role="alert">{{ assistantErrorMessage(turn.error_message) }}</p>
               <p v-if="turn.delivery_status === 'failed'" class="assistant-delivery-error" role="alert">回复已保存，渠道发送失败。{{ turn.delivery_error }}</p>
               <p v-else-if="turn.delivery_status === 'pending'" class="assistant-state-note">回复已保存，等待渠道发送。</p>
-              <div class="assistant-answer-footer"><span v-if="!missingAnswer(turn)">{{ isActiveStatus(turn.status) && turnText(turn) ? '回答生成中' : turnState(turn) }}</span><button v-if="turn.output_text?.trim()" class="assistant-icon-button" type="button" :aria-label="copiedTurnID === turn.id ? '已经复制' : '复制回答'" @click="copyReply(turn)"><IconCopy /><span v-if="copiedTurnID === turn.id">已复制</span></button><button v-if="subagentRuns(turnRuns(turn.id)).length" type="button" class="assistant-detail-toggle" @click="showDetails(turn.id)"><IconBranch aria-hidden="true" />查看本次子代理</button></div>
+              <div class="assistant-answer-footer">
+                <span v-if="!missingAnswer(turn)">{{ isActiveStatus(turn.status) && turnText(turn) ? '回答生成中' : turnState(turn) }}</span>
+                <button v-if="turn.output_text?.trim()" class="assistant-icon-button" type="button" :aria-label="copiedTurnID === turn.id ? '已经复制' : '复制回答'" title="复制回答" @click="copyReply(turn)"><Copy /><span v-if="copiedTurnID === turn.id">已复制</span></button>
+                <button v-if="!isActiveStatus(turn.status)" class="assistant-icon-button" type="button" :disabled="store.sending || store.active" aria-label="重新生成" title="重新生成" @click="regenerateTurn(turn)"><RotateCcw /><span>重新生成</span></button>
+                <button v-if="subagentRuns(turnRuns(turn.id)).length" type="button" class="assistant-detail-toggle" @click="showDetails(turn.id)"><GitBranch aria-hidden="true" />查看本次子代理</button>
+              </div>
             </div>
           </article>
           <div v-if="pendingVisible" class="assistant-user-message assistant-pending-message"><p>{{ store.pendingMessage }}</p><small>正在提交…</small></div>
@@ -285,10 +482,21 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
       </div>
       <div class="assistant-composer-area">
         <button v-if="!followBottom" class="assistant-jump-button" type="button" @click="scrollBottom(true)">查看最新消息</button>
+        <div v-if="loadingAttachedItem" class="assistant-attached-card" role="status">正在读取附带文章…</div>
+        <div v-else-if="attachedItem" class="assistant-attached-card" aria-label="已附带订阅文章">
+          <div class="assistant-attached-head">
+            <span class="assistant-attached-badge"><Sparkles aria-hidden="true" />{{ attachedItem.source_name || '订阅文章' }}</span>
+            <button type="button" class="assistant-icon-button assistant-attached-close" aria-label="移除附带文章" title="移除附带文章" @click="dismissAttachedItem"><X aria-hidden="true" /></button>
+          </div>
+          <p class="assistant-attached-title">{{ attachedItem.title }}</p>
+          <div class="assistant-attached-chips">
+            <button v-for="prompt in attachedItemPrompts" :key="prompt" type="button" :disabled="store.sending || store.active" @click="sendQuickPrompt(prompt)">{{ prompt }}</button>
+          </div>
+        </div>
         <AgentComposer ref="composer" v-model="draft" class="assistant-composer" label="发送给助理的消息" :disabled="store.sending" @submit="sendMessage">
           <AgentModelSelect v-model="store.selectedModelKey" v-model:effort="reasoningEffort" :models="store.models" :disabled="store.sending || store.active" />
-          <button v-if="store.active" type="button" class="assistant-send-button stop" :disabled="stopping || latestTurn?.cancel_requested" aria-label="停止当前任务" @click="stopTurn"><IconStop /></button>
-          <button v-else type="submit" class="assistant-send-button" :disabled="!draft.trim() || store.sending || !store.selectedModel" aria-label="发送消息"><IconArrowUp /></button>
+          <button v-if="store.active" type="button" class="assistant-send-button stop" :disabled="stopping || latestTurn?.cancel_requested" aria-label="停止当前任务" @click="stopTurn"><Square /></button>
+          <button v-else type="submit" class="assistant-send-button" :disabled="!draft.trim() || store.sending || !store.selectedModel" aria-label="发送消息"><ArrowUp /></button>
         </AgentComposer>
         <p v-if="!store.models.length" class="assistant-composer-hint"><router-link :to="{ name: 'settings-model' }">前往设置启用模型</router-link></p>
       </div>
@@ -296,39 +504,57 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 </template>
 
 <style scoped>
-.assistant-icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; background: transparent; padding: 7px; border-radius: 6px; color: var(--mf-text-muted); cursor: pointer; font-size: 15px; }
-.assistant-icon-button:hover { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); }
-.assistant-detail-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: var(--mf-text-muted); font-size: 11px; cursor: pointer; white-space: nowrap; }
+.assistant-auth-loading { padding: 24px; color: var(--mf-text-muted); font-size: 14px; }
+.assistant-toolbar-ops { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.assistant-context-confirm { border: 1px solid var(--mf-warning-border); background: var(--mf-warning-bg); color: var(--mf-warning); border-radius: 6px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.assistant-icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; background: transparent; padding: 6px 8px; border-radius: 6px; color: var(--mf-text-muted); cursor: pointer; font-size: 14px; }
+.assistant-icon-button:hover:not(:disabled) { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); }
+.assistant-icon-button:disabled { opacity: .45; cursor: default; }
+.assistant-detail-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: var(--mf-text-muted); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.assistant-detail-toggle:hover { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); }
 .assistant-message-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 44px 28px 16px; }
-.assistant-message-column { width: min(100%, 692px); margin: 0 auto; }
+.assistant-message-column { width: min(100%, 712px); margin: 0 auto; }
 .assistant-turn { margin-bottom: 30px; }
 .assistant-user-message { display: flex; flex-direction: column; align-items: flex-end; margin-bottom: 26px; }
-.assistant-user-message p { max-width: 88%; margin: 0; padding: 10px 14px; border-radius: 8px; background: var(--mf-surface-muted); font-size: 15px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
-.assistant-user-message small { margin-top: 6px; color: var(--mf-text-muted); }
-.assistant-answer-heading { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 17px; font-weight: 550; }
-.assistant-answer-heading small { font-size: 10px; font-weight: 400; color: var(--mf-text-muted); }
-.assistant-avatar { display: grid; place-items: center; width: 26px; height: 26px; background: var(--mf-tab-active-bg); border-radius: 7px; font-size: 13px; }
-.assistant-answer-footer { display: flex; align-items: center; gap: 12px; color: var(--mf-text-muted); font-size: 10px; margin-top: 15px; }
+.assistant-user-message p { max-width: min(560px, 85%); margin: 0; padding: 12px 17px; border-radius: 18px 18px 4px; background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; }
+.assistant-pending-message small { margin-top: 6px; color: var(--mf-text-muted); font-size: 12px; }
+.assistant-answer-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 14px; }
+.assistant-avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); color: var(--mf-primary-strong); }
+.assistant-answer-heading small { font-size: 12px; font-weight: 400; color: var(--mf-text-muted); }
+.assistant-answer-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--mf-text-muted); font-size: 12px; margin-top: 15px; }
 .assistant-answer-footer .assistant-icon-button { font-size: 12px; }
-.assistant-answer-footer .assistant-icon-button span { font-size: 10px; }
-.assistant-state-note { color: var(--mf-text-muted); font-size: 12px; line-height: 1.8; }
+.assistant-answer-footer .assistant-icon-button span { font-size: 12px; }
+.assistant-state-note { color: var(--mf-text-muted); font-size: 13px; line-height: 1.8; }
 .assistant-thinking-dot { display: inline-block; width: 7px; height: 7px; background: #9198a1; border-radius: 50%; margin-right: 8px; animation: assistant-pulse 1.6s ease-in-out infinite; }
-.assistant-turn-error, .assistant-delivery-error { border-left: 2px solid var(--mf-danger-border); background: var(--mf-danger-bg); padding: 10px 12px; color: var(--mf-danger); font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
-.assistant-error { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; color: var(--mf-danger); background: var(--mf-danger-bg); border-bottom: 1px solid var(--mf-danger-border); font-size: 12px; overflow-wrap: anywhere; }
+.assistant-turn-error, .assistant-delivery-error { border-left: 2px solid var(--mf-danger-border); background: var(--mf-danger-bg); padding: 10px 12px; color: var(--mf-danger); font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
+.assistant-notice { padding: 7px 16px; color: var(--mf-success); background: var(--mf-success-bg); border-bottom: 1px solid var(--mf-success-border); font-size: 13px; }
+.assistant-reconnect { padding: 7px 16px; color: var(--mf-warning, #92400e); background: var(--mf-warning-bg); border-bottom: 1px solid var(--mf-warning-border); font-size: 13px; }
+.assistant-error-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.assistant-retry-stream { border: 1px solid var(--mf-danger-border); background: transparent; color: inherit; border-radius: 6px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
+.assistant-error { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; color: var(--mf-danger); background: var(--mf-danger-bg); border-bottom: 1px solid var(--mf-danger-border); font-size: 13px; overflow-wrap: anywhere; }
 .assistant-welcome { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 90%; text-align: center; padding: 24px 0; }
 .assistant-welcome-symbol { display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid var(--mf-border); border-radius: 14px; font-size: 23px; margin-bottom: 20px; }
 .assistant-welcome h1 { font-size: clamp(20px, 2vw, 28px); font-weight: 550; letter-spacing: -.5px; margin: 0 0 15px; }
-.assistant-welcome p { font-size: 12px; color: var(--mf-text-muted); line-height: 1.9; margin: 0; }
-.assistant-suggestions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 24px; }
-.assistant-suggestions button { border: 1px solid var(--mf-border); background: transparent; color: var(--mf-text-muted); padding: 8px 12px; border-radius: 7px; font-size: 11px; cursor: pointer; }
+.assistant-welcome p { font-size: 14px; color: var(--mf-text-muted); line-height: 1.8; margin: 0; }
+.assistant-suggestions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 24px; max-width: 620px; }
+.assistant-suggestions button { border: 1px solid var(--mf-border); background: transparent; color: var(--mf-text-muted); padding: 8px 14px; border-radius: 8px; font-size: 13px; cursor: pointer; transition: background 140ms ease, color 140ms ease, border-color 140ms ease; }
+.assistant-suggestions button:hover { background: var(--mf-surface-muted); color: var(--mf-text); border-color: var(--mf-border-strong); }
 .assistant-composer-area { position: relative; flex-shrink: 0; width: min(100%, 748px); margin: 0 auto; padding: 8px 28px max(9px, env(safe-area-inset-bottom)); }
+.assistant-attached-card { display: grid; gap: 8px; margin-bottom: 10px; padding: 11px 14px; border: 1px solid var(--mf-accent-border, var(--mf-border)); border-radius: 14px; background: color-mix(in oklab, var(--mf-accent-soft) 55%, var(--mf-surface)); font-size: 13px; }
+.assistant-attached-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.assistant-attached-badge { display: inline-flex; align-items: center; gap: 5px; color: var(--mf-accent, var(--mf-primary-strong)); font-size: 12px; font-weight: 600; }
+.assistant-attached-close { padding: 4px; }
+.assistant-attached-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--mf-text); line-height: 1.45; }
+.assistant-attached-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.assistant-attached-chips button { border: 1px solid var(--mf-border); background: var(--mf-surface); color: var(--mf-text-muted); border-radius: 999px; padding: 4px 11px; font-size: 12px; cursor: pointer; }
+.assistant-attached-chips button:hover:not(:disabled) { color: var(--mf-text); border-color: var(--mf-accent-border); }
 .assistant-send-button { flex: none; display: grid; place-items: center; width: 35px; height: 35px; border: 0; border-radius: 50%; background: var(--mf-text); color: var(--mf-surface); cursor: pointer; font-size: 17px; }
 .assistant-send-button:disabled { opacity: .28; cursor: default; }
 .assistant-send-button.stop { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); border: 1px solid var(--mf-border); }
-.assistant-composer-hint { text-align: center; color: var(--mf-text-muted); font-size: 10px; margin: 9px 0 0; line-height: 1.6; }
-.assistant-jump-button { position: absolute; top: -36px; left: 50%; transform: translateX(-50%); border: 1px solid var(--mf-border); background: var(--mf-surface, #fff); padding: 6px 12px; border-radius: 20px; font-size: 11px; color: var(--mf-text-muted); cursor: pointer; }
+.assistant-composer-hint { text-align: center; color: var(--mf-text-muted); font-size: 12px; margin: 9px 0 0; line-height: 1.6; }
+.assistant-jump-button { position: absolute; top: -38px; left: 50%; transform: translateX(-50%); border: 1px solid var(--mf-border); background: var(--mf-surface, #fff); padding: 6px 14px; border-radius: 20px; font-size: 12px; color: var(--mf-text-muted); cursor: pointer; }
 .assistant-load-older { text-align: center; margin-bottom: 24px; }
-.assistant-load-older button { border: 0; background: transparent; color: var(--mf-text-muted); font-size: 11px; cursor: pointer; padding: 8px; }
+.assistant-load-older button { border: 0; background: transparent; color: var(--mf-text-muted); font-size: 13px; cursor: pointer; padding: 8px; }
 .assistant-resizer { position: absolute; z-index: 3; inset-block: 0; inset-inline-end: calc(var(--assistant-panel-width) - 2px); width: 5px; background: transparent; cursor: col-resize; touch-action: none; }
 .assistant-resizer:hover, .assistant-resizer:focus-visible { background: var(--mf-border); outline: none; }
 @keyframes assistant-pulse { 50% { opacity: .35; } }

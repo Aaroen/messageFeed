@@ -1,0 +1,169 @@
+:root {
+  --mf-viewport-height: 100vh;
+  --motion-micro: 90ms;
+  --motion-stagger: 110ms;
+  --motion-brief: 140ms;
+  --motion-fast: 160ms;
+  --motion-quick: 180ms;
+  --motion-short: 220ms;
+  --motion-normal: 260ms;
+  --motion-reader: 360ms;
+  --motion-slow: 420ms;
+  --motion-refresh-complete: 320ms;
+  --motion-refresh-spin: 760ms;
+  --motion-loading-cycle: 820ms;
+  --motion-chrome: 1000ms;
+  --motion-reduced: 1ms;
+  --ease-linear: linear;
+  --ease-oscillate: ease-in-out;
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
+  --nav-panel-min-width: 304px;
+  --nav-panel-max-width: min(440px, 80vw);
+}
+
+@supports (height: 100dvh) {
+  :root {
+    --mf-viewport-height: 100dvh;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow-x: hidden;
+  background: var(--mf-page-tint), var(--mf-page);
+  color: var(--mf-text);
+  accent-color: var(--mf-primary);
+  font-family: var(--mf-font-family);
+  letter-spacing: 0;
+}
+
+button {
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+[role='button'],
+.sources-button {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+svg.lucide {
+  inline-size: 1em;
+  block-size: 1em;
+  flex-shrink: 0;
+}
+
+button:focus,
+a:focus,
+[role='button']:focus,
+.sources-button:focus {
+  outline: none;
+}
+
+button:focus-visible,
+a:focus-visible,
+[role='button']:focus-visible,
+.sources-button:focus-visible {
+  outline: 1px solid rgba(88, 103, 121, 0.34);
+  outline-offset: 3px;
+}
+
+button:active,
+a:active,
+[role='button']:active,
+.sources-button:active {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.app-shell {
+  position: relative;
+  min-height: var(--mf-viewport-height);
+}
+
+.app-main {
+  position: relative;
+  min-height: var(--mf-viewport-height);
+}
+
+.app-main--feed {
+  --feed-header-height: 56px;
+  --feed-header-space: 56px;
+  --app-content-top-gap: 14px;
+  height: var(--mf-viewport-height);
+  min-height: var(--mf-viewport-height);
+  overflow: hidden;
+}
+
+.app-main--page {
+  --feed-header-height: 56px;
+  --feed-header-space: 56px;
+  --app-content-top-gap: 14px;
+  height: var(--mf-viewport-height);
+  min-height: var(--mf-viewport-height);
+  overflow: hidden;
+}
+
+.nav-open-button,
+.theme-icon-button {
+  display: grid;
+  place-items: center;
+  border: 0;
+  color: var(--mf-text);
+  cursor: pointer;
+}
+
+.theme-icon-button {
+  transition:
+    transform var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard),
+    visibility var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    background var(--motion-fast) var(--ease-standard);
+}
+
+.nav-open-button {
+  position: fixed;
+  top: calc((var(--feed-header-height, 56px) - 44px) / 2);
+  left: 10px;
+  z-index: 50;
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  background: transparent;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background var(--motion-fast) var(--ease-standard);
+}
+
+.nav-open-button--detail {
+  z-index: 140;
+}
+
+.nav-open-button:hover,
+.theme-icon-button:hover {
+  background: var(--mf-tab-active-bg);
+}
+
+.nav-open-button svg,
+.theme-icon-button svg {
+  width: 18px;
+  height: 18px;
+}
+

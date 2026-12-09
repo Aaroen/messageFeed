@@ -51,6 +51,7 @@ type ContextBuildInput struct {
 	HistoryQueryPlan PlanHistoryQueryPlan
 	ActiveGoal       string
 	ActivePlan       *ContextBlock
+	InboundPayload   domain.AgentJSON
 }
 
 type ContextSnapshot struct {
@@ -282,6 +283,7 @@ func (r *TurnRunner) generateReply(ctx context.Context, input TurnRunInput) (str
 			HistoryQueryPlan: input.HistoryQueryPlan,
 			ActiveGoal:       input.ActiveGoal,
 			ActivePlan:       input.ActivePlan,
+			InboundPayload:   input.InboundMessage.Payload,
 		})
 		if err != nil {
 			return "", "", "", snapshot, err

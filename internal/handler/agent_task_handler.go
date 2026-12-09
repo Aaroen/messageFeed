@@ -27,7 +27,8 @@ type createAgentTaskRequest struct {
 	Channel         string `json:"channel"`
 	ModelConfigID   int64  `json:"model_config_id"`
 	Model           string `json:"model"`
-	ReasoningEffort string `json:"reasoning_effort"`
+	ReasoningEffort string                         `json:"reasoning_effort"`
+	ContextItem     *service.AgentContextItemInput `json:"context_item,omitempty"`
 }
 
 type stopAgentPlanRequest struct {
@@ -64,6 +65,7 @@ func (h agentTaskHandler) create(c *gin.Context) {
 		ModelConfigID:   request.ModelConfigID,
 		Model:           request.Model,
 		ReasoningEffort: request.ReasoningEffort,
+		ContextItem:     request.ContextItem,
 	})
 	if err != nil {
 		RenderError(c, err, "create agent task failed")

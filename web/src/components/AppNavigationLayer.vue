@@ -1,12 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, type Component, type StyleValue } from 'vue'
-import {
-  IconArrowLeft,
-  IconMenuUnfold,
-  IconMoonFill,
-  IconSettings,
-  IconSunFill,
-} from '@arco-design/web-vue/es/icon'
+import { ArrowLeft, PanelLeftOpen, Moon, Settings, Sun } from '@lucide/vue'
 
 type ManagementItem = {
   key: string
@@ -104,7 +98,7 @@ function keepFocusInPanel(event: KeyboardEvent) {
     @touchstart.stop
     @click="emit('corner-click')"
   >
-    <IconMenuUnfold />
+    <PanelLeftOpen />
   </button>
 
   <button
@@ -117,7 +111,7 @@ function keepFocusInPanel(event: KeyboardEvent) {
     @touchstart.stop
     @click="emit('reader-back')"
   >
-    <IconArrowLeft aria-hidden="true" />
+    <ArrowLeft aria-hidden="true" />
   </button>
 
   <button
@@ -188,7 +182,7 @@ function keepFocusInPanel(event: KeyboardEvent) {
         @touchstart.stop
         @click="emit('toggle-theme')"
       >
-        <component :is="darkTheme ? IconSunFill : IconMoonFill" />
+        <component :is="darkTheme ? Sun : Moon" />
       </button>
 
       <button
@@ -200,7 +194,7 @@ function keepFocusInPanel(event: KeyboardEvent) {
         @touchstart.stop
         @click="emit('open-settings')"
       >
-        <IconSettings />
+        <Settings />
       </button>
     </div>
   </aside>

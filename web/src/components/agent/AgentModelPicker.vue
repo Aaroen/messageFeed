@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
-import { IconCheck, IconClose, IconDown, IconStar, IconStarFill, IconThunderbolt } from '@arco-design/web-vue/es/icon'
-import { Brain } from '@lucide/vue'
+import { Check, X, ChevronDown, Star, Zap, Brain } from '@lucide/vue'
 import type { AgentModelIcon } from '../../api/agentModels'
 
 type Choice = { key: string; name: string; icon: AgentModelIcon }
-const modelIcons = { lightning: IconThunderbolt, brain: Brain }
+const modelIcons = { lightning: Zap, brain: Brain }
 const props = defineProps<{ choices: Choice[]; disabled?: boolean }>()
 const selectedKey = defineModel<string>({ required: true })
 const id = useId()
@@ -84,15 +83,15 @@ defineExpose({ dismiss: close })
 
 <template>
   <button ref="trigger" type="button" class="model-button" :aria-label="selected ? `选择对话模型：${selected.name}` : '选择对话模型'" aria-haspopup="dialog" :aria-controls="`${id}-dialog`" :aria-expanded="open" :disabled="disabled || !choices.length" @click="show">
-    <component :is="modelIcons[selected.icon]" v-if="selected?.icon" :data-model-icon="selected.icon" aria-hidden="true" /><span>{{ selected?.name ?? (choices.length ? '选择对话模型' : '暂无可用模型') }}</span><IconDown aria-hidden="true" />
+    <component :is="modelIcons[selected.icon]" v-if="selected?.icon" :data-model-icon="selected.icon" aria-hidden="true" /><span>{{ selected?.name ?? (choices.length ? '选择对话模型' : '暂无可用模型') }}</span><ChevronDown aria-hidden="true" />
   </button>
   <Teleport to="body">
     <dialog :id="`${id}-dialog`" ref="dialog" class="model-dialog" :aria-labelledby="`${id}-title`" closedby="any" @close="onClose" @pointerdown="onPointerDown" @pointerup="onPointerUp">
-      <header><h2 :id="`${id}-title`">选择对话模型</h2><button type="button" class="model-icon" aria-label="关闭模型选择" title="关闭模型选择" autofocus @click="close"><IconClose aria-hidden="true" /></button></header>
+      <header><h2 :id="`${id}-title`">选择对话模型</h2><button type="button" class="model-icon" aria-label="关闭模型选择" title="关闭模型选择" autofocus @click="close"><X aria-hidden="true" /></button></header>
       <div ref="list" class="model-list">
         <div v-for="choice in orderedChoices" :key="choice.key" class="model-row">
-          <button type="button" class="model-option" :aria-pressed="choice.key === selectedKey" @click="choose(choice.key)"><component :is="modelIcons[choice.icon]" v-if="choice.icon" :data-model-icon="choice.icon" aria-hidden="true" /><span :title="choice.name">{{ choice.name }}</span><IconCheck class="model-option-check" aria-hidden="true" /></button>
-          <button type="button" class="model-icon pin-button" :data-pin="choice.key" :aria-label="`${pinned.includes(choice.key) ? '取消置顶' : '置顶'} ${choice.name}`" :title="pinned.includes(choice.key) ? '取消置顶' : '置顶'" @click="togglePin(choice)"><IconStarFill v-if="pinned.includes(choice.key)" aria-hidden="true" /><IconStar v-else aria-hidden="true" /></button>
+          <button type="button" class="model-option" :aria-pressed="choice.key === selectedKey" @click="choose(choice.key)"><component :is="modelIcons[choice.icon]" v-if="choice.icon" :data-model-icon="choice.icon" aria-hidden="true" /><span :title="choice.name">{{ choice.name }}</span><Check class="model-option-check" aria-hidden="true" /></button>
+          <button type="button" class="model-icon pin-button" :data-pin="choice.key" :aria-label="`${pinned.includes(choice.key) ? '取消置顶' : '置顶'} ${choice.name}`" :title="pinned.includes(choice.key) ? '取消置顶' : '置顶'" @click="togglePin(choice)"><Star fill="currentColor" v-if="pinned.includes(choice.key)" aria-hidden="true" /><Star v-else aria-hidden="true" /></button>
         </div>
       </div>
     </dialog>

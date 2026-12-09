@@ -168,6 +168,14 @@ type ReceiveChannelMessageResult struct {
 	ProcessingAsync bool
 }
 
+type AgentContextItemInput struct {
+	ID         int64  `json:"id,omitempty"`
+	Title      string `json:"title,omitempty"`
+	SourceName string `json:"source_name,omitempty"`
+	URL        string `json:"url,omitempty"`
+	Summary    string `json:"summary,omitempty"`
+}
+
 type ReceiveWebAgentTaskInput struct {
 	Message         string
 	SessionID       int64
@@ -177,6 +185,7 @@ type ReceiveWebAgentTaskInput struct {
 	ModelConfigID   int64
 	Model           string
 	ReasoningEffort string
+	ContextItem     *AgentContextItemInput
 }
 
 type AgentTurnResponse struct {

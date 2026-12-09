@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -21,6 +22,7 @@ type agentSessionService interface {
 	SelectSession(ctx context.Context, auth service.CurrentAuth, sessionID int64) (service.AgentExternalAccountResponse, error)
 	RebuildContext(ctx context.Context, auth service.CurrentAuth, sessionID int64) (service.AgentSessionStats, error)
 	ClearContext(ctx context.Context, auth service.CurrentAuth, sessionID int64) (service.AgentSessionStats, error)
+	RenameSession(ctx context.Context, auth service.CurrentAuth, sessionID int64, title string) (service.AgentSessionResponse, error)
 	DeleteSession(ctx context.Context, auth service.CurrentAuth, sessionID int64) error
 	ListTranscripts(ctx context.Context, auth service.CurrentAuth, sessionID int64, beforeEntryID int64, limit int) (service.AgentTranscriptListResult, error)
 	ListRunsByTurn(ctx context.Context, auth service.CurrentAuth, turnID int64) (service.AgentRunListResult, error)
@@ -54,6 +56,10 @@ type agentSessionHandler struct {
 type createAgentSessionRequest struct {
 	ExternalAccountID int64  `json:"external_account_id"`
 	Title             string `json:"title"`
+}
+
+type renameAgentSessionRequest struct {
+	Title string `json:"title"`
 }
 
 type deleteAgentSessionRequest struct {
@@ -121,6 +127,7 @@ func registerAgentSessionRoutes(router *gin.RouterGroup, sessionService agentSes
 	agent.POST("/sessions/:id/select", handler.selectSession)
 	agent.POST("/sessions/:id/rebuild-context", handler.rebuildContext)
 	agent.DELETE("/sessions/:id/context", handler.clearContext)
+	agent.PATCH("/sessions/:id", handler.renameSession)
 	agent.DELETE("/sessions/:id", handler.deleteSession)
 }
 
@@ -592,13 +599,31 @@ func (h agentSessionHandler) clearContext(c *gin.Context) {
 	Success(c, result)
 }
 
-func (h agentSessionHandler) deleteSession(c *gin.Context) {
+func (h agentSessionHandler) renameSession(c *gin.Context) {
 	if h.service == nil {
 		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "agent session service unavailable")
 		return
 	}
-	if h.authVerifier == nil {
-		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "auth service unavailable")
+	sessionID, ok := parseAgentSessionID(c)
+	if !ok {
+		return
+	}
+	var request renameAgentSessionRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		Error(c, http.StatusBadRequest, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	result, err := h.service.RenameSession(c.Request.Context(), currentAuth(c), sessionID, request.Title)
+	if err != nil {
+		RenderError(c, err, "rename agent session failed")
+		return
+	}
+	Success(c, result)
+}
+
+func (h agentSessionHandler) deleteSession(c *gin.Context) {
+	if h.service == nil {
+		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "agent session service unavailable")
 		return
 	}
 	sessionID, ok := parseAgentSessionID(c)
@@ -606,13 +631,21 @@ func (h agentSessionHandler) deleteSession(c *gin.Context) {
 		return
 	}
 	var request deleteAgentSessionRequest
-	if err := c.ShouldBindJSON(&request); err != nil {
-		Error(c, http.StatusBadRequest, http.StatusBadRequest, "invalid request body")
-		return
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&request); err != nil && !errors.Is(err, io.EOF) {
+			Error(c, http.StatusBadRequest, http.StatusBadRequest, "invalid request body")
+			return
+		}
 	}
-	if err := h.authVerifier.VerifyCurrentPassword(c.Request.Context(), currentAuth(c), request.CurrentPassword); err != nil {
-		RenderError(c, err, "verify current password failed")
-		return
+	if strings.TrimSpace(request.CurrentPassword) != "" {
+		if h.authVerifier == nil {
+			Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "auth service unavailable")
+			return
+		}
+		if err := h.authVerifier.VerifyCurrentPassword(c.Request.Context(), currentAuth(c), request.CurrentPassword); err != nil {
+			RenderError(c, err, "verify current password failed")
+			return
+		}
 	}
 	if err := h.service.DeleteSession(c.Request.Context(), currentAuth(c), sessionID); err != nil {
 		RenderError(c, err, "delete agent session failed")

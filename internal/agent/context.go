@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"messagefeed/internal/domain"
 	"strings"
@@ -116,6 +117,10 @@ func (b *DefaultContextBuilder) Build(ctx context.Context, input ContextBuildInp
 	currentUnit := NewCurrentMessageSemanticUnit(input.MessageText)
 	if currentUnit.TokenEstimate > 0 {
 		snapshot.SemanticUnits = append(snapshot.SemanticUnits, currentUnit)
+	}
+	if attachedBlock, ok := protectedAttachedContextItemBlock(input.InboundPayload, b.now().UTC()); ok {
+		snapshot.Blocks = append(snapshot.Blocks, attachedBlock)
+		snapshot.SemanticUnits = append(snapshot.SemanticUnits, NewProtectedContextBlockSemanticUnit("attached_feed_item", ContextSemanticUnitContextBlock, attachedBlock, "attached_feed_item"))
 	}
 	if activePlanBlock, ok := protectedActivePlanBlock(input.ActivePlan, input.ActiveGoal, b.now().UTC()); ok {
 		snapshot.Blocks = append(snapshot.Blocks, activePlanBlock)
@@ -734,4 +739,62 @@ func (b *DefaultContextBuilder) capabilityBoundaryText(capabilityKeys []string) 
 		builder.WriteString(capability.Description)
 	}
 	return builder.String()
+}
+
+func protectedAttachedContextItemBlock(payload domain.AgentJSON, generatedAt time.Time) (ContextBlock, bool) {
+	if payload == nil {
+		return ContextBlock{}, false
+	}
+	raw, ok := payload["context_item"]
+	if !ok || raw == nil {
+		return ContextBlock{}, false
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return ContextBlock{}, false
+	}
+	var item struct {
+		ID         int64  `json:"id"`
+		Title      string `json:"title"`
+		SourceName string `json:"source_name"`
+		URL        string `json:"url"`
+		Summary    string `json:"summary"`
+	}
+	if err := json.Unmarshal(encoded, &item); err != nil {
+		return ContextBlock{}, false
+	}
+	title := strings.TrimSpace(item.Title)
+	sourceName := strings.TrimSpace(item.SourceName)
+	itemURL := strings.TrimSpace(item.URL)
+	summary := strings.TrimSpace(item.Summary)
+	if title == "" && summary == "" && itemURL == "" {
+		return ContextBlock{}, false
+	}
+	lines := make([]string, 0, 5)
+	if item.ID > 0 {
+		lines = append(lines, fmt.Sprintf("条目ID: %d", item.ID))
+	}
+	if title != "" {
+		lines = append(lines, "标题: "+title)
+	}
+	if sourceName != "" {
+		lines = append(lines, "来源: "+sourceName)
+	}
+	if itemURL != "" {
+		lines = append(lines, "链接: "+itemURL)
+	}
+	if summary != "" {
+		lines = append(lines, "正文摘要:\n"+summary)
+	}
+	return ContextBlock{
+		Name:            "用户附带的订阅文章",
+		CapabilityKey:   "feed.attached_item",
+		Content:         strings.Join(lines, "\n"),
+		ItemCount:       1,
+		GeneratedAt:     generatedAt,
+		TrustLevel:      "system",
+		Source:          "system_boundary",
+		CanonicalRef:    fmt.Sprintf("feed_item:%d", item.ID),
+		RetentionReason: "attached_feed_item",
+	}, true
 }

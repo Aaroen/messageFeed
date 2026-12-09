@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/metrics"
 	"strings"
@@ -1017,6 +1018,35 @@ func (r *AgentRepository) RebuildAgentSessionContext(ctx context.Context, userID
 		return domain.AgentSessionStats{}, opErr
 	}
 	return r.GetAgentSessionStats(ctx, userID, sessionID)
+}
+
+func (r *AgentRepository) UpdateAgentSessionTitle(ctx context.Context, userID int64, sessionID int64, title string, now time.Time) (domain.AgentSession, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.agent.session.rename", "update", "agent_sessions")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	cleaned := strings.TrimSpace(title)
+	if cleaned == "" {
+		return domain.AgentSession{}, fmt.Errorf("%w: title is required", domain.ErrInvalidInput)
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	result := r.db.WithContext(ctx).Model(&agentSessionModel{}).
+		Where("id = ? AND user_id = ?", sessionID, userID).
+		Updates(map[string]any{
+			"title":      cleaned,
+			"updated_at": now.UTC(),
+		})
+	if result.Error != nil {
+		opErr = mapRepositoryError(result.Error)
+		return domain.AgentSession{}, opErr
+	}
+	if result.RowsAffected == 0 {
+		opErr = domain.ErrNotFound
+		return domain.AgentSession{}, opErr
+	}
+	return r.GetAgentSession(ctx, userID, sessionID)
 }
 
 func (r *AgentRepository) DeleteAgentSession(ctx context.Context, userID int64, sessionID int64) error {

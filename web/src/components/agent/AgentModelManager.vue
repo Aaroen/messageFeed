@@ -150,5 +150,5 @@ watch(() => [configuration.value?.id, configuration.value?.updated_at], load, { 
 .model-manager-error { color: #bf4343; font-size: 13px; }
 .model-manager-mobile-label { display: none; }
 input[type=checkbox] { width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--mf-accent, #252b33); }
-@media (max-width: 600px) { .model-manager-list-heading, .model-manager-row { padding: 10px; gap: 10px; } .model-manager-mobile-label { display: inline; font-size: 11px; } }
+@media (max-width: 600px) { .model-manager-list-heading, .model-manager-row { padding: 10px; gap: 10px; } .model-manager-mobile-label { display: inline; font-size: 12px; } }
 </style>

@@ -17,10 +17,6 @@ const previewHttps =
       }
     : undefined
 const apiProxy = {
-  '/api/v1/community/x/browser/': {
-    target: apiTarget,
-    ws: true,
-  },
   '/api': {
     target: apiTarget,
     changeOrigin: true,
@@ -48,8 +44,15 @@ export default defineConfig({
           if (!id.includes('/node_modules/')) {
             return undefined
           }
-          if (id.includes('/@arco-design/')) {
-            return 'vendor-arco'
+          if (
+            id.includes('/markdown-it/') ||
+            id.includes('/linkify-it/') ||
+            id.includes('/mdurl/') ||
+            id.includes('/uc.micro/') ||
+            id.includes('/entities/') ||
+            id.includes('/punycode')
+          ) {
+            return 'vendor-markdown'
           }
           if (id.includes('/vue') || id.includes('/pinia') || id.includes('/vue-router')) {
             return 'vendor-vue'

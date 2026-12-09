@@ -1,14 +1,5 @@
 <script setup lang="ts">
-import {
-  IconArrowLeft,
-  IconCheckCircleFill,
-  IconClockCircle,
-  IconCloseCircleFill,
-  IconExclamationCircleFill,
-  IconPlayCircle,
-  IconRefresh,
-  IconThunderbolt,
-} from '@arco-design/web-vue/es/icon'
+import { ArrowLeft, CheckCircle2, Clock, XCircle, AlertCircle, PlayCircle, RefreshCw, Zap } from '@lucide/vue'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -686,11 +677,11 @@ function statusTone(status: string): Tone {
 
 function statusIcon(status: string) {
   const tone = statusTone(status)
-  if (tone === 'ok') return IconCheckCircleFill
-  if (tone === 'bad') return IconCloseCircleFill
-  if (tone === 'active') return IconPlayCircle
-  if (tone === 'warn') return IconExclamationCircleFill
-  return IconClockCircle
+  if (tone === 'ok') return CheckCircle2
+  if (tone === 'bad') return XCircle
+  if (tone === 'active') return PlayCircle
+  if (tone === 'warn') return AlertCircle
+  return Clock
 }
 
 function traceEventLabel(event: AgentTraceEvent) {
@@ -766,7 +757,7 @@ function boolValue(value: unknown) {
   <main class="agent-progress-page">
     <header class="progress-header">
       <button class="text-button desktop-back" type="button" :aria-label="backDestination.label" :title="backDestination.label" @click="back">
-        <IconArrowLeft aria-hidden="true" />
+        <ArrowLeft aria-hidden="true" />
       </button>
       <div class="header-copy">
         <p class="eyebrow">Agent 任务进度</p>
@@ -775,14 +766,14 @@ function boolValue(value: unknown) {
       </div>
       <div class="header-actions">
         <button class="text-button" type="button" :disabled="refreshing" @click="loadPlan({ silent: true })">
-          <IconRefresh />
+          <RefreshCw />
           <span>{{ refreshing ? '刷新中' : '刷新' }}</span>
         </button>
         <button v-if="canStopPlan" class="text-button danger" type="button" :disabled="stoppingPlan" @click="stopCurrentPlan">
           <span>{{ stoppingPlan ? '停止中' : '停止任务' }}</span>
         </button>
         <button v-if="canRetryPlan" class="text-button" type="button" :disabled="retryingPlan" @click="retryCurrentPlan">
-          <IconThunderbolt />
+          <Zap />
           <span>{{ retryingPlan ? '重试中' : '重试任务' }}</span>
         </button>
       </div>
@@ -1096,9 +1087,9 @@ function boolValue(value: unknown) {
   backdrop-filter: blur(18px) saturate(1.1);
 }
 
-body[arco-theme='dark'] .progress-overview,
-body[arco-theme='dark'] .panel,
-body[arco-theme='dark'] .state-band {
+body[data-theme='dark'] .progress-overview,
+body[data-theme='dark'] .panel,
+body[data-theme='dark'] .state-band {
   background: rgba(23, 32, 51, 0.78);
 }
 

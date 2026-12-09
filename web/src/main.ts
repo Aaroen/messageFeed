@@ -1,5 +1,3 @@
-import Alert from '@arco-design/web-vue/es/alert'
-import '@arco-design/web-vue/es/alert/style/css.js'
 import { createPinia } from 'pinia'
 import { createApp } from 'vue'
 
@@ -16,6 +14,5 @@ app.config.errorHandler = (error) => {
 
 app.use(createPinia())
 app.use(router)
-app.use(Alert)
 
 app.mount('#app')

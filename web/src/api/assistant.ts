@@ -65,3 +65,16 @@ export async function getAgentActivity(runID: number) {
   const response = await apiClient.get<{ data: AgentActivity }>(`/api/v1/agent/runs/${runID}`, { params: { view: 'activity' } })
   return response.data.data
 }
+
+export async function renameAgentSession(sessionID: number, title: string) {
+  const response = await apiClient.patch<{ data: AgentSession }>(`/api/v1/agent/sessions/${sessionID}`, { title })
+  return response.data.data
+}
+
+export async function deleteAgentSessionWorkspace(sessionID: number) {
+  await apiClient.delete(`/api/v1/agent/sessions/${sessionID}`)
+}
+
+export async function clearAgentSessionContext(sessionID: number) {
+  await apiClient.delete(`/api/v1/agent/sessions/${sessionID}/context`)
+}

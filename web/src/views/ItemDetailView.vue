@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import AppAlert from '@/components/AppAlert.vue'
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { Sparkles } from '@lucide/vue'
 
 import { formatAPIError } from '@/api/client'
 import {
@@ -18,6 +20,7 @@ import { escapeHTML, sanitizeDetailHTML } from '@/utils/readerContent'
 type ItemStateKey = 'read' | 'favorite' | 'hidden'
 
 const route = useRoute()
+const router = useRouter()
 const { dark } = useThemeState()
 const item = ref<FeedItem | null>(null)
 const loading = ref(false)
@@ -209,9 +212,12 @@ watch(itemID, loadItem)
           @toggle-favorite="updateItemState('favorite')"
           @toggle-hidden="updateItemState('hidden')"
         />
-        <a :href="item.url" target="_blank" rel="noreferrer">阅读原文</a>
+        <div class="item-detail-page__links">
+          <button class="item-detail-page__ask" type="button" @click="router.push({ name: 'agent', query: { feed_item: String(item.id) } })"><Sparkles aria-hidden="true" />问助理</button>
+          <a :href="item.url" target="_blank" rel="noreferrer">阅读原文</a>
+        </div>
       </div>
-      <a-alert v-if="actionError" type="warning" show-icon :content="actionError" />
+      <AppAlert v-if="actionError" type="warning" show-icon :content="actionError" />
       <iframe class="item-detail-page__frame" title="条目正文" sandbox="allow-popups" :srcdoc="detailSrcdoc" />
     </section>
     <section v-else class="empty-surface">

@@ -179,3 +179,29 @@ func (f *fakeAgentTaskService) StopAgentPlan(_ context.Context, auth service.Cur
 	}
 	return f.stopResult, nil
 }
+
+func TestAgentTaskRoutePassesContextItem(t *testing.T) {
+	fakeService := &fakeAgentTaskService{
+		result: service.ReceiveWebAgentTaskResult{
+			Session: service.AgentSessionResponse{ID: 5, Provider: domain.AgentProviderWeb},
+			Turn:    service.AgentTurnResponse{ID: 8, Status: string(domain.AgentTurnStatusQueued)},
+		},
+	}
+	router := newTestRouter(t, RouterOptions{
+		AuthService:      fakeAuthEndpointService{auth: service.CurrentAuth{Authenticated: true, User: domain.User{ID: 9}}},
+		AgentTaskService: fakeService,
+	})
+	body := `{"message":"总结要点","session_id":5,"context_item":{"id":42,"title":"Go 1.25 发布","source_name":"Go Blog","url":"https://go.dev/blog","summary":"新增特性说明"}}`
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks", bytes.NewBufferString(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.AddCookie(&http.Cookie{Name: "messagefeed_session", Value: "token"})
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("status code = %d, want 201, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if fakeService.input.ContextItem == nil || fakeService.input.ContextItem.ID != 42 || fakeService.input.ContextItem.Title != "Go 1.25 发布" {
+		t.Fatalf("context item = %#v", fakeService.input.ContextItem)
+	}
+}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { IconBranch, IconList, IconRight } from '@arco-design/web-vue/es/icon'
+import { GitBranch, List, ChevronRight } from '@lucide/vue'
 
 defineProps<{ entries: { id: number; title: string; description?: string; status: string; complete?: boolean; depth?: number }[]; selectedID?: number | null; heading?: string }>()
 defineEmits<{ select: [id: number] }>()
@@ -10,15 +10,15 @@ defineEmits<{ select: [id: number] }>()
     <div class="subagent-heading"><h3>{{ heading || '最新一轮' }}</h3><span>{{ entries.length }} 项任务</span></div>
     <div v-for="entry in entries" :key="entry.id" class="subagent-entry" :style="{ marginInlineStart: `${Math.min(entry.depth || 0, 6) * 12}px` }">
       <button type="button" class="subagent-item" :aria-expanded="selectedID === entry.id" @click="$emit('select', entry.id)">
-        <span class="subagent-icon" aria-hidden="true"><IconList /></span>
+        <span class="subagent-icon" aria-hidden="true"><List /></span>
         <span class="subagent-copy"><strong>{{ entry.title }}</strong><span v-if="entry.description">{{ entry.description }}</span></span>
-        <IconRight class="subagent-chevron" aria-hidden="true" />
+        <ChevronRight class="subagent-chevron" aria-hidden="true" />
       </button>
       <div class="subagent-state" :class="{ complete: entry.complete }"><span class="subagent-dot" aria-hidden="true" />{{ entry.status }}</div>
       <div v-if="selectedID === entry.id" class="subagent-result"><slot name="result" :id="entry.id" /></div>
     </div>
   </div>
-  <div v-else class="subagent-empty"><IconBranch aria-hidden="true" /><p>当前对话暂无子代理</p></div>
+  <div v-else class="subagent-empty"><GitBranch aria-hidden="true" /><p>当前对话暂无子代理</p></div>
 </template>
 
 <style scoped>

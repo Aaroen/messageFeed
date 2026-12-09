@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
-import { IconClose, IconDown } from '@arco-design/web-vue/es/icon'
+import { X, ChevronDown } from '@lucide/vue'
 import AgentEffortFlame from './AgentEffortFlame.vue'
 
 const props = defineProps<{ levels: string[]; model: string; disabled?: boolean }>()
@@ -147,14 +147,14 @@ function handleKey(event: KeyboardEvent) {
 
 <template>
   <button ref="trigger" class="effort-trigger" type="button" :aria-label="`思考强度：${label(effort)}`" :disabled="disabled" :aria-expanded="open" :aria-controls="`${id}-dialog`" aria-haspopup="dialog" @click="show">
-    <strong>{{ label(effort) }}</strong><IconDown aria-hidden="true" />
+    <strong>{{ label(effort) }}</strong><ChevronDown aria-hidden="true" />
   </button>
   <Teleport to="body">
     <dialog :id="`${id}-dialog`" ref="dialog" class="effort-panel" :aria-labelledby="`${id}-title`" @close="close" @pointerdown="recordBackdropPress" @click="closeBackdrop">
       <div class="effort-sheet" :class="{ 'at-limit': atLimit }">
         <header class="effort-heading">
           <div><label :id="`${id}-title`" :for="id">思考强度</label><small>{{ model }}</small></div>
-          <button type="button" aria-label="关闭思考强度" @click="dialog?.close()"><IconClose aria-hidden="true" /></button>
+          <button type="button" aria-label="关闭思考强度" @click="dialog?.close()"><X aria-hidden="true" /></button>
         </header>
         <div class="effort-range-wrap" :class="{ lit: ratio > 0 }" :style="{ '--effort-ratio': ratio }">
           <div class="effort-track" aria-hidden="true">
@@ -205,7 +205,7 @@ function handleKey(event: KeyboardEvent) {
 .effort-track { position: absolute; inset: calc((100% - var(--effort-track-height)) / 2) 0; overflow: clip; border-radius: 999px; background: var(--mf-surface-muted); }
 .effort-range-wrap:has(:focus-visible) .effort-track { outline: 2px solid var(--mf-primary); outline-offset: 4px; }
 .effort-progress { position: absolute; inset: 0; visibility: hidden; clip-path: inset(0 calc(100% - var(--effort-progress-end)) 0 0); background: linear-gradient(90deg, var(--mf-primary), var(--mf-aqua)); }
-:global(body[arco-theme='dark']) .effort-progress { background: linear-gradient(90deg, #3a3a3a, #606060); }
+:global(body[data-theme='dark']) .effort-progress { background: linear-gradient(90deg, #3a3a3a, #606060); }
 .lit .effort-progress { visibility: visible; }
 .effort-flow { position: absolute; inset: 0 4px; display: grid; grid-template-columns: repeat(3, 1fr); }
 .effort-flow-zone { position: relative; }
@@ -227,7 +227,7 @@ function handleKey(event: KeyboardEvent) {
 .at-limit .effort-particle.shard { display: block; }
 .effort-particle.ember { background: color-mix(in srgb, var(--mf-primary) 38%, white); }
 .effort-particle.spill { right: -2px; background: var(--mf-text-muted); box-shadow: 0 0 2px var(--mf-surface); }
-.effort-labels { position: relative; height: 18px; margin-inline: 14px; color: var(--mf-text-muted); font-size: 11px; }
+.effort-labels { position: relative; height: 18px; margin-inline: 14px; color: var(--mf-text-muted); font-size: 12px; }
 .effort-labels span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .effort-labels .selected { color: var(--mf-text); font-weight: 700; }
 @media (max-width: 767px), (pointer: coarse) { .effort-trigger, .effort-heading button { min-width: 44px; min-height: 44px; } }

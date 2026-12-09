@@ -3,7 +3,7 @@ import ReaderSourceNotice from '@/components/ReaderSourceNotice.vue'
 import WeChatRSSPanel from '@/components/WeChatRSSPanel.vue'
 import XBrowserPanel from '@/components/XBrowserPanel.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { IconSearch, IconUpload } from '@arco-design/web-vue/es/icon'
+import { Search, Upload } from '@lucide/vue'
 
 import { formatAPIError } from '@/api/client'
 import {
@@ -656,7 +656,7 @@ defineExpose({ refreshPage, clearNotice })
           type="submit"
           :disabled="pageBusy"
         >
-          <IconSearch />
+          <Search />
           <span>搜索</span>
         </button>
       </div>
@@ -697,7 +697,7 @@ defineExpose({ refreshPage, clearNotice })
       <article class="sources-panel">
         <h2>导入订阅文件</h2>
         <label class="sources-button sources-button--file">
-          <IconUpload />
+          <Upload />
           <span>导入 OPML</span>
           <input type="file" accept=".opml,.xml" hidden :disabled="pageBusy" @change="handleImportOPML" />
         </label>

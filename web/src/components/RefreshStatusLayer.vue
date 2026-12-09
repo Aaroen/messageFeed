@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { StyleValue } from 'vue'
-import { IconSync } from '@arco-design/web-vue/es/icon'
+import { RefreshCw } from '@lucide/vue'
 
 import { chromeStyleIsVisible } from '@/composables/chromeStyleInteractivity'
 
@@ -44,7 +44,7 @@ const semanticHidden = computed(() => props.hidden || !chromeStyleIsVisible(prop
       :class="{ 'feed-refresh-header__icon--refreshing': refreshing }"
       :style="iconStyle"
     >
-      <IconSync />
+      <RefreshCw />
     </span>
     <div class="feed-refresh-header__copy">
       <div class="feed-refresh-header__title">{{ title }}</div>

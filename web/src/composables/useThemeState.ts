@@ -8,10 +8,10 @@ function applyTheme(nextDark: boolean) {
     return
   }
   if (nextDark) {
-    document.body.setAttribute('arco-theme', 'dark')
+    document.body.setAttribute('data-theme', 'dark')
     return
   }
-  document.body.removeAttribute('arco-theme')
+  document.body.removeAttribute('data-theme')
 }
 
 function saveTheme(nextDark: boolean) {

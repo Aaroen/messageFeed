@@ -21,7 +21,7 @@ describe('readerContent', () => {
 
     expect(sanitized).toContain('<article>')
     expect(sanitized).toContain('<a>危险链接</a>')
-    expect(sanitized).toContain('<img src="https://example.com/a.png">')
+    expect(sanitized).toContain('<img src="https://example.com/a.png" loading="lazy" decoding="async">')
     expect(sanitized).not.toContain('script')
     expect(sanitized).not.toContain('onclick')
     expect(sanitized).not.toContain('onerror')
@@ -82,5 +82,14 @@ describe('readerContent', () => {
     expect(frame.srcdoc.value).toContain('<html data-theme="dark">')
     expect(frame.srcdoc.value).toContain('color-scheme: dark;')
     expect(frame.srcdoc.value).toContain("type: 'messagefeed-detail-gesture'")
+  })
+
+  it('adds lazy loading to images and safe target/rel to external links', () => {
+    const html = sanitizeDetailHTML('<p><img src="https://example.com/a.png" alt="pic"><a href="https://example.com/post">link</a><a href="#section">anchor</a></p>')
+    expect(html).toContain('loading="lazy"')
+    expect(html).toContain('decoding="async"')
+    expect(html).toContain('target="_blank"')
+    expect(html).toContain('rel="noopener noreferrer"')
+    expect(html).toContain('<a href="#section">anchor</a>')
   })
 })

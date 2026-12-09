@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { IconApps, IconArrowUp, IconStop, IconUser } from '@arco-design/web-vue/es/icon'
+import { LayoutGrid, ArrowUp, Square, User, Copy, RotateCcw } from '@lucide/vue'
 import { getGuestHistory, listAssistantModels, modelSelectionKey, streamGuestChat, type AgentModel, type GuestChatMessage, type GuestHistory } from '@/api/agentModels'
 import { formatAPIError } from '@/api/client'
 import AgentMarkdown from '@/components/agent/AgentMarkdown.vue'
@@ -39,6 +39,25 @@ const conversations = computed(() => {
 const title = computed(() => conversations.value.find((entry) => entry.id === conversationID.value)?.title || messages.value[0]?.content || '新建对话')
 let controller: AbortController | null = null
 let nextMessageID = 0
+const copiedID = ref('')
+let copyTimer: ReturnType<typeof setTimeout> | null = null
+
+async function copyMessage(message: Message) {
+  try {
+    await navigator.clipboard.writeText(message.content)
+    copiedID.value = message.id
+    if (copyTimer) clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => { copiedID.value = '' }, 1800)
+  } catch { /* ignore */ }
+}
+
+async function regenerateAt(index: number) {
+  if (sending.value || index < 1) return
+  const prev = messages.value[index - 1]
+  if (!prev || prev.role !== 'user') return
+  draft.value = prev.content
+  await send()
+}
 
 async function send() {
   const model = selectedModel.value
@@ -111,12 +130,12 @@ onMounted(async () => {
   } catch (cause) { error.value = formatAPIError(cause) }
   finally { loading.value = false }
 })
-onBeforeUnmount(() => controller?.abort())
+onBeforeUnmount(() => { controller?.abort(); if (copyTimer) clearTimeout(copyTimer) })
 </script>
 
 <template>
   <AgentWorkspaceShell v-model:fullscreen="fullscreen" :title="title" :sessions="conversations" :active-i-d="conversationID" :session-busy="sending || loading" @select-session="selectConversation">
-    <template #sessions-footer><router-link :to="{ name: 'login', query: { redirect: '/agent' } }"><IconUser aria-hidden="true" />登录</router-link></template>
+    <template #sessions-footer><router-link :to="{ name: 'login', query: { redirect: '/agent' } }"><User aria-hidden="true" />登录</router-link></template>
     <template #details><AgentSubagentList :entries="[]" /></template>
     <div ref="scrollArea" class="guest-messages" aria-label="对话消息" @scroll.passive="handleScroll">
       <div class="guest-reading-column">
@@ -127,7 +146,7 @@ onBeforeUnmount(() => controller?.abort())
       </div>
       <article v-for="(message, index) in messages" :key="message.id" :class="['guest-message', message.role]">
         <p v-if="message.role === 'user'">{{ message.content }}</p>
-        <template v-else><div class="guest-answer-heading"><span class="guest-answer-mark"><IconApps aria-hidden="true" /></span><strong>助理</strong><small>{{ message.model }}</small></div><AgentReasoningStream v-if="message.reasoning" :content="message.reasoning" :active="sending && index === messages.length - 1 && !message.content" /><AgentMarkdown v-if="message.content" :content="message.content" /><p v-else>{{ sending && index === messages.length - 1 ? '正在生成…' : '本次未完成回答' }}</p><small v-if="message.failed" class="guest-error">回答未完成</small></template>
+        <template v-else><div class="guest-answer-heading"><span class="guest-answer-mark"><LayoutGrid aria-hidden="true" /></span><strong>助理</strong><small>{{ message.model }}</small></div><AgentReasoningStream v-if="message.reasoning" :content="message.reasoning" :active="sending && index === messages.length - 1 && !message.content" /><AgentMarkdown v-if="message.content" :content="message.content" :streaming="sending && index === messages.length - 1" /><p v-else>{{ sending && index === messages.length - 1 ? '正在生成…' : '本次未完成回答' }}</p><small v-if="message.failed" class="guest-error">回答未完成</small><div v-if="!sending || index < messages.length - 1" class="guest-answer-footer"><button v-if="message.content" type="button" class="guest-footer-btn" @click="copyMessage(message)"><Copy aria-hidden="true" /><span>{{ copiedID === message.id ? '已复制' : '复制' }}</span></button><button type="button" class="guest-footer-btn" @click="regenerateAt(index)"><RotateCcw aria-hidden="true" /><span>重新生成</span></button></div></template>
       </article>
       </div>
     </div>
@@ -136,15 +155,15 @@ onBeforeUnmount(() => controller?.abort())
       <button v-if="!followBottom" class="guest-jump" type="button" @click="scrollBottom(true)">查看最新消息</button>
       <AgentComposer v-if="models.length" v-model="draft" label="发送给游客助理的消息" :disabled="sending" @submit="send">
         <AgentModelSelect v-model="selectedKey" v-model:effort="reasoningEffort" :models="models" :disabled="sending" guest />
-        <button v-if="sending" type="button" aria-label="停止游客回答" @click="controller?.abort()"><IconStop /></button>
-        <button v-else type="submit" aria-label="发送游客消息" :disabled="!draft.trim() || !selectedModel"><IconArrowUp /></button>
+        <button v-if="sending" type="button" aria-label="停止游客回答" @click="controller?.abort()"><Square /></button>
+        <button v-else type="submit" aria-label="发送游客消息" :disabled="!draft.trim() || !selectedModel"><ArrowUp /></button>
       </AgentComposer>
     </div>
   </AgentWorkspaceShell>
 </template>
 
 <style scoped>
-.guest-answer-heading small { color: var(--mf-text-muted); font-size: 11px; }
+.guest-answer-heading small { color: var(--mf-text-muted); font-size: 12px; }
 .guest-jump { display: block; min-height: 34px; margin: 0 auto 12px; padding: 0 12px; border: 0; border-radius: 7px; background: var(--mf-surface); color: var(--mf-text); cursor: pointer; }
 .guest-composer :is(button[type='submit'], button[aria-label='停止游客回答']) { flex: none; display: grid; place-items: center; width: 35px; height: 35px; border: 0; border-radius: 50%; background: var(--mf-text); color: var(--mf-surface); cursor: pointer; }
 .guest-composer button:disabled { opacity: .4; cursor: default; }
@@ -165,5 +184,8 @@ onBeforeUnmount(() => controller?.abort())
 @container (max-width: 630px) { .guest-reading-column { padding-inline: 17px; } .guest-composer { padding-inline: 14px; } }
 @media (max-width: 799px) { .guest-reading-column { padding-top: 24px; } .guest-message.user { margin-bottom: 20px; } .guest-message.user p { max-width: 94%; } .guest-composer { padding-top: 3px; } }
 @media (max-width: 799px), (pointer: coarse) { .guest-composer :is(button[type='submit'], button[aria-label='停止游客回答']) { min-width: 44px; min-height: 44px; } }
+.guest-answer-footer { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.guest-footer-btn { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 6px; background: transparent; padding: 5px 8px; color: var(--mf-text-muted); font-size: 12px; cursor: pointer; }
+.guest-footer-btn:hover { background: var(--mf-surface-muted); color: var(--mf-text); }
 .guest-error { color: #bf4343; font-size: 12px; }
 </style>

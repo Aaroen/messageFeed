@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, provide, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { getCurrentAuth } from '@/api/auth'
 import { getFeedItem } from '@/api/feed'
 import AppMainOutlet from '@/components/AppMainOutlet.vue'
 import AppNavigationLayer from '@/components/AppNavigationLayer.vue'
-import AppReaderStackOutlet from '@/components/AppReaderStackOutlet.vue'
+const AppReaderStackOutlet = defineAsyncComponent(() => import('@/components/AppReaderStackOutlet.vue'))
 import BackendMaintenanceBanner from '@/components/BackendMaintenanceBanner.vue'
 import { useChromeState } from '@/composables/useChromeState'
 import {
@@ -27,25 +27,27 @@ import { useNavigationGestureState } from '@/composables/useNavigationGestureSta
 import { useRouteRuntimeState } from '@/composables/useRouteRuntimeState'
 import { useMotionTimings } from '@/composables/useMotionTimings'
 import { useAppRoutePageRuntime } from '@/composables/useAppRoutePageRuntime'
-import { appPushRouteKey } from '@/composables/useAppNavigationActions'
+import { appAskAgentKey, appPushRouteKey } from '@/composables/useAppNavigationActions'
+import {
+  useAppFeedPullInteractionRuntime,
+  useAppMainOutletRuntime,
+  useAppReaderRouteSyncBinding,
+  useAppReaderStackOutletRuntime,
+  useAppRuntimeEffects,
+  useAppShellRuntime,
+} from '@/composables/useAppRuntimeGlue'
 import { useAppNavigationRuntime } from '@/composables/useAppNavigationRuntime'
 import { useAppChromeRuntime } from '@/composables/useAppChromeRuntime'
 import { useAppElementRefs } from '@/composables/useAppElementRefs'
-import { useAppShellRuntime } from '@/composables/useAppShellRuntime'
-import { useAppRuntimeEffects } from '@/composables/useAppRuntimeEffects'
 import { useAppReaderSessionRuntime } from '@/composables/useAppReaderSessionRuntime'
-import { useAppReaderRouteSyncBinding } from '@/composables/useAppReaderRouteSyncBinding'
 import { useAppSwipeGestureRuntime } from '@/composables/useAppSwipeGestureRuntime'
 import { useAppReaderStackRuntime } from '@/composables/useAppReaderStackRuntime'
 import { useAppReaderPresentationRuntime } from '@/composables/useAppReaderPresentationRuntime'
 import { useAppVirtualBackGuard } from '@/composables/useAppVirtualBackGuard'
 import { useAppFeedChromeScrollRuntime } from '@/composables/useAppFeedChromeScrollRuntime'
 import { useAppReaderNavigationRuntime } from '@/composables/useAppReaderNavigationRuntime'
-import { useAppReaderStackOutletRuntime } from '@/composables/useAppReaderStackOutletRuntime'
 import { useAppGestureInteractionRuntime } from '@/composables/useAppGestureInteractionRuntime'
-import { useAppMainOutletRuntime } from '@/composables/useAppMainOutletRuntime'
 import { useAppRuntimeCleanup } from '@/composables/useAppRuntimeCleanup'
-import { useAppFeedPullInteractionRuntime } from '@/composables/useAppFeedPullInteractionRuntime'
 import { chromeStyleIsInteractive } from '@/composables/chromeStyleInteractivity'
 
 type SwipeSurface =
@@ -665,6 +667,11 @@ const {
 })
 
 provide(appPushRouteKey, pushRoute)
+provide(appAskAgentKey, (itemID: number) => {
+  if (detailReaderOpen.value) collapseItemReader()
+  if (sourceReaderOpen.value) closeSourceReader()
+  void pushRoute(`/agent?feed_item=${itemID}`)
+})
 
 const visibleManagementItems = computed(() =>
   managementItems.filter((item) => !item.ownerOnly || currentUserRole.value === 'owner'),
@@ -1448,6 +1455,6 @@ useAppRuntimeEffects({
 
     <AppMainOutlet v-bind="mainOutletProps" v-on="mainOutletListeners" />
 
-    <AppReaderStackOutlet v-bind="readerStackOutletProps" v-on="readerStackOutletListeners" />
+    <AppReaderStackOutlet v-if="isFeedRoute || readerStackOutletProps.sourceMounted || readerStackOutletProps.detailOpen" v-bind="readerStackOutletProps" v-on="readerStackOutletListeners" />
   </div>
 </template>

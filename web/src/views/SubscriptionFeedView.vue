@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import AppAlert from '@/components/AppAlert.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { IconFile, IconLaunch, IconRefresh } from '@arco-design/web-vue/es/icon'
+import { useRouter } from 'vue-router'
+import { FileText, ExternalLink, RefreshCw, Sparkles } from '@lucide/vue'
 
 import { formatAPIError } from '@/api/client'
 import { getCurrentAuth } from '@/api/auth'
@@ -81,7 +83,12 @@ const emit = defineEmits<{
   'open-item': [item: FeedItem, sourceKind: SourceKind, originRect?: DOMRect]
 }>()
 
+const router = useRouter()
 const feedInteraction = useFeedInteractionStore()
+
+function askAgentAboutItem(item: FeedItem) {
+  void router.push({ name: 'agent', query: { feed_item: String(item.id) } })
+}
 const feedListCache = useFeedListCacheStore()
 const motionTimings = useMotionTimings()
 const items = ref<FeedItem[]>([])
@@ -1162,16 +1169,26 @@ watch(
         <div class="feed-title-row">
           <h1>{{ feedTitle }}</h1>
           <span class="feed-refresh-notice" role="status">{{ refreshing || buttonRefreshing ? '正在刷新' : '' }}</span>
-          <button class="feed-refresh-button" type="button" :disabled="loading || loadingMore || refreshing || buttonRefreshing" :aria-label="`刷新${feedTitle}`" :title="`刷新${feedTitle}`" @click="loadItems({ refresh: true, fromButton: true })"><IconRefresh aria-hidden="true" /></button>
+          <button class="feed-refresh-button" type="button" :disabled="loading || loadingMore || refreshing || buttonRefreshing" :aria-label="`刷新${feedTitle}`" :title="`刷新${feedTitle}`" @click="loadItems({ refresh: true, fromButton: true })"><RefreshCw aria-hidden="true" /></button>
         </div>
         <p>{{ isRecommendations ? '值得继续阅读的内容' : '来自已关注来源的文章' }}</p>
       </header>
-      <a-alert v-if="errorMessage && hasItems" class="feed-alert" type="warning" :content="errorMessage" show-icon />
+      <AppAlert v-if="errorMessage && hasItems" class="feed-alert" type="warning" :content="errorMessage" show-icon />
 
-      <section v-if="loading && !hasItems" class="empty-surface">
-        <div class="empty-surface__mark">{{ copy.mark }}</div>
-        <h2>{{ copy.loadingTitle }}</h2>
-        <p>请稍候。</p>
+      <section v-if="loading && !hasItems" class="feed-skeleton-list" :aria-label="copy.loadingTitle" aria-busy="true">
+        <div v-for="slot in 4" :key="slot" class="feed-skeleton-card" aria-hidden="true">
+          <div class="feed-skeleton-meta">
+            <span class="feed-skeleton-bar feed-skeleton-bar--source" />
+            <span class="feed-skeleton-bar feed-skeleton-bar--time" />
+          </div>
+          <div class="feed-skeleton-bar feed-skeleton-bar--title" />
+          <div class="feed-skeleton-bar feed-skeleton-bar--line" />
+          <div class="feed-skeleton-bar feed-skeleton-bar--line feed-skeleton-bar--short" />
+          <div class="feed-skeleton-footer">
+            <span class="feed-skeleton-pill" />
+            <span class="feed-skeleton-pill" />
+          </div>
+        </div>
       </section>
 
       <section v-else-if="errorMessage && !hasItems" class="empty-surface">
@@ -1196,7 +1213,7 @@ watch(
           :style="feedItemStyle(item)"
         >
           <div class="feed-item__meta feed-article-meta" :style="feedItemPreviewStyle(item)">
-            <IconFile aria-hidden="true" />
+            <FileText aria-hidden="true" />
             <span class="feed-item__source">
               {{ item.source_name || '未知来源' }}
             </span>
@@ -1227,7 +1244,7 @@ watch(
               @toggle-favorite="updateItemState(item, 'favorite')"
               @toggle-hidden="updateItemState(item, 'hidden')"
             />
-            <a :href="item.url" target="_blank" rel="noreferrer">阅读原文<IconLaunch aria-hidden="true" /></a>
+            <div class="feed-article-links"><button class="feed-article-ask" type="button" @click.stop="askAgentAboutItem(item)"><Sparkles aria-hidden="true" />问助理</button><a :href="item.url" target="_blank" rel="noreferrer">阅读原文<ExternalLink aria-hidden="true" /></a></div>
           </div>
         </article>
         <div v-if="loadingMore" class="feed-load-more" role="status" aria-label="加载更多">

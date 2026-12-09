@@ -1,9 +1,5 @@
 <script setup lang="ts">
-import {
-  IconCheckCircle,
-  IconEyeInvisible,
-  IconStar,
-} from '@arco-design/web-vue/es/icon'
+import { CheckCircle2, EyeOff, Star } from '@lucide/vue'
 
 const props = withDefaults(
   defineProps<{
@@ -53,7 +49,7 @@ function buttonTitle(kind: 'read' | 'favorite' | 'hidden') {
       @touchstart.stop
       @click.prevent.stop="emit('toggle-read')"
     >
-      <IconCheckCircle />
+      <CheckCircle2 />
     </button>
     <button
       class="item-action-bar__button"
@@ -67,7 +63,7 @@ function buttonTitle(kind: 'read' | 'favorite' | 'hidden') {
       @touchstart.stop
       @click.prevent.stop="emit('toggle-favorite')"
     >
-      <IconStar />
+      <Star />
     </button>
     <button
       class="item-action-bar__button"
@@ -81,7 +77,7 @@ function buttonTitle(kind: 'read' | 'favorite' | 'hidden') {
       @touchstart.stop
       @click.prevent.stop="emit('toggle-hidden')"
     >
-      <IconEyeInvisible />
+      <EyeOff />
     </button>
   </div>
 </template>

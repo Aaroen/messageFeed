@@ -1,10 +1,12 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { createAgentSession, createAgentTask, listAgentSessions, type AgentSession } from '@/api/agent'
-import { getAgentWorkspace, type AgentStreamEvent, type AgentWorkspace } from '@/api/assistant'
+import { createAgentSession, createAgentTask, listAgentSessions, type AgentContextItemInput, type AgentSession } from '@/api/agent'
+import { clearAgentSessionContext, deleteAgentSessionWorkspace, getAgentWorkspace, renameAgentSession, type AgentStreamEvent, type AgentWorkspace } from '@/api/assistant'
 import { apiUrl, formatAPIError } from '@/api/client'
 import { applyStreamEvent, isActiveStatus } from '@/utils/assistant'
 import { listAssistantModels, modelSelectionKey, type AgentModel } from '@/api/agentModels'
+
+const MAX_RECONNECT_ATTEMPTS = 3
 
 export const useAssistantStore = defineStore('assistant', () => {
   const sessions = ref<AgentSession[]>([])
@@ -12,6 +14,7 @@ export const useAssistantStore = defineStore('assistant', () => {
   const workspaces = ref<Record<number, AgentWorkspace>>({})
   const loading = ref(false)
   const sending = ref(false)
+  const reconnecting = ref(false)
   const error = ref('')
   const pending = ref<{ sessionID: number; message: string } | null>(null)
   const pendingMessage = computed(() => pending.value?.sessionID === sessionID.value ? pending.value.message : '')
@@ -22,8 +25,19 @@ export const useAssistantStore = defineStore('assistant', () => {
   const active = computed(() => workspace.value?.turns.some((turn) => isActiveStatus(turn.status)) || false)
   let source: EventSource | null = null
   let selectionVersion = 0
+  let reconnectAttempts = 0
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+
+  function clearReconnectTimer() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+  }
 
   function disconnect() {
+    clearReconnectTimer()
+    reconnecting.value = false
     source?.close()
     source = null
   }
@@ -72,23 +86,54 @@ export const useAssistantStore = defineStore('assistant', () => {
   }
 
   function connect(id: number) {
-    if (source) return
+    if (source || reconnectTimer) return
     const version = selectionVersion
     const cursor = workspaces.value[id]?.cursor || 0
     const stream = new EventSource(apiUrl(`/api/v1/agent/sessions/${id}/events?after_id=${cursor}`), { withCredentials: true })
     source = stream
+    stream.onopen = () => {
+      if (source !== stream) return
+      reconnectAttempts = 0
+      reconnecting.value = false
+    }
     stream.onerror = () => {
       if (source !== stream || stream.readyState !== EventSource.CLOSED) return
+      source.close()
+      source = null
+      if (version !== selectionVersion) return
+      if ((active.value || sending.value) && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+        const delay = 1000 * (2 ** reconnectAttempts)
+        reconnectAttempts += 1
+        reconnecting.value = true
+        clearReconnectTimer()
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null
+          if (version === selectionVersion && sessionID.value === id) connect(id)
+        }, delay)
+        return
+      }
       disconnect()
-      error.value = '暂时无法读取回答，请刷新对话后查看。'
+      void refreshWorkspace(id, version).then(() => {
+        if (version === selectionVersion && active.value) {
+          error.value = '流式连接已中断，请点击重试或刷新对话。'
+        }
+      }).catch(() => {
+        if (version === selectionVersion) {
+          error.value = '流式连接已中断，请点击重试或刷新对话。'
+        }
+      })
     }
     stream.addEventListener('snapshot', (event) => {
       if (source !== stream) return
+      reconnectAttempts = 0
+      reconnecting.value = false
       applySnapshot(JSON.parse((event as MessageEvent).data) as AgentWorkspace)
       if (!active.value && !sending.value) disconnect()
     })
     stream.addEventListener('state', (event) => {
       if (source !== stream) return
+      reconnectAttempts = 0
+      reconnecting.value = false
       const update = JSON.parse((event as MessageEvent).data) as AgentWorkspace
       const current = workspaces.value[id]
       if (!current) return
@@ -105,6 +150,8 @@ export const useAssistantStore = defineStore('assistant', () => {
     })
     stream.addEventListener('delta', (event) => {
       if (source !== stream) return
+      reconnectAttempts = 0
+      reconnecting.value = false
       const delta = JSON.parse((event as MessageEvent).data) as AgentStreamEvent
       const current = workspaces.value[id]
       if (!current || delta.session_id !== id || delta.id <= current.cursor) return
@@ -120,6 +167,7 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   async function selectSession(id: number) {
     const version = ++selectionVersion
+    reconnectAttempts = 0
     disconnect()
     sessionID.value = id
     error.value = ''
@@ -134,7 +182,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     }
   }
 
-  async function send(message: string, reasoningEffort: string) {
+  async function send(message: string, reasoningEffort: string, contextItem?: AgentContextItemInput) {
     if (sending.value || !message.trim()) return false
     const model = selectedModel.value
     if (!model) { error.value = '请先在设置中启用并选择模型'; return false }
@@ -142,20 +190,31 @@ export const useAssistantStore = defineStore('assistant', () => {
     sending.value = true
     error.value = ''
     let targetID = sessionID.value
-    let version = selectionVersion
+    const version = selectionVersion
     let accepted = false
     try {
       if (!targetID) {
         const session = await createAgentSession({ external_account_id: 0, title: message.trim().slice(0, 50) })
         if (version !== selectionVersion) return false
         targetID = session.id
-        version += 1
-        await selectSession(targetID)
-        if (version !== selectionVersion) return false
-        if (!workspace.value) throw new Error(error.value || '会话加载失败')
+        reconnectAttempts = 0
+        disconnect()
+        sessionID.value = targetID
+        workspaces.value[targetID] = {
+          session,
+          turns: [],
+          runs: [],
+          plans: [],
+          items: [],
+          cursor: 0,
+          has_more: false,
+        }
+        if (!sessions.value.some((entry) => entry.id === session.id)) {
+          sessions.value.unshift(session)
+        }
       }
       pending.value = { sessionID: targetID, message }
-      const result = await createAgentTask({ message, session_id: targetID, channel: 'assistant', model_config_id: model.config_id, model: model.model, reasoning_effort: reasoningEffort || undefined })
+      const result = await createAgentTask({ message, session_id: targetID, channel: 'assistant', model_config_id: model.config_id, model: model.model, reasoning_effort: reasoningEffort || undefined, context_item: contextItem })
       accepted = true
       if (version !== selectionVersion) return true
       const current = workspaces.value[targetID]
@@ -172,6 +231,16 @@ export const useAssistantStore = defineStore('assistant', () => {
       pending.value = null
       sending.value = false
     }
+  }
+
+  function reconnectStream() {
+    if (!sessionID.value) return
+    reconnectAttempts = 0
+    error.value = ''
+    disconnect()
+    void refreshWorkspace(sessionID.value, selectionVersion).catch((cause) => {
+      error.value = formatAPIError(cause)
+    })
   }
 
   async function loadOlder() {
@@ -192,6 +261,7 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   function reset() {
     ++selectionVersion
+    reconnectAttempts = 0
     disconnect()
     sessions.value = []
     workspaces.value = {}
@@ -199,5 +269,32 @@ export const useAssistantStore = defineStore('assistant', () => {
     models.value = []
   }
 
-  return { sessions, sessionID, workspace, loading, sending, error, active, pendingMessage, models, selectedModelKey, selectedModel, loadModels, loadSessions, selectSession, send, loadOlder, reset }
+
+  async function renameSession(id: number, title: string) {
+    const trimmed = title.trim()
+    if (!id || !trimmed) return
+    const updated = await renameAgentSession(id, trimmed)
+    const idx = sessions.value.findIndex((entry) => entry.id === id)
+    if (idx >= 0) sessions.value[idx] = { ...sessions.value[idx]!, ...updated, title: updated.title }
+    if (workspaces.value[id]) workspaces.value[id]!.session = { ...workspaces.value[id]!.session, ...updated, title: updated.title }
+  }
+
+  async function deleteSession(id: number) {
+    if (!id) return
+    await deleteAgentSessionWorkspace(id)
+    sessions.value = sessions.value.filter((entry) => entry.id !== id)
+    delete workspaces.value[id]
+    if (sessionID.value === id) {
+      const nextID = sessions.value[0]?.id || 0
+      await selectSession(nextID)
+    }
+  }
+
+  async function clearContext(id: number) {
+    if (!id) return
+    await clearAgentSessionContext(id)
+    await refreshWorkspace(id, selectionVersion)
+  }
+
+  return { sessions, sessionID, workspace, loading, sending, reconnecting, error, active, pendingMessage, models, selectedModelKey, selectedModel, loadModels, loadSessions, selectSession, send, reconnectStream, renameSession, deleteSession, clearContext, loadOlder, reset }
 })
