@@ -411,5 +411,10 @@ observability:
     storage: 5Gi
     existingSecret: messagefeed-grafana-secret
     anonymousEnabled: true
+  grafanaCloud:
+    enabled: false
+    remoteWriteURL: ""
+    username: ""
+    existingSecret: ""
   promtail:
     image: grafana/promtail:3.5.8

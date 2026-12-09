@@ -42,11 +42,20 @@ spec:
             - {name: config, mountPath: /etc/prometheus/prometheus.yml, subPath: prometheus.yml, readOnly: true}
             - {name: config, mountPath: /etc/prometheus/alerts.yml, subPath: alerts.yml, readOnly: true}
             - {name: data, mountPath: /prometheus}
+            {{- if and .Values.observability.grafanaCloud.enabled .Values.observability.grafanaCloud.existingSecret }}
+            - {name: grafana-cloud-secret, mountPath: /etc/prometheus/secrets, readOnly: true}
+            {{- end }}
       volumes:
         - name: config
           configMap: {name: messagefeed-observability-config}
         - name: data
           persistentVolumeClaim: {claimName: prometheus-data}
+        {{- if and .Values.observability.grafanaCloud.enabled .Values.observability.grafanaCloud.existingSecret }}
+        - name: grafana-cloud-secret
+          secret:
+            secretName: {{ .Values.observability.grafanaCloud.existingSecret | quote }}
+            defaultMode: 0440
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

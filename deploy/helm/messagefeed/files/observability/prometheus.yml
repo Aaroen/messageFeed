@@ -87,14 +87,3 @@ scrape_configs:
       - targets:
           - otel-collector:8888
 
-remote_write:
-  - url: http://100.85.33.102:8428/api/v1/write
-    remote_timeout: 10s
-    queue_config:
-      capacity: 2500
-      max_shards: 2
-      max_samples_per_send: 500
-    write_relabel_configs:
-      - source_labels: [__name__]
-        regex: "up|ALERTS|messagefeed_sources_schedulable_total|messagefeed_sources_overdue_total|messagefeed_sources_schedulable_missing_next_fetch|messagefeed_source_sync_last_success_timestamp_seconds|messagefeed_feed_fetches_total|messagefeed_feed_fetch_items_total|messagefeed_http_requests_total|messagefeed_http_request_duration_seconds_(bucket|count|sum)|messagefeed_database_connections|messagefeed_llm_requests_total|messagefeed_llm_tokens_total|messagefeed_task_queue_(depth|dead_letters_total|retries_total)|messagefeed_agent_turns_total|messagefeed_notifications_total"
-        action: keep

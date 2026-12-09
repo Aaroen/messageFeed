@@ -165,3 +165,8 @@ observability:
   storageClass: local-path
   grafana:
     existingSecret: messagefeed-grafana-secret
+  grafanaCloud:
+    enabled: true
+    remoteWriteURL: "https://prometheus-prod-49-prod-ap-northeast-0.grafana.net/api/prom/push"
+    username: "3840661"
+    existingSecret: "messagefeed-grafana-cloud-secret"

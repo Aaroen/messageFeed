@@ -9,6 +9,22 @@ metadata:
 data:
   prometheus.yml: |
 {{ .Files.Get "files/observability/prometheus.yml" | indent 4 }}
+{{- if .Values.observability.grafanaCloud.enabled }}
+    remote_write:
+      - url: {{ .Values.observability.grafanaCloud.remoteWriteURL | quote }}
+        remote_timeout: 15s
+        basic_auth:
+          username: {{ .Values.observability.grafanaCloud.username | quote }}
+          password_file: /etc/prometheus/secrets/remote_write_password
+        queue_config:
+          capacity: 2500
+          max_shards: 2
+          max_samples_per_send: 500
+        write_relabel_configs:
+          - source_labels: [__name__]
+            regex: "up|ALERTS|messagefeed_sources_schedulable_total|messagefeed_sources_overdue_total|messagefeed_sources_schedulable_missing_next_fetch|messagefeed_source_sync_last_success_timestamp_seconds|messagefeed_feed_fetches_total|messagefeed_feed_fetch_items_total|messagefeed_http_requests_total|messagefeed_http_request_duration_seconds_(bucket|count|sum)|messagefeed_database_connections|messagefeed_llm_requests_total|messagefeed_llm_tokens_total|messagefeed_task_queue_(depth|dead_letters_total|retries_total)|messagefeed_agent_turns_total|messagefeed_notifications_total"
+            action: keep
+{{- end }}
   alerts.yml: |
 {{ .Files.Get "files/observability/prometheus-alerts.yml" | indent 4 }}
   loki.yml: |
