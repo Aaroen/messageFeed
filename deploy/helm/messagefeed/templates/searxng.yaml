@@ -1,4 +1,9 @@
-{{- if .Values.searxng.enabled }}
+{{- $searxng := .Values.searxng | default dict -}}
+{{- if $searxng.enabled }}
+{{- $searxngImage := $searxng.image | default dict -}}
+{{- $searxngRepo := $searxngImage.repository | default "docker.io/searxng/searxng" -}}
+{{- $searxngTag := $searxngImage.tag | default "latest" -}}
+{{- $searxngPullPolicy := $searxngImage.pullPolicy | default "IfNotPresent" -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -37,7 +42,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: {{ .Values.searxng.image.tag | default "latest" | sha256sum }}
+        checksum/config: {{ $searxngTag | sha256sum }}
       labels:
         {{- include "messagefeed.selectorLabels" (dict "name" "searxng" "root" .) | nindent 8 }}
         app.kubernetes.io/component: search
@@ -51,8 +56,8 @@ spec:
       {{- end }}
       containers:
         - name: searxng
-          image: "{{ .Values.searxng.image.repository }}:{{ .Values.searxng.image.tag }}"
-          imagePullPolicy: {{ .Values.searxng.image.pullPolicy | default "IfNotPresent" }}
+          image: "{{ $searxngRepo }}:{{ $searxngTag }}"
+          imagePullPolicy: {{ $searxngPullPolicy }}
           env:
             - name: SEARXNG_SETTINGS_PATH
               value: "/etc/searxng-config/settings.yml"
@@ -81,8 +86,10 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 6
+          {{- with $searxng.resources }}
           resources:
-            {{- toYaml .Values.searxng.resources | nindent 12 }}
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - name: config
               mountPath: /etc/searxng-config
