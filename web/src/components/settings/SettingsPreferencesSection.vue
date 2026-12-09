@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { ChevronDown } from '@lucide/vue'
 import { getAgentNotificationPreference, updateAgentNotificationPreference, type AgentNotificationPreference } from '@/api/agent'
 import { formatAPIError } from '@/api/client'
 import { readSourceTimelinePreloadSetting, updateSourceTimelinePreloadSetting } from '@/composables/useReaderSettingsSync'
+
+withDefaults(defineProps<{ mode?: 'reading' | 'agent' }>(), { mode: 'reading' })
 
 const sourceTimelinePreload = ref(true)
 const agentNotificationPreference = ref<AgentNotificationPreference>({
@@ -80,44 +83,156 @@ defineExpose({ refresh })
 </script>
 
 <template>
-  <section class="settings-panel">
-    <div class="settings-panel__header">
-      <div>
-        <div class="settings-panel__title">源时间线预加载</div>
-        <div class="settings-panel__meta">详情页左右滑动时提前准备对应来源内容</div>
+  <div v-if="mode === 'reading'" class="settings-section-stack">
+    <section class="settings-panel">
+      <div class="settings-panel__header">
+        <div>
+          <div class="settings-panel__title">阅读体验</div>
+          <div class="settings-panel__meta">调整阅读器预加载与翻页交互行为</div>
+        </div>
       </div>
-      <label class="settings-switch">
-        <input v-model="sourceTimelinePreload" type="checkbox" @change="updateSourceTimelinePreloadSetting(sourceTimelinePreload)" />
-        <span />
-      </label>
-    </div>
-    <div class="settings-panel__header">
-      <div>
-        <div class="settings-panel__title">Agent 通知</div>
-        <div class="settings-panel__meta">{{ loading ? '加载中' : 'Agent 过程通知与最终汇报' }}</div>
+      <div class="settings-switch-list">
+        <div class="settings-switch-item">
+          <div class="settings-switch-item__copy">
+            <strong>源时间线预加载</strong>
+            <span>详情页左右滑动时提前准备对应来源内容，减少切页等待</span>
+          </div>
+          <label class="settings-switch">
+            <input v-model="sourceTimelinePreload" type="checkbox" @change="updateSourceTimelinePreloadSetting(sourceTimelinePreload)" />
+            <span />
+          </label>
+        </div>
       </div>
-      <button class="settings-action-button" type="button" :disabled="saving" @click="save">{{ saving ? '保存中' : '保存' }}</button>
-    </div>
-    <div class="settings-form-grid">
-      <div class="settings-switch-row"><span>过程通知</span><label class="settings-switch"><input v-model="agentNotificationPreference.process_notifications_enabled" type="checkbox" /><span /></label></div>
-      <div class="settings-switch-row"><span>最终汇报</span><label class="settings-switch"><input v-model="agentNotificationPreference.final_reports_enabled" type="checkbox" /><span /></label></div>
-      <div class="settings-switch-row"><span>失败通知</span><label class="settings-switch"><input v-model="agentNotificationPreference.failure_notifications_enabled" type="checkbox" /><span /></label></div>
-      <div class="settings-switch-row"><span>恢复通知</span><label class="settings-switch"><input v-model="agentNotificationPreference.recovery_notifications_enabled" type="checkbox" /><span /></label></div>
-      <label class="settings-field"><span>最大并发任务</span><input v-model.number="agentNotificationPreference.max_concurrent_tasks" type="number" min="1" max="20" /></label>
-      <label class="settings-field"><span>最大排队任务</span><input v-model.number="agentNotificationPreference.max_queued_tasks" type="number" min="1" max="200" /></label>
-      <label class="settings-field"><span>低质量接管阈值</span><input v-model.number="agentNotificationPreference.quality_handoff_threshold" type="number" min="0.1" max="1" step="0.05" /></label>
-      <label class="settings-field"><span>每日任务配额</span><input v-model.number="agentNotificationPreference.daily_task_quota" type="number" min="1" max="10000" /></label>
-      <label class="settings-field"><span>每日外部访问配额</span><input v-model.number="agentNotificationPreference.daily_external_call_quota" type="number" min="1" max="100000" /></label>
-      <label class="settings-field"><span>每日能力调用配额</span><input v-model.number="agentNotificationPreference.daily_capability_call_quota" type="number" min="1" max="100000" /></label>
-      <div class="settings-switch-row"><span>自动恢复</span><label class="settings-switch"><input v-model="agentNotificationPreference.auto_recovery_enabled" type="checkbox" /><span /></label></div>
-      <div class="settings-switch-row"><span>失败接管</span><label class="settings-switch"><input v-model="agentNotificationPreference.handoff_on_failure" type="checkbox" /><span /></label></div>
-      <div class="settings-switch-row"><span>权限接管</span><label class="settings-switch"><input v-model="agentNotificationPreference.handoff_on_permission" type="checkbox" /><span /></label></div>
-      <div class="settings-switch-row"><span>预算接管</span><label class="settings-switch"><input v-model="agentNotificationPreference.handoff_on_budget" type="checkbox" /><span /></label></div>
-      <label class="settings-field settings-field--wide">
-        <span>Capability 策略</span>
-        <textarea v-model="capabilityPolicyText" class="settings-textarea" rows="5" placeholder="web.search=confirm&#10;repo.*=reject" />
-      </label>
-    </div>
-    <div v-if="resultMessage" class="settings-inline-alert">{{ resultMessage }}</div>
-  </section>
+    </section>
+
+    <section class="settings-panel">
+      <div class="settings-panel__header">
+        <div>
+          <div class="settings-panel__title">Agent 消息提醒</div>
+          <div class="settings-panel__meta">{{ loading ? '加载中…' : '控制后台任务和异步执行时的通知触发时机' }}</div>
+        </div>
+        <button class="settings-action-button settings-action-button--primary" type="button" :disabled="saving" @click="save">
+          {{ saving ? '保存中…' : '保存' }}
+        </button>
+      </div>
+      <div class="settings-switch-list">
+        <div class="settings-switch-item">
+          <div class="settings-switch-item__copy">
+            <strong>过程通知</strong>
+            <span>长耗时任务执行期间按阶段推送进度摘要</span>
+          </div>
+          <label class="settings-switch"><input v-model="agentNotificationPreference.process_notifications_enabled" type="checkbox" /><span /></label>
+        </div>
+        <div class="settings-switch-item">
+          <div class="settings-switch-item__copy">
+            <strong>最终汇报</strong>
+            <span>任务完成并整理好结论后推送最终结果</span>
+          </div>
+          <label class="settings-switch"><input v-model="agentNotificationPreference.final_reports_enabled" type="checkbox" /><span /></label>
+        </div>
+        <div class="settings-switch-item">
+          <div class="settings-switch-item__copy">
+            <strong>失败通知</strong>
+            <span>任务发生异常中断时及时发送告警说明</span>
+          </div>
+          <label class="settings-switch"><input v-model="agentNotificationPreference.failure_notifications_enabled" type="checkbox" /><span /></label>
+        </div>
+        <div class="settings-switch-item">
+          <div class="settings-switch-item__copy">
+            <strong>恢复通知</strong>
+            <span>故障自动恢复或重试成功后发送状态恢复提示</span>
+          </div>
+          <label class="settings-switch"><input v-model="agentNotificationPreference.recovery_notifications_enabled" type="checkbox" /><span /></label>
+        </div>
+      </div>
+      <div v-if="resultMessage" class="settings-inline-alert settings-inline-alert--success">{{ resultMessage }}</div>
+    </section>
+  </div>
+
+  <div v-else class="settings-section-stack">
+    <section class="settings-panel">
+      <div class="settings-panel__header">
+        <div>
+          <div class="settings-panel__title">并发与每日配额</div>
+          <div class="settings-panel__meta">{{ loading ? '加载中…' : '限制单用户后台并发规模与每日外部调用预算' }}</div>
+        </div>
+        <button class="settings-action-button settings-action-button--primary" type="button" :disabled="saving" @click="save">
+          {{ saving ? '保存中…' : '保存策略' }}
+        </button>
+      </div>
+      <div class="settings-quota-grid">
+        <label class="settings-field">
+          <span>最大并发任务 <small>(1–20)</small></span>
+          <input v-model.number="agentNotificationPreference.max_concurrent_tasks" class="settings-input" type="number" min="1" max="20" />
+        </label>
+        <label class="settings-field">
+          <span>最大排队任务 <small>(1–200)</small></span>
+          <input v-model.number="agentNotificationPreference.max_queued_tasks" class="settings-input" type="number" min="1" max="200" />
+        </label>
+        <label class="settings-field">
+          <span>低质量接管阈值 <small>(0.1–1.0)</small></span>
+          <input v-model.number="agentNotificationPreference.quality_handoff_threshold" class="settings-input" type="number" min="0.1" max="1" step="0.05" />
+        </label>
+        <label class="settings-field">
+          <span>每日任务配额 <small>(次/天)</small></span>
+          <input v-model.number="agentNotificationPreference.daily_task_quota" class="settings-input" type="number" min="1" max="10000" />
+        </label>
+        <label class="settings-field">
+          <span>每日外部访问 <small>(次/天)</small></span>
+          <input v-model.number="agentNotificationPreference.daily_external_call_quota" class="settings-input" type="number" min="1" max="100000" />
+        </label>
+        <label class="settings-field">
+          <span>每日能力调用 <small>(次/天)</small></span>
+          <input v-model.number="agentNotificationPreference.daily_capability_call_quota" class="settings-input" type="number" min="1" max="100000" />
+        </label>
+      </div>
+      <div v-if="resultMessage" class="settings-inline-alert settings-inline-alert--success">{{ resultMessage }}</div>
+    </section>
+
+    <details class="settings-panel settings-advanced-disclosure">
+      <summary class="settings-advanced-disclosure__summary">
+        <div>
+          <div class="settings-panel__title">高级接管与能力策略</div>
+          <div class="settings-panel__meta">配置自动恢复、异常人工接管以及精细化工具权限规则</div>
+        </div>
+        <ChevronDown class="settings-advanced-disclosure__chevron" aria-hidden="true" />
+      </summary>
+      <div class="settings-advanced-disclosure__body">
+        <div class="settings-switch-list">
+          <div class="settings-switch-item">
+            <div class="settings-switch-item__copy">
+              <strong>自动恢复</strong>
+              <span>允许调度器在瞬态错误后自动重试任务</span>
+            </div>
+            <label class="settings-switch"><input v-model="agentNotificationPreference.auto_recovery_enabled" type="checkbox" /><span /></label>
+          </div>
+          <div class="settings-switch-item">
+            <div class="settings-switch-item__copy">
+              <strong>失败接管</strong>
+              <span>连续执行失败时转由人工介入确认</span>
+            </div>
+            <label class="settings-switch"><input v-model="agentNotificationPreference.handoff_on_failure" type="checkbox" /><span /></label>
+          </div>
+          <div class="settings-switch-item">
+            <div class="settings-switch-item__copy">
+              <strong>权限接管</strong>
+              <span>命中受限能力时暂停并请求授权确认</span>
+            </div>
+            <label class="settings-switch"><input v-model="agentNotificationPreference.handoff_on_permission" type="checkbox" /><span /></label>
+          </div>
+          <div class="settings-switch-item">
+            <div class="settings-switch-item__copy">
+              <strong>预算接管</strong>
+              <span>达到工具或步数预算上限时转入接管提示</span>
+            </div>
+            <label class="settings-switch"><input v-model="agentNotificationPreference.handoff_on_budget" type="checkbox" /><span /></label>
+          </div>
+        </div>
+        <label class="settings-field">
+          <span>Capability 策略（每行一条 `capability=allow|confirm|reject`）</span>
+          <textarea v-model="capabilityPolicyText" class="settings-textarea settings-mono" rows="5" placeholder="web.search=allow&#10;repo.*=reject" />
+        </label>
+      </div>
+    </details>
+  </div>
 </template>

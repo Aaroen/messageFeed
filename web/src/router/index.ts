@@ -55,18 +55,19 @@ async function restoreFeedViewModeForRoute(routeName: string | symbol | null | u
 }
 
 const settingsRoutes = [
-  { path: 'account', name: 'settings-account', title: '账户', section: 'account' },
-  { path: 'profile', name: 'settings-profile', title: '资料', section: 'profile' },
-  { path: 'security', name: 'settings-security', title: '安全', section: 'security' },
-  { path: 'notifications/:channel(slack)?', name: 'settings-notifications', title: '即时通知', section: 'notifications' },
-  { path: 'preferences', name: 'settings-preferences', title: '偏好', section: 'preferences' },
-  { path: 'model', name: 'settings-model', title: '模型配置', section: 'model' },
-  { path: 'overview', name: 'settings-overview', title: '系统概览', section: 'overview', ownerOnly: true },
-  { path: 'invites', name: 'settings-invites', title: '邀请码', section: 'invites', ownerOnly: true },
-  { path: 'users', name: 'settings-users', title: '用户管理', section: 'users', ownerOnly: true },
-  { path: 'runtime', name: 'settings-runtime', title: '运行配置', section: 'runtime', ownerOnly: true },
-  { path: 'tests', name: 'settings-tests', title: '连通性测试', section: 'tests', ownerOnly: true },
-  { path: 'context', name: 'settings-context', title: '上下文', section: 'context', ownerOnly: true },
+  { path: 'account', name: 'settings-account', title: '账户与安全', section: 'account' },
+  { path: 'profile', name: 'settings-profile', title: '账户与安全', section: 'profile' },
+  { path: 'security', name: 'settings-security', title: '账户与安全', section: 'security' },
+  { path: 'notifications/:channel(slack)?', name: 'settings-notifications', title: '阅读与通知', section: 'notifications' },
+  { path: 'preferences', name: 'settings-preferences', title: '阅读与通知', section: 'preferences' },
+  { path: 'model', name: 'settings-model', title: '模型与 Agent', section: 'model' },
+  { path: 'agent-policy', name: 'settings-agent-policy', title: '模型与 Agent', section: 'agent-policy' },
+  { path: 'overview', name: 'settings-overview', title: '系统管理', section: 'overview', ownerOnly: true },
+  { path: 'invites', name: 'settings-invites', title: '系统管理', section: 'invites', ownerOnly: true },
+  { path: 'users', name: 'settings-users', title: '系统管理', section: 'users', ownerOnly: true },
+  { path: 'runtime', name: 'settings-runtime', title: '系统管理', section: 'runtime', ownerOnly: true },
+  { path: 'tests', name: 'settings-tests', title: '系统管理', section: 'tests', ownerOnly: true },
+  { path: 'context', name: 'settings-context', title: '模型与 Agent', section: 'context', ownerOnly: true },
 ]
 
 const router = createRouter({

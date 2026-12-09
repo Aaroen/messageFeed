@@ -156,11 +156,15 @@ body[data-theme='dark'] .brand-home-button:hover {
   background: rgba(255, 255, 255, 0.55);
 }
 
+html[data-theme='dark'] .nav-item:hover,
 body[data-theme='dark'] .nav-item:hover {
   background: rgba(255, 255, 255, 0.06);
 }
 
-.nav-item--active, .nav-item--active:hover, body[data-theme='dark'] .nav-item--active:hover {
+.nav-item--active,
+.nav-item--active:hover,
+html[data-theme='dark'] .nav-item--active:hover,
+body[data-theme='dark'] .nav-item--active:hover {
   background: var(--mf-tab-active-bg);
   border-radius: 12px;
   color: var(--mf-primary-strong);

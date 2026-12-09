@@ -54,7 +54,7 @@ const opener = ref<HTMLButtonElement | null>(null)
 const readingKeys = new Set(['sources', 'favorites', 'history'])
 const sections = computed(() => [
   { label: '阅读', items: props.managementItems.filter(item => readingKeys.has(item.key)) },
-  { label: '账户与偏好', items: props.managementItems.filter(item => !readingKeys.has(item.key) && !item.ownerOnly) },
+  { label: '设置', items: props.managementItems.filter(item => !readingKeys.has(item.key) && !item.ownerOnly) },
   { label: '管理员', items: props.managementItems.filter(item => item.ownerOnly) },
 ].filter(section => section.items.length))
 
