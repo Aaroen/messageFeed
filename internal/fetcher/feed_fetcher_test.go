@@ -116,6 +116,7 @@ func TestFeedPublicationTime(test *testing.T) {
 		{"infoq local time", "https://www.infoq.cn/feed", "Fri, 20 Nov 2026 14:00:00 GMT", "2026-11-20T06:00:00Z", true},
 		{"infoq explicit offset", "https://www.infoq.cn/feed", "Fri, 20 Nov 2026 14:00:00 +0800", "2026-11-20T06:00:00Z", false},
 		{"other feed", "https://example.com/rss", "Thu, 19 Nov 2026 23:00:00 GMT", "2026-11-19T23:00:00Z", false},
+		{"small clock skew clamped", "https://example.com/rss", "Fri, 20 Nov 2026 08:05:00 GMT", "2026-11-20T08:00:00Z", false},
 		{"future date", "https://example.com/rss", "Fri, 20 Nov 2026 09:00:00 GMT", "", false},
 	} {
 		test.Run(scenario.name, func(test *testing.T) {
@@ -218,4 +219,53 @@ func TestFeedItemToDomainRemovesInvalidUTF8(t *testing.T) {
 	if item.NormalizedURL != "https://example.com/posts/item" {
 		t.Fatalf("NormalizedURL = %q", item.NormalizedURL)
 	}
+}
+
+func TestArticlePublicationExtractsJSONLDGraph(t *testing.T) {
+	document, err := goquery.NewDocumentFromReader(strings.NewReader(`<html><head>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"BBC"},{"@type":"NewsArticle","datePublished":"2026-12-06T02:18:53.704Z","dateModified":"2026-12-06T03:00:00.000Z"}]}</script>
+</head></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual := articlePublicationFromHTML(document).Format(time.RFC3339Nano); actual != "2026-12-06T02:18:53.704Z" {
+		t.Fatalf("publication date = %s, want 2026-12-06T02:18:53.704Z", actual)
+	}
+}
+
+func TestVerifyArticlePublicationDatesPreservesBBCFeedTimeOnFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	feedTime := time.Date(2026, 12, 5, 21, 48, 29, 0, time.UTC)
+	fetchedAt := time.Date(2026, 12, 6, 3, 0, 0, 0, time.UTC)
+	items := []domain.Item{
+		{
+			URL:         "https://www.bbc.co.uk/news/articles/cm782xw1dw56o",
+			PublishedAt: &feedTime,
+			FetchedAt:   fetchedAt,
+		},
+	}
+
+	client := NewClient(WithHTTPClient(&http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return nil, context.DeadlineExceeded
+		}),
+	}))
+	client.verifyArticlePublicationDates(context.Background(), items)
+
+	if items[0].PublishedAt == nil || !items[0].PublishedAt.Equal(feedTime) {
+		t.Fatalf("PublishedAt = %v, want preserved RSS time %v", items[0].PublishedAt, feedTime)
+	}
+	if items[0].PublicationVerified {
+		t.Fatal("expected PublicationVerified = false when article page fetch failed")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }

@@ -40,6 +40,7 @@ spec:
             {{- toYaml .Values.observability.resources | nindent 12 }}
           volumeMounts:
             - {name: config, mountPath: /etc/prometheus/prometheus.yml, subPath: prometheus.yml, readOnly: true}
+            - {name: config, mountPath: /etc/prometheus/alerts.yml, subPath: alerts.yml, readOnly: true}
             - {name: data, mountPath: /prometheus}
       volumes:
         - name: config

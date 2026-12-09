@@ -60,6 +60,19 @@ type Source struct {
 	UpdatedAt            time.Time
 }
 
+// IsSchedulable reports whether the source is active with a positive periodic fetch interval.
+func (s Source) IsSchedulable() bool {
+	return s.Status == SourceStatusActive && s.FetchIntervalSeconds > 0
+}
+
+type SourceSchedulingStats struct {
+	ActiveSchedulableCount int64
+	MissingNextFetchCount  int64
+	OverdueCount           int64
+	EarliestNextFetchAt    *time.Time
+	LatestLastFetchedAt    *time.Time
+}
+
 const (
 	SourceLastFetchStatusSuccess = "success"
 	SourceLastFetchStatusFailed  = "failed"

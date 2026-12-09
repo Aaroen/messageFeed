@@ -17,14 +17,20 @@ networkPolicy:
   gatewayIngressCIDRs:
     - 192.168.3.40/32
     - 172.19.80.0/20
+    - 100.82.131.66/32
+    - 100.112.157.110/32
   observabilityIngressCIDRs:
     - 192.168.3.40/32
     - 172.19.80.0/20
+    - 100.82.131.66/32
+    - 100.112.157.110/32
   kubernetesAPI:
     serviceCIDR: 10.43.0.1/32
     nodeCIDRs:
       - 192.168.3.40/32
       - 172.19.80.0/20
+      - 100.82.131.66/32
+      - 100.112.157.110/32
   httpsEgress:
     - cidr: 0.0.0.0/0
       except:
@@ -95,6 +101,7 @@ workers:
 
 # 复用已导入 K3s containerd 的现有 Web 镜像。
 web:
+  enabled: false
   replicaCount: 2
   image:
     repository: messagefeed-web
@@ -133,16 +140,16 @@ cloudflared:
   hostNetwork: true
   metricsPortPrefix: "201"
 
-# 覆盖当前公网地址、企业微信及模型服务等非敏感应用参数。
+# 覆盖当前公网地址及模型服务等非敏感应用参数。
 appConfig:
   publicBaseURL: https://aroen.eu.cc
+  apiPublicBaseURL: https://api.aroen.eu.cc
+  corsAllowedOrigins: https://aroen.eu.cc
   deploymentMode: cluster
   defaultAppRole: all
   environment: wsl-k3s
-  authSessionCookieSecure: "false"
+  authSessionCookieSecure: "true"
   trustedProxyCIDRs: "10.42.0.0/16"
-  wechatWorkCorpID: ww8ee8972ac7733fed
-  wechatWorkAgentID: "1000002"
   llmProvider: magpie
   llmBaseURL: http://100.72.246.82:3425/v1
   llmModel: google/models/gemini-3.5-flash-lite

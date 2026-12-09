@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import QRCode from 'qrcode'
 import AgentModelManager from '@/components/agent/AgentModelManager.vue'
 import { computed, inject, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -15,7 +14,6 @@ import {
   getCurrentAuth,
   getSlackSettings,
   getUserContext,
-  getWeChatWorkOAuthURL,
   listInvites,
   listSessions,
   listUsers,
@@ -35,10 +33,8 @@ import {
 import {
   getAdminConfigStatus,
   testAdminLLM,
-  testAdminWeChatWork,
   type AdminConfigStatus,
   type AdminLLMTestResult,
-  type AdminWeChatWorkTestResult,
 } from '@/api/adminConfig'
 import {
   clearAgentSessionContext,
@@ -163,7 +159,7 @@ const selectedAgentSessionID = ref<number | null>(null)
 const agentTranscripts = ref<AgentTranscriptEntry[]>([])
 const agentTranscriptsLoading = ref(false)
 const newAgentSessionAccountID = ref<number | null>(null)
-const newAgentSessionTitle = ref('企业微信对话')
+const newAgentSessionTitle = ref('Agent 对话')
 const agentSessionCreating = ref(false)
 const agentSessionActionID = ref<number | null>(null)
 const agentSessionDeleteID = ref<number | null>(null)
@@ -187,15 +183,6 @@ const llmTestMessage = ref('')
 const llmTesting = ref(false)
 const llmTestResult = ref<AdminLLMTestResult | null>(null)
 const llmTestError = ref('')
-const wechatWorkToUser = ref('')
-const wechatWorkContent = ref('messageFeed 管理后台测试消息')
-const wechatWorkTesting = ref(false)
-const wechatWorkTestResult = ref<AdminWeChatWorkTestResult | null>(null)
-const wechatWorkTestError = ref('')
-const wechatBindLoading = ref(false)
-const wechatBindURL = ref('')
-const wechatBindQRCode = ref('')
-const wechatBindExpiresAt = ref('')
 const slackSettings = ref<SlackSettingsStatus | null>(null)
 const slackSettingsLoading = ref(false)
 const slackSettingsSaving = ref(false)
@@ -214,7 +201,6 @@ const isOwner = computed(() => authStatus.value?.user?.role === 'owner')
 const slackBindings = computed(() => authStatus.value?.bindings.filter((binding) => binding.provider === 'slack') ?? [])
 const activeSlackUsers = computed(() => users.value.filter((user) => user.status === 'active'))
 const notificationChannels = [
-  { id: 'wechat', title: '企业微信', path: '/settings/notifications' },
   { id: 'slack', title: 'Slack', path: '/settings/notifications/slack' },
 ]
 const activeSettingsSection = computed(() => {
@@ -223,7 +209,7 @@ const activeSettingsSection = computed(() => {
 })
 const activeSettingsPanel = computed(() => {
   if (activeSettingsSection.value === 'notifications') {
-    return route.params.channel === 'slack' ? 'slack' : 'wechat'
+    return 'slack'
   }
   return activeSettingsSection.value
 })
@@ -248,7 +234,7 @@ const settingsSections = computed(() => {
     { id: 'invites', title: '邀请码', meta: '注册入口' },
     { id: 'users', title: '用户管理', meta: '账号列表' },
     { id: 'runtime', title: '运行配置', meta: '环境与端点' },
-    { id: 'tests', title: '连通性测试', meta: 'AI 与企微' },
+    { id: 'tests', title: '连通性测试', meta: 'AI 连通性' },
     { id: 'context', title: '上下文', meta: 'Agent 边界' },
   ]
 })
@@ -273,7 +259,7 @@ function ensureActiveSettingsSection() {
 }
 
 function sectionNeedsAdminConfig(section = activeSettingsPanel.value) {
-  return section === 'overview' || section === 'wechat' || section === 'runtime' || section === 'tests'
+  return section === 'overview' || section === 'runtime' || section === 'tests'
 }
 
 const statusCards = computed(() => {
@@ -285,12 +271,6 @@ const statusCards = computed(() => {
       ready: Boolean(auth?.authenticated),
       value: auth?.user?.username || '未登录',
       meta: auth?.user ? `${auth.user.role} / ${auth.user.status}` : 'session 未建立',
-    },
-    {
-      title: '企业微信',
-      ready: Boolean(status?.wechat_work.callback_configured && status.wechat_work.sender_configured),
-      value: status?.wechat_work.enabled ? '已启用' : '未启用',
-      meta: status?.wechat_work.agent_id ? `AgentID ${status.wechat_work.agent_id}` : '未配置 AgentID',
     },
     {
       title: 'AI 提供商',
@@ -524,7 +504,7 @@ async function loadAgentTranscripts(sessionID: number) {
 async function createNewAgentSession() {
   authError.value = ''
   if (!newAgentSessionAccountID.value) {
-    authError.value = '请选择企业微信绑定账号'
+    authError.value = '请选择外部绑定账号'
     return
   }
   agentSessionCreating.value = true
@@ -550,7 +530,7 @@ async function selectCurrentAgentSession(id: number) {
   authError.value = ''
   try {
     await selectAgentSession(id)
-    agentSessionResult.value = '当前企微 session 已切换'
+    agentSessionResult.value = '当前 Agent session 已切换'
     await loadAgentSessions()
   } catch (error) {
     authError.value = formatAPIError(error)
@@ -904,59 +884,6 @@ async function runLLMTest() {
   }
 }
 
-async function runWeChatWorkTest() {
-  const toUser = wechatWorkToUser.value.trim()
-  if (!toUser) {
-    wechatWorkTestError.value = '请输入企业微信用户账号'
-    return
-  }
-  wechatWorkTesting.value = true
-  wechatWorkTestError.value = ''
-  wechatWorkTestResult.value = null
-  try {
-    wechatWorkTestResult.value = await testAdminWeChatWork({
-      to_user: toUser,
-      content: wechatWorkContent.value,
-    })
-  } catch (error) {
-    wechatWorkTestError.value = formatAPIError(error)
-  } finally {
-    wechatWorkTesting.value = false
-  }
-}
-
-async function bindWeChatWork() {
-  wechatBindLoading.value = true
-  authError.value = ''
-  wechatBindURL.value = ''
-  wechatBindQRCode.value = ''
-  wechatBindExpiresAt.value = ''
-  try {
-    const result = await getWeChatWorkOAuthURL({ redirect: '/settings/notifications', purpose: 'bind' })
-    wechatBindURL.value = result.url
-    wechatBindExpiresAt.value = result.expires_at
-    wechatBindQRCode.value = await QRCode.toDataURL(result.url, {
-      width: 224,
-      margin: 1,
-      errorCorrectionLevel: 'M',
-      color: {
-        dark: '#111827',
-        light: '#ffffff',
-      },
-    })
-  } catch (error) {
-    authError.value = formatAPIError(error)
-  } finally {
-    wechatBindLoading.value = false
-  }
-}
-
-function openWeChatWorkBindURL() {
-  if (!wechatBindURL.value) {
-    return
-  }
-  window.location.assign(wechatBindURL.value)
-}
 
 async function disableBinding(id: number) {
   bindingActionID.value = id
@@ -1175,7 +1102,6 @@ function localURLWarning(value: string) {
   return ''
 }
 
-const wechatBindWarning = computed(() => localURLWarning(wechatBindURL.value || configStatus.value?.wechat_work.oauth_callback_url || ''))
 
 function userStatusLabel(status: string) {
   if (status === 'deleted') {
@@ -1428,84 +1354,6 @@ defineExpose({ refreshPage })
           </section>
         </div>
 
-        <section v-if="isSettingsSectionActive('wechat')" class="settings-panel">
-          <div class="settings-panel__header">
-            <div>
-              <h2 class="settings-panel__title wechat-binding-title">企业微信绑定</h2>
-              <div class="settings-panel__meta">网页授权用于身份绑定和后续确认</div>
-            </div>
-            <button
-              class="settings-action-button"
-              type="button"
-              :disabled="authLoading || wechatBindLoading || !authStatus?.wechat_work_oauth_enabled"
-              @click="bindWeChatWork"
-            >
-              {{ wechatBindLoading ? '生成中' : '生成二维码' }}
-            </button>
-          </div>
-          <div v-if="!authStatus?.wechat_work_oauth_enabled" class="settings-inline-alert settings-inline-alert--warning">
-            企业微信网页授权尚未就绪
-          </div>
-          <dl v-if="isOwner && configStatus" class="settings-description-list">
-            <div>
-              <dt>CorpID</dt>
-              <dd>{{ configStatus.wechat_work.corp_id_masked || '未配置' }}</dd>
-            </div>
-            <div>
-              <dt>AgentID</dt>
-              <dd>{{ configStatus.wechat_work.agent_id || '未配置' }}</dd>
-            </div>
-            <div>
-              <dt>OAuth</dt>
-              <dd>{{ statusLabel(configStatus.wechat_work.oauth_configured) }}</dd>
-            </div>
-            <div>
-              <dt>网页授权回调</dt>
-              <dd class="settings-mono">{{ configStatus.wechat_work.oauth_callback_url || '未配置' }}</dd>
-            </div>
-            <div>
-              <dt>消息回调</dt>
-              <dd class="settings-mono">{{ configStatus.wechat_work.callback_url || '未配置' }}</dd>
-            </div>
-          </dl>
-          <div v-if="wechatBindWarning" class="settings-inline-alert settings-inline-alert--warning">
-            {{ wechatBindWarning }}
-          </div>
-          <div v-if="wechatBindQRCode" class="settings-wechat-qr">
-            <img class="settings-wechat-qr__image" :src="wechatBindQRCode" alt="企业微信绑定二维码" />
-            <div class="settings-wechat-qr__body">
-              <div class="settings-binding-row__title">企业微信扫码绑定</div>
-              <div class="settings-binding-row__meta">有效至 {{ formatTime(wechatBindExpiresAt) }}</div>
-              <div class="settings-wechat-qr__actions">
-                <button class="settings-action-button" type="button" @click="openWeChatWorkBindURL">
-                  当前浏览器打开
-                </button>
-                <button class="settings-action-button" type="button" :disabled="authLoading" @click="refreshPage">
-                  刷新绑定状态
-                </button>
-              </div>
-            </div>
-          </div>
-          <div class="settings-bindings">
-            <div v-for="binding in authStatus?.bindings.filter((entry) => entry.provider !== 'slack') || []" :key="binding.id" class="settings-binding-row">
-              <div>
-                <div class="settings-binding-row__title">{{ binding.external_user_id }}</div>
-                <div class="settings-binding-row__meta">
-                  {{ binding.provider }} / {{ binding.binding_status }} / {{ binding.agent_id || '无 AgentID' }}
-                </div>
-              </div>
-              <button
-                class="settings-action-button"
-                type="button"
-                :disabled="bindingActionID === binding.id || binding.binding_status === 'disabled'"
-                @click="disableBinding(binding.id)"
-              >
-                {{ bindingActionID === binding.id ? '处理中' : '禁用' }}
-              </button>
-            </div>
-            <div v-if="!authStatus?.bindings.some((entry) => entry.provider !== 'slack')" class="settings-panel__meta">暂无绑定记录</div>
-          </div>
-        </section>
 
         <div v-if="isSettingsSectionActive('slack')" class="settings-section-stack slack-settings">
           <section v-if="isOwner" class="settings-panel">
@@ -1588,7 +1436,7 @@ defineExpose({ refreshPage })
             <div>
               <div class="settings-panel__title">Agent 通知</div>
               <div class="settings-panel__meta">
-                {{ agentNotificationPreferenceLoading ? '加载中' : '企业微信过程通知与最终汇报' }}
+                {{ agentNotificationPreferenceLoading ? '加载中' : 'Agent 过程通知与最终汇报' }}
               </div>
             </div>
             <button
@@ -2005,27 +1853,6 @@ defineExpose({ refreshPage })
         </section>
 
         <div v-if="isSettingsSectionActive('runtime') && isOwner && configStatus" class="settings-config-grid">
-          <section class="settings-panel">
-            <div class="settings-panel__title">企业微信</div>
-            <dl class="settings-description-list">
-              <div>
-                <dt>CorpID</dt>
-                <dd>{{ configStatus.wechat_work.corp_id_masked || '未配置' }}</dd>
-              </div>
-              <div>
-                <dt>回调</dt>
-                <dd>{{ yesNo(configStatus.wechat_work.callback_configured) }}</dd>
-              </div>
-              <div>
-                <dt>发送</dt>
-                <dd>{{ yesNo(configStatus.wechat_work.sender_configured) }}</dd>
-              </div>
-              <div>
-                <dt>回调地址</dt>
-                <dd class="settings-mono">{{ configStatus.wechat_work.callback_url || '未配置' }}</dd>
-              </div>
-            </dl>
-          </section>
 
           <section class="settings-panel">
             <div class="settings-panel__title">AI 提供商</div>
@@ -2194,45 +2021,6 @@ defineExpose({ refreshPage })
             </dl>
           </section>
 
-          <section class="settings-panel">
-            <div class="settings-panel__header">
-              <div>
-                <div class="settings-panel__title">企业微信发送测试</div>
-                <div class="settings-panel__meta">发送器、token 与消息接口验证</div>
-              </div>
-              <button
-                class="settings-action-button"
-                type="button"
-                :disabled="wechatWorkTesting || !configStatus?.wechat_work.sender_configured"
-                @click="runWeChatWorkTest"
-              >
-                {{ wechatWorkTesting ? '发送中' : '发送' }}
-              </button>
-            </div>
-            <div class="settings-form-grid">
-              <label class="settings-field">
-                <span>ToUser</span>
-                <input v-model="wechatWorkToUser" class="settings-input" type="text" autocomplete="off" />
-              </label>
-              <label class="settings-field">
-                <span>内容</span>
-                <textarea v-model="wechatWorkContent" class="settings-textarea" rows="3" />
-              </label>
-            </div>
-            <div v-if="wechatWorkTestError" class="settings-inline-alert settings-inline-alert--warning">
-              {{ wechatWorkTestError }}
-            </div>
-            <dl v-if="wechatWorkTestResult" class="settings-description-list">
-              <div>
-                <dt>结果</dt>
-                <dd>{{ wechatWorkTestResult.status }} / {{ wechatWorkTestResult.latency_ms }}ms</dd>
-              </div>
-              <div>
-                <dt>消息 ID</dt>
-                <dd>{{ wechatWorkTestResult.message_id || '无' }}</dd>
-              </div>
-            </dl>
-          </section>
         </div>
 
         <div v-if="isSettingsSectionActive('context') && isOwner" class="settings-section-stack">
@@ -2258,7 +2046,7 @@ defineExpose({ refreshPage })
           <section class="settings-panel settings-panel--wide">
             <div class="settings-panel__header">
               <div>
-                <div class="settings-panel__title">企微 Agent Session</div>
+                <div class="settings-panel__title">Agent Session</div>
                 <div class="settings-panel__meta">
                   {{ agentSessionsLoading ? '加载中' : `${agentSessions.length} 个 session` }}
                 </div>

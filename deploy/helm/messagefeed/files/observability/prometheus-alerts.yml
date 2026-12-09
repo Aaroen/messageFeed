@@ -1,0 +1,29 @@
+groups:
+  - name: messagefeed-source-sync
+    rules:
+      - alert: MessageFeedSourcesMissingNextFetch
+        expr: messagefeed_sources_schedulable_missing_next_fetch > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "活跃订阅源缺失 next_fetch_at，周期调度链可能中断"
+          description: "当前有 {{ $value }} 个处于 active 且 fetch_interval_seconds > 0 的订阅源缺少 next_fetch_at。"
+
+      - alert: MessageFeedSourcesOverdue
+        expr: messagefeed_sources_overdue_total > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "存在到期未抓的订阅源"
+          description: "当前有 {{ $value }} 个可调度订阅源超过 15 分钟仍未被抓取。"
+
+      - alert: MessageFeedSourceSyncStalled
+        expr: messagefeed_sources_schedulable_total > 0 and (time() - messagefeed_source_sync_last_success_timestamp_seconds) > 7200
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "订阅调度抓取停摆超过 2 小时"
+          description: "存在活跃可调度订阅源，但距离上次成功调度抓取已超过 2 小时。"

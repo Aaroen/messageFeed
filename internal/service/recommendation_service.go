@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/fetcher"
+	"messagefeed/internal/metrics"
 	"messagefeed/internal/observability"
 	"net/url"
 	"sort"
@@ -24,7 +25,7 @@ const (
 	maxRecommendationFetchSources   = 50
 	minRecommendationFetchSources   = 6
 	recommendationFetchConcurrency  = 10
-	recommendationFetchTimeout      = 2 * time.Second
+	recommendationFetchTimeout      = 4 * time.Second
 	recommendationCacheTTL          = 5 * time.Minute
 	recommendationRefreshTimeout    = 12 * time.Second
 	maxRecommendationItemsPerSource = 12
@@ -363,10 +364,37 @@ func (s *RecommendationService) fetchRecommendationItems(ctx context.Context, us
 			fetchCtx, cancel := context.WithTimeout(ctx, recommendationFetchTimeout)
 			defer cancel()
 			source, materialize := s.recommendationSourceForFetch(fetchCtx, userID, catalogEntry)
+			if materialize && source.IsSchedulable() && source.LastFetchedAt != nil &&
+				s.now().UTC().Sub(source.LastFetchedAt.UTC()) < time.Duration(source.FetchIntervalSeconds)*time.Second {
+				itemLimit := maxItemsPerSource
+				if itemLimit <= 0 {
+					itemLimit = defaultRecommendationLimit
+				}
+				if local, listErr := s.itemRepository.ListByUser(fetchCtx, domain.ItemListOptions{
+					UserID:    userID,
+					SourceID:  source.ID,
+					Limit:     itemLimit,
+					SortOrder: domain.ItemSortOrderDesc,
+				}); listErr == nil && len(local.Items) > 0 {
+					localItems := make([]domain.Item, 0, len(local.Items))
+					for _, item := range local.Items {
+						item.CatalogID = catalogEntry.ID
+						item.SourceID = catalogEntry.ID
+						item.SubscriptionID = source.ID
+						item.SourceKind = "recommendations"
+						item.SourceName = catalogEntry.Name
+						localItems = append(localItems, item)
+					}
+					results <- recommendationSourceItems{sourceIndex: sourceIndex, items: localItems}
+					return
+				}
+			}
 			result, err := s.feedFetcher.Fetch(fetchCtx, source)
 			if err != nil {
+				metrics.FeedFetchesByOriginTotal.WithLabelValues("recommendation", "failed").Inc()
 				return
 			}
+			metrics.FeedFetchesByOriginTotal.WithLabelValues("recommendation", "success").Inc()
 			if len(result.Items) == 0 {
 				results <- recommendationSourceItems{sourceIndex: sourceIndex}
 				return
@@ -708,6 +736,14 @@ func sortedRecommendationItems(sourceItems []recommendationSourceItems, order do
 		items = append(items, group.items...)
 	}
 	sort.SliceStable(items, func(i, j int) bool {
+		leftHasDate := items[i].PublishedAt != nil || items[i].SourceUpdatedAt != nil
+		rightHasDate := items[j].PublishedAt != nil || items[j].SourceUpdatedAt != nil
+		if leftHasDate != rightHasDate {
+			if order == domain.ItemSortOrderAsc {
+				return !leftHasDate
+			}
+			return leftHasDate
+		}
 		left := recommendationItemTime(items[i])
 		right := recommendationItemTime(items[j])
 		if left.Equal(right) {

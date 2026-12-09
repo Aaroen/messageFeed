@@ -17,13 +17,6 @@ func TestAdminConfigStatusRoute(t *testing.T) {
 	fakeService := &fakeAdminConfigService{
 		status: service.AdminConfigStatus{
 			UpdatedAt: time.Date(2026, 6, 23, 12, 0, 0, 0, time.UTC),
-			WeChatWork: service.AdminWeChatWorkConfigStatus{
-				Enabled:            true,
-				CallbackConfigured: true,
-				SenderConfigured:   true,
-				AgentID:            "1000002",
-				CallbackURL:        "https://example.test/api/v1/channels/wechat-work/app/callback",
-			},
 			LLM: service.AdminLLMConfigStatus{
 				Enabled:     true,
 				ClientReady: true,
@@ -48,9 +41,6 @@ func TestAdminConfigStatusRoute(t *testing.T) {
 	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if !response.Data.WeChatWork.CallbackConfigured {
-		t.Fatalf("wechat work status = %#v", response.Data.WeChatWork)
-	}
 	if response.Data.LLM.Provider != "hyb" {
 		t.Fatalf("llm provider = %q", response.Data.LLM.Provider)
 	}
@@ -63,10 +53,6 @@ func TestAdminConfigTestRoutes(t *testing.T) {
 			Provider:     "hyb",
 			Model:        "model-a",
 			ResponseText: "OK",
-		},
-		weChatWorkResult: service.AdminWeChatWorkTestResult{
-			Status:    "succeeded",
-			MessageID: "wx-msg-1",
 		},
 	}
 	router := newTestRouter(t, RouterOptions{AdminConfigService: fakeService})
@@ -83,17 +69,6 @@ func TestAdminConfigTestRoutes(t *testing.T) {
 		t.Fatalf("llm input message = %q", fakeService.llmInput.Message)
 	}
 
-	wechatRequest := httptest.NewRequest(http.MethodPost, "/api/v1/admin/config/tests/wechat-work", strings.NewReader(`{"to_user":"zhangsan"}`))
-	wechatRequest.Header.Set("Content-Type", "application/json")
-	wechatRecorder := httptest.NewRecorder()
-	router.ServeHTTP(wechatRecorder, wechatRequest)
-
-	if wechatRecorder.Code != http.StatusOK {
-		t.Fatalf("wechat status code = %d, want %d", wechatRecorder.Code, http.StatusOK)
-	}
-	if fakeService.weChatWorkInput.ToUser != "zhangsan" {
-		t.Fatalf("wechat input to_user = %q", fakeService.weChatWorkInput.ToUser)
-	}
 }
 
 func TestAdminConfigRoutesRequireConfiguredService(t *testing.T) {
@@ -132,14 +107,11 @@ func TestAdminConfigRoutesRequireOwner(t *testing.T) {
 }
 
 type fakeAdminConfigService struct {
-	status           service.AdminConfigStatus
-	statusErr        error
-	llmInput         service.AdminLLMTestInput
-	llmResult        service.AdminLLMTestResult
-	llmErr           error
-	weChatWorkInput  service.AdminWeChatWorkTestInput
-	weChatWorkResult service.AdminWeChatWorkTestResult
-	weChatWorkErr    error
+	status    service.AdminConfigStatus
+	statusErr error
+	llmInput  service.AdminLLMTestInput
+	llmResult service.AdminLLMTestResult
+	llmErr    error
 }
 
 func (f *fakeAdminConfigService) Status(_ context.Context) (service.AdminConfigStatus, error) {
@@ -155,12 +127,4 @@ func (f *fakeAdminConfigService) TestLLM(_ context.Context, input service.AdminL
 		return service.AdminLLMTestResult{}, f.llmErr
 	}
 	return f.llmResult, nil
-}
-
-func (f *fakeAdminConfigService) TestWeChatWork(_ context.Context, input service.AdminWeChatWorkTestInput) (service.AdminWeChatWorkTestResult, error) {
-	f.weChatWorkInput = input
-	if f.weChatWorkErr != nil {
-		return service.AdminWeChatWorkTestResult{}, f.weChatWorkErr
-	}
-	return f.weChatWorkResult, nil
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"messagefeed/internal/metrics"
@@ -34,9 +36,8 @@ func RequestID() gin.HandlerFunc {
 	}
 }
 
-// CORS 允许本地 Vite 前端在开发期直接调用 API。
-// 生产环境仍建议通过 Nginx 反向代理统一入口，避免浏览器跨域。
-func CORS() gin.HandlerFunc {
+// CORS 允许本地 Vite 开发服务器以及配置的分离式前端 Origin 跨域调用 API。
+func CORS(extraAllowedOrigins ...string) gin.HandlerFunc {
 	allowedOrigins := map[string]struct{}{
 		"http://localhost:5173":  {},
 		"http://127.0.0.1:5173":  {},
@@ -44,9 +45,21 @@ func CORS() gin.HandlerFunc {
 		"http://[::1]:5173/":     {},
 		"http://localhost:5173/": {},
 	}
+	for _, rawOrigin := range extraAllowedOrigins {
+		if normalized := normalizeCORSOrigin(rawOrigin); normalized != "" {
+			allowedOrigins[normalized] = struct{}{}
+		}
+	}
 	handler := cors.New(cors.Options{
 		AllowOriginFunc: func(origin string) bool {
-			_, ok := allowedOrigins[origin]
+			if _, ok := allowedOrigins[origin]; ok {
+				return true
+			}
+			normalized := normalizeCORSOrigin(origin)
+			if normalized == "" {
+				return false
+			}
+			_, ok := allowedOrigins[normalized]
 			return ok
 		},
 		AllowedMethods: []string{
@@ -76,6 +89,18 @@ func CORS() gin.HandlerFunc {
 			c.Abort()
 		}
 	}
+}
+
+func normalizeCORSOrigin(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return ""
+	}
+	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
 }
 
 // AccessLog 记录基础访问日志，并同步更新 HTTP Prometheus 指标。

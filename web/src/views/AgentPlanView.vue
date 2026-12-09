@@ -29,7 +29,7 @@ import {
   type AgentTraceBundle,
   type AgentTraceEvent,
 } from '@/api/agent'
-import { formatAPIError } from '@/api/client'
+import { apiUrl, formatAPIError } from '@/api/client'
 import { appPushRouteKey } from '@/composables/useAppNavigationActions'
 import { isTerminalAgentProgressStatus, resolveAgentProgressPollingInterval } from '@/utils/agentProgress'
 
@@ -363,7 +363,7 @@ function openProgressStream() {
   closeProgressStream()
   progressStreamKey = url
   streamStatus.value = 'connecting'
-  progressStream = new EventSource(url)
+  progressStream = new EventSource(apiUrl(url), { withCredentials: true })
   progressStream.onopen = () => {
     streamStatus.value = 'connected'
   }

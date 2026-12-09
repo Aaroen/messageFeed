@@ -26,8 +26,6 @@ type authEndpointService interface {
 	Logout(ctx context.Context, rawToken string) error
 	Me(ctx context.Context, auth service.CurrentAuth) (service.AuthMeResult, error)
 	GetUserContext(ctx context.Context, auth service.CurrentAuth) (service.UserContextResult, error)
-	BuildWeChatWorkOAuthURL(ctx context.Context, input service.WeChatWorkOAuthURLInput) (service.WeChatWorkOAuthURLResult, error)
-	HandleWeChatWorkOAuthCallback(ctx context.Context, input service.WeChatWorkOAuthCallbackInput) (service.WeChatWorkOAuthCallbackResult, error)
 	ListBindings(ctx context.Context, userID int64) ([]service.AuthBindingResponse, error)
 	DisableBinding(ctx context.Context, userID int64, accountID int64) (service.AuthBindingResponse, error)
 	CreateInvite(ctx context.Context, input service.CreateInviteInput) (service.CreateInviteResult, error)
@@ -39,6 +37,7 @@ type authEndpointService interface {
 	BindSlackAccount(ctx context.Context, auth service.CurrentAuth, userID int64, input service.SlackBindingInput) (service.AuthBindingResponse, error)
 	CookieMaxAge() int
 	CookieSecure() bool
+	CookieDomain() string
 }
 
 type authHandler struct {
@@ -109,8 +108,6 @@ func registerAuthRoutes(router *gin.RouterGroup, authService authEndpointService
 	auth.DELETE("/sessions/:id", requireAuth(authService), handler.revokeSession)
 	auth.DELETE("/account", requireAuth(authService), handler.deactivateAccount)
 	auth.GET("/context", requireAuth(authService), handler.userContext)
-	auth.GET("/wechat-work/oauth-url", requireAuth(authService), handler.wechatWorkOAuthURL)
-	auth.GET("/wechat-work/callback", handler.wechatWorkCallback)
 	auth.GET("/bindings", requireAuth(authService), handler.listBindings)
 	auth.POST("/bindings/:id/disable", requireAuth(authService), handler.disableBinding)
 	admin := router.Group("/admin")
@@ -343,43 +340,6 @@ func (h authHandler) userContext(c *gin.Context) {
 	Success(c, result)
 }
 
-func (h authHandler) wechatWorkOAuthURL(c *gin.Context) {
-	if h.service == nil {
-		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "auth service unavailable")
-		return
-	}
-	result, err := h.service.BuildWeChatWorkOAuthURL(c.Request.Context(), service.WeChatWorkOAuthURLInput{
-		UserID:       currentUserID(c),
-		Purpose:      c.DefaultQuery("purpose", "bind"),
-		RedirectPath: c.DefaultQuery("redirect", "/settings"),
-	})
-	if err != nil {
-		RenderError(c, err, "build wechat work oauth url failed")
-		return
-	}
-	Success(c, result)
-}
-
-func (h authHandler) wechatWorkCallback(c *gin.Context) {
-	if h.service == nil {
-		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "auth service unavailable")
-		return
-	}
-	result, err := h.service.HandleWeChatWorkOAuthCallback(c.Request.Context(), service.WeChatWorkOAuthCallbackInput{
-		Code:          c.Query("code"),
-		State:         c.Query("state"),
-		UserAgent:     c.GetHeader("User-Agent"),
-		RemoteAddress: c.ClientIP(),
-	})
-	if err != nil {
-		RenderError(c, err, "wechat work oauth callback failed")
-		return
-	}
-	setSessionCookie(c, h.service, result.Token, result.ExpiresAt)
-	redirectPath := appendOAuthResult(result.RedirectPath, "wechat_bound", "1")
-	c.Redirect(http.StatusFound, redirectPath)
-}
-
 func (h authHandler) listBindings(c *gin.Context) {
 	if h.service == nil {
 		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "auth service unavailable")
@@ -543,6 +503,7 @@ func setSessionCookie(c *gin.Context, service authEndpointService, token string,
 		Name:     service.CookieName(),
 		Value:    token,
 		Path:     "/",
+		Domain:   service.CookieDomain(),
 		MaxAge:   service.CookieMaxAge(),
 		Expires:  expiresAt.UTC(),
 		HttpOnly: true,
@@ -557,6 +518,7 @@ func clearSessionCookie(c *gin.Context, service authEndpointService) {
 		Name:     service.CookieName(),
 		Value:    "",
 		Path:     "/",
+		Domain:   service.CookieDomain(),
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0).UTC(),
 		HttpOnly: true,
@@ -575,16 +537,4 @@ func serviceUserResponse(user domain.User) *service.AuthUserResponse {
 		Status:             string(user.Status),
 		PasswordConfigured: strings.TrimSpace(user.PasswordHash) != "",
 	}
-}
-
-func appendOAuthResult(path string, key string, value string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		path = "/settings"
-	}
-	separator := "?"
-	if strings.Contains(path, "?") {
-		separator = "&"
-	}
-	return path + separator + key + "=" + value
 }

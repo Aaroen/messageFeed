@@ -44,7 +44,6 @@ func run() error {
 		"worker_metrics_addr", cfg.HTTP.WorkerMetricsAddr,
 		"public_base_url", cfg.Runtime.PublicBaseURL,
 		"database_configured", cfg.Database.DSN != "",
-		"wechat_work_configured", cfg.WeChatWork.Enabled(),
 		"llm_configured", cfg.LLM.Enabled(),
 		"embedding_configured", cfg.Embedding.Enabled(),
 		"tracing_enabled", cfg.Observability.TraceEnabled,

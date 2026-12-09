@@ -199,6 +199,47 @@ var FeedFetchItemsTotal = promauto.NewCounterVec(
 	[]string{"source", "result"},
 )
 
+// FeedFetchesByOriginTotal 记录按触发来源区分的订阅抓取次数。
+var FeedFetchesByOriginTotal = promauto.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: "messagefeed_feed_fetches_by_origin_total",
+		Help: "按触发来源（scheduler、manual、recommendation）与状态分类的订阅抓取次数",
+	},
+	[]string{"origin", "status"},
+)
+
+// SourcesSchedulableTotal 记录处于 active 且具备周期抓取间隔的订阅源数量。
+var SourcesSchedulableTotal = promauto.NewGauge(
+	prometheus.GaugeOpts{
+		Name: "messagefeed_sources_schedulable_total",
+		Help: "处于活跃状态且开启周期抓取（fetch_interval_seconds > 0）的订阅源数量",
+	},
+)
+
+// SourcesMissingNextFetch 记录缺失 next_fetch_at 的可调度订阅源数量。
+var SourcesMissingNextFetch = promauto.NewGauge(
+	prometheus.GaugeOpts{
+		Name: "messagefeed_sources_schedulable_missing_next_fetch",
+		Help: "处于可调度状态但 next_fetch_at 为空的异常订阅源数量",
+	},
+)
+
+// SourcesOverdueTotal 记录超过预期调度窗口仍未完成抓取的订阅源数量。
+var SourcesOverdueTotal = promauto.NewGauge(
+	prometheus.GaugeOpts{
+		Name: "messagefeed_sources_overdue_total",
+		Help: "超过预期调度窗口（next_fetch_at + grace <= now）的可调度订阅源数量",
+	},
+)
+
+// SourceSyncLastSuccessTimestamp 记录最近一次订阅同步成功的 Unix 秒级时间戳。
+var SourceSyncLastSuccessTimestamp = promauto.NewGauge(
+	prometheus.GaugeOpts{
+		Name: "messagefeed_source_sync_last_success_timestamp_seconds",
+		Help: "最近一次订阅源同步成功的 Unix 时间戳（秒）",
+	},
+)
+
 // ExternalHTTPRequestsTotal 记录外部 HTTP 调用次数。
 var ExternalHTTPRequestsTotal = promauto.NewCounterVec(
 	prometheus.CounterOpts{

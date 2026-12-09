@@ -90,7 +90,7 @@ const router = createRouter({
     },
     {
       path: '/auth/bindings',
-      redirect: '/settings/notifications',
+      redirect: '/settings/notifications/slack',
     },
     {
       path: '/agent/approvals/:token',
@@ -171,10 +171,6 @@ const router = createRouter({
     {
       path: '/settings',
       redirect: '/settings/account',
-    },
-    {
-      path: '/settings/wechat',
-      redirect: '/settings/notifications',
     },
     {
       path: '/settings/slack',

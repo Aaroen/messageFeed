@@ -109,9 +109,9 @@ func (r *SourceRepository) ListDueForFetch(ctx context.Context, options domain.S
 	options = normalizeSourceDueFetchOptions(options)
 	var models []sourceModel
 	if err := r.db.WithContext(ctx).
-		Where("status = ?", string(domain.SourceStatusActive)).
-		Where("next_fetch_at IS NOT NULL AND next_fetch_at <= ?", options.Now).
-		Order("fetch_priority DESC, next_fetch_at ASC, id ASC").
+		Where("status = ? AND fetch_interval_seconds > 0", string(domain.SourceStatusActive)).
+		Where("next_fetch_at IS NULL OR next_fetch_at <= ?", options.Now).
+		Order("fetch_priority DESC, next_fetch_at ASC NULLS FIRST, id ASC").
 		Limit(options.Limit).
 		Find(&models).Error; err != nil {
 		opErr = mapRepositoryError(err)
@@ -163,8 +163,12 @@ func (r *SourceRepository) UpdateFetchResult(ctx context.Context, source domain.
 		"last_fetch_error": model.LastFetchError, "last_fetch_duration_ms": model.LastFetchDurationMS,
 		"last_fetch_item_count": model.LastFetchItemCount,
 	}
-	if model.LastFetchedAt != nil && model.NextFetchAt != nil {
-		updates["next_fetch_at"] = gorm.Expr("CASE WHEN next_fetch_at IS NOT NULL AND fetch_interval_seconds > 0 THEN CAST(? AS timestamptz) + fetch_interval_seconds * interval '1 second' ELSE NULL END", model.LastFetchedAt)
+	if model.LastFetchedAt != nil {
+		updates["next_fetch_at"] = gorm.Expr(
+			"CASE WHEN status = ? AND fetch_interval_seconds > 0 THEN CAST(? AS timestamptz) + fetch_interval_seconds * interval '1 second' ELSE NULL END",
+			string(domain.SourceStatusActive),
+			model.LastFetchedAt,
+		)
 	}
 	result := r.db.WithContext(ctx).
 		Model(&model).
@@ -184,6 +188,58 @@ func (r *SourceRepository) UpdateFetchResult(ctx context.Context, source domain.
 		return domain.Source{}, opErr
 	}
 	return updated, nil
+}
+
+// GetSchedulingStats returns aggregate scheduling health counts for active sources.
+func (r *SourceRepository) GetSchedulingStats(ctx context.Context, now time.Time, overdueGrace time.Duration) (domain.SourceSchedulingStats, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.source.scheduling_stats", "select", "sources")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	if overdueGrace < 0 {
+		overdueGrace = 0
+	}
+	overdueCutoff := now.Add(-overdueGrace)
+
+	var row struct {
+		ActiveSchedulableCount int64
+		MissingNextFetchCount  int64
+		OverdueCount           int64
+		EarliestNextFetchAt    *time.Time
+		LatestLastFetchedAt    *time.Time
+	}
+	err := r.db.WithContext(ctx).
+		Model(&sourceModel{}).
+		Select(
+			"COUNT(*) FILTER (WHERE status = ? AND fetch_interval_seconds > 0) AS active_schedulable_count, "+
+				"COUNT(*) FILTER (WHERE status = ? AND fetch_interval_seconds > 0 AND next_fetch_at IS NULL) AS missing_next_fetch_count, "+
+				"COUNT(*) FILTER (WHERE status = ? AND fetch_interval_seconds > 0 AND next_fetch_at IS NOT NULL AND next_fetch_at <= ?) AS overdue_count, "+
+				"MIN(next_fetch_at) FILTER (WHERE status = ? AND fetch_interval_seconds > 0) AS earliest_next_fetch_at, "+
+				"MAX(last_fetched_at) FILTER (WHERE status = ? AND fetch_interval_seconds > 0) AS latest_last_fetched_at",
+			string(domain.SourceStatusActive),
+			string(domain.SourceStatusActive),
+			string(domain.SourceStatusActive),
+			overdueCutoff,
+			string(domain.SourceStatusActive),
+			string(domain.SourceStatusActive),
+		).
+		Scan(&row).Error
+	if err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.SourceSchedulingStats{}, opErr
+	}
+	return domain.SourceSchedulingStats{
+		ActiveSchedulableCount: row.ActiveSchedulableCount,
+		MissingNextFetchCount:  row.MissingNextFetchCount,
+		OverdueCount:           row.OverdueCount,
+		EarliestNextFetchAt:    row.EarliestNextFetchAt,
+		LatestLastFetchedAt:    row.LatestLastFetchedAt,
+	}, nil
 }
 
 func normalizeSourceDueFetchOptions(options domain.SourceDueFetchOptions) domain.SourceDueFetchOptions {

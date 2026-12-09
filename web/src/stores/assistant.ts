@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { createAgentSession, createAgentTask, listAgentSessions, type AgentSession } from '@/api/agent'
 import { getAgentWorkspace, type AgentStreamEvent, type AgentWorkspace } from '@/api/assistant'
-import { formatAPIError } from '@/api/client'
+import { apiUrl, formatAPIError } from '@/api/client'
 import { applyStreamEvent, isActiveStatus } from '@/utils/assistant'
 import { listAssistantModels, modelSelectionKey, type AgentModel } from '@/api/agentModels'
 
@@ -75,7 +75,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     if (source) return
     const version = selectionVersion
     const cursor = workspaces.value[id]?.cursor || 0
-    const stream = new EventSource(`/api/v1/agent/sessions/${id}/events?after_id=${cursor}`, { withCredentials: true })
+    const stream = new EventSource(apiUrl(`/api/v1/agent/sessions/${id}/events?after_id=${cursor}`), { withCredentials: true })
     source = stream
     stream.onerror = () => {
       if (source !== stream || stream.readyState !== EventSource.CLOSED) return

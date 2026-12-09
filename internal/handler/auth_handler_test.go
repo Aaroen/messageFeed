@@ -77,14 +77,6 @@ func (fakeAuthEndpointService) GetUserContext(ctx context.Context, auth service.
 	return service.UserContextResult{}, nil
 }
 
-func (fakeAuthEndpointService) BuildWeChatWorkOAuthURL(ctx context.Context, input service.WeChatWorkOAuthURLInput) (service.WeChatWorkOAuthURLResult, error) {
-	return service.WeChatWorkOAuthURLResult{}, nil
-}
-
-func (fakeAuthEndpointService) HandleWeChatWorkOAuthCallback(ctx context.Context, input service.WeChatWorkOAuthCallbackInput) (service.WeChatWorkOAuthCallbackResult, error) {
-	return service.WeChatWorkOAuthCallbackResult{}, nil
-}
-
 func (fakeAuthEndpointService) ListBindings(ctx context.Context, userID int64) ([]service.AuthBindingResponse, error) {
 	return []service.AuthBindingResponse{}, nil
 }
@@ -127,4 +119,8 @@ func (fakeAuthEndpointService) BindSlackAccount(context.Context, service.Current
 
 func (fakeAuthEndpointService) CookieSecure() bool {
 	return false
+}
+
+func (fakeAuthEndpointService) CookieDomain() string {
+	return ""
 }

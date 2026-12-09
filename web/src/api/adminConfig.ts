@@ -36,16 +36,6 @@ export interface AdminConfigStatus {
     session_ttl_seconds: number
     oauth_state_ttl_seconds: number
   }
-  wechat_work: {
-    enabled: boolean
-    oauth_configured: boolean
-    callback_configured: boolean
-    sender_configured: boolean
-    corp_id_masked?: string
-    agent_id?: string
-    callback_url?: string
-    oauth_callback_url?: string
-  }
   llm: {
     enabled: boolean
     client_ready: boolean
@@ -87,7 +77,6 @@ export interface AdminConfigStatus {
     }>
   }
   endpoints: {
-    wechat_work_callback: string
     metrics: string
     health: string
     readiness: string
@@ -104,18 +93,6 @@ export interface AdminLLMTestResult {
   checked_at: string
 }
 
-export interface AdminWeChatWorkTestResult {
-  status: string
-  errcode: number
-  errmsg?: string
-  message_id?: string
-  invalid_user?: string
-  invalid_party?: string
-  invalid_tag?: string
-  unlicensed_user?: string
-  latency_ms: number
-  checked_at: string
-}
 
 export async function getAdminConfigStatus() {
   const response = await apiClient.get<APIEnvelope<AdminConfigStatus>>('/api/v1/admin/config')
@@ -129,10 +106,3 @@ export async function testAdminLLM(message: string) {
   return response.data.data
 }
 
-export async function testAdminWeChatWork(input: { to_user: string; content: string }) {
-  const response = await apiClient.post<APIEnvelope<AdminWeChatWorkTestResult>>(
-    '/api/v1/admin/config/tests/wechat-work',
-    input,
-  )
-  return response.data.data
-}

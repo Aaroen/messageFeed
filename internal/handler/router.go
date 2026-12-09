@@ -37,8 +37,6 @@ type RouterOptions struct {
 	RecommendationService recommendationService
 	ItemService           itemStateService
 	FeedViewService       feedViewService
-	WeChatWorkAppCallback wechatWorkAppCallback
-	WeChatWorkReceiver    wechatWorkInboundReceiver
 	AdminConfigService    adminConfigService
 	SlackSettingsService  *service.SlackSettingsService
 	AgentApprovalService  agentApprovalService
@@ -47,6 +45,7 @@ type RouterOptions struct {
 	AgentEvalService      agentEvalService
 	AgentLLMConfigService agentLLMConfigService
 	ServiceName           string
+	CORSAllowedOrigins    []string
 }
 
 // NewRouter 创建 Gin 路由树。
@@ -69,7 +68,11 @@ func NewRouter(options RouterOptions) *gin.Engine {
 	if err := router.SetTrustedProxies(options.NodeInfo.TrustedProxyCIDRs); err != nil {
 		panic(fmt.Errorf("invalid trusted proxy configuration: %w", err))
 	}
-	router.Use(RequestID(), otelgin.Middleware(options.ServiceName), UserContext(options.AuthService), CORS(), Recovery(options.Logger), AccessLog(options.Logger))
+	corsOrigins := append([]string(nil), options.CORSAllowedOrigins...)
+	if options.NodeInfo.PublicBaseURL != "" {
+		corsOrigins = append(corsOrigins, options.NodeInfo.PublicBaseURL)
+	}
+	router.Use(RequestID(), otelgin.Middleware(options.ServiceName), UserContext(options.AuthService), CORS(corsOrigins...), Recovery(options.Logger), AccessLog(options.Logger))
 
 	router.GET("/", rootHandler)
 	router.GET("/healthz", healthzHandler)
@@ -92,7 +95,6 @@ func NewRouter(options RouterOptions) *gin.Engine {
 	}
 	registerProtectedItemRoutes(protectedAPI, options.ItemService)
 	registerFeedViewRoutes(protectedAPI, options.FeedViewService)
-	registerWeChatWorkRoutes(apiV1, options.WeChatWorkAppCallback, options.WeChatWorkReceiver)
 	registerAdminConfigRoutes(protectedAPI, options.AdminConfigService)
 	registerSlackSettingsRoutes(protectedAPI, options.SlackSettingsService)
 	registerAgentApprovalRoutes(protectedAPI, options.AgentApprovalService)

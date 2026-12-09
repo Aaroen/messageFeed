@@ -16,7 +16,10 @@ import (
 	"github.com/mmcdole/gofeed"
 )
 
-const xinhuaPoliticsArchivePath = "/politics/news_politics.xml"
+const (
+	xinhuaPoliticsArchivePath = "/politics/news_politics.xml"
+	maxFutureClockSkew        = 10 * time.Minute
+)
 
 func IsXinhuaPoliticsArchive(feedURL *url.URL) bool {
 	return feedURL != nil && strings.EqualFold(feedURL.Hostname(), "www.xinhuanet.com") && feedURL.Path == xinhuaPoliticsArchivePath
@@ -72,12 +75,19 @@ func feedPublicationTime(feedURL *url.URL, feedItem *gofeed.Item, feedUpdatedAt 
 		}
 	}
 	if publishedAt.After(fetchedAt) {
-		return nil, false
+		if publishedAt.Sub(fetchedAt) <= maxFutureClockSkew {
+			publishedAt = fetchedAt
+		} else {
+			return nil, false
+		}
 	}
 	return &publishedAt, verified
 }
 
 func publicationArticleFeed(feedURL *url.URL) bool {
+	if feedURL == nil {
+		return false
+	}
 	host := strings.ToLower(feedURL.Hostname())
 	return host == "feeds.bbci.co.uk" || host == "feeds.bbc.co.uk" ||
 		host == "www.bbc.com" && strings.Contains(feedURL.Path, "rss") ||
@@ -85,40 +95,82 @@ func publicationArticleFeed(feedURL *url.URL) bool {
 }
 
 func (c *Client) verifyArticlePublicationDates(ctx context.Context, items []domain.Item) {
-	deadline := time.Second
+	deadline := 8 * time.Second
 	if requestDeadline, ok := ctx.Deadline(); ok {
-		deadline = min(deadline, time.Until(requestDeadline)/2)
+		remaining := time.Until(requestDeadline) / 2
+		if remaining <= 0 {
+			return
+		}
+		deadline = min(deadline, remaining)
 	}
 	ctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	var workers sync.WaitGroup
 	for index := range items {
-		articleURL, err := url.Parse(items[index].URL)
-		if err != nil {
+		articleURL, supported := parseVerifiableArticleURL(items[index].URL)
+		if !supported {
 			continue
 		}
-		host := articleURL.Hostname()
-		bbcArticle := (host == "www.bbc.com" || host == "www.bbc.co.uk") && strings.Contains(articleURL.Path, "/articles/")
-		sspaiArticle := host == "sspai.com" && strings.HasPrefix(articleURL.Path, "/post/")
-		qbitaiArticle := host == "www.qbitai.com" && strings.HasSuffix(articleURL.Path, ".html")
-		if !bbcArticle && !sspaiArticle && !qbitaiArticle {
-			continue
-		}
-		articleURL.RawQuery = ""
-		articleURL.Scheme = "https"
 		item := &items[index]
-		if bbcArticle {
-			item.PublishedAt = nil
-		}
 		workers.Go(func() {
 			date := c.articlePublicationDate(ctx, articleURL)
-			if !date.IsZero() && !date.After(item.FetchedAt) {
+			if !date.IsZero() && !date.After(item.FetchedAt.Add(maxFutureClockSkew)) {
+				if date.After(item.FetchedAt) {
+					date = item.FetchedAt
+				}
 				item.PublishedAt = &date
 				item.PublicationVerified = true
 			}
 		})
 	}
 	workers.Wait()
+}
+
+// VerifyArticlePublicationDate fetches an article page and extracts its authoritative publication date.
+func (c *Client) VerifyArticlePublicationDate(ctx context.Context, rawArticleURL string, fetchedAt time.Time) (*time.Time, bool) {
+	if c == nil {
+		c = NewClient()
+	}
+	parsed, err := url.Parse(strings.TrimSpace(rawArticleURL))
+	if err != nil || parsed.Hostname() == "" {
+		return nil, false
+	}
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	if parsed.Scheme != "https" {
+		parsed.Scheme = "https"
+	}
+	date := c.articlePublicationDate(ctx, parsed)
+	if date.IsZero() {
+		return nil, false
+	}
+	if !fetchedAt.IsZero() {
+		if date.After(fetchedAt.Add(maxFutureClockSkew)) {
+			return nil, false
+		}
+		if date.After(fetchedAt) {
+			date = fetchedAt.UTC()
+		}
+	}
+	return &date, true
+}
+
+func parseVerifiableArticleURL(rawURL string) (*url.URL, bool) {
+	articleURL, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, false
+	}
+	host := strings.ToLower(articleURL.Hostname())
+	bbcArticle := (host == "www.bbc.com" || host == "www.bbc.co.uk") && strings.Contains(articleURL.Path, "/articles/")
+	sspaiArticle := host == "sspai.com" && strings.HasPrefix(articleURL.Path, "/post/")
+	qbitaiArticle := host == "www.qbitai.com" && strings.HasSuffix(articleURL.Path, ".html")
+	if !bbcArticle && !sspaiArticle && !qbitaiArticle {
+		return nil, false
+	}
+	articleURL.RawQuery = ""
+	articleURL.Fragment = ""
+	articleURL.Scheme = "https"
+	return articleURL, true
 }
 
 func (c *Client) articlePublicationDate(ctx context.Context, articleURL *url.URL) time.Time {
@@ -148,7 +200,7 @@ func (c *Client) articlePublicationDate(ctx context.Context, articleURL *url.URL
 	if response.StatusCode != http.StatusOK {
 		return time.Time{}
 	}
-	document, err := goquery.NewDocumentFromReader(io.LimitReader(response.Body, 128*1024))
+	document, err := goquery.NewDocumentFromReader(io.LimitReader(response.Body, 256*1024))
 	if err != nil {
 		return time.Time{}
 	}
@@ -172,20 +224,78 @@ func (c *Client) articlePublicationDate(ctx context.Context, articleURL *url.URL
 }
 
 func articlePublicationFromHTML(document *goquery.Document) time.Time {
-	value, _ := document.Find(`head meta[property="article:published_time"], head meta[name="article:published_time"]`).First().Attr("content")
-	date, err := time.Parse(time.RFC3339, value)
-	if err == nil {
-		return date.UTC()
-	}
-	document.Find(`script[type="application/ld+json"]`).EachWithBreak(func(_ int, script *goquery.Selection) bool {
-		var article struct {
-			PublishedAt time.Time `json:"datePublished"`
-		}
-		if err := json.Unmarshal([]byte(script.Text()), &article); err == nil && !article.PublishedAt.IsZero() {
-			date = article.PublishedAt
+	metaSelectors := `head meta[property="article:published_time"], head meta[name="article:published_time"], head meta[property="og:published_time"], head meta[name="pubdate"]`
+	var found time.Time
+	document.Find(metaSelectors).EachWithBreak(func(_ int, selection *goquery.Selection) bool {
+		value, _ := selection.Attr("content")
+		if date := parseFlexiblePublicationTime(value); !date.IsZero() {
+			found = date
 			return false
 		}
 		return true
 	})
-	return date.UTC()
+	if !found.IsZero() {
+		return found.UTC()
+	}
+	document.Find(`script[type="application/ld+json"]`).EachWithBreak(func(_ int, script *goquery.Selection) bool {
+		var payload any
+		if err := json.Unmarshal([]byte(script.Text()), &payload); err != nil {
+			return true
+		}
+		if date := extractDatePublishedFromJSON(payload); !date.IsZero() {
+			found = date
+			return false
+		}
+		return true
+	})
+	if !found.IsZero() {
+		return found.UTC()
+	}
+	if datetime, ok := document.Find(`time[datetime]`).First().Attr("datetime"); ok {
+		if date := parseFlexiblePublicationTime(datetime); !date.IsZero() {
+			return date.UTC()
+		}
+	}
+	return time.Time{}
+}
+
+func parseFlexiblePublicationTime(raw string) time.Time {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05-0700",
+		"2006-01-02 15:04:05 -0700",
+	} {
+		if parsed, err := time.Parse(layout, trimmed); err == nil {
+			return parsed.UTC()
+		}
+	}
+	return time.Time{}
+}
+
+func extractDatePublishedFromJSON(payload any) time.Time {
+	switch node := payload.(type) {
+	case map[string]any:
+		if rawDate, ok := node["datePublished"].(string); ok {
+			if parsed := parseFlexiblePublicationTime(rawDate); !parsed.IsZero() {
+				return parsed
+			}
+		}
+		if graph, ok := node["@graph"]; ok {
+			if parsed := extractDatePublishedFromJSON(graph); !parsed.IsZero() {
+				return parsed
+			}
+		}
+	case []any:
+		for _, element := range node {
+			if parsed := extractDatePublishedFromJSON(element); !parsed.IsZero() {
+				return parsed
+			}
+		}
+	}
+	return time.Time{}
 }

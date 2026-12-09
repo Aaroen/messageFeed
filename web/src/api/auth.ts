@@ -47,7 +47,6 @@ export interface CurrentAuth {
   authenticated: boolean
   login_enabled: boolean
   registration_enabled: boolean
-  wechat_work_oauth_enabled: boolean
   user?: AuthUser
   profile?: UserProfile
   bindings: AuthBinding[]
@@ -58,10 +57,6 @@ export interface LoginResult {
   expires_at: string
 }
 
-export interface WeChatWorkOAuthURLResult {
-  url: string
-  expires_at: string
-}
 
 export interface InviteCode {
   id: number
@@ -215,15 +210,6 @@ export async function getUserContext() {
   return response.data.data
 }
 
-export async function getWeChatWorkOAuthURL(input: { redirect: string; purpose?: string }) {
-  const response = await apiClient.get<APIEnvelope<WeChatWorkOAuthURLResult>>('/api/v1/auth/wechat-work/oauth-url', {
-    params: {
-      redirect: input.redirect,
-      purpose: input.purpose || 'bind',
-    },
-  })
-  return response.data.data
-}
 
 export async function listAuthBindings() {
   const response = await apiClient.get<APIEnvelope<AuthBinding[]>>('/api/v1/auth/bindings')

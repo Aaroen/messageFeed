@@ -67,14 +67,9 @@ type AuthRepository interface {
 	CreateUserWithInvite(ctx context.Context, codeHash string, user domain.User, redemption domain.AuthInviteRedemption, now time.Time) (domain.User, domain.AuthInviteCode, error)
 }
 
-type WeChatWorkOAuthExchanger interface {
-	ExchangeCode(ctx context.Context, code string) (WeChatWorkOAuthUser, error)
-}
-
 type AuthService struct {
 	repository  AuthRepository
 	cfg         config.Config
-	wechatOAuth WeChatWorkOAuthExchanger
 	now         func() time.Time
 	randomToken func() (string, error)
 	rateMu      sync.Mutex
@@ -87,12 +82,6 @@ type authAttemptWindow struct {
 }
 
 type AuthServiceOption func(*AuthService)
-
-func WithAuthWeChatWorkOAuth(exchanger WeChatWorkOAuthExchanger) AuthServiceOption {
-	return func(service *AuthService) {
-		service.wechatOAuth = exchanger
-	}
-}
 
 func WithAuthNow(now func() time.Time) AuthServiceOption {
 	return func(service *AuthService) {
@@ -184,13 +173,12 @@ type CurrentAuth struct {
 }
 
 type AuthMeResult struct {
-	Authenticated          bool                  `json:"authenticated"`
-	LoginEnabled           bool                  `json:"login_enabled"`
-	RegistrationEnabled    bool                  `json:"registration_enabled"`
-	WeChatWorkOAuthEnabled bool                  `json:"wechat_work_oauth_enabled"`
-	User                   *AuthUserResponse     `json:"user,omitempty"`
-	Profile                *UserProfileResponse  `json:"profile,omitempty"`
-	Bindings               []AuthBindingResponse `json:"bindings"`
+	Authenticated       bool                  `json:"authenticated"`
+	LoginEnabled        bool                  `json:"login_enabled"`
+	RegistrationEnabled bool                  `json:"registration_enabled"`
+	User                *AuthUserResponse     `json:"user,omitempty"`
+	Profile             *UserProfileResponse  `json:"profile,omitempty"`
+	Bindings            []AuthBindingResponse `json:"bindings"`
 }
 
 type AuthUserResponse struct {
@@ -274,30 +262,6 @@ type AdminUserResponse struct {
 	Restorable         bool   `json:"restorable"`
 	CreatedAt          string `json:"created_at"`
 	UpdatedAt          string `json:"updated_at"`
-}
-
-type WeChatWorkOAuthURLInput struct {
-	UserID       int64
-	Purpose      string
-	RedirectPath string
-}
-
-type WeChatWorkOAuthURLResult struct {
-	URL       string    `json:"url"`
-	ExpiresAt time.Time `json:"expires_at"`
-}
-
-type WeChatWorkOAuthCallbackInput struct {
-	Code          string
-	State         string
-	UserAgent     string
-	RemoteAddress string
-}
-
-type WeChatWorkOAuthCallbackResult struct {
-	AuthSessionResult
-	Binding      domain.ExternalAccount
-	RedirectPath string
 }
 
 type CreateInviteInput struct {
@@ -746,11 +710,10 @@ func (s *AuthService) Logout(ctx context.Context, rawToken string) error {
 
 func (s *AuthService) Me(ctx context.Context, auth CurrentAuth) (AuthMeResult, error) {
 	result := AuthMeResult{
-		Authenticated:          auth.Authenticated,
-		LoginEnabled:           s != nil && (s.repository != nil || s.cfg.Auth.LocalLoginEnabled()),
-		RegistrationEnabled:    s != nil && s.repository != nil,
-		WeChatWorkOAuthEnabled: s != nil && s.cfg.WeChatWork.Enabled() && s.wechatOAuth != nil,
-		Bindings:               []AuthBindingResponse{},
+		Authenticated:       auth.Authenticated,
+		LoginEnabled:        s != nil && (s.repository != nil || s.cfg.Auth.LocalLoginEnabled()),
+		RegistrationEnabled: s != nil && s.repository != nil,
+		Bindings:            []AuthBindingResponse{},
 	}
 	if s == nil || s.repository == nil || !auth.Authenticated {
 		return result, nil
@@ -945,120 +908,6 @@ func (s *AuthService) BindSlackAccount(ctx context.Context, auth CurrentAuth, us
 	return bindingResponse(account), nil
 }
 
-func (s *AuthService) BuildWeChatWorkOAuthURL(ctx context.Context, input WeChatWorkOAuthURLInput) (WeChatWorkOAuthURLResult, error) {
-	if s == nil || s.repository == nil || s.wechatOAuth == nil || !s.cfg.WeChatWork.Enabled() {
-		return WeChatWorkOAuthURLResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "auth_wechat_work_oauth_unavailable", "wechat work oauth is not configured", "service.auth.wechat_work.oauth_url", false, nil)
-	}
-	if input.UserID < 1 {
-		return WeChatWorkOAuthURLResult{}, fmt.Errorf("%w: authenticated user is required", domain.ErrInvalidInput)
-	}
-	ctx, span := observability.StartSpan(ctx, "service.auth.wechat_work.oauth_url")
-	var opErr error
-	defer func() { observability.EndSpan(span, opErr) }()
-
-	purpose := domain.AuthOAuthPurpose(strings.TrimSpace(input.Purpose))
-	if !purpose.Valid() {
-		purpose = domain.AuthOAuthPurposeBind
-	}
-	redirectPath := sanitizeRedirectPath(input.RedirectPath)
-	state, err := s.randomToken()
-	if err != nil {
-		opErr = err
-		return WeChatWorkOAuthURLResult{}, err
-	}
-	now := s.now().UTC()
-	expiresAt := now.Add(s.cfg.Auth.OAuthStateTTL)
-	if _, err := s.repository.CreateOAuthState(ctx, domain.AuthOAuthState{
-		StateHash:    hashSecret(state),
-		UserID:       input.UserID,
-		Provider:     domain.AgentProviderWeChatWorkApp,
-		Purpose:      purpose,
-		RedirectPath: redirectPath,
-		CorpID:       s.cfg.WeChatWork.CorpID,
-		AgentID:      s.cfg.WeChatWork.AgentID,
-		ExpiresAt:    expiresAt,
-		Metadata:     domain.AgentJSON{},
-		CreatedAt:    now,
-	}); err != nil {
-		opErr = err
-		return WeChatWorkOAuthURLResult{}, err
-	}
-
-	oauthURL, err := s.buildWeChatWorkOAuthAuthorizeURL(state)
-	if err != nil {
-		opErr = err
-		return WeChatWorkOAuthURLResult{}, err
-	}
-	span.SetAttributes(attribute.String("auth.oauth.purpose", string(purpose)))
-	return WeChatWorkOAuthURLResult{URL: oauthURL, ExpiresAt: expiresAt}, nil
-}
-
-func (s *AuthService) HandleWeChatWorkOAuthCallback(ctx context.Context, input WeChatWorkOAuthCallbackInput) (WeChatWorkOAuthCallbackResult, error) {
-	if s == nil || s.repository == nil || s.wechatOAuth == nil || !s.cfg.WeChatWork.Enabled() {
-		return WeChatWorkOAuthCallbackResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "auth_wechat_work_oauth_unavailable", "wechat work oauth is not configured", "service.auth.wechat_work.callback", false, nil)
-	}
-	code := strings.TrimSpace(input.Code)
-	stateToken := strings.TrimSpace(input.State)
-	if code == "" || stateToken == "" {
-		return WeChatWorkOAuthCallbackResult{}, fmt.Errorf("%w: code and state are required", domain.ErrInvalidInput)
-	}
-	ctx, span := observability.StartSpan(ctx, "service.auth.wechat_work.callback")
-	var opErr error
-	defer func() { observability.EndSpan(span, opErr) }()
-
-	now := s.now().UTC()
-	state, err := s.repository.ConsumeOAuthState(ctx, hashSecret(stateToken), now)
-	if err != nil {
-		opErr = err
-		return WeChatWorkOAuthCallbackResult{}, domain.NewAppError(domain.ErrorKindInvalidInput, "auth_oauth_state_invalid", "oauth state is invalid or expired", "service.auth.wechat_work.callback", false, err)
-	}
-	user, err := s.repository.GetUserByID(ctx, state.UserID)
-	if err != nil {
-		opErr = err
-		return WeChatWorkOAuthCallbackResult{}, err
-	}
-	if user.Status != domain.UserStatusActive {
-		opErr = domain.NewAppError(domain.ErrorKindUnavailable, "auth_user_disabled", "user is disabled", "service.auth.wechat_work.callback", false, nil)
-		return WeChatWorkOAuthCallbackResult{}, opErr
-	}
-	wechatUser, err := s.wechatOAuth.ExchangeCode(ctx, code)
-	if err != nil {
-		opErr = err
-		return WeChatWorkOAuthCallbackResult{}, err
-	}
-	if strings.TrimSpace(wechatUser.UserID) == "" {
-		opErr = domain.NewAppError(domain.ErrorKindInvalidInput, "auth_wechat_work_user_missing", weChatWorkOAuthMissingUserIDMessage(wechatUser), "service.auth.wechat_work.callback", false, nil)
-		return WeChatWorkOAuthCallbackResult{}, opErr
-	}
-	verifiedAt := now
-	account, err := s.repository.BindExternalAccount(ctx, domain.ExternalAccount{
-		UserID:         user.ID,
-		Provider:       domain.AgentProviderWeChatWorkApp,
-		CorpID:         s.cfg.WeChatWork.CorpID,
-		AgentID:        s.cfg.WeChatWork.AgentID,
-		ExternalUserID: wechatUser.UserID,
-		DisplayName:    wechatUser.Name,
-		BindingStatus:  domain.ExternalAccountBindingStatusActive,
-		VerifiedAt:     &verifiedAt,
-		LastSeenAt:     &verifiedAt,
-	})
-	if err != nil {
-		opErr = err
-		return WeChatWorkOAuthCallbackResult{}, err
-	}
-	session, err := s.createSession(ctx, user, input.UserAgent, input.RemoteAddress)
-	if err != nil {
-		opErr = err
-		return WeChatWorkOAuthCallbackResult{}, err
-	}
-	span.SetAttributes(attribute.Int64("auth.user_id", user.ID), attribute.Int64("auth.external_account_id", account.ID))
-	return WeChatWorkOAuthCallbackResult{
-		AuthSessionResult: session,
-		Binding:           account,
-		RedirectPath:      state.RedirectPath,
-	}, nil
-}
-
 func (s *AuthService) ListBindings(ctx context.Context, userID int64) ([]AuthBindingResponse, error) {
 	if s == nil || s.repository == nil {
 		return nil, domain.NewAppError(domain.ErrorKindUnavailable, "auth_unavailable", "auth service is unavailable", "service.auth.bindings", false, nil)
@@ -1177,6 +1026,27 @@ func (s *AuthService) CookieSecure() bool {
 	return s != nil && s.cfg.Auth.SessionSecure
 }
 
+func (s *AuthService) CookieDomain() string {
+	if s == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.cfg.Auth.SessionCookieDomain)
+}
+
+func (s *AuthService) FrontendPublicBaseURL() string {
+	if s == nil {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimSpace(s.cfg.Runtime.PublicBaseURL), "/")
+}
+
+func (s *AuthService) APIPublicBaseURL() string {
+	if s == nil {
+		return ""
+	}
+	return strings.TrimRight(s.cfg.Runtime.EffectiveAPIPublicBaseURL(), "/")
+}
+
 func (s *AuthService) createSession(ctx context.Context, user domain.User, userAgent string, remoteAddress string) (AuthSessionResult, error) {
 	token, err := s.randomToken()
 	if err != nil {
@@ -1198,35 +1068,6 @@ func (s *AuthService) createSession(ctx context.Context, user domain.User, userA
 		return AuthSessionResult{}, err
 	}
 	return AuthSessionResult{User: user, Session: session, Token: token, ExpiresAt: expiresAt}, nil
-}
-
-func (s *AuthService) buildWeChatWorkOAuthAuthorizeURL(state string) (string, error) {
-	callbackURL := joinPublicURL(strings.TrimRight(s.cfg.Runtime.PublicBaseURL, "/"), "/api/v1/auth/wechat-work/callback")
-	parsedCallback, err := url.Parse(callbackURL)
-	if err != nil || parsedCallback.Scheme == "" || parsedCallback.Host == "" {
-		if err == nil {
-			err = fmt.Errorf("scheme and host are required")
-		}
-		return "", domain.NewAppError(domain.ErrorKindInvalidInput, "auth_invalid_oauth_callback", "oauth callback url is invalid", "service.auth.wechat_work.oauth_url", false, err)
-	}
-
-	values := url.Values{}
-	values.Set("appid", s.cfg.WeChatWork.CorpID)
-	values.Set("redirect_uri", callbackURL)
-	values.Set("response_type", "code")
-	values.Set("scope", "snsapi_base")
-	if agentID := strings.TrimSpace(s.cfg.WeChatWork.AgentID); agentID != "" {
-		values.Set("agentid", agentID)
-	}
-	values.Set("state", state)
-	return "https://open.weixin.qq.com/connect/oauth2/authorize?" + values.Encode() + "#wechat_redirect", nil
-}
-
-func weChatWorkOAuthMissingUserIDMessage(user WeChatWorkOAuthUser) string {
-	if strings.TrimSpace(user.OpenID) != "" {
-		return "wechat work oauth returned openid instead of userid; please scan with a member account in WeCom and ensure the member is in the application visible scope"
-	}
-	return "wechat work oauth did not return userid; please scan with a WeCom member account in the application visible scope"
 }
 
 func sanitizeRedirectPath(path string) string {
@@ -1587,4 +1428,16 @@ func (s *AuthService) ownerPasswordMatches(username string, password string) boo
 		s.cfg.Auth.LocalLoginEnabled() &&
 		subtle.ConstantTimeCompare([]byte(strings.TrimSpace(username)), []byte(s.cfg.Auth.OwnerUsername)) == 1 &&
 		subtle.ConstantTimeCompare([]byte(password), []byte(s.cfg.Auth.OwnerPassword)) == 1
+}
+
+func maskConfigValue(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	runes := []rune(value)
+	if len(runes) <= 8 {
+		return "********"
+	}
+	return string(runes[:4]) + "********" + string(runes[len(runes)-4:])
 }

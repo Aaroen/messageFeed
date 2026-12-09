@@ -601,3 +601,68 @@ func recommendationHistoryItems(sourceID int64, count int) []domain.Item {
 	}
 	return items
 }
+
+func TestSortedRecommendationItemsRanksDatedBeforeUndatedDesc(t *testing.T) {
+	pubOld := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	fetchedNew := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	items := sortedRecommendationItems([]recommendationSourceItems{
+		{
+			sourceIndex: 0,
+			items: []domain.Item{
+				{ID: 1, Title: "Undated fresh fetch", FetchedAt: fetchedNew, CreatedAt: fetchedNew},
+				{ID: 2, Title: "Dated item", PublishedAt: &pubOld, FetchedAt: pubOld, CreatedAt: pubOld},
+			},
+		},
+	}, domain.ItemSortOrderDesc)
+	if len(items) != 2 || items[0].ID != 2 || items[1].ID != 1 {
+		t.Fatalf("unexpected order: %+v", items)
+	}
+}
+
+func TestFetchRecommendationItemsReusesFreshSchedulableSubscriptionDBItems(t *testing.T) {
+	now := time.Date(2026, 12, 6, 4, 0, 0, 0, time.UTC)
+	lastFetched := now.Add(-10 * time.Minute)
+	pubAt := now.Add(-20 * time.Minute)
+	sourceRepo := &fakeRecommendationSourceRepository{
+		sources: []domain.Source{
+			{
+				ID:                   9,
+				UserID:               1,
+				Name:                 "Active Fresh",
+				Type:                 domain.SourceTypeRSS,
+				URL:                  "https://example.com/fresh.xml",
+				NormalizedURL:        "https://example.com/fresh.xml",
+				Status:               domain.SourceStatusActive,
+				FetchIntervalSeconds: 3600,
+				LastFetchedAt:        &lastFetched,
+			},
+		},
+	}
+	itemRepo := &fakeRecommendationItemRepository{
+		items: []domain.Item{
+			{
+				ID:            42,
+				SourceID:      9,
+				Title:         "From DB",
+				URL:           "https://example.com/fresh/1",
+				NormalizedURL: "https://example.com/fresh/1",
+				PublishedAt:   &pubAt,
+				FetchedAt:     lastFetched,
+				CreatedAt:     lastFetched,
+			},
+		},
+	}
+	fetcher := &multiItemRecommendationFetcher{itemsPerSource: 2}
+	svc := NewRecommendationService(nil, fetcher, WithNow(func() time.Time { return now }))
+	svc.SetLocalHistoryRepositories(sourceRepo, itemRepo)
+
+	groups := svc.fetchRecommendationItems(context.Background(), 1, []domain.SourceCatalogEntry{
+		{ID: 3, Name: "Active Fresh", Type: domain.SourceTypeRSS, FeedURL: "https://example.com/fresh.xml", NormalizedURL: "https://example.com/fresh.xml"},
+	}, 10)
+	if fetcher.calls != 0 {
+		t.Fatalf("expected 0 HTTP fetches when fresh schedulable subscription exists, got %d", fetcher.calls)
+	}
+	if len(groups) != 1 || len(groups[0].items) != 1 || groups[0].items[0].Title != "From DB" {
+		t.Fatalf("unexpected recommendation groups: %+v", groups)
+	}
+}

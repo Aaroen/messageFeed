@@ -4,12 +4,10 @@ import (
 	"fmt"
 	"log/slog"
 	"messagefeed/internal/agent"
-	"messagefeed/internal/channel/wechatwork"
 	"messagefeed/internal/config"
 	"messagefeed/internal/fetcher"
 	"messagefeed/internal/handler"
 	"messagefeed/internal/llm"
-	"messagefeed/internal/notifier"
 	"messagefeed/internal/repository"
 	appRuntime "messagefeed/internal/runtime"
 	"messagefeed/internal/service"
@@ -26,25 +24,6 @@ type dependencies struct {
 
 func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logger *slog.Logger) (dependencies, error) {
 	var result dependencies
-
-	var callback *wechatwork.AppCallbackCodec
-	var sender *notifier.WeChatWorkAppClient
-	if (plan.API || plan.NotificationWorker || plan.AgentSchedulerWorker || plan.AgentWorker) && cfg.WeChatWork.Enabled() {
-		var err error
-		sender, err = notifier.NewWeChatWorkAppClient(notifier.WeChatWorkAppConfig{CorpID: cfg.WeChatWork.CorpID, AgentID: cfg.WeChatWork.AgentID, Secret: cfg.WeChatWork.Secret})
-		if err != nil {
-			return dependencies{}, fmt.Errorf("initialize wechat work sender: %w", err)
-		}
-		if plan.API {
-			callback, err = wechatwork.NewAppCallbackCodec(wechatwork.AppCallbackConfig{CorpID: cfg.WeChatWork.CorpID, AgentID: cfg.WeChatWork.AgentID, CallbackToken: cfg.WeChatWork.CallbackToken, EncodingAESKey: cfg.WeChatWork.EncodingAESKey})
-			if err != nil {
-				return dependencies{}, fmt.Errorf("initialize wechat work callback: %w", err)
-			}
-		}
-	}
-	if plan.AgentWorker && sender == nil && cfg.WeChatWork.Enabled() {
-		return dependencies{}, fmt.Errorf("agent worker requires WeChat Work sender configuration when WeChat Work is enabled")
-	}
 
 	var llmClient llm.Client
 	if (plan.API || plan.AgentWorker) && cfg.LLM.Enabled() {
@@ -80,8 +59,8 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 
 	if database == nil {
 		if plan.API {
-			adminConfigService := service.NewAdminConfigService(cfg, service.WithAdminConfigLLM(llmClient), service.WithAdminConfigWeChatWorkSender(sender), service.WithAdminConfigWeChatWorkCallbackConfigured(callback != nil))
-			result.router = newRouter(cfg, logger, nil, callback, adminConfigService, apiServices{})
+			adminConfigService := service.NewAdminConfigService(cfg, service.WithAdminConfigLLM(llmClient))
+			result.router = newRouter(cfg, logger, nil, adminConfigService, apiServices{})
 		}
 		return result, nil
 	}
@@ -109,19 +88,15 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 			repository.NewSourceFetchJobRepository(database),
 			repository.NewItemEventRepository(database),
 			service.WithSourceSyncTaskLocker(repository.NewTaskLockRepository(database)),
+			service.WithArticlePublicationVerifier(feedFetcher),
 		)
 	}
 	if plan.NotificationWorker {
-		var notificationSender service.NotificationSender
-		if sender != nil {
-			notificationSender = sender
-		}
-		result.workers.notification = service.NewNotificationWorkerService(repository.NewNotificationRepository(database), notificationSender,
+		result.workers.notification = service.NewNotificationWorkerService(repository.NewNotificationRepository(database), nil,
 			service.WithNotificationWorkerSlackSender(slackSettings), service.WithNotificationWorkerSlackDefaultChannel(cfg.Slack.DefaultChannelID))
 	}
 	if plan.AgentSchedulerWorker {
 		result.workers.agentScheduler = service.NewAgentScheduledTaskWorkerService(repository.NewAgentRepository(database))
-		result.workers.agentScheduler.SetReportSender(sender)
 		result.workers.agentScheduler.SetSlackReportSender(slackSettings, cfg.Slack.DefaultChannelID)
 	}
 	if plan.EmbeddingWorker && embeddingClient != nil {
@@ -155,15 +130,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithSourceCatalogCheckHTTPClient(fetcher.NewPublicHTTPClient(5*time.Second)),
 	)
 
-	var weChatWorkOAuth *service.WeChatWorkOAuthClient
-	if cfg.WeChatWork.Enabled() {
-		var err error
-		weChatWorkOAuth, err = service.NewWeChatWorkOAuthClient(service.WeChatWorkOAuthConfig{CorpID: cfg.WeChatWork.CorpID, Secret: cfg.WeChatWork.Secret})
-		if err != nil {
-			return dependencies{}, fmt.Errorf("initialize wechat work oauth: %w", err)
-		}
-	}
-	authService := service.NewAuthService(authRepository, cfg, service.WithAuthWeChatWorkOAuth(weChatWorkOAuth))
+	authService := service.NewAuthService(authRepository, cfg)
 	timelineService := service.NewTimelineService(itemRepository)
 	recommendationService := service.NewRecommendationService(sourceCatalogRepository, feedFetcher)
 	recommendationService.SetLocalHistoryRepositories(sourceRepository, itemRepository)
@@ -181,7 +148,6 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithAgentConversationLLM(agentLLMRuntime),
 		service.WithAgentConversationFirecrawl(cfg.FirecrawlAPIKey),
 		service.WithAgentConversationXConnector(xConnector),
-		service.WithAgentConversationSender(sender),
 		service.WithAgentConversationExternalAccountResolver(authService),
 		service.WithAgentConversationUserContextProvider(authService),
 		service.WithAgentConversationRecentItemsProvider(timelineService),
@@ -222,9 +188,8 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	}
 	adminConfigService := service.NewAdminConfigService(cfg,
 		service.WithAdminConfigDatabase(database), service.WithAdminConfigLLM(llmClient),
-		service.WithAdminConfigWeChatWorkSender(sender), service.WithAdminConfigWeChatWorkCallbackConfigured(callback != nil),
 	)
-	result.router = newRouter(cfg, logger, database, callback, adminConfigService, services)
+	result.router = newRouter(cfg, logger, database, adminConfigService, services)
 	return result, nil
 }
 
@@ -245,7 +210,7 @@ type apiServices struct {
 	agentLLMConfig    *service.AgentLLMConfigService
 }
 
-func newRouter(cfg config.Config, logger *slog.Logger, database *gorm.DB, callback *wechatwork.AppCallbackCodec, adminConfigService *service.AdminConfigService, services apiServices) http.Handler {
+func newRouter(cfg config.Config, logger *slog.Logger, database *gorm.DB, adminConfigService *service.AdminConfigService, services apiServices) http.Handler {
 	nodeInfo := appRuntime.NewNodeInfo(appRuntime.NodeOptions{
 		NodeID: cfg.Runtime.AppNodeID, DeploymentMode: cfg.Runtime.DeploymentMode,
 		AppRole: string(cfg.Runtime.AppRole), PublicBaseURL: cfg.Runtime.PublicBaseURL,
@@ -258,11 +223,11 @@ func newRouter(cfg config.Config, logger *slog.Logger, database *gorm.DB, callba
 		WeChatSources:         services.source,
 		XConnector:            services.xConnector,
 		RecommendationService: services.recommendation, ItemService: services.item, FeedViewService: services.feedView,
-		WeChatWorkAppCallback: callback, WeChatWorkReceiver: services.agentConversation,
 		AdminConfigService: adminConfigService, AgentApprovalService: services.agentApproval,
 		SlackSettingsService: services.slackSettings,
 		AgentSessionService:  services.agentSession, AgentTaskService: services.agentConversation,
 		AgentEvalService: services.agentSchedule, AgentLLMConfigService: services.agentLLMConfig,
-		ServiceName: cfg.Observability.ServiceName,
+		ServiceName:        cfg.Observability.ServiceName,
+		CORSAllowedOrigins: cfg.Runtime.CORSAllowedOrigins,
 	})
 }

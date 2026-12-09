@@ -328,6 +328,8 @@ resourceGovernance:
 # 应用非敏感运行参数，渲染到 messagefeed-app-config ConfigMap。
 appConfig:
   publicBaseURL: https://localhost:8443
+  apiPublicBaseURL: ""
+  corsAllowedOrigins: ""
   deploymentMode: single_node
   defaultAppRole: all
   databaseMaxOpenConns: "10"
@@ -341,12 +343,11 @@ appConfig:
   otelTracesSamplerArg: "1.0"
   authOwnerUsername: aroen
   authSessionCookieName: messagefeed_session
+  authSessionCookieDomain: ""
   authSessionTTL: "604800"
   authSessionCookieSecure: "true"
   authOAuthStateTTL: "600"
   authApprovalTokenTTL: "1800"
-  wechatWorkCorpID: ""
-  wechatWorkAgentID: ""
   slackDefaultChannelID: ""
   slackAllowedUserIDs: ""
   llmProvider: "magpie"
@@ -362,9 +363,6 @@ appConfig:
 appSecret:
   existingSecret: ""
   authOwnerPassword: ""
-  wechatWorkSecret: ""
-  wechatWorkCallbackToken: ""
-  wechatWorkEncodingAESKey: ""
   slackBotToken: ""
   slackAppToken: ""
   slackConfigSecret: ""

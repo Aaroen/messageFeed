@@ -195,26 +195,28 @@ func TestSourceSyncServiceEnqueueDueSourcesCreatesJobs(t *testing.T) {
 	dueAt := now.Add(-time.Minute)
 	futureAt := now.Add(time.Hour)
 	dueSource, err := sourceRepository.Create(context.Background(), domain.Source{
-		UserID:        1,
-		Name:          "Due",
-		Type:          domain.SourceTypeRSS,
-		URL:           "https://due.example/feed.xml",
-		NormalizedURL: "https://due.example/feed.xml",
-		Status:        domain.SourceStatusActive,
-		NextFetchAt:   &dueAt,
-		FetchPriority: 4,
+		UserID:               1,
+		Name:                 "Due",
+		Type:                 domain.SourceTypeRSS,
+		URL:                  "https://due.example/feed.xml",
+		NormalizedURL:        "https://due.example/feed.xml",
+		Status:               domain.SourceStatusActive,
+		FetchIntervalSeconds: 3600,
+		NextFetchAt:          &dueAt,
+		FetchPriority:        4,
 	})
 	if err != nil {
 		t.Fatalf("Create due source returned error: %v", err)
 	}
 	_, err = sourceRepository.Create(context.Background(), domain.Source{
-		UserID:        1,
-		Name:          "Future",
-		Type:          domain.SourceTypeRSS,
-		URL:           "https://future.example/feed.xml",
-		NormalizedURL: "https://future.example/feed.xml",
-		Status:        domain.SourceStatusActive,
-		NextFetchAt:   &futureAt,
+		UserID:               1,
+		Name:                 "Future",
+		Type:                 domain.SourceTypeRSS,
+		URL:                  "https://future.example/feed.xml",
+		NormalizedURL:        "https://future.example/feed.xml",
+		Status:               domain.SourceStatusActive,
+		FetchIntervalSeconds: 3600,
+		NextFetchAt:          &futureAt,
 	})
 	if err != nil {
 		t.Fatalf("Create future source returned error: %v", err)
@@ -396,15 +398,193 @@ func (r *fakeSourceRepository) ListDueForFetch(_ context.Context, options domain
 	}
 	var sources []domain.Source
 	for _, source := range r.sources {
-		if source.Status != domain.SourceStatusActive || source.NextFetchAt == nil {
+		if !source.IsSchedulable() {
 			continue
 		}
-		if source.NextFetchAt.After(options.Now) {
+		if source.NextFetchAt != nil && source.NextFetchAt.After(options.Now) {
 			continue
 		}
 		sources = append(sources, source)
 	}
 	return sources, nil
+}
+
+type fakePublicationVerifier struct {
+	results map[string]time.Time
+	calls   int
+}
+
+func (v *fakePublicationVerifier) VerifyArticlePublicationDate(_ context.Context, rawArticleURL string, _ time.Time) (*time.Time, bool) {
+	v.calls++
+	if parsed, ok := v.results[rawArticleURL]; ok {
+		ts := parsed.UTC()
+		return &ts, true
+	}
+	return nil, false
+}
+
+type fakeVerificationItemRepo struct {
+	fakeSourceSyncItemRepository
+	pending []domain.Item
+	updated map[int64]time.Time
+}
+
+func (r *fakeVerificationItemRepo) ListItemsNeedingPublicationVerification(_ context.Context, _ int) ([]domain.Item, error) {
+	return append([]domain.Item(nil), r.pending...), nil
+}
+
+func (r *fakeVerificationItemRepo) UpdateItemPublicationDate(_ context.Context, itemID int64, publishedAt *time.Time, verified bool) error {
+	if r.updated == nil {
+		r.updated = make(map[int64]time.Time)
+	}
+	if publishedAt != nil && verified {
+		r.updated[itemID] = *publishedAt
+	}
+	return nil
+}
+
+func TestSourceSyncLifecycleCreatesSourceAndAdvancesNextFetchAt(t *testing.T) {
+	now := time.Date(2026, 12, 6, 4, 0, 0, 0, time.UTC)
+	sourceRepository := newFakeSourceRepository()
+	sourceService := NewSourceService(sourceRepository, WithNow(func() time.Time { return now }))
+	created, err := sourceService.CreateSource(context.Background(), CreateSourceInput{
+		UserID: 1,
+		Name:   "Lifecycle Feed",
+		URL:    "https://lifecycle.example/feed.xml",
+	})
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	if created.NextFetchAt == nil || !created.NextFetchAt.Equal(now) {
+		t.Fatalf("initial NextFetchAt = %v, want %v", created.NextFetchAt, now)
+	}
+
+	fetchJobStore := &fakeSyncCycleJobStore{
+		fakeSourceFetchJobStore: &fakeSourceFetchJobStore{},
+	}
+	syncService := NewSourceSyncService(
+		sourceRepository,
+		&fakeSourceSyncItemRepository{},
+		&fakeFeedFetcher{},
+		fetchJobStore,
+		&fakeItemEventStore{},
+		WithSourceSyncNow(func() time.Time { return now }),
+	)
+
+	first, err := syncService.RunOnce(context.Background(), RunSourceSyncOnceInput{
+		Now: now, WorkerID: "worker-1", EnqueueLimit: 10, ClaimLimit: 10, DefaultMaxAttempts: 3,
+	})
+	if err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+	if first.EnqueuedCount != 1 || first.ClaimedCount != 1 || first.SuccessCount != 1 {
+		t.Fatalf("first RunOnce = %+v, want enqueued=1 claimed=1 success=1", first)
+	}
+
+	stored, err := sourceRepository.GetByID(context.Background(), 1, created.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	wantNext := now.Add(time.Hour)
+	if stored.NextFetchAt == nil || !stored.NextFetchAt.Equal(wantNext) {
+		t.Fatalf("NextFetchAt after sync = %v, want %v", stored.NextFetchAt, wantNext)
+	}
+
+	secondNow := now.Add(30 * time.Minute)
+	second, err := syncService.RunOnce(context.Background(), RunSourceSyncOnceInput{
+		Now: secondNow, WorkerID: "worker-1", EnqueueLimit: 10, ClaimLimit: 10, DefaultMaxAttempts: 3,
+	})
+	if err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+	if second.EnqueuedCount != 0 || second.ClaimedCount != 0 {
+		t.Fatalf("expected 0 work before next_fetch_at, got %+v", second)
+	}
+
+	dueAgainNow := now.Add(time.Hour)
+	syncService.now = func() time.Time { return dueAgainNow }
+	third, err := syncService.RunOnce(context.Background(), RunSourceSyncOnceInput{
+		Now: dueAgainNow, WorkerID: "worker-1", EnqueueLimit: 10, ClaimLimit: 10, DefaultMaxAttempts: 3,
+	})
+	if err != nil {
+		t.Fatalf("third RunOnce: %v", err)
+	}
+	if third.EnqueuedCount != 1 || third.ClaimedCount != 1 || third.SuccessCount != 1 {
+		t.Fatalf("expected due sync after interval, got %+v", third)
+	}
+}
+
+func TestVerifyPendingItemPublicationsRespectsCooldownAndUpdatesDB(t *testing.T) {
+	now := time.Date(2026, 12, 6, 4, 0, 0, 0, time.UTC)
+	wantPub := time.Date(2026, 12, 5, 7, 13, 38, 0, time.UTC)
+	itemRepo := &fakeVerificationItemRepo{
+		pending: []domain.Item{
+			{ID: 101, URL: "https://www.bbc.com/zhongwen/articles/test1/trad", FetchedAt: now},
+			{ID: 102, URL: "https://www.bbc.com/zhongwen/articles/missing", FetchedAt: now},
+		},
+	}
+	verifier := &fakePublicationVerifier{
+		results: map[string]time.Time{
+			"https://www.bbc.com/zhongwen/articles/test1/trad": wantPub,
+		},
+	}
+	service := NewSourceSyncService(
+		newFakeSourceRepository(),
+		itemRepo,
+		&fakeFeedFetcher{},
+		&fakeSourceFetchJobStore{},
+		&fakeItemEventStore{},
+		WithSourceSyncNow(func() time.Time { return now }),
+		WithArticlePublicationVerifier(verifier),
+	)
+
+	checked, updated, err := service.VerifyPendingItemPublications(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("VerifyPendingItemPublications: %v", err)
+	}
+	if checked != 2 || updated != 1 {
+		t.Fatalf("checked=%d updated=%d, want checked=2 updated=1", checked, updated)
+	}
+	if got := itemRepo.updated[101]; !got.Equal(wantPub) {
+		t.Fatalf("updated[101] = %v, want %v", got, wantPub)
+	}
+
+	// Second call within cooldown should not re-verify the same items.
+	checked2, updated2, err := service.VerifyPendingItemPublications(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("second VerifyPendingItemPublications: %v", err)
+	}
+	if checked2 != 0 || updated2 != 0 || verifier.calls != 2 {
+		t.Fatalf("expected cooldown skip: checked2=%d updated2=%d calls=%d", checked2, updated2, verifier.calls)
+	}
+}
+
+type fakeSyncCycleJobStore struct {
+	*fakeSourceFetchJobStore
+}
+
+func (s *fakeSyncCycleJobStore) ClaimDueJobs(_ context.Context, input domain.SourceFetchJobClaimInput) ([]domain.SourceFetchJob, error) {
+	s.claimInput = input
+	var claimed []domain.SourceFetchJob
+	for idx := range s.jobs {
+		if s.jobs[idx].Status == domain.SourceFetchJobStatusQueued && !s.jobs[idx].ScheduledAt.After(input.Now) {
+			s.jobs[idx].Status = domain.SourceFetchJobStatusRunning
+			s.jobs[idx].AttemptCount++
+			claimed = append(claimed, s.jobs[idx])
+		}
+	}
+	return claimed, nil
+}
+
+func (s *fakeSyncCycleJobStore) UpdateJob(_ context.Context, job domain.SourceFetchJob) (domain.SourceFetchJob, error) {
+	for idx := range s.jobs {
+		if s.jobs[idx].ID == job.ID {
+			s.jobs[idx] = job
+			return job, nil
+		}
+	}
+	s.jobs = append(s.jobs, job)
+	return job, nil
 }
 
 type fakeSourceSyncTaskLocker struct {

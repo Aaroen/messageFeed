@@ -78,11 +78,6 @@ func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("AUTH_SESSION_COOKIE_SECURE", "true")
 	t.Setenv("AUTH_OAUTH_STATE_TTL", "300")
 	t.Setenv("AUTH_APPROVAL_TOKEN_TTL", "900")
-	t.Setenv("WECHAT_WORK_CORP_ID", "ww0123456789abcdef")
-	t.Setenv("WECHAT_WORK_AGENT_ID", "1000002")
-	t.Setenv("WECHAT_WORK_SECRET", "wechat-work-secret")
-	t.Setenv("WECHAT_WORK_CALLBACK_TOKEN", "callback-token")
-	t.Setenv("WECHAT_WORK_ENCODING_AES_KEY", "abcdefghijklmnopqrstuvwxyzABCDEFG1234567890")
 	t.Setenv("LLM_PROVIDER", "openai_compatible")
 	t.Setenv("LLM_API_KEY", "llm-key")
 	t.Setenv("LLM_BASE_URL", "https://llm.example/v1")
@@ -132,9 +127,6 @@ func TestLoadFromEnv(t *testing.T) {
 	if cfg.Observability.TraceSampleRatio != 0.5 {
 		t.Fatalf("TraceSampleRatio = %f, want 0.5", cfg.Observability.TraceSampleRatio)
 	}
-	if !cfg.WeChatWork.Enabled() {
-		t.Fatal("WeChatWork.Enabled() = false, want true")
-	}
 	if !cfg.Auth.LocalLoginEnabled() {
 		t.Fatal("Auth.LocalLoginEnabled() = false, want true")
 	}
@@ -143,12 +135,6 @@ func TestLoadFromEnv(t *testing.T) {
 	}
 	if !cfg.Auth.SessionSecure {
 		t.Fatal("SessionSecure = false, want true")
-	}
-	if cfg.WeChatWork.CorpID != "ww0123456789abcdef" {
-		t.Fatalf("WeChatWork.CorpID = %q", cfg.WeChatWork.CorpID)
-	}
-	if cfg.WeChatWork.AgentID != "1000002" {
-		t.Fatalf("WeChatWork.AgentID = %q", cfg.WeChatWork.AgentID)
 	}
 	if !cfg.LLM.Enabled() {
 		t.Fatal("LLM.Enabled() = false, want true")
@@ -281,26 +267,6 @@ func TestLoadRejectsInvalidAuthTTL(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsPartialWeChatWorkConfig(t *testing.T) {
-	t.Setenv("WECHAT_WORK_CORP_ID", "ww0123456789abcdef")
-
-	if _, err := Load(); err == nil {
-		t.Fatal("Load() error = nil, want partial WeChat Work config error")
-	}
-}
-
-func TestLoadRejectsInvalidWeChatWorkEncodingAESKey(t *testing.T) {
-	t.Setenv("WECHAT_WORK_CORP_ID", "ww0123456789abcdef")
-	t.Setenv("WECHAT_WORK_AGENT_ID", "1000002")
-	t.Setenv("WECHAT_WORK_SECRET", "wechat-work-secret")
-	t.Setenv("WECHAT_WORK_CALLBACK_TOKEN", "callback-token")
-	t.Setenv("WECHAT_WORK_ENCODING_AES_KEY", "short")
-
-	if _, err := Load(); err == nil {
-		t.Fatal("Load() error = nil, want invalid WeChat Work encoding aes key error")
-	}
-}
-
 func TestLoadRejectsPartialLLMConfig(t *testing.T) {
 	t.Setenv("LLM_PROVIDER", "openai_compatible")
 	t.Setenv("LLM_API_KEY", "llm-key")
@@ -334,5 +300,26 @@ func TestLoadRejectsInvalidLLMProviderName(t *testing.T) {
 
 	if _, err := Load(); err == nil {
 		t.Fatal("Load() error = nil, want invalid LLM provider error")
+	}
+}
+
+func TestLoadSplitFrontendBackendConfig(t *testing.T) {
+	t.Setenv("PUBLIC_BASE_URL", "https://aroen.eu.cc")
+	t.Setenv("API_PUBLIC_BASE_URL", "https://api.aroen.eu.cc")
+	t.Setenv("CORS_ALLOWED_ORIGINS", "https://aroen.eu.cc, https://preview.pages.dev")
+	t.Setenv("AUTH_SESSION_COOKIE_DOMAIN", ".aroen.eu.cc")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Runtime.EffectiveAPIPublicBaseURL() != "https://api.aroen.eu.cc" {
+		t.Fatalf("EffectiveAPIPublicBaseURL = %q", cfg.Runtime.EffectiveAPIPublicBaseURL())
+	}
+	if len(cfg.Runtime.CORSAllowedOrigins) != 2 || cfg.Runtime.CORSAllowedOrigins[0] != "https://aroen.eu.cc" {
+		t.Fatalf("CORSAllowedOrigins = %#v", cfg.Runtime.CORSAllowedOrigins)
+	}
+	if cfg.Auth.SessionCookieDomain != ".aroen.eu.cc" {
+		t.Fatalf("SessionCookieDomain = %q", cfg.Auth.SessionCookieDomain)
 	}
 }

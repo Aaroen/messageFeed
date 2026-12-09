@@ -1,10 +1,99 @@
 import axios, { AxiosError } from 'axios'
+import { reactive, readonly } from 'vue'
+
+export const API_BASE_URL = ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL ?? '')
+  .trim()
+  .replace(/\/+$/, '')
+
+export function apiUrl(path: string, baseURL = API_BASE_URL): string {
+  const trimmed = path.trim()
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed
+  }
+  const normalizedBase = baseURL.trim().replace(/\/+$/, '')
+  if (!normalizedBase) {
+    return trimmed
+  }
+  return `${normalizedBase}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`
+}
 
 export const apiClient = axios.create({
-  baseURL: '',
+  baseURL: API_BASE_URL,
   timeout: 8000,
   withCredentials: true,
 })
+
+const maintenanceState = reactive({
+  unavailable: false,
+  message: '',
+  since: null as string | null,
+})
+
+export const backendMaintenanceState = readonly(maintenanceState)
+
+const maintenanceStatusCodes = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530])
+
+export function isBackendUnavailableError(error: unknown): boolean {
+  if (error instanceof AxiosError) {
+    if (error.code === 'ERR_CANCELED') {
+      return false
+    }
+    const status = error.response?.status
+    if (status !== undefined) {
+      return maintenanceStatusCodes.has(status)
+    }
+    return error.code === 'ERR_NETWORK' || error.code === 'ECONNABORTED' || error.message === 'Network Error'
+  }
+  if (error instanceof TypeError) {
+    const msg = error.message.toLowerCase()
+    return msg.includes('failed to fetch') || msg.includes('load failed') || msg.includes('networkerror')
+  }
+  return false
+}
+
+export function isMaintenanceStatusCode(status: number): boolean {
+  return maintenanceStatusCodes.has(status)
+}
+
+export function markBackendMaintenance(message = '后端服务维护中，请稍后重试') {
+  if (!maintenanceState.unavailable) {
+    maintenanceState.since = new Date().toISOString()
+  }
+  maintenanceState.unavailable = true
+  maintenanceState.message = message
+}
+
+export function markBackendOnline() {
+  maintenanceState.unavailable = false
+  maintenanceState.message = ''
+  maintenanceState.since = null
+}
+
+export async function checkBackendRecovery(): Promise<boolean> {
+  try {
+    await apiClient.get('/healthz', { timeout: 5000 })
+    markBackendOnline()
+    return true
+  } catch (error) {
+    if (isBackendUnavailableError(error)) {
+      markBackendMaintenance()
+    }
+    return false
+  }
+}
+
+apiClient.interceptors.response.use(
+  (response) => {
+    markBackendOnline()
+    return response
+  },
+  (error) => {
+    if (isBackendUnavailableError(error)) {
+      markBackendMaintenance()
+    }
+    return Promise.reject(error)
+  },
+)
 
 function readErrorData(data: unknown) {
   if (!data || typeof data !== 'object') {
@@ -90,6 +179,9 @@ function friendlyErrorMessage(message: string) {
 }
 
 export function formatAPIError(error: unknown): string {
+  if (isBackendUnavailableError(error)) {
+    return '后端服务维护中，请稍后重试'
+  }
   if (error instanceof AxiosError) {
     const { message } = readErrorData(error.response?.data)
     if (message) {

@@ -13,6 +13,8 @@ data:
   DATABASE_MAX_OPEN_CONNS: {{ .Values.appConfig.databaseMaxOpenConns | quote }}
   DATABASE_MAX_IDLE_CONNS: {{ .Values.appConfig.databaseMaxIdleConns | quote }}
   PUBLIC_BASE_URL: {{ .Values.appConfig.publicBaseURL | quote }}
+  API_PUBLIC_BASE_URL: {{ .Values.appConfig.apiPublicBaseURL | quote }}
+  CORS_ALLOWED_ORIGINS: {{ .Values.appConfig.corsAllowedOrigins | quote }}
   DEPLOYMENT_MODE: {{ .Values.appConfig.deploymentMode | quote }}
   ENVIRONMENT: {{ .Values.appConfig.environment | quote }}
   LOG_LEVEL: {{ .Values.appConfig.logLevel | quote }}
@@ -25,12 +27,11 @@ data:
   OTEL_TRACES_SAMPLER_ARG: {{ .Values.appConfig.otelTracesSamplerArg | quote }}
   AUTH_OWNER_USERNAME: {{ .Values.appConfig.authOwnerUsername | quote }}
   AUTH_SESSION_COOKIE_NAME: {{ .Values.appConfig.authSessionCookieName | quote }}
+  AUTH_SESSION_COOKIE_DOMAIN: {{ .Values.appConfig.authSessionCookieDomain | quote }}
   AUTH_SESSION_TTL: {{ .Values.appConfig.authSessionTTL | quote }}
   AUTH_SESSION_COOKIE_SECURE: {{ .Values.appConfig.authSessionCookieSecure | quote }}
   AUTH_OAUTH_STATE_TTL: {{ .Values.appConfig.authOAuthStateTTL | quote }}
   AUTH_APPROVAL_TOKEN_TTL: {{ .Values.appConfig.authApprovalTokenTTL | quote }}
-  WECHAT_WORK_CORP_ID: {{ .Values.appConfig.wechatWorkCorpID | quote }}
-  WECHAT_WORK_AGENT_ID: {{ .Values.appConfig.wechatWorkAgentID | quote }}
   SLACK_DEFAULT_CHANNEL_ID: {{ .Values.appConfig.slackDefaultChannelID | quote }}
   SLACK_ALLOWED_USER_IDS: {{ .Values.appConfig.slackAllowedUserIDs | quote }}
   LLM_PROVIDER: {{ .Values.appConfig.llmProvider | quote }}
@@ -81,9 +82,15 @@ data:
           header_up X-Forwarded-For {client_ip}
         }
       }
+      {{- if .Values.web.enabled }}
       handle {
         reverse_proxy web:8080
       }
+      {{- else }}
+      handle {
+        respond "messageFeed API" 200
+      }
+      {{- end }}
     }
 
     https://gateway:8443 {

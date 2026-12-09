@@ -342,6 +342,12 @@ func (s *SourceService) CreateSource(ctx context.Context, input CreateSourceInpu
 		return domain.Source{}, opErr
 	}
 
+	nextFetchAt := input.NextFetchAt
+	if nextFetchAt == nil && fetchInterval > 0 {
+		now := s.now().UTC()
+		nextFetchAt = &now
+	}
+
 	source := domain.Source{
 		UserID:               input.UserID,
 		Name:                 name,
@@ -350,7 +356,7 @@ func (s *SourceService) CreateSource(ctx context.Context, input CreateSourceInpu
 		NormalizedURL:        normalizedURL,
 		Status:               domain.SourceStatusActive,
 		FetchIntervalSeconds: fetchInterval,
-		NextFetchAt:          input.NextFetchAt,
+		NextFetchAt:          nextFetchAt,
 		Tags:                 normalizeTags(input.Tags),
 		Weight:               input.Weight,
 	}
@@ -1103,6 +1109,8 @@ func (s *SourceService) UpdateSource(ctx context.Context, input UpdateSourceInpu
 		opErr = err
 		return domain.Source{}, opErr
 	}
+	wasActive := source.Status == domain.SourceStatusActive
+	oldInterval := source.FetchIntervalSeconds
 	if source.Type == domain.SourceTypeInternal && strings.HasPrefix(source.NormalizedURL, xSourcePrefix) {
 		if input.Type != nil && *input.Type != source.Type {
 			opErr = fmt.Errorf("%w: X 订阅的类型不可修改", domain.ErrInvalidInput)
@@ -1163,6 +1171,20 @@ func (s *SourceService) UpdateSource(ctx context.Context, input UpdateSourceInpu
 	}
 	if input.Weight != nil {
 		source.Weight = *input.Weight
+	}
+
+	if !source.IsSchedulable() {
+		source.NextFetchAt = nil
+	} else if source.NextFetchAt == nil || !wasActive {
+		now := s.now().UTC()
+		source.NextFetchAt = &now
+	} else if input.FetchIntervalSeconds != nil && *input.FetchIntervalSeconds != oldInterval {
+		base := s.now().UTC()
+		if source.LastFetchedAt != nil {
+			base = source.LastFetchedAt.UTC()
+		}
+		next := base.Add(time.Duration(source.FetchIntervalSeconds) * time.Second)
+		source.NextFetchAt = &next
 	}
 
 	updated, err := s.repository.Update(ctx, source)
@@ -1245,6 +1267,7 @@ func (s *SourceService) TriggerFetch(ctx context.Context, input FetchSourceInput
 	if err != nil {
 		_, _ = s.markFetchFailed(ctx, source, durationMS, err)
 		metrics.FeedFetchesTotal.WithLabelValues(sourceLabel, "failed").Inc()
+		metrics.FeedFetchesByOriginTotal.WithLabelValues("manual", "failed").Inc()
 		metrics.FeedFetchDuration.Observe(time.Since(startedAt).Seconds())
 		opErr = err
 		return FetchSourceResult{}, opErr
@@ -1254,6 +1277,7 @@ func (s *SourceService) TriggerFetch(ctx context.Context, input FetchSourceInput
 	if err != nil {
 		_, _ = s.markFetchFailed(ctx, source, durationMS, err)
 		metrics.FeedFetchesTotal.WithLabelValues(sourceLabel, "failed").Inc()
+		metrics.FeedFetchesByOriginTotal.WithLabelValues("manual", "failed").Inc()
 		metrics.FeedFetchDuration.Observe(time.Since(startedAt).Seconds())
 		opErr = err
 		return FetchSourceResult{}, opErr
@@ -1261,6 +1285,7 @@ func (s *SourceService) TriggerFetch(ctx context.Context, input FetchSourceInput
 
 	itemCount := len(fetchResult.Items)
 	metrics.FeedFetchesTotal.WithLabelValues(sourceLabel, "success").Inc()
+	metrics.FeedFetchesByOriginTotal.WithLabelValues("manual", "success").Inc()
 	metrics.FeedFetchDuration.Observe(time.Since(startedAt).Seconds())
 	metrics.FeedFetchItemsTotal.WithLabelValues(sourceLabel, "parsed").Add(float64(itemCount))
 	metrics.FeedFetchItemsTotal.WithLabelValues(sourceLabel, "created").Add(float64(upsertResult.CreatedCount))
@@ -1293,6 +1318,7 @@ func (s *SourceService) markFetchSucceeded(ctx context.Context, source domain.So
 	source.LastFetchError = ""
 	source.LastFetchDurationMS = &durationMS
 	source.LastFetchItemCount = &itemCount
+	source.NextFetchAt = nextScheduledFetchAt(source, fetchedAt)
 	return s.repository.UpdateFetchResult(ctx, source)
 }
 
@@ -1304,7 +1330,16 @@ func (s *SourceService) markFetchFailed(ctx context.Context, source domain.Sourc
 	source.LastFetchError = truncateError(err.Error(), 2000)
 	source.LastFetchDurationMS = &durationMS
 	source.LastFetchItemCount = &itemCount
+	source.NextFetchAt = nextScheduledFetchAt(source, fetchedAt)
 	return s.repository.UpdateFetchResult(ctx, source)
+}
+
+func nextScheduledFetchAt(source domain.Source, fetchedAt time.Time) *time.Time {
+	if !source.IsSchedulable() {
+		return nil
+	}
+	next := fetchedAt.UTC().Add(time.Duration(source.FetchIntervalSeconds) * time.Second)
+	return &next
 }
 
 func NormalizeSourceURL(rawURL string) (normalized string, host string, err error) {

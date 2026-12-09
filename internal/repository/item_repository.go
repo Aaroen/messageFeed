@@ -533,3 +533,63 @@ func itemViewModelToDomain(model itemViewModel) domain.Item {
 		UpdatedAt:       model.UpdatedAt,
 	}
 }
+
+// ListItemsNeedingPublicationVerification returns recent items whose publication date is missing or unverified.
+func (r *ItemRepository) ListItemsNeedingPublicationVerification(ctx context.Context, limit int) ([]domain.Item, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.item.list_pending_pub_verify", "select", "items")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if limit <= 0 {
+		limit = 10
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	cutoff := time.Now().UTC().Add(-30 * 24 * time.Hour)
+	var models []itemModel
+	err := r.db.WithContext(ctx).
+		Where("publication_verified = false").
+		Where("published_at IS NULL OR url LIKE ? OR url LIKE ? OR url LIKE ?", "https://www.bbc.%", "https://sspai.com/post/%", "https://www.qbitai.com/%.html").
+		Where("published_at IS NULL OR fetched_at >= ?", cutoff).
+		Order("(published_at IS NULL) DESC, fetched_at DESC, id DESC").
+		Limit(limit).
+		Find(&models).Error
+	if err != nil {
+		opErr = mapRepositoryError(err)
+		return nil, opErr
+	}
+	items := make([]domain.Item, 0, len(models))
+	for _, model := range models {
+		items = append(items, itemModelToDomain(model))
+	}
+	return items, nil
+}
+
+// UpdateItemPublicationDate updates an item's published timestamp and verification state.
+func (r *ItemRepository) UpdateItemPublicationDate(ctx context.Context, itemID int64, publishedAt *time.Time, verified bool) error {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.item.update_publication_date", "update", "items")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	updates := map[string]any{
+		"publication_verified": verified,
+	}
+	if publishedAt != nil {
+		utc := publishedAt.UTC()
+		updates["published_at"] = utc
+	}
+	result := r.db.WithContext(ctx).
+		Model(&itemModel{}).
+		Where("id = ?", itemID).
+		Updates(updates)
+	if result.Error != nil {
+		opErr = mapRepositoryError(result.Error)
+		return opErr
+	}
+	if result.RowsAffected == 0 {
+		opErr = domain.ErrNotFound
+		return opErr
+	}
+	return nil
+}

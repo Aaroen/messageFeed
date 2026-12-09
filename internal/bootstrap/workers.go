@@ -122,7 +122,35 @@ func workerID(nodeID string, role config.AppRole) string {
 func runSourceSyncWorker(ctx context.Context, logger *slog.Logger, workerID string, sourceSyncService *service.SourceSyncService) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+
+	var lastMetricsAt time.Time
+	var lastHeartbeatAt time.Time
+	var lastPubVerifyAt time.Time
+
 	for {
+		now := time.Now()
+		if lastMetricsAt.IsZero() || now.Sub(lastMetricsAt) >= 30*time.Second {
+			statsCtx, statsCancel := context.WithTimeout(ctx, 10*time.Second)
+			stats, supported, statsErr := sourceSyncService.CollectSchedulingStats(statsCtx, 15*time.Minute)
+			statsCancel()
+			if statsErr != nil && ctx.Err() == nil {
+				logger.Warn("collect source scheduling stats failed", "error", statsErr)
+			} else if supported {
+				lastMetricsAt = now
+				if lastHeartbeatAt.IsZero() || now.Sub(lastHeartbeatAt) >= 10*time.Minute {
+					lastHeartbeatAt = now
+					logger.Info(
+						"source sync worker heartbeat",
+						"schedulable_sources", stats.ActiveSchedulableCount,
+						"missing_next_fetch", stats.MissingNextFetchCount,
+						"overdue_sources", stats.OverdueCount,
+						"earliest_next_fetch_at", stats.EarliestNextFetchAt,
+						"latest_last_fetched_at", stats.LatestLastFetchedAt,
+					)
+				}
+			}
+		}
+
 		runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		result, err := sourceSyncService.RunOnce(runCtx, service.RunSourceSyncOnceInput{
 			WorkerID: workerID, LockName: "source-sync", LockTTL: 30 * time.Second,
@@ -134,6 +162,19 @@ func runSourceSyncWorker(ctx context.Context, logger *slog.Logger, workerID stri
 		} else if result.ClaimedCount > 0 || result.EnqueuedCount > 0 {
 			logger.Info("source sync worker run completed", "enqueued", result.EnqueuedCount, "claimed", result.ClaimedCount, "success", result.SuccessCount, "failed", result.FailureCount, "retry", result.RetryCount)
 		}
+
+		if lastPubVerifyAt.IsZero() || now.Sub(lastPubVerifyAt) >= 60*time.Second {
+			lastPubVerifyAt = now
+			verifyCtx, verifyCancel := context.WithTimeout(ctx, 20*time.Second)
+			checked, updated, verifyErr := sourceSyncService.VerifyPendingItemPublications(verifyCtx, 10)
+			verifyCancel()
+			if verifyErr != nil && ctx.Err() == nil {
+				logger.Warn("verify pending item publications failed", "error", verifyErr)
+			} else if updated > 0 {
+				logger.Info("verified pending item publications", "checked", checked, "updated", updated)
+			}
+		}
+
 		select {
 		case <-ctx.Done():
 			return

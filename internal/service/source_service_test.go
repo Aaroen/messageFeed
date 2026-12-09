@@ -42,6 +42,9 @@ func TestCreateSourceNormalizesURLAndDefaults(t *testing.T) {
 	if got, want := len(source.Tags), 2; got != want {
 		t.Fatalf("Tags length = %d, want %d", got, want)
 	}
+	if source.NextFetchAt == nil {
+		t.Fatal("expected CreateSource to initialize NextFetchAt for active schedulable source")
+	}
 }
 
 func TestCreateSourceRejectsInvalidURL(t *testing.T) {
@@ -91,6 +94,22 @@ func TestUpdateSource(t *testing.T) {
 	}
 	if updated.FetchIntervalSeconds != interval {
 		t.Fatalf("FetchIntervalSeconds = %d, want %d", updated.FetchIntervalSeconds, interval)
+	}
+	if updated.NextFetchAt != nil {
+		t.Fatalf("expected inactive source NextFetchAt to be cleared, got %v", updated.NextFetchAt)
+	}
+
+	reactivate := domain.SourceStatusActive
+	reactivated, err := service.UpdateSource(context.Background(), UpdateSourceInput{
+		UserID: 1,
+		ID:     source.ID,
+		Status: &reactivate,
+	})
+	if err != nil {
+		t.Fatalf("UpdateSource reactivate returned error: %v", err)
+	}
+	if reactivated.NextFetchAt == nil {
+		t.Fatal("expected reactivated source NextFetchAt to be initialized")
 	}
 }
 
@@ -680,6 +699,14 @@ func (r *fakeSourceRepository) UpdateFetchResult(_ context.Context, source domai
 	existing.LastFetchError = source.LastFetchError
 	existing.LastFetchDurationMS = source.LastFetchDurationMS
 	existing.LastFetchItemCount = source.LastFetchItemCount
+	if source.LastFetchedAt != nil {
+		if existing.Status == domain.SourceStatusActive && existing.FetchIntervalSeconds > 0 {
+			next := source.LastFetchedAt.UTC().Add(time.Duration(existing.FetchIntervalSeconds) * time.Second)
+			existing.NextFetchAt = &next
+		} else {
+			existing.NextFetchAt = nil
+		}
+	}
 	existing.UpdatedAt = time.Date(2026, 6, 17, 10, 0, 0, 0, time.UTC)
 	r.sources[source.ID] = existing
 	return existing, nil

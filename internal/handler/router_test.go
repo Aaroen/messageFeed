@@ -938,3 +938,30 @@ func (s *fakeFeedViewService) SavePreference(_ context.Context, input service.Sa
 	}
 	return s.saved, nil
 }
+
+func TestRouterCORSAllowsConfiguredOriginsAndRejectsUnknown(t *testing.T) {
+	router := NewRouter(RouterOptions{
+		CORSAllowedOrigins: []string{"https://aroen.eu.cc"},
+	})
+
+	preflight := httptest.NewRequest(http.MethodOptions, "/api/v1/feed/recommendations", nil)
+	preflight.Header.Set("Origin", "https://aroen.eu.cc")
+	preflight.Header.Set("Access-Control-Request-Method", http.MethodGet)
+	preflightRec := httptest.NewRecorder()
+	router.ServeHTTP(preflightRec, preflight)
+
+	if got := preflightRec.Header().Get("Access-Control-Allow-Origin"); got != "https://aroen.eu.cc" {
+		t.Fatalf("preflight Access-Control-Allow-Origin = %q, want https://aroen.eu.cc", got)
+	}
+	if got := preflightRec.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
+		t.Fatalf("preflight Access-Control-Allow-Credentials = %q, want true", got)
+	}
+
+	denied := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	denied.Header.Set("Origin", "https://evil.example")
+	deniedRec := httptest.NewRecorder()
+	router.ServeHTTP(deniedRec, denied)
+	if got := deniedRec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("untrusted origin should not get Allow-Origin header, got %q", got)
+	}
+}

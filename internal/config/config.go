@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"net"
@@ -86,7 +85,6 @@ type Config struct {
 	Database           DatabaseConfig
 	Observability      ObservabilityConfig
 	Auth               AuthConfig
-	WeChatWork         WeChatWorkConfig
 	Slack              SlackConfig
 	LLM                LLMConfig
 	Embedding          EmbeddingConfig
@@ -111,6 +109,13 @@ type HTTPConfig struct {
 type RuntimeConfig struct {
 	// PublicBaseURL 是用户或外部系统访问服务时使用的基址，对应 PUBLIC_BASE_URL。
 	PublicBaseURL string
+
+	// APIPublicBaseURL 是独立前后端分离时后端 API 对外公开基址，对应 API_PUBLIC_BASE_URL。
+	// 为空时回退使用 PublicBaseURL。
+	APIPublicBaseURL string
+
+	// CORSAllowedOrigins 是允许跨域访问的额外前端 Origin 列表，对应 CORS_ALLOWED_ORIGINS。
+	CORSAllowedOrigins []string
 
 	// AppNodeID 是当前进程的节点标识，对应 APP_NODE_ID。
 	AppNodeID string
@@ -197,13 +202,22 @@ type ObservabilityConfig struct {
 
 // AuthConfig 保存 Web 登录、HttpOnly session、企业微信网页授权 state 和审批 token 配置。
 type AuthConfig struct {
-	OwnerUsername    string
-	OwnerPassword    string
-	SessionCookie    string
-	SessionTTL       time.Duration
-	SessionSecure    bool
-	OAuthStateTTL    time.Duration
-	ApprovalTokenTTL time.Duration
+	OwnerUsername       string
+	OwnerPassword       string
+	SessionCookie       string
+	SessionCookieDomain string
+	SessionTTL          time.Duration
+	SessionSecure       bool
+	OAuthStateTTL       time.Duration
+	ApprovalTokenTTL    time.Duration
+}
+
+// EffectiveAPIPublicBaseURL 返回后端 API 实际对外公开基址，未单独配置时回退至 PublicBaseURL。
+func (cfg RuntimeConfig) EffectiveAPIPublicBaseURL() string {
+	if trimmed := strings.TrimSpace(cfg.APIPublicBaseURL); trimmed != "" {
+		return trimmed
+	}
+	return strings.TrimSpace(cfg.PublicBaseURL)
 }
 
 // LocalLoginEnabled 表示是否允许使用本地 owner 用户名和密码登录。
@@ -232,24 +246,6 @@ func (cfg SlackConfig) Enabled() bool {
 // SocketModeEnabled 表示是否具备建立 Slack Socket Mode 长连接的全部凭证。
 func (cfg SlackConfig) SocketModeEnabled() bool {
 	return strings.TrimSpace(cfg.BotToken) != "" && strings.TrimSpace(cfg.AppToken) != ""
-}
-
-// WeChatWorkConfig 保存企业微信自建应用接收消息与回复所需配置。
-type WeChatWorkConfig struct {
-	CorpID         string
-	AgentID        string
-	Secret         string
-	CallbackToken  string
-	EncodingAESKey string
-}
-
-// Enabled 表示企业微信自建应用回调配置是否已经启用。
-func (cfg WeChatWorkConfig) Enabled() bool {
-	return cfg.CorpID != "" ||
-		cfg.AgentID != "" ||
-		cfg.Secret != "" ||
-		cfg.CallbackToken != "" ||
-		cfg.EncodingAESKey != ""
 }
 
 // LLMConfig 保存自定义 AI 提供商配置。
@@ -288,6 +284,8 @@ func Load() (Config, error) {
 	cfg.HTTP.BindAddr = envString("BIND_ADDR", cfg.HTTP.BindAddr)
 	cfg.HTTP.WorkerMetricsAddr = envString("WORKER_METRICS_ADDR", cfg.HTTP.WorkerMetricsAddr)
 	cfg.Runtime.PublicBaseURL = envString("PUBLIC_BASE_URL", cfg.Runtime.PublicBaseURL)
+	cfg.Runtime.APIPublicBaseURL = envString("API_PUBLIC_BASE_URL", cfg.Runtime.APIPublicBaseURL)
+	cfg.Runtime.CORSAllowedOrigins = envStringList("CORS_ALLOWED_ORIGINS", cfg.Runtime.CORSAllowedOrigins)
 	cfg.Runtime.AppNodeID = envString("APP_NODE_ID", cfg.Runtime.AppNodeID)
 	cfg.Runtime.DeploymentMode = envString("DEPLOYMENT_MODE", cfg.Runtime.DeploymentMode)
 	cfg.Runtime.AppRole = AppRole(strings.ToLower(envString("APP_ROLE", string(cfg.Runtime.AppRole))))
@@ -314,16 +312,11 @@ func Load() (Config, error) {
 	cfg.Auth.OwnerUsername = envString("AUTH_OWNER_USERNAME", cfg.Auth.OwnerUsername)
 	cfg.Auth.OwnerPassword = envString("AUTH_OWNER_PASSWORD", cfg.Auth.OwnerPassword)
 	cfg.Auth.SessionCookie = envString("AUTH_SESSION_COOKIE_NAME", cfg.Auth.SessionCookie)
+	cfg.Auth.SessionCookieDomain = strings.TrimSpace(envString("AUTH_SESSION_COOKIE_DOMAIN", cfg.Auth.SessionCookieDomain))
 	cfg.Auth.SessionTTL = envDuration("AUTH_SESSION_TTL", cfg.Auth.SessionTTL)
 	cfg.Auth.SessionSecure = envBool("AUTH_SESSION_COOKIE_SECURE", cfg.Auth.SessionSecure)
 	cfg.Auth.OAuthStateTTL = envDuration("AUTH_OAUTH_STATE_TTL", cfg.Auth.OAuthStateTTL)
 	cfg.Auth.ApprovalTokenTTL = envDuration("AUTH_APPROVAL_TOKEN_TTL", cfg.Auth.ApprovalTokenTTL)
-
-	cfg.WeChatWork.CorpID = envString("WECHAT_WORK_CORP_ID", cfg.WeChatWork.CorpID)
-	cfg.WeChatWork.AgentID = envString("WECHAT_WORK_AGENT_ID", cfg.WeChatWork.AgentID)
-	cfg.WeChatWork.Secret = envString("WECHAT_WORK_SECRET", cfg.WeChatWork.Secret)
-	cfg.WeChatWork.CallbackToken = envString("WECHAT_WORK_CALLBACK_TOKEN", cfg.WeChatWork.CallbackToken)
-	cfg.WeChatWork.EncodingAESKey = envString("WECHAT_WORK_ENCODING_AES_KEY", cfg.WeChatWork.EncodingAESKey)
 
 	cfg.Slack.BotToken = envString("SLACK_BOT_TOKEN", cfg.Slack.BotToken)
 	cfg.Slack.AppToken = envString("SLACK_APP_TOKEN", cfg.Slack.AppToken)
@@ -402,10 +395,9 @@ func Defaults() Config {
 			OAuthStateTTL:    DefaultAuthOAuthStateTTL,
 			ApprovalTokenTTL: DefaultAuthApprovalTokenTTL,
 		},
-		WeChatWork: WeChatWorkConfig{},
-		Slack:      SlackConfig{},
-		LLM:        LLMConfig{},
-		Embedding:  EmbeddingConfig{Dimension: 1536},
+		Slack:     SlackConfig{},
+		LLM:       LLMConfig{},
+		Embedding: EmbeddingConfig{Dimension: 1536},
 	}
 }
 
@@ -425,6 +417,15 @@ func (cfg Config) Validate() error {
 	}
 	if publicBaseURL.Scheme == "" || publicBaseURL.Host == "" {
 		return fmt.Errorf("invalid PUBLIC_BASE_URL %q: scheme and host are required", cfg.Runtime.PublicBaseURL)
+	}
+	if apiBase := strings.TrimSpace(cfg.Runtime.APIPublicBaseURL); apiBase != "" {
+		parsedAPIBase, err := url.Parse(apiBase)
+		if err != nil {
+			return fmt.Errorf("invalid API_PUBLIC_BASE_URL %q: %w", cfg.Runtime.APIPublicBaseURL, err)
+		}
+		if parsedAPIBase.Scheme == "" || parsedAPIBase.Host == "" {
+			return fmt.Errorf("invalid API_PUBLIC_BASE_URL %q: scheme and host are required", cfg.Runtime.APIPublicBaseURL)
+		}
 	}
 
 	if cfg.Runtime.AppNodeID == "" {
@@ -507,9 +508,6 @@ func (cfg Config) Validate() error {
 	if err := validateAuthConfig(cfg.Auth); err != nil {
 		return err
 	}
-	if err := validateWeChatWorkConfig(cfg.WeChatWork); err != nil {
-		return err
-	}
 	if err := validateSlackConfig(cfg.Slack); err != nil {
 		return err
 	}
@@ -541,38 +539,6 @@ func validateAuthConfig(cfg AuthConfig) error {
 	}
 	if cfg.ApprovalTokenTTL <= 0 {
 		return fmt.Errorf("AUTH_APPROVAL_TOKEN_TTL must be positive")
-	}
-	return nil
-}
-
-func validateWeChatWorkConfig(cfg WeChatWorkConfig) error {
-	if !cfg.Enabled() {
-		return nil
-	}
-	required := map[string]string{
-		"WECHAT_WORK_CORP_ID":          cfg.CorpID,
-		"WECHAT_WORK_AGENT_ID":         cfg.AgentID,
-		"WECHAT_WORK_SECRET":           cfg.Secret,
-		"WECHAT_WORK_CALLBACK_TOKEN":   cfg.CallbackToken,
-		"WECHAT_WORK_ENCODING_AES_KEY": cfg.EncodingAESKey,
-	}
-	for name, value := range required {
-		if strings.TrimSpace(value) == "" {
-			return fmt.Errorf("%s must not be empty when WeChat Work callback is configured", name)
-		}
-	}
-	if len(cfg.EncodingAESKey) != 43 {
-		return fmt.Errorf("WECHAT_WORK_ENCODING_AES_KEY must be 43 characters")
-	}
-	aesKey, err := base64.StdEncoding.DecodeString(cfg.EncodingAESKey + "=")
-	if err != nil {
-		return fmt.Errorf("WECHAT_WORK_ENCODING_AES_KEY must be valid base64: %w", err)
-	}
-	if len(aesKey) != 32 {
-		return fmt.Errorf("WECHAT_WORK_ENCODING_AES_KEY must decode to 32 bytes")
-	}
-	if _, err := strconv.ParseInt(cfg.AgentID, 10, 64); err != nil {
-		return fmt.Errorf("WECHAT_WORK_AGENT_ID must be an integer: %w", err)
 	}
 	return nil
 }

@@ -1,4 +1,4 @@
-import { apiClient } from '@/api/client'
+import { apiClient, apiUrl, isBackendUnavailableError, isMaintenanceStatusCode, markBackendMaintenance, markBackendOnline } from '@/api/client'
 
 export type AgentModelIcon = '' | 'lightning' | 'brain'
 
@@ -89,15 +89,29 @@ export async function getGuestHistory() {
 }
 
 export async function streamGuestChat(model: AgentModel, messages: GuestChatMessage[], signal: AbortSignal, onEvent: (kind: string, event: GuestChatEvent) => void, conversationID = 0, reasoningEffort = '') {
-  const response = await fetch('/api/v1/public/agent/chat', {
-    method: 'POST', credentials: 'same-origin', signal,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ config_id: model.config_id, model: model.model, messages, conversation_id: conversationID, reasoning_effort: reasoningEffort || undefined }),
-  })
+  let response: Response
+  try {
+    response = await fetch(apiUrl('/api/v1/public/agent/chat'), {
+      method: 'POST', credentials: 'include', signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ config_id: model.config_id, model: model.model, messages, conversation_id: conversationID, reasoning_effort: reasoningEffort || undefined }),
+    })
+  } catch (error) {
+    if (isBackendUnavailableError(error)) {
+      markBackendMaintenance()
+      throw new Error('后端服务维护中，请稍后重试')
+    }
+    throw error
+  }
   if (!response.ok) {
-    const error = await response.json() as { message?: string }
+    if (isMaintenanceStatusCode(response.status)) {
+      markBackendMaintenance()
+      throw new Error('后端服务维护中，请稍后重试')
+    }
+    const error = await response.json().catch(() => ({})) as { message?: string }
     throw new Error(error.message || `请求失败（HTTP ${response.status}）`)
   }
+  markBackendOnline()
   if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) throw new Error('模型返回的流式响应无效')
   const reader = response.body.getReader()
   const decoder = new TextDecoder()

@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"messagefeed/internal/domain"
 	"messagefeed/internal/llm"
 	"messagefeed/internal/metrics"
-	"messagefeed/internal/notifier"
 	"messagefeed/internal/observability"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -20,27 +18,19 @@ import (
 )
 
 const (
-	defaultAdminLLMTestMessage        = "请回复 OK，使用普通微信聊天文本。"
-	defaultAdminWeChatWorkTestMessage = "messageFeed 管理后台测试消息"
-	adminLLMTestMaxTokens             = 64
-	adminMaskedSecretPlaceholder      = "********"
+	defaultAdminLLMTestMessage = "请回复 OK，使用普通微信聊天文本。"
+	adminLLMTestMaxTokens      = 64
 )
 
 type AdminConfigLLM interface {
 	Chat(ctx context.Context, request llm.ChatRequest) (llm.ChatResponse, error)
 }
 
-type AdminConfigWeChatWorkSender interface {
-	SendText(ctx context.Context, message notifier.WeChatWorkTextMessage) (notifier.WeChatWorkSendResult, error)
-}
-
 type AdminConfigService struct {
-	cfg                config.Config
-	database           *gorm.DB
-	llmClient          AdminConfigLLM
-	weChatWorkSender   AdminConfigWeChatWorkSender
-	weChatWorkCallback bool
-	now                func() time.Time
+	cfg       config.Config
+	database  *gorm.DB
+	llmClient AdminConfigLLM
+	now       func() time.Time
 }
 
 type AdminConfigServiceOption func(*AdminConfigService)
@@ -54,18 +44,6 @@ func WithAdminConfigLLM(client AdminConfigLLM) AdminConfigServiceOption {
 func WithAdminConfigDatabase(database *gorm.DB) AdminConfigServiceOption {
 	return func(service *AdminConfigService) {
 		service.database = database
-	}
-}
-
-func WithAdminConfigWeChatWorkSender(sender AdminConfigWeChatWorkSender) AdminConfigServiceOption {
-	return func(service *AdminConfigService) {
-		service.weChatWorkSender = sender
-	}
-}
-
-func WithAdminConfigWeChatWorkCallbackConfigured(configured bool) AdminConfigServiceOption {
-	return func(service *AdminConfigService) {
-		service.weChatWorkCallback = configured
 	}
 }
 
@@ -93,7 +71,6 @@ type AdminConfigStatus struct {
 	Runtime       AdminRuntimeConfigStatus         `json:"runtime"`
 	Database      AdminDatabaseConfigStatus        `json:"database"`
 	Auth          AdminAuthConfigStatus            `json:"auth"`
-	WeChatWork    AdminWeChatWorkConfigStatus      `json:"wechat_work"`
 	LLM           AdminLLMConfigStatus             `json:"llm"`
 	Observability AdminObservabilityConfigStatus   `json:"observability"`
 	Endpoints     AdminConfigEndpointStatus        `json:"endpoints"`
@@ -121,17 +98,6 @@ type AdminAuthConfigStatus struct {
 	SessionSecure        bool   `json:"session_secure"`
 	SessionTTLSeconds    int64  `json:"session_ttl_seconds"`
 	OAuthStateTTLSeconds int64  `json:"oauth_state_ttl_seconds"`
-}
-
-type AdminWeChatWorkConfigStatus struct {
-	Enabled            bool   `json:"enabled"`
-	OAuthConfigured    bool   `json:"oauth_configured"`
-	CallbackConfigured bool   `json:"callback_configured"`
-	SenderConfigured   bool   `json:"sender_configured"`
-	CorpIDMasked       string `json:"corp_id_masked,omitempty"`
-	AgentID            string `json:"agent_id,omitempty"`
-	CallbackURL        string `json:"callback_url,omitempty"`
-	OAuthCallbackURL   string `json:"oauth_callback_url,omitempty"`
 }
 
 type AdminLLMConfigStatus struct {
@@ -181,10 +147,9 @@ type AdminObservabilityMetricEntry struct {
 }
 
 type AdminConfigEndpointStatus struct {
-	WeChatWorkCallback string `json:"wechat_work_callback"`
-	Metrics            string `json:"metrics"`
-	Health             string `json:"health"`
-	Readiness          string `json:"readiness"`
+	Metrics   string `json:"metrics"`
+	Health    string `json:"health"`
+	Readiness string `json:"readiness"`
 }
 
 type AdminConfigRequirementCategory struct {
@@ -211,24 +176,6 @@ type AdminLLMTestResult struct {
 	CheckedAt    string `json:"checked_at"`
 }
 
-type AdminWeChatWorkTestInput struct {
-	ToUser  string `json:"to_user"`
-	Content string `json:"content"`
-}
-
-type AdminWeChatWorkTestResult struct {
-	Status         string `json:"status"`
-	ErrCode        int    `json:"errcode"`
-	ErrMsg         string `json:"errmsg,omitempty"`
-	MessageID      string `json:"message_id,omitempty"`
-	InvalidUser    string `json:"invalid_user,omitempty"`
-	InvalidParty   string `json:"invalid_party,omitempty"`
-	InvalidTag     string `json:"invalid_tag,omitempty"`
-	UnlicensedUser string `json:"unlicensed_user,omitempty"`
-	LatencyMS      int64  `json:"latency_ms"`
-	CheckedAt      string `json:"checked_at"`
-}
-
 func (s *AdminConfigService) Status(ctx context.Context) (AdminConfigStatus, error) {
 	if s == nil {
 		return AdminConfigStatus{}, domain.NewAppError(domain.ErrorKindUnavailable, "admin_config_unavailable", "admin config service is unavailable", "service.admin_config.status", true, nil)
@@ -237,8 +184,6 @@ func (s *AdminConfigService) Status(ctx context.Context) (AdminConfigStatus, err
 	defer observability.EndSpan(span, nil)
 
 	publicBaseURL := strings.TrimRight(s.cfg.Runtime.PublicBaseURL, "/")
-	callbackURL := joinPublicURL(publicBaseURL, "/api/v1/channels/wechat-work/app/callback")
-	oauthCallbackURL := joinPublicURL(publicBaseURL, "/api/v1/auth/wechat-work/callback")
 	status := AdminConfigStatus{
 		UpdatedAt: s.now().UTC(),
 		Runtime: AdminRuntimeConfigStatus{
@@ -261,16 +206,6 @@ func (s *AdminConfigService) Status(ctx context.Context) (AdminConfigStatus, err
 			SessionTTLSeconds:    int64(s.cfg.Auth.SessionTTL.Seconds()),
 			OAuthStateTTLSeconds: int64(s.cfg.Auth.OAuthStateTTL.Seconds()),
 		},
-		WeChatWork: AdminWeChatWorkConfigStatus{
-			Enabled:            s.cfg.WeChatWork.Enabled(),
-			OAuthConfigured:    s.weChatWorkOAuthConfigured(),
-			CallbackConfigured: s.weChatWorkCallback,
-			SenderConfigured:   s.weChatWorkSender != nil,
-			CorpIDMasked:       maskConfigValue(s.cfg.WeChatWork.CorpID),
-			AgentID:            s.cfg.WeChatWork.AgentID,
-			CallbackURL:        callbackURL,
-			OAuthCallbackURL:   oauthCallbackURL,
-		},
 		LLM: AdminLLMConfigStatus{
 			Enabled:       s.cfg.LLM.Enabled(),
 			ClientReady:   s.llmClient != nil,
@@ -290,22 +225,11 @@ func (s *AdminConfigService) Status(ctx context.Context) (AdminConfigStatus, err
 			Metrics:            adminAgentObservabilityMetrics(),
 		},
 		Endpoints: AdminConfigEndpointStatus{
-			WeChatWorkCallback: callbackURL,
-			Metrics:            joinPublicURL(publicBaseURL, "/metrics"),
-			Health:             joinPublicURL(publicBaseURL, "/healthz"),
-			Readiness:          joinPublicURL(publicBaseURL, "/readyz"),
+			Metrics:   joinPublicURL(publicBaseURL, "/metrics"),
+			Health:    joinPublicURL(publicBaseURL, "/healthz"),
+			Readiness: joinPublicURL(publicBaseURL, "/readyz"),
 		},
 		Requirements: []AdminConfigRequirementCategory{
-			{
-				Name: "wechat_work",
-				Items: []AdminConfigRequirement{
-					{Key: "WECHAT_WORK_CORP_ID", Configured: s.cfg.WeChatWork.CorpID != "", Secret: false},
-					{Key: "WECHAT_WORK_AGENT_ID", Configured: s.cfg.WeChatWork.AgentID != "", Secret: false},
-					{Key: "WECHAT_WORK_SECRET", Configured: s.cfg.WeChatWork.Secret != "", Secret: true},
-					{Key: "WECHAT_WORK_CALLBACK_TOKEN", Configured: s.cfg.WeChatWork.CallbackToken != "", Secret: true},
-					{Key: "WECHAT_WORK_ENCODING_AES_KEY", Configured: s.cfg.WeChatWork.EncodingAESKey != "", Secret: true},
-				},
-			},
 			{
 				Name: "auth",
 				Items: []AdminConfigRequirement{
@@ -328,7 +252,6 @@ func (s *AdminConfigService) Status(ctx context.Context) (AdminConfigStatus, err
 		},
 	}
 	span.SetAttributes(
-		attribute.Bool("admin_config.wechat_work.enabled", status.WeChatWork.Enabled),
 		attribute.Bool("admin_config.llm.enabled", status.LLM.Enabled),
 	)
 	return status, nil
@@ -402,16 +325,6 @@ func adminAgentObservabilityMetrics() []AdminObservabilityMetricEntry {
 	}
 }
 
-func (s *AdminConfigService) weChatWorkOAuthConfigured() bool {
-	if s == nil {
-		return false
-	}
-	return strings.TrimSpace(s.cfg.WeChatWork.CorpID) != "" &&
-		strings.TrimSpace(s.cfg.WeChatWork.AgentID) != "" &&
-		strings.TrimSpace(s.cfg.WeChatWork.Secret) != "" &&
-		strings.TrimSpace(s.cfg.Runtime.PublicBaseURL) != ""
-}
-
 func (s *AdminConfigService) TestLLM(ctx context.Context, input AdminLLMTestInput) (AdminLLMTestResult, error) {
 	if s == nil || s.llmClient == nil || !s.cfg.LLM.Enabled() {
 		return AdminLLMTestResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "admin_config_llm_unavailable", "llm client is not configured", "service.admin_config.test_llm", false, nil)
@@ -453,53 +366,6 @@ func (s *AdminConfigService) TestLLM(ctx context.Context, input AdminLLMTestInpu
 	return result, nil
 }
 
-func (s *AdminConfigService) TestWeChatWork(ctx context.Context, input AdminWeChatWorkTestInput) (AdminWeChatWorkTestResult, error) {
-	if s == nil || s.weChatWorkSender == nil || !s.cfg.WeChatWork.Enabled() {
-		return AdminWeChatWorkTestResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "admin_config_wechat_work_unavailable", "wechat work sender is not configured", "service.admin_config.test_wechat_work", false, nil)
-	}
-	ctx, span := observability.StartSpan(ctx, "service.admin_config.test_wechat_work")
-	var opErr error
-	defer func() { observability.EndSpan(span, opErr) }()
-
-	toUser := strings.TrimSpace(input.ToUser)
-	if toUser == "" {
-		err := fmt.Errorf("%w: to_user is required", domain.ErrInvalidInput)
-		opErr = err
-		return AdminWeChatWorkTestResult{}, err
-	}
-	content := strings.TrimSpace(input.Content)
-	if content == "" {
-		content = defaultAdminWeChatWorkTestMessage
-	}
-
-	startedAt := time.Now()
-	sendResult, err := s.weChatWorkSender.SendText(ctx, notifier.WeChatWorkTextMessage{
-		ToUser:  toUser,
-		Content: content,
-	})
-	if err != nil {
-		opErr = err
-		return AdminWeChatWorkTestResult{}, err
-	}
-	result := AdminWeChatWorkTestResult{
-		Status:         "succeeded",
-		ErrCode:        sendResult.ErrCode,
-		ErrMsg:         sendResult.ErrMsg,
-		MessageID:      sendResult.MessageID,
-		InvalidUser:    sendResult.InvalidUser,
-		InvalidParty:   sendResult.InvalidParty,
-		InvalidTag:     sendResult.InvalidTag,
-		UnlicensedUser: sendResult.UnlicensedUser,
-		LatencyMS:      time.Since(startedAt).Milliseconds(),
-		CheckedAt:      s.now().UTC().Format(time.RFC3339),
-	}
-	span.SetAttributes(
-		attribute.Int("wechat_work.errcode", result.ErrCode),
-		attribute.Int64("admin_config.test_latency_ms", result.LatencyMS),
-	)
-	return result, nil
-}
-
 func joinPublicURL(baseURL string, path string) string {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	path = "/" + strings.TrimLeft(strings.TrimSpace(path), "/")
@@ -514,18 +380,6 @@ func joinPublicURL(baseURL string, path string) string {
 	parsed.RawQuery = ""
 	parsed.Fragment = ""
 	return parsed.String()
-}
-
-func maskConfigValue(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	runes := []rune(value)
-	if len(runes) <= 8 {
-		return adminMaskedSecretPlaceholder
-	}
-	return string(runes[:4]) + adminMaskedSecretPlaceholder + string(runes[len(runes)-4:])
 }
 
 func truncateRunes(value string, limit int) string {

@@ -7,6 +7,7 @@ import { getFeedItem } from '@/api/feed'
 import AppMainOutlet from '@/components/AppMainOutlet.vue'
 import AppNavigationLayer from '@/components/AppNavigationLayer.vue'
 import AppReaderStackOutlet from '@/components/AppReaderStackOutlet.vue'
+import BackendMaintenanceBanner from '@/components/BackendMaintenanceBanner.vue'
 import { useChromeState } from '@/composables/useChromeState'
 import {
   type FeedSourceKind,
@@ -1422,6 +1423,7 @@ useAppRuntimeEffects({
 
 <template>
   <div class="app-shell" @click.capture="handleClickCapture">
+    <BackendMaintenanceBanner />
     <AppNavigationLayer
       :navigation-visible="navigationVisible"
       :detail-chrome-visible="detailChromeVisible"

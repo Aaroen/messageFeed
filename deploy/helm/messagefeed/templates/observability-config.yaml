@@ -9,6 +9,8 @@ metadata:
 data:
   prometheus.yml: |
 {{ .Files.Get "files/observability/prometheus.yml" | indent 4 }}
+  alerts.yml: |
+{{ .Files.Get "files/observability/prometheus-alerts.yml" | indent 4 }}
   loki.yml: |
 {{ .Files.Get "files/observability/loki.yml" | indent 4 }}
   tempo.yml: |

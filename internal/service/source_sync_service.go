@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -40,14 +41,36 @@ type ItemEventStore interface {
 	Create(ctx context.Context, event domain.ItemEvent) (domain.ItemEvent, error)
 }
 
+type sourceSchedulingStatsReader interface {
+	GetSchedulingStats(ctx context.Context, now time.Time, overdueGrace time.Duration) (domain.SourceSchedulingStats, error)
+}
+
+type publicationVerificationItemStore interface {
+	ListItemsNeedingPublicationVerification(ctx context.Context, limit int) ([]domain.Item, error)
+	UpdateItemPublicationDate(ctx context.Context, itemID int64, publishedAt *time.Time, verified bool) error
+}
+
+type articlePublicationVerifier interface {
+	VerifyArticlePublicationDate(ctx context.Context, rawArticleURL string, fetchedAt time.Time) (*time.Time, bool)
+}
+
+const (
+	publicationVerifyCooldown    = 6 * time.Hour
+	publicationVerifyMaxCooldown = 2048
+)
+
 type SourceSyncService struct {
-	sourceRepository   DueSourceRepository
-	itemRepository     ItemRepository
-	feedFetcher        FeedFetcher
-	fetchJobRepository SourceFetchJobStore
-	itemEventStore     ItemEventStore
-	taskLocker         SourceSyncTaskLocker
-	now                func() time.Time
+	sourceRepository        DueSourceRepository
+	itemRepository          ItemRepository
+	feedFetcher             FeedFetcher
+	fetchJobRepository      SourceFetchJobStore
+	itemEventStore          ItemEventStore
+	taskLocker              SourceSyncTaskLocker
+	articleVerifier         articlePublicationVerifier
+	now                     func() time.Time
+	pubVerifyMu             sync.Mutex
+	pubVerifyCooldown       map[int64]time.Time
+	lastRecordedSuccessUnix atomic.Int64
 }
 
 type SourceSyncServiceOption func(*SourceSyncService)
@@ -66,6 +89,12 @@ func WithSourceSyncTaskLocker(locker SourceSyncTaskLocker) SourceSyncServiceOpti
 	}
 }
 
+func WithArticlePublicationVerifier(verifier articlePublicationVerifier) SourceSyncServiceOption {
+	return func(service *SourceSyncService) {
+		service.articleVerifier = verifier
+	}
+}
+
 func NewSourceSyncService(
 	sourceRepository DueSourceRepository,
 	itemRepository ItemRepository,
@@ -81,6 +110,7 @@ func NewSourceSyncService(
 		fetchJobRepository: fetchJobRepository,
 		itemEventStore:     itemEventStore,
 		now:                time.Now,
+		pubVerifyCooldown:  make(map[int64]time.Time),
 	}
 	for _, option := range options {
 		option(service)
@@ -356,10 +386,15 @@ func (s *SourceSyncService) ExecuteFetchJob(ctx context.Context, input ExecuteSo
 		return ExecuteSourceFetchJobResult{}, opErr
 	}
 
+	sourceLabel := strconv.FormatInt(source.ID, 10)
 	startedAt := s.now().UTC()
 	fetchResult, err := s.feedFetcher.Fetch(ctx, source)
-	durationMS := int(s.now().UTC().Sub(startedAt).Milliseconds())
+	duration := s.now().UTC().Sub(startedAt)
+	durationMS := int(duration.Milliseconds())
 	if err != nil {
+		metrics.FeedFetchesTotal.WithLabelValues(sourceLabel, "failed").Inc()
+		metrics.FeedFetchesByOriginTotal.WithLabelValues("scheduler", "failed").Inc()
+		metrics.FeedFetchDuration.Observe(duration.Seconds())
 		result, recordErr := s.recordFetchJobFailure(ctx, input.Job, source, startedAt, durationMS, err)
 		if recordErr != nil {
 			opErr = recordErr
@@ -371,6 +406,9 @@ func (s *SourceSyncService) ExecuteFetchJob(ctx context.Context, input ExecuteSo
 
 	upsertResult, err := s.itemRepository.UpsertMany(ctx, fetchResult.Items)
 	if err != nil {
+		metrics.FeedFetchesTotal.WithLabelValues(sourceLabel, "failed").Inc()
+		metrics.FeedFetchesByOriginTotal.WithLabelValues("scheduler", "failed").Inc()
+		metrics.FeedFetchDuration.Observe(duration.Seconds())
 		result, recordErr := s.recordFetchJobFailure(ctx, input.Job, source, startedAt, durationMS, err)
 		if recordErr != nil {
 			opErr = recordErr
@@ -381,10 +419,23 @@ func (s *SourceSyncService) ExecuteFetchJob(ctx context.Context, input ExecuteSo
 	}
 
 	itemCount := len(fetchResult.Items)
+	metrics.FeedFetchesTotal.WithLabelValues(sourceLabel, "success").Inc()
+	metrics.FeedFetchesByOriginTotal.WithLabelValues("scheduler", "success").Inc()
+	metrics.FeedFetchDuration.Observe(duration.Seconds())
+	metrics.FeedFetchItemsTotal.WithLabelValues(sourceLabel, "parsed").Add(float64(itemCount))
+	metrics.FeedFetchItemsTotal.WithLabelValues(sourceLabel, "created").Add(float64(upsertResult.CreatedCount))
+	metrics.FeedFetchItemsTotal.WithLabelValues(sourceLabel, "updated").Add(float64(upsertResult.UpdatedCount))
 	updatedSource, err := s.recordSourceFetchSuccess(ctx, source, durationMS, itemCount)
 	if err != nil {
 		opErr = err
 		return ExecuteSourceFetchJobResult{}, opErr
+	}
+	if updatedSource.LastFetchedAt != nil {
+		lastUnix := updatedSource.LastFetchedAt.UTC().Unix()
+		if lastUnix > s.lastRecordedSuccessUnix.Load() {
+			s.lastRecordedSuccessUnix.Store(lastUnix)
+			metrics.SourceSyncLastSuccessTimestamp.Set(float64(lastUnix))
+		}
 	}
 
 	eventCount, err := s.createItemCreatedEvents(ctx, source, upsertResult.CreatedItems)
@@ -458,6 +509,7 @@ func (s *SourceSyncService) recordFetchJobFailure(
 	updatedSource.LastFetchError = message
 	updatedSource.LastFetchDurationMS = &durationMS
 	updatedSource.LastFetchItemCount = &itemCount
+	updatedSource.NextFetchAt = nextScheduledFetchAt(updatedSource, fetchedAt)
 	updatedSource, updateErr := s.sourceRepository.UpdateFetchResult(ctx, updatedSource)
 	if updateErr != nil {
 		return ExecuteSourceFetchJobResult{}, updateErr
@@ -523,7 +575,100 @@ func (s *SourceSyncService) recordSourceFetchSuccess(ctx context.Context, source
 	source.LastFetchError = ""
 	source.LastFetchDurationMS = &durationMS
 	source.LastFetchItemCount = &itemCount
+	source.NextFetchAt = nextScheduledFetchAt(source, fetchedAt)
 	return s.sourceRepository.UpdateFetchResult(ctx, source)
+}
+
+// CollectSchedulingStats refreshes Prometheus scheduling health gauges and returns current stats.
+func (s *SourceSyncService) CollectSchedulingStats(ctx context.Context, overdueGrace time.Duration) (domain.SourceSchedulingStats, bool, error) {
+	if s == nil || s.sourceRepository == nil {
+		return domain.SourceSchedulingStats{}, false, nil
+	}
+	reader, ok := s.sourceRepository.(sourceSchedulingStatsReader)
+	if !ok {
+		return domain.SourceSchedulingStats{}, false, nil
+	}
+	stats, err := reader.GetSchedulingStats(ctx, s.now().UTC(), overdueGrace)
+	if err != nil {
+		return domain.SourceSchedulingStats{}, true, err
+	}
+	metrics.SourcesSchedulableTotal.Set(float64(stats.ActiveSchedulableCount))
+	metrics.SourcesMissingNextFetch.Set(float64(stats.MissingNextFetchCount))
+	metrics.SourcesOverdueTotal.Set(float64(stats.OverdueCount))
+	if stats.LatestLastFetchedAt != nil {
+		latestUnix := stats.LatestLastFetchedAt.UTC().Unix()
+		if latestUnix > s.lastRecordedSuccessUnix.Load() {
+			s.lastRecordedSuccessUnix.Store(latestUnix)
+			metrics.SourceSyncLastSuccessTimestamp.Set(float64(latestUnix))
+		}
+	}
+	return stats, true, nil
+}
+
+// VerifyPendingItemPublications backfills missing or unverified publication timestamps asynchronously.
+func (s *SourceSyncService) VerifyPendingItemPublications(ctx context.Context, limit int) (int, int, error) {
+	if s == nil || s.articleVerifier == nil || s.itemRepository == nil {
+		return 0, 0, nil
+	}
+	store, ok := s.itemRepository.(publicationVerificationItemStore)
+	if !ok {
+		return 0, 0, nil
+	}
+	items, err := store.ListItemsNeedingPublicationVerification(ctx, limit)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	now := s.now().UTC()
+	checked := 0
+	updated := 0
+	for _, item := range items {
+		if ctx.Err() != nil {
+			break
+		}
+		if s.inPublicationVerifyCooldown(item.ID, now) {
+			continue
+		}
+		checked++
+		verifyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		publishedAt, verified := s.articleVerifier.VerifyArticlePublicationDate(verifyCtx, item.URL, item.FetchedAt)
+		cancel()
+		s.markPublicationVerifyAttempt(item.ID, now)
+		if !verified || publishedAt == nil {
+			continue
+		}
+		if err := store.UpdateItemPublicationDate(ctx, item.ID, publishedAt, true); err != nil {
+			return checked, updated, err
+		}
+		updated++
+	}
+	return checked, updated, nil
+}
+
+func (s *SourceSyncService) inPublicationVerifyCooldown(itemID int64, now time.Time) bool {
+	s.pubVerifyMu.Lock()
+	defer s.pubVerifyMu.Unlock()
+	attemptedAt, ok := s.pubVerifyCooldown[itemID]
+	if !ok {
+		return false
+	}
+	if now.Sub(attemptedAt) >= publicationVerifyCooldown {
+		delete(s.pubVerifyCooldown, itemID)
+		return false
+	}
+	return true
+}
+
+func (s *SourceSyncService) markPublicationVerifyAttempt(itemID int64, now time.Time) {
+	s.pubVerifyMu.Lock()
+	defer s.pubVerifyMu.Unlock()
+	if s.pubVerifyCooldown == nil {
+		s.pubVerifyCooldown = make(map[int64]time.Time)
+	}
+	if len(s.pubVerifyCooldown) >= publicationVerifyMaxCooldown {
+		clear(s.pubVerifyCooldown)
+	}
+	s.pubVerifyCooldown[itemID] = now
 }
 
 func (s *SourceSyncService) createItemCreatedEvents(ctx context.Context, source domain.Source, items []domain.Item) (int, error) {

@@ -678,7 +678,6 @@ func AgentLLMConfigSecretFromConfig(cfg config.Config) string {
 	for _, value := range []string{
 		cfg.LLM.ConfigSecret,
 		cfg.Auth.OwnerPassword,
-		cfg.WeChatWork.EncodingAESKey,
 		cfg.LLM.APIKey,
 	} {
 		if strings.TrimSpace(value) != "" {
