@@ -26,8 +26,17 @@ spec:
             - name: cleanup
               image: "{{ .Values.postgresql.image.repository }}:{{ .Values.postgresql.image.tag }}"
               imagePullPolicy: {{ .Values.postgresql.image.pullPolicy }}
-              command: ["psql"]
-              args: ["--dbname=$(DATABASE_URL)", "--set=ON_ERROR_STOP=1", "--command=DELETE FROM agent_guest_model_requests WHERE created_at <= NOW() - INTERVAL '7 days'"]
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  i=0
+                  until psql --dbname="$DATABASE_URL" --set=ON_ERROR_STOP=1 --command="DELETE FROM agent_guest_model_requests WHERE created_at <= NOW() - INTERVAL '7 days'"; do
+                    i=$((i+1))
+                    if [ "$i" -ge 6 ]; then
+                      exit 1
+                    fi
+                    sleep 2
+                  done
               env:
                 - name: DATABASE_URL
                   {{- if .Values.appSecret.existingSecret }}

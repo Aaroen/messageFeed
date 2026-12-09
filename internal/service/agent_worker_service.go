@@ -241,8 +241,8 @@ func (s *AgentConversationService) commitFailedAgentTurn(ctx context.Context, tu
 	return s.repository.CommitAgentTurnResult(ctx, completion)
 }
 
-func agentInputFromInbound(inbound domain.AgentInboundMessage) ReceiveWeChatWorkAppMessageInput {
-	input := ReceiveWeChatWorkAppMessageInput{
+func agentInputFromInbound(inbound domain.AgentInboundMessage) ReceiveChannelMessageInput {
+	input := ReceiveChannelMessageInput{
 		Provider:          inbound.Provider,
 		ProviderMessageID: inbound.ProviderMessageID,
 		CorpID:            inbound.CorpID,

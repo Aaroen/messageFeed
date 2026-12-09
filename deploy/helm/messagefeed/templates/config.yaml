@@ -82,15 +82,9 @@ data:
           header_up X-Forwarded-For {client_ip}
         }
       }
-      {{- if .Values.web.enabled }}
-      handle {
-        reverse_proxy web:8080
-      }
-      {{- else }}
       handle {
         respond "messageFeed API" 200
       }
-      {{- end }}
     }
 
     https://gateway:8443 {

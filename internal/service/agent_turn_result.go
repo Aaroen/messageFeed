@@ -19,18 +19,18 @@ func (s *AgentConversationService) finishTurnWithReply(
 	inbound domain.AgentInboundMessage,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	plan domain.AgentPlan,
 	reply string,
 	observations []agent.CapabilityObservation,
 	auditStatus string,
-) (ReceiveWeChatWorkAppMessageResult, error) {
+) (ReceiveChannelMessageResult, error) {
 	now := s.now().UTC()
 	reply = sanitizeAgentReportText(reply)
 	if strings.TrimSpace(reply) == "" {
 		cause := domain.NewAppError(domain.ErrorKindUnavailable, "agent_direct_reply_empty", "agent direct reply is empty", "service.agent.finish_turn", true, nil)
 		if auditStatus == "failed" {
-			return ReceiveWeChatWorkAppMessageResult{}, cause
+			return ReceiveChannelMessageResult{}, cause
 		}
 		return s.failTurnWithFeedback(ctx, account, inbound, session, turn, input, plan, cause)
 	}
@@ -70,7 +70,7 @@ func (s *AgentConversationService) finishTurnWithReply(
 	}
 	if turn.Status == domain.AgentTurnStatusFailed {
 		if !failureRequested {
-			reply = s.generateAgentWeChatFeedbackText(ctx, agentWeChatFeedbackRequest{Stage: "failed", UserMessage: input.TextContent, Plan: plan, ErrorText: turn.ErrorMessage, ProgressURL: s.agentPlanURLIfAvailable(plan.ID)})
+			reply = s.generateAgentFeedbackText(ctx, agentFeedbackRequest{Stage: "failed", UserMessage: input.TextContent, Plan: plan, ErrorText: turn.ErrorMessage, ProgressURL: s.agentPlanURLIfAvailable(plan.ID)})
 		}
 		turn.OutputText = reply
 		if turn.ErrorCode == "" {
@@ -95,19 +95,19 @@ func (s *AgentConversationService) finishTurnWithReply(
 		TranscriptMetadata: domain.AgentJSON{"model_provider": turn.ModelProvider, "model": turn.Model, "observations": agent.ObservationMetadata(observations)},
 	})
 	if err != nil {
-		return ReceiveWeChatWorkAppMessageResult{ExternalAccount: account, InboundMessage: inbound, Session: session, Plan: plan}, err
+		return ReceiveChannelMessageResult{ExternalAccount: account, InboundMessage: inbound, Session: session, Plan: plan}, err
 	}
 	turn, inbound = completed.Turn, completed.InboundMessage
 	if completed.Plan.ID > 0 {
 		plan = completed.Plan
 	}
-	sendResult := notifier.WeChatWorkSendResult{}
+	sendResult := notifier.ChannelSendResult{}
 	sendCount := 0
-	finalDelivery := agentWeChatFinalReportDeliveryResult{}
-	replyChunks := splitUTF8Bytes(reply, notifier.WeChatWorkTextByteLimit)
+	finalDelivery := agentFinalReportDeliveryResult{}
+	replyChunks := splitUTF8Bytes(reply, notifier.ChannelTextByteLimit)
 	if shouldNotify && !queueEffects {
 		if completionPlan.ID > 0 {
-			var delivery agentWeChatFinalReportDeliveryResult
+			var delivery agentFinalReportDeliveryResult
 			var sendErr error
 			if input.Provider == domain.AgentProviderSlack {
 				delivery, sendErr = s.sendSlackFinalReportDelivery(ctx, input, reply)
@@ -120,7 +120,7 @@ func (s *AgentConversationService) finishTurnWithReply(
 			if sendErr != nil {
 				traceStatus = domain.AgentTraceEventFailed
 			}
-			s.recordAgentNotificationTraceEvent(ctx, input, account, session, turn, plan, "final_report_delivery", traceStatus, sendCount, sendErr, agentWeChatFinalReportMetadata(delivery))
+			s.recordAgentNotificationTraceEvent(ctx, input, account, session, turn, plan, "final_report_delivery", traceStatus, sendCount, sendErr, agentFinalReportMetadata(delivery))
 		} else if input.Provider == domain.AgentProviderSlack {
 			sendResult, sendCount, err = s.sendSlackReply(ctx, input.ChatID, reply)
 		} else {
@@ -132,11 +132,11 @@ func (s *AgentConversationService) finishTurnWithReply(
 		}
 		updated, deliveryErr := s.repository.UpdateAgentTurnDelivery(ctx, account.UserID, turn.ID, status, message, s.now().UTC())
 		if deliveryErr != nil {
-			return ReceiveWeChatWorkAppMessageResult{ExternalAccount: account, InboundMessage: inbound, Session: session, Turn: turn, Plan: plan, Reply: reply}, deliveryErr
+			return ReceiveChannelMessageResult{ExternalAccount: account, InboundMessage: inbound, Session: session, Turn: turn, Plan: plan, Reply: reply}, deliveryErr
 		}
 		turn = updated
 		if err != nil {
-			return ReceiveWeChatWorkAppMessageResult{ExternalAccount: account, InboundMessage: inbound, Session: session, Turn: turn, Plan: plan, Reply: reply}, err
+			return ReceiveChannelMessageResult{ExternalAccount: account, InboundMessage: inbound, Session: session, Turn: turn, Plan: plan, Reply: reply}, err
 		}
 	}
 	if auditStatus == "" {
@@ -188,7 +188,7 @@ func (s *AgentConversationService) finishTurnWithReply(
 			slog.WarnContext(ctx, "失败反馈审计记录写入失败", "turn_id", turn.ID, "error", err)
 		}
 	}
-	return ReceiveWeChatWorkAppMessageResult{
+	return ReceiveChannelMessageResult{
 		ExternalAccount: account,
 		InboundMessage:  inbound,
 		Session:         session,
@@ -206,16 +206,16 @@ func (s *AgentConversationService) failTurnWithFeedback(
 	inbound domain.AgentInboundMessage,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	plan domain.AgentPlan,
 	cause error,
-) (ReceiveWeChatWorkAppMessageResult, error) {
+) (ReceiveChannelMessageResult, error) {
 	if cause == nil {
 		cause = fmt.Errorf("agent turn failed")
 	}
 	turn.ErrorMessage = cause.Error()
 	turn.ErrorCode = agentTurnErrorCode(cause)
-	reply := s.generateAgentWeChatFeedbackText(ctx, agentWeChatFeedbackRequest{Stage: "failed", UserMessage: input.TextContent, Plan: plan, ErrorText: cause.Error(), Cause: cause, ProgressURL: s.agentPlanURLIfAvailable(plan.ID)})
+	reply := s.generateAgentFeedbackText(ctx, agentFeedbackRequest{Stage: "failed", UserMessage: input.TextContent, Plan: plan, ErrorText: cause.Error(), Cause: cause, ProgressURL: s.agentPlanURLIfAvailable(plan.ID)})
 	reply = fmt.Sprintf("%s\n调用编号：%d", reply, turn.ID)
 	return s.finishTurnWithReply(ctx, account, inbound, session, turn, input, plan, reply, nil, "failed")
 }

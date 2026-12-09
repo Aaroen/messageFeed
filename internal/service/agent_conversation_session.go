@@ -8,7 +8,7 @@ import (
 )
 
 // resolveConversationSession 将企业微信外部账号映射到当前可用会话。
-func (s *AgentConversationService) resolveConversationSession(ctx context.Context, account domain.ExternalAccount, input ReceiveWeChatWorkAppMessageInput, now time.Time) (domain.AgentSession, error) {
+func (s *AgentConversationService) resolveConversationSession(ctx context.Context, account domain.ExternalAccount, input ReceiveChannelMessageInput, now time.Time) (domain.AgentSession, error) {
 	if account.ActiveAgentSessionID > 0 {
 		session, err := s.repository.GetAgentSession(ctx, account.UserID, account.ActiveAgentSessionID)
 		if err == nil && session.ExternalAccountID == account.ID && session.Status == domain.AgentSessionStatusActive {

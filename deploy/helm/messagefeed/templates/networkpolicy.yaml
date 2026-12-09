@@ -265,32 +265,6 @@ spec:
               app.kubernetes.io/name: messagefeed-api
       ports:
         - {protocol: TCP, port: 60001}
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: web
-      ports:
-        - {protocol: TCP, port: 8080}
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: messagefeed-web-ingress
-  labels:
-    {{- include "messagefeed.labels" . | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: web
-  policyTypes:
-    - Ingress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: gateway
-      ports:
-        - {protocol: TCP, port: 8080}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

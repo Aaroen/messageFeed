@@ -11,8 +11,8 @@ import (
 )
 
 // approvalRequiredReply 将确认请求的结构化事实交给模型生成用户可见短回复。
-func (s *AgentConversationService) approvalRequiredReply(ctx context.Context, input ReceiveWeChatWorkAppMessageInput, plan domain.AgentPlan, token string) string {
-	return s.generateAgentWeChatFeedbackText(ctx, agentWeChatFeedbackRequest{
+func (s *AgentConversationService) approvalRequiredReply(ctx context.Context, input ReceiveChannelMessageInput, plan domain.AgentPlan, token string) string {
+	return s.generateAgentFeedbackText(ctx, agentFeedbackRequest{
 		Stage:       "approval_waiting",
 		UserMessage: input.TextContent,
 		Plan:        plan,
@@ -26,7 +26,7 @@ func (s *AgentConversationService) sendPlanStartedFeedback(
 	account domain.ExternalAccount,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	plan domain.AgentPlan,
 ) {
 	if s == nil || input.Provider != domain.AgentProviderWeChatWorkApp || plan.ID == 0 || !s.shouldSendWeChatWorkNotification(ctx, account.UserID, input, "process") {
@@ -40,7 +40,7 @@ func (s *AgentConversationService) startPlanPeriodicProgressNotifications(
 	account domain.ExternalAccount,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	plan domain.AgentPlan,
 ) context.CancelFunc {
 	if s == nil || input.Provider != domain.AgentProviderWeChatWorkApp || s.processInline || plan.ID == 0 || s.progressNotifyInterval <= 0 {
@@ -75,7 +75,7 @@ func (s *AgentConversationService) sendPlanProgressNotification(
 	account domain.ExternalAccount,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	plan domain.AgentPlan,
 	stage string,
 	title string,
@@ -155,13 +155,13 @@ func (s *AgentConversationService) sendPlanProgressNotification(
 
 func (s *AgentConversationService) agentPlanProgressNotificationText(
 	ctx context.Context,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	plan domain.AgentPlan,
 	step domain.AgentPlanStep,
 	stage string,
 	title string,
 ) string {
-	return s.generateAgentWeChatFeedbackText(ctx, agentWeChatFeedbackRequest{
+	return s.generateAgentFeedbackText(ctx, agentFeedbackRequest{
 		Stage:       stage,
 		UserMessage: input.TextContent,
 		Plan:        plan,
@@ -180,7 +180,7 @@ func (s *AgentConversationService) agentTurnCompletionReply(ctx context.Context,
 	if plan.Status == domain.AgentPlanStatusFailed {
 		key = "failed"
 	}
-	return s.generateAgentWeChatFeedbackText(ctx, agentWeChatFeedbackRequest{
+	return s.generateAgentFeedbackText(ctx, agentFeedbackRequest{
 		Stage:       key,
 		Plan:        plan,
 		ProgressURL: s.agentPlanURLIfAvailable(plan.ID),
@@ -192,16 +192,16 @@ func (s *AgentConversationService) sendWeChatWorkTaskAcceptedFeedback(
 	account domain.ExternalAccount,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
-) (string, notifier.WeChatWorkSendResult, int) {
-	request := agentWeChatFeedbackRequest{
+	input ReceiveChannelMessageInput,
+) (string, notifier.ChannelSendResult, int) {
+	request := agentFeedbackRequest{
 		Stage:       "accepted",
 		UserMessage: input.TextContent,
 	}
 	if s == nil || input.Provider != domain.AgentProviderWeChatWorkApp || !s.shouldSendWeChatWorkNotification(ctx, account.UserID, input, "process") {
-		return "", notifier.WeChatWorkSendResult{}, 0
+		return "", notifier.ChannelSendResult{}, 0
 	}
-	reply := s.generateAgentWeChatFeedbackText(ctx, request)
+	reply := s.generateAgentFeedbackText(ctx, request)
 	sendResult, sendCount, err := s.sendWeChatWorkReply(ctx, input.ExternalUserID, reply)
 	status := "succeeded"
 	message := "wechat work task acceptance feedback sent"

@@ -99,7 +99,7 @@ func boolTraceLabel(value bool) string {
 	return "false"
 }
 
-func (s *AgentConversationService) recordAgentApprovalTraceEvent(ctx context.Context, input ReceiveWeChatWorkAppMessageInput, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, run domain.AgentRun, plan domain.AgentPlan, decision string, status domain.AgentTraceEventStatus) {
+func (s *AgentConversationService) recordAgentApprovalTraceEvent(ctx context.Context, input ReceiveChannelMessageInput, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, run domain.AgentRun, plan domain.AgentPlan, decision string, status domain.AgentTraceEventStatus) {
 	decision = strings.TrimSpace(decision)
 	if decision == "" {
 		decision = "unknown"
@@ -173,7 +173,7 @@ func agentTraceNestedMetadataMap(metadata map[string]any, key string) map[string
 	return nil
 }
 
-func (s *AgentConversationService) recordAgentNotificationTraceEvent(ctx context.Context, input ReceiveWeChatWorkAppMessageInput, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, plan domain.AgentPlan, eventName string, status domain.AgentTraceEventStatus, sendCount int, err error, extraMetadata ...domain.AgentJSON) {
+func (s *AgentConversationService) recordAgentNotificationTraceEvent(ctx context.Context, input ReceiveChannelMessageInput, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, plan domain.AgentPlan, eventName string, status domain.AgentTraceEventStatus, sendCount int, err error, extraMetadata ...domain.AgentJSON) {
 	now := s.now().UTC()
 	metadata := domain.AgentJSON{
 		"provider":   input.Provider,

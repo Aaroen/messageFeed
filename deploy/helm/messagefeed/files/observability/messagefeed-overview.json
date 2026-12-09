@@ -238,80 +238,6 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "ops"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 16
-      },
-      "id": 7,
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "single"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (operation, status) (rate(messagefeed_wechat_work_callbacks_total[5m]))",
-          "legendFormat": "{{operation}} {{status}}",
-          "refId": "A"
-        }
-      ],
-      "title": "企微回调速率",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 16
-      },
-      "id": 8,
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "single"
-        }
-      },
-      "targets": [
-        {
-          "expr": "histogram_quantile(0.95, sum by (le, operation, status) (rate(messagefeed_wechat_work_callback_duration_seconds_bucket[5m])))",
-          "legendFormat": "p95 {{operation}} {{status}}",
-          "refId": "A"
-        }
-      ],
-      "title": "企微回调 P95 延迟",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
           "unit": "short"
         },
         "overrides": []
@@ -1075,11 +1001,6 @@
           "expr": "histogram_quantile(0.99, sum by (le, provider, status) (rate(messagefeed_agent_turn_duration_seconds_bucket[5m])))",
           "legendFormat": "turn p99 {{provider}} {{status}}",
           "refId": "B"
-        },
-        {
-          "expr": "histogram_quantile(0.95, sum by (le, operation, status) (rate(messagefeed_wechat_work_callback_duration_seconds_bucket[5m])))",
-          "legendFormat": "callback ack p95 {{operation}} {{status}}",
-          "refId": "C"
         }
       ],
       "title": "端到端耗时预算",

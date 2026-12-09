@@ -29,12 +29,12 @@ func (s *AgentConversationService) handleMultiTurnMessage(
 	inbound domain.AgentInboundMessage,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
-) (bool, ReceiveWeChatWorkAppMessageResult, error) {
+	input ReceiveChannelMessageInput,
+) (bool, ReceiveChannelMessageResult, error) {
 	ctx = withAgentLLMUserID(ctx, account.UserID)
 	message := strings.TrimSpace(input.TextContent)
 	if s == nil || s.repository == nil || message == "" {
-		return false, ReceiveWeChatWorkAppMessageResult{}, nil
+		return false, ReceiveChannelMessageResult{}, nil
 	}
 	if command, body, _ := strings.Cut(message, " "); command == "/workflow" && input.MsgType == "text" {
 		reply, err := s.runAgentWorkflowCommand(ctx, account, session, turn, input, body)
@@ -47,38 +47,38 @@ func (s *AgentConversationService) handleMultiTurnMessage(
 	}
 	candidates, err := s.selectMultiTurnPlanCandidates(ctx, account.UserID, session.ID)
 	if err != nil {
-		return false, ReceiveWeChatWorkAppMessageResult{}, err
+		return false, ReceiveChannelMessageResult{}, err
 	}
 	if !candidates.hasAny() {
-		return false, ReceiveWeChatWorkAppMessageResult{}, nil
+		return false, ReceiveChannelMessageResult{}, nil
 	}
 	decision, err := s.classifyAgentFollowupIntent(ctx, account, session, turn, input, candidates)
 	if err != nil {
-		return false, ReceiveWeChatWorkAppMessageResult{}, err
+		return false, ReceiveChannelMessageResult{}, err
 	}
 	intent := decision.Intent
 	now := s.now().UTC()
 	if candidates.ActiveFound && (intent == agentFollowupIntentNewTask || intent == agentFollowupIntentDeriveTask || intent == agentFollowupIntentAppendConstraints) {
 		if err := s.supersedeActivePlanForNewTask(ctx, account.UserID, session.ID, turn.ID, candidates.Active, input); err != nil {
-			return false, ReceiveWeChatWorkAppMessageResult{}, err
+			return false, ReceiveChannelMessageResult{}, err
 		}
-		return false, ReceiveWeChatWorkAppMessageResult{}, nil
+		return false, ReceiveChannelMessageResult{}, nil
 	}
 	if intent == agentFollowupIntentNewTask || intent == agentFollowupIntentDeriveTask {
 		if intent == agentFollowupIntentDeriveTask && candidates.CompletedFound {
 			s.rememberDerivedParentPlan(turn.ID, candidates.Completed)
 		}
-		return false, ReceiveWeChatWorkAppMessageResult{}, nil
+		return false, ReceiveChannelMessageResult{}, nil
 	}
 	plan, found, stale := candidates.planForIntent(intent)
 	if !found {
-		return false, ReceiveWeChatWorkAppMessageResult{}, nil
+		return false, ReceiveChannelMessageResult{}, nil
 	}
 	if stale && intent == agentFollowupIntentQuestion {
 		plan.Metadata = updateResultReuseMetadata(plan, message, now, true)
 		updated, err := s.repository.UpdateAgentPlanMetadata(ctx, account.UserID, plan.ID, plan.Metadata, now)
 		if err != nil {
-			return false, ReceiveWeChatWorkAppMessageResult{}, err
+			return false, ReceiveChannelMessageResult{}, err
 		}
 		s.recordMultiTurnAudit(ctx, account.UserID, session.ID, turn.ID, updated, input, "agent.plan_result_stale", "stale", message)
 		reply, answerErr := s.generateMultiTurnFollowupAnswer(ctx, account, session, turn, input, updated, message)
@@ -91,24 +91,24 @@ func (s *AgentConversationService) handleMultiTurnMessage(
 		return true, result, err
 	}
 	if stale {
-		return false, ReceiveWeChatWorkAppMessageResult{}, nil
+		return false, ReceiveChannelMessageResult{}, nil
 	}
 	switch intent {
 	case agentFollowupIntentStop:
 		if !agentPlanCanStop(plan.Status) {
-			return false, ReceiveWeChatWorkAppMessageResult{}, nil
+			return false, ReceiveChannelMessageResult{}, nil
 		}
 		updated, _, err := s.stopExistingAgentPlan(ctx, account.UserID, plan, message)
 		if err != nil {
-			return false, ReceiveWeChatWorkAppMessageResult{}, err
+			return false, ReceiveChannelMessageResult{}, err
 		}
 		updated.Metadata = updateMultiTurnMetadata(updated, intent, message, now)
 		updated, err = s.repository.UpdateAgentPlanMetadata(ctx, account.UserID, updated.ID, updated.Metadata, now)
 		if err != nil {
-			return false, ReceiveWeChatWorkAppMessageResult{}, err
+			return false, ReceiveChannelMessageResult{}, err
 		}
 		s.recordMultiTurnAudit(ctx, account.UserID, session.ID, turn.ID, updated, input, "agent.plan_stopped", "stopped", message)
-		reply := s.generateAgentWeChatFeedbackText(ctx, agentWeChatFeedbackRequest{
+		reply := s.generateAgentFeedbackText(ctx, agentFeedbackRequest{
 			Stage:       "stopped",
 			UserMessage: input.TextContent,
 			Plan:        updated,
@@ -119,14 +119,14 @@ func (s *AgentConversationService) handleMultiTurnMessage(
 		result.Plan = updated
 		return true, result, err
 	case agentFollowupIntentAppendConstraints:
-		return false, ReceiveWeChatWorkAppMessageResult{}, nil
+		return false, ReceiveChannelMessageResult{}, nil
 	case agentFollowupIntentRetry:
 		if plan.Status != domain.AgentPlanStatusFailed && plan.Status != domain.AgentPlanStatusCompleted {
 			if !isActiveMultiTurnPlan(plan.Status) {
-				return false, ReceiveWeChatWorkAppMessageResult{}, nil
+				return false, ReceiveChannelMessageResult{}, nil
 			}
 			s.recordMultiTurnAudit(ctx, account.UserID, session.ID, turn.ID, plan, input, "agent.plan_retry_requested", "skipped", message)
-			reply := s.generateAgentWeChatFeedbackText(ctx, agentWeChatFeedbackRequest{
+			reply := s.generateAgentFeedbackText(ctx, agentFeedbackRequest{
 				Stage:       "retry_skipped",
 				UserMessage: input.TextContent,
 				Plan:        plan,
@@ -139,15 +139,15 @@ func (s *AgentConversationService) handleMultiTurnMessage(
 		plan.Metadata = updateMultiTurnMetadata(plan, intent, message, now)
 		updated, err := s.repository.UpdateAgentPlanMetadata(ctx, account.UserID, plan.ID, plan.Metadata, now)
 		if err != nil {
-			return false, ReceiveWeChatWorkAppMessageResult{}, err
+			return false, ReceiveChannelMessageResult{}, err
 		}
 		s.recordMultiTurnAudit(ctx, account.UserID, session.ID, turn.ID, updated, input, "agent.plan_retry_requested", "rerouted_to_new_plan", message)
-		return false, ReceiveWeChatWorkAppMessageResult{}, nil
+		return false, ReceiveChannelMessageResult{}, nil
 	case agentFollowupIntentQuestion:
 		plan.Metadata = updateResultReuseMetadata(plan, message, now, false)
 		updated, err := s.repository.UpdateAgentPlanMetadata(ctx, account.UserID, plan.ID, plan.Metadata, now)
 		if err != nil {
-			return false, ReceiveWeChatWorkAppMessageResult{}, err
+			return false, ReceiveChannelMessageResult{}, err
 		}
 		s.recordMultiTurnAudit(ctx, account.UserID, session.ID, turn.ID, updated, input, "agent.plan_result_reused", "succeeded", message)
 		reply, answerErr := s.generateMultiTurnFollowupAnswer(ctx, account, session, turn, input, updated, message)
@@ -159,7 +159,7 @@ func (s *AgentConversationService) handleMultiTurnMessage(
 		result.Plan = updated
 		return true, result, err
 	default:
-		return false, ReceiveWeChatWorkAppMessageResult{}, nil
+		return false, ReceiveChannelMessageResult{}, nil
 	}
 }
 
@@ -271,7 +271,7 @@ func (s *AgentConversationService) classifyAgentFollowupIntent(
 	account domain.ExternalAccount,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	candidates multiTurnPlanCandidates,
 ) (agentFollowupDecision, error) {
 	if s == nil || s.llmClient == nil {
@@ -386,7 +386,7 @@ func multiTurnPlanDecisionSummary(plan domain.AgentPlan, found bool) domain.Agen
 	}
 }
 
-func (s *AgentConversationService) recordMultiTurnDecisionAudit(ctx context.Context, userID int64, sessionID int64, turnID int64, input ReceiveWeChatWorkAppMessageInput, status string, message string, metadata domain.AgentJSON) {
+func (s *AgentConversationService) recordMultiTurnDecisionAudit(ctx context.Context, userID int64, sessionID int64, turnID int64, input ReceiveChannelMessageInput, status string, message string, metadata domain.AgentJSON) {
 	if s == nil || s.repository == nil {
 		return
 	}
@@ -658,7 +658,7 @@ func appendMultiTurnEntry(raw any, message string, now time.Time) []any {
 	return copied
 }
 
-func (s *AgentConversationService) recordMultiTurnAudit(ctx context.Context, userID int64, sessionID int64, turnID int64, plan domain.AgentPlan, input ReceiveWeChatWorkAppMessageInput, eventType string, status string, message string) {
+func (s *AgentConversationService) recordMultiTurnAudit(ctx context.Context, userID int64, sessionID int64, turnID int64, plan domain.AgentPlan, input ReceiveChannelMessageInput, eventType string, status string, message string) {
 	if s == nil || s.repository == nil {
 		return
 	}
@@ -686,7 +686,7 @@ func (s *AgentConversationService) generateMultiTurnFollowupAnswer(
 	account domain.ExternalAccount,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	plan domain.AgentPlan,
 	question string,
 ) (string, error) {
@@ -739,7 +739,7 @@ func (s *AgentConversationService) multiTurnFollowupAnswerPayload(
 	account domain.ExternalAccount,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	plan domain.AgentPlan,
 	question string,
 ) (domain.AgentJSON, error) {

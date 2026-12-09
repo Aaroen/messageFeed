@@ -24,19 +24,19 @@ func (s *AgentConversationService) handleWeChatButtonCallback(
 	inbound domain.AgentInboundMessage,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
-) (bool, ReceiveWeChatWorkAppMessageResult, error) {
+	input ReceiveChannelMessageInput,
+) (bool, ReceiveChannelMessageResult, error) {
 	if s == nil || s.repository == nil || input.Provider != domain.AgentProviderWeChatWorkApp {
-		return false, ReceiveWeChatWorkAppMessageResult{}, nil
+		return false, ReceiveChannelMessageResult{}, nil
 	}
 	actionKey := normalizeAgentButtonCallbackKey(input.EventKey)
 	handler := agentButtonCallbackHandler(actionKey)
 	if actionKey == "" || handler == "" {
-		return false, ReceiveWeChatWorkAppMessageResult{}, nil
+		return false, ReceiveChannelMessageResult{}, nil
 	}
 	plans, err := s.repository.ListAgentPlans(ctx, account.UserID, session.ID, 0, 1)
 	if err != nil {
-		return false, ReceiveWeChatWorkAppMessageResult{}, err
+		return false, ReceiveChannelMessageResult{}, err
 	}
 	plan := domain.AgentPlan{}
 	if len(plans) > 0 {
@@ -44,7 +44,7 @@ func (s *AgentConversationService) handleWeChatButtonCallback(
 	}
 	control, err := s.applyAgentButtonDirectControl(ctx, account.UserID, session.ID, actionKey, handler, plan, input)
 	if err != nil {
-		return false, ReceiveWeChatWorkAppMessageResult{}, err
+		return false, ReceiveChannelMessageResult{}, err
 	}
 	plan = control.Plan
 	reply := s.agentButtonCallbackReply(ctx, input, actionKey, handler, control)
@@ -76,7 +76,7 @@ func (s *AgentConversationService) handleWeChatButtonCallback(
 }
 
 // applyAgentButtonDirectControl 执行审批、重试、恢复和取消等显式控制。
-func (s *AgentConversationService) applyAgentButtonDirectControl(ctx context.Context, userID int64, sessionID int64, actionKey string, handler string, plan domain.AgentPlan, input ReceiveWeChatWorkAppMessageInput) (agentButtonControlResult, error) {
+func (s *AgentConversationService) applyAgentButtonDirectControl(ctx context.Context, userID int64, sessionID int64, actionKey string, handler string, plan domain.AgentPlan, input ReceiveChannelMessageInput) (agentButtonControlResult, error) {
 	now := s.now().UTC()
 	result := agentButtonControlResult{
 		Plan:        plan,
@@ -280,14 +280,14 @@ func normalizeAgentButtonCallbackKey(eventKey string) string {
 	}
 }
 
-func (s *AgentConversationService) agentButtonCallbackReply(ctx context.Context, input ReceiveWeChatWorkAppMessageInput, actionKey string, handler string, control agentButtonControlResult) string {
+func (s *AgentConversationService) agentButtonCallbackReply(ctx context.Context, input ReceiveChannelMessageInput, actionKey string, handler string, control agentButtonControlResult) string {
 	plan := control.Plan
-	return s.generateAgentWeChatFeedbackText(ctx, agentWeChatFeedbackRequest{
+	return s.generateAgentFeedbackText(ctx, agentFeedbackRequest{
 		Stage:       "button_callback",
 		UserMessage: input.TextContent,
 		Plan:        plan,
 		ProgressURL: s.agentPlanURLIfAvailable(plan.ID),
-		Control: agentWeChatFeedbackControl{
+		Control: agentFeedbackControl{
 			ActionKey:           actionKey,
 			Handler:             handler,
 			Type:                control.ControlType,

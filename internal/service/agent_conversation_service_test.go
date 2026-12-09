@@ -182,7 +182,7 @@ func TestAgentConversationServiceReceivesBoundAccountAndSendsAIReply(t *testing.
 			{Provider: "openai_compatible", Model: "custom-model", Content: "这是 AI 回复"},
 		},
 	}
-	sender := &fakeAgentConversationSender{result: notifier.WeChatWorkSendResult{MessageID: "wx-msg-1"}}
+	sender := &fakeAgentConversationSender{result: notifier.ChannelSendResult{MessageID: "wx-msg-1"}}
 	service := NewAgentConversationService(
 		repository,
 		WithAgentConversationLLM(llmClient),
@@ -194,7 +194,7 @@ func TestAgentConversationServiceReceivesBoundAccountAndSendsAIReply(t *testing.
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-1",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -547,7 +547,7 @@ func TestMainAgentPlanSpecRequestIncludesPlanningContextProjection(t *testing.T)
 		Content:   "上一轮完整回答，不应在规划投影中被摘要截断。",
 		CreatedAt: now.Add(-1 * time.Minute),
 	})
-	input := ReceiveWeChatWorkAppMessageInput{
+	input := ReceiveChannelMessageInput{
 		Provider:    "wechat_work",
 		MsgType:     "text",
 		TextContent: "继续刚才任务",
@@ -645,7 +645,7 @@ func TestAgentTaskRouterBuildsQuickAnswerLightPlan(t *testing.T) {
 	})}}
 	service := NewAgentConversationService(repository, WithAgentConversationLLM(llmClient), WithAgentConversationNow(func() time.Time { return now }))
 
-	plan, _, err := service.createPlanForTurn(context.Background(), testAgentExternalAccount(now), domain.AgentSession{ID: 2, UserID: 1}, domain.AgentTurn{ID: 3, UserID: 1, SessionID: 2}, domain.AgentRun{ID: 4, SessionID: 2, TurnID: 3, ModelKey: "test-model"}, ReceiveWeChatWorkAppMessageInput{
+	plan, _, err := service.createPlanForTurn(context.Background(), testAgentExternalAccount(now), domain.AgentSession{ID: 2, UserID: 1}, domain.AgentTurn{ID: 3, UserID: 1, SessionID: 2}, domain.AgentRun{ID: 4, SessionID: 2, TurnID: 3, ModelKey: "test-model"}, ReceiveChannelMessageInput{
 		Provider:          domain.AgentProviderWeb,
 		ProviderMessageID: "msg-route-quick",
 		MsgType:           "text",
@@ -686,7 +686,7 @@ func TestAgentTaskRouterUsesPlanFromCombinedRequest(test *testing.T) {
 	}
 	llmClient := &fakeAgentConversationLLM{routeResponses: []llm.ChatResponse{fakeAgentTaskRouteResponse(route)}}
 	service := NewAgentConversationService(repository, WithAgentConversationLLM(llmClient), WithAgentConversationNow(func() time.Time { return now }))
-	plan, _, err := service.createPlanForTurn(context.Background(), testAgentExternalAccount(now), domain.AgentSession{ID: 2, UserID: 1}, domain.AgentTurn{ID: 3, UserID: 1, SessionID: 2}, domain.AgentRun{ID: 4, SessionID: 2, TurnID: 3}, ReceiveWeChatWorkAppMessageInput{Provider: domain.AgentProviderWeb, MsgType: "text", TextContent: "继续查找公开网页"})
+	plan, _, err := service.createPlanForTurn(context.Background(), testAgentExternalAccount(now), domain.AgentSession{ID: 2, UserID: 1}, domain.AgentTurn{ID: 3, UserID: 1, SessionID: 2}, domain.AgentRun{ID: 4, SessionID: 2, TurnID: 3}, ReceiveChannelMessageInput{Provider: domain.AgentProviderWeb, MsgType: "text", TextContent: "继续查找公开网页"})
 	if err != nil || !strings.Contains(strings.Join(plan.AllowedScopes, ","), "web.search") || llmClient.calls != 1 {
 		test.Fatalf("没有直接使用合并返回的计划：%v，%v，调用次数 %d", plan.AllowedScopes, err, llmClient.calls)
 	}
@@ -723,7 +723,7 @@ func TestAgentTaskRouterBuildsRAGAnswerLightPlan(t *testing.T) {
 	})}}
 	service := NewAgentConversationService(repository, WithAgentConversationLLM(llmClient), WithAgentConversationNow(func() time.Time { return now }))
 
-	plan, _, err := service.createPlanForTurn(context.Background(), testAgentExternalAccount(now), domain.AgentSession{ID: 2, UserID: 1}, domain.AgentTurn{ID: 3, UserID: 1, SessionID: 2}, domain.AgentRun{ID: 4, SessionID: 2, TurnID: 3, ModelKey: "test-model"}, ReceiveWeChatWorkAppMessageInput{
+	plan, _, err := service.createPlanForTurn(context.Background(), testAgentExternalAccount(now), domain.AgentSession{ID: 2, UserID: 1}, domain.AgentTurn{ID: 3, UserID: 1, SessionID: 2}, domain.AgentRun{ID: 4, SessionID: 2, TurnID: 3, ModelKey: "test-model"}, ReceiveChannelMessageInput{
 		Provider:          domain.AgentProviderWeb,
 		ProviderMessageID: "msg-route-rag",
 		MsgType:           "text",
@@ -771,7 +771,7 @@ func TestAgentTaskRouterFallbacksWhenFullPlannerReturnsEmpty(t *testing.T) {
 	}
 	service := NewAgentConversationService(repository, WithAgentConversationLLM(llmClient), WithAgentConversationNow(func() time.Time { return now }))
 
-	plan, _, err := service.createPlanForTurn(context.Background(), testAgentExternalAccount(now), domain.AgentSession{ID: 2, UserID: 1}, domain.AgentTurn{ID: 3, UserID: 1, SessionID: 2}, domain.AgentRun{ID: 4, SessionID: 2, TurnID: 3, ModelKey: "test-model"}, ReceiveWeChatWorkAppMessageInput{
+	plan, _, err := service.createPlanForTurn(context.Background(), testAgentExternalAccount(now), domain.AgentSession{ID: 2, UserID: 1}, domain.AgentTurn{ID: 3, UserID: 1, SessionID: 2}, domain.AgentRun{ID: 4, SessionID: 2, TurnID: 3, ModelKey: "test-model"}, ReceiveChannelMessageInput{
 		Provider:          domain.AgentProviderWeb,
 		ProviderMessageID: "msg-route-fallback",
 		MsgType:           "text",
@@ -811,7 +811,7 @@ func TestAgentTaskRouterFallbacksWithDefaultCapabilityWhenRouteHasNoCandidates(t
 	}
 	service := NewAgentConversationService(repository, WithAgentConversationLLM(llmClient), WithAgentConversationNow(func() time.Time { return now }))
 
-	plan, _, err := service.createPlanForTurn(context.Background(), testAgentExternalAccount(now), domain.AgentSession{ID: 2, UserID: 1}, domain.AgentTurn{ID: 3, UserID: 1, SessionID: 2}, domain.AgentRun{ID: 4, SessionID: 2, TurnID: 3, ModelKey: "test-model"}, ReceiveWeChatWorkAppMessageInput{
+	plan, _, err := service.createPlanForTurn(context.Background(), testAgentExternalAccount(now), domain.AgentSession{ID: 2, UserID: 1}, domain.AgentTurn{ID: 3, UserID: 1, SessionID: 2}, domain.AgentRun{ID: 4, SessionID: 2, TurnID: 3, ModelKey: "test-model"}, ReceiveChannelMessageInput{
 		Provider:          domain.AgentProviderWeb,
 		ProviderMessageID: "msg-route-default-fallback",
 		MsgType:           "text",
@@ -935,7 +935,7 @@ func TestAgentConversationServiceFailsWeChatSearchWhenLLMReturnsEmpty(t *testing
 		planKeys: []string{"feed.query_recent_items", "web.search"},
 		err:      domain.NewAppError(domain.ErrorKindUnavailable, "llm_empty_response", "llm response is empty", "test", true, nil),
 	}
-	sender := &fakeAgentConversationSender{result: notifier.WeChatWorkSendResult{MessageID: "wx-msg-search"}}
+	sender := &fakeAgentConversationSender{result: notifier.ChannelSendResult{MessageID: "wx-msg-search"}}
 	webFetchCalls := 0
 	service := NewAgentConversationService(
 		repository,
@@ -972,7 +972,7 @@ func TestAgentConversationServiceFailsWeChatSearchWhenLLMReturnsEmpty(t *testing
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-hk-search",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -1018,7 +1018,7 @@ func TestAgentConversationServiceFallsBackToTextWhenFinalReportTemplateFails(t *
 		},
 	}
 	sender := &fakeAgentConversationSender{
-		result:      notifier.WeChatWorkSendResult{MessageID: "wx-text-1"},
+		result:      notifier.ChannelSendResult{MessageID: "wx-text-1"},
 		templateErr: domain.NewAppError(domain.ErrorKindUnavailable, "template_failed", "template failed", "test", true, nil),
 	}
 	service := NewAgentConversationService(
@@ -1031,7 +1031,7 @@ func TestAgentConversationServiceFallsBackToTextWhenFinalReportTemplateFails(t *
 		WithAgentConversationPublicBaseURL("https://messagefeed.example"),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-final-fallback",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -1075,7 +1075,7 @@ func TestAgentConversationServiceHandlesWeChatButtonCallback(t *testing.T) {
 	account := testAgentExternalAccount(now)
 	account.ActiveAgentSessionID = 2
 	resolver := &fakeAgentExternalAccountResolver{account: account}
-	sender := &fakeAgentConversationSender{result: notifier.WeChatWorkSendResult{MessageID: "wx-button-1"}}
+	sender := &fakeAgentConversationSender{result: notifier.ChannelSendResult{MessageID: "wx-button-1"}}
 	llmClient := &fakeAgentConversationLLM{}
 	service := NewAgentConversationService(
 		repository,
@@ -1087,7 +1087,7 @@ func TestAgentConversationServiceHandlesWeChatButtonCallback(t *testing.T) {
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "button-msg-1",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -1150,7 +1150,7 @@ func TestAgentConversationServiceButtonCallbackRetriesFailedPlan(t *testing.T) {
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "button-retry-1",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -1195,7 +1195,7 @@ func TestAgentConversationServiceButtonCallbackCancelsScheduledTask(t *testing.T
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "button-cancel-1",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -1243,7 +1243,7 @@ func TestAgentConversationServiceReceivesWebAgentTask(t *testing.T) {
 			Content:  "Web 任务已处理",
 		},
 	}
-	sender := &fakeAgentConversationSender{result: notifier.WeChatWorkSendResult{MessageID: "wx-msg-1"}}
+	sender := &fakeAgentConversationSender{result: notifier.ChannelSendResult{MessageID: "wx-msg-1"}}
 	service := NewAgentConversationService(
 		repository,
 		WithAgentConversationLLM(llmClient),
@@ -1750,7 +1750,7 @@ func TestAgentConversationServiceRetryIntentStartsNewPlanForFailedTask(t *testin
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-retry-new-plan",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -1837,7 +1837,7 @@ func TestAgentConversationServiceRetryIntentPrefersRecentCompletedPlan(t *testin
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-retry-completed-plan",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -1863,7 +1863,7 @@ func TestAgentConversationServiceRetryIntentPrefersRecentCompletedPlan(t *testin
 func TestAgentConversationServiceSplitsLongWeChatWorkReply(t *testing.T) {
 	repository := newFakeAgentConversationRepository()
 	resolver := &fakeAgentExternalAccountResolver{account: testAgentExternalAccount(time.Now().UTC())}
-	reply := strings.Repeat("你", notifier.WeChatWorkTextByteLimit)
+	reply := strings.Repeat("你", notifier.ChannelTextByteLimit)
 	llmClient := &fakeAgentConversationLLM{
 		response: llm.ChatResponse{Provider: "hyb", Model: "custom-model", Content: reply},
 	}
@@ -1876,7 +1876,7 @@ func TestAgentConversationServiceSplitsLongWeChatWorkReply(t *testing.T) {
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-1",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -1895,8 +1895,8 @@ func TestAgentConversationServiceSplitsLongWeChatWorkReply(t *testing.T) {
 	}
 	var sent strings.Builder
 	for _, message := range sender.sentMessages {
-		if len(message.Content) > notifier.WeChatWorkTextByteLimit {
-			t.Fatalf("chunk byte length = %d, limit %d", len(message.Content), notifier.WeChatWorkTextByteLimit)
+		if len(message.Content) > notifier.ChannelTextByteLimit {
+			t.Fatalf("chunk byte length = %d, limit %d", len(message.Content), notifier.ChannelTextByteLimit)
 		}
 		sent.WriteString(message.Content)
 	}
@@ -1940,7 +1940,7 @@ func TestAgentConversationServiceAsyncWeChatDoesNotWaitForMemoryCapture(t *testi
 	)
 
 	startedAt := time.Now()
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-async-memory",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -2037,7 +2037,7 @@ func TestAgentConversationServiceAsyncWeChatDoesNotWaitForFollowupIntent(t *test
 	)
 
 	startedAt := time.Now()
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-async-followup",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -2076,9 +2076,9 @@ func TestAgentConversationServiceAsyncWeChatDoesNotWaitForAcceptedFeedbackModel(
 	now := time.Date(2026, 7, 4, 20, 40, 0, 0, time.UTC)
 	repository := newFakeAgentConversationRepository()
 	resolver := &fakeAgentExternalAccountResolver{account: testAgentExternalAccount(now)}
-	sentEvents := make(chan notifier.WeChatWorkTextMessage, 4)
+	sentEvents := make(chan notifier.ChannelTextMessage, 4)
 	sender := &fakeAgentConversationSender{
-		result:     notifier.WeChatWorkSendResult{MessageID: "wx-accepted-async"},
+		result:     notifier.ChannelSendResult{MessageID: "wx-accepted-async"},
 		sentEvents: sentEvents,
 	}
 	llmClient := &fakeAgentConversationLLM{
@@ -2095,7 +2095,7 @@ func TestAgentConversationServiceAsyncWeChatDoesNotWaitForAcceptedFeedbackModel(
 	)
 
 	startedAt := time.Now()
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-async-accepted",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -2112,7 +2112,7 @@ func TestAgentConversationServiceAsyncWeChatDoesNotWaitForAcceptedFeedbackModel(
 	if elapsed := time.Since(startedAt); elapsed >= 150*time.Millisecond {
 		t.Fatalf("ReceiveWeChatWorkAppMessage() elapsed = %s, want below accepted feedback delay", elapsed)
 	}
-	message := waitForWeChatTextMessage(t, sentEvents, func(message notifier.WeChatWorkTextMessage) bool {
+	message := waitForWeChatTextMessage(t, sentEvents, func(message notifier.ChannelTextMessage) bool {
 		return strings.Contains(message.Content, "收到，正在处理")
 	})
 	if message.ToUser != "zhangsan" {
@@ -2134,7 +2134,7 @@ func TestAgentConversationServiceDoesNotSendDuplicateInboundMessage(t *testing.T
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-1",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -2167,7 +2167,7 @@ func TestAgentConversationServiceFailsWithoutPlanningLLM(t *testing.T) {
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-2",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -2202,7 +2202,7 @@ func TestAgentConversationServiceRequiresWeChatWorkBinding(t *testing.T) {
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-unbound",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -2232,7 +2232,7 @@ func TestAgentConversationServiceQueuesTurnAndProcessesAsync(t *testing.T) {
 	resolver := &fakeAgentExternalAccountResolver{account: testAgentExternalAccount(time.Now().UTC())}
 	llmStarted := make(chan struct{})
 	llmRelease := make(chan struct{})
-	sentEvents := make(chan notifier.WeChatWorkTextMessage, 4)
+	sentEvents := make(chan notifier.ChannelTextMessage, 4)
 	llmClient := &fakeAgentConversationLLM{
 		started: llmStarted,
 		release: llmRelease,
@@ -2252,7 +2252,7 @@ func TestAgentConversationServiceQueuesTurnAndProcessesAsync(t *testing.T) {
 		WithAgentConversationPublicBaseURL("https://messagefeed.example"),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-async",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -2273,7 +2273,7 @@ func TestAgentConversationServiceQueuesTurnAndProcessesAsync(t *testing.T) {
 		t.Fatalf("initial reply = %q, want empty because acceptance feedback is sent asynchronously", result.Reply)
 	}
 
-	var acceptedMessage notifier.WeChatWorkTextMessage
+	var acceptedMessage notifier.ChannelTextMessage
 	select {
 	case acceptedMessage = <-sentEvents:
 	case <-time.After(time.Second):
@@ -2288,7 +2288,7 @@ func TestAgentConversationServiceQueuesTurnAndProcessesAsync(t *testing.T) {
 		}
 	}
 
-	var startedMessage notifier.WeChatWorkTextMessage
+	var startedMessage notifier.ChannelTextMessage
 	select {
 	case startedMessage = <-sentEvents:
 	case <-time.After(time.Second):
@@ -2310,7 +2310,7 @@ func TestAgentConversationServiceQueuesTurnAndProcessesAsync(t *testing.T) {
 		t.Fatal("llm was not started asynchronously")
 	}
 	close(llmRelease)
-	completionMessage := waitForWeChatTextMessage(t, sentEvents, func(message notifier.WeChatWorkTextMessage) bool {
+	completionMessage := waitForWeChatTextMessage(t, sentEvents, func(message notifier.ChannelTextMessage) bool {
 		return strings.Contains(message.Content, "异步回复")
 	})
 	if !strings.Contains(completionMessage.Content, "异步回复") {
@@ -2398,7 +2398,7 @@ func TestAgentWorkerProcessesQueuedTurnAndReleasesLease(t *testing.T) {
 			Model:    "worker-model",
 			Content:  "Worker 已完成任务",
 		}}),
-		WithAgentConversationSender(&fakeAgentConversationSender{result: notifier.WeChatWorkSendResult{MessageID: "worker-reply-1"}}),
+		WithAgentConversationSender(&fakeAgentConversationSender{result: notifier.ChannelSendResult{MessageID: "worker-reply-1"}}),
 		WithAgentConversationNow(func() time.Time { return now }),
 		WithAgentConversationPublicBaseURL("https://messagefeed.example"),
 	)
@@ -2428,7 +2428,7 @@ func TestAgentWorkerProcessesQueuedTurnAndReleasesLease(t *testing.T) {
 
 func TestAgentConversationServiceSendsWeChatProgressNotificationWithAudit(t *testing.T) {
 	repository := newFakeAgentConversationRepository()
-	sender := &fakeAgentConversationSender{result: notifier.WeChatWorkSendResult{MessageID: "wx-progress-1"}}
+	sender := &fakeAgentConversationSender{result: notifier.ChannelSendResult{MessageID: "wx-progress-1"}}
 	service := NewAgentConversationService(
 		repository,
 		WithAgentConversationSender(sender),
@@ -2454,7 +2454,7 @@ func TestAgentConversationServiceSendsWeChatProgressNotificationWithAudit(t *tes
 		domain.ExternalAccount{UserID: 1},
 		domain.AgentSession{ID: 2},
 		domain.AgentTurn{ID: 3},
-		ReceiveWeChatWorkAppMessageInput{
+		ReceiveChannelMessageInput{
 			Provider:          domain.AgentProviderWeChatWorkApp,
 			ProviderMessageID: "msg-progress",
 			ExternalUserID:    "zhangsan",
@@ -2492,7 +2492,7 @@ func TestAgentConversationServiceSendsWeChatProgressNotificationWithAudit(t *tes
 func TestAgentConversationServiceFallsBackToTextWhenProgressTemplateFails(t *testing.T) {
 	repository := newFakeAgentConversationRepository()
 	sender := &fakeAgentConversationSender{
-		result:      notifier.WeChatWorkSendResult{MessageID: "wx-progress-fallback"},
+		result:      notifier.ChannelSendResult{MessageID: "wx-progress-fallback"},
 		templateErr: domain.NewAppError(domain.ErrorKindUnavailable, "template_failed", "template failed", "test", true, nil),
 	}
 	service := NewAgentConversationService(
@@ -2513,7 +2513,7 @@ func TestAgentConversationServiceFallsBackToTextWhenProgressTemplateFails(t *tes
 		domain.ExternalAccount{UserID: 1},
 		domain.AgentSession{ID: 2},
 		domain.AgentTurn{ID: 3},
-		ReceiveWeChatWorkAppMessageInput{
+		ReceiveChannelMessageInput{
 			Provider:          domain.AgentProviderWeChatWorkApp,
 			ProviderMessageID: "msg-progress-fallback",
 			ExternalUserID:    "zhangsan",
@@ -2544,8 +2544,8 @@ func TestAgentConversationServiceFallsBackToTextWhenProgressTemplateFails(t *tes
 func TestAgentConversationServiceSendsPeriodicProgressNotification(t *testing.T) {
 	repository := newFakeAgentConversationRepository()
 	sender := &fakeAgentConversationSender{
-		result:     notifier.WeChatWorkSendResult{MessageID: "wx-periodic-progress"},
-		sentEvents: make(chan notifier.WeChatWorkTextMessage, 4),
+		result:     notifier.ChannelSendResult{MessageID: "wx-periodic-progress"},
+		sentEvents: make(chan notifier.ChannelTextMessage, 4),
 	}
 	service := NewAgentConversationService(
 		repository,
@@ -2575,7 +2575,7 @@ func TestAgentConversationServiceSendsPeriodicProgressNotification(t *testing.T)
 		domain.ExternalAccount{UserID: 1},
 		domain.AgentSession{ID: 2},
 		domain.AgentTurn{ID: 3},
-		ReceiveWeChatWorkAppMessageInput{
+		ReceiveChannelMessageInput{
 			Provider:          domain.AgentProviderWeChatWorkApp,
 			ProviderMessageID: "msg-periodic",
 			ExternalUserID:    "zhangsan",
@@ -2584,7 +2584,7 @@ func TestAgentConversationServiceSendsPeriodicProgressNotification(t *testing.T)
 	)
 	defer stop()
 
-	message := waitForWeChatTextMessage(t, sender.sentEvents, func(message notifier.WeChatWorkTextMessage) bool {
+	message := waitForWeChatTextMessage(t, sender.sentEvents, func(message notifier.ChannelTextMessage) bool {
 		return strings.Contains(message.Content, "https://messagefeed.example/agent/plans/12")
 	})
 	if !strings.Contains(message.Content, "检索历史") || strings.Contains(message.Content, "{") || strings.Contains(message.Content, "trace") || strings.Contains(message.Content, "权限：") {
@@ -2856,7 +2856,7 @@ func TestAgentConversationServiceAppliesCapabilityPolicyToPlan(t *testing.T) {
 	repository.plans = append(repository.plans, plan)
 	service := NewAgentConversationService(repository, WithAgentConversationNow(func() time.Time { return now }))
 
-	updated, err := service.applyCapabilityPolicyToPlan(context.Background(), 1, 2, 3, plan, ReceiveWeChatWorkAppMessageInput{RequestID: "req-1"})
+	updated, err := service.applyCapabilityPolicyToPlan(context.Background(), 1, 2, 3, plan, ReceiveChannelMessageInput{RequestID: "req-1"})
 	if err != nil {
 		t.Fatalf("applyCapabilityPolicyToPlan() error = %v", err)
 	}
@@ -2882,7 +2882,7 @@ func TestAgentConversationServiceSkipsWebProgressNotification(t *testing.T) {
 		domain.ExternalAccount{UserID: 1},
 		domain.AgentSession{ID: 2},
 		domain.AgentTurn{ID: 3},
-		ReceiveWeChatWorkAppMessageInput{Provider: domain.AgentProviderWeb, ExternalUserID: "user:1"},
+		ReceiveChannelMessageInput{Provider: domain.AgentProviderWeb, ExternalUserID: "user:1"},
 		domain.AgentPlan{ID: 9, UserID: 1, Status: domain.AgentPlanStatusExecuting},
 		"started",
 		"工作已开始",
@@ -2937,7 +2937,7 @@ func TestAgentConversationServiceInjectsReadOnlyCapabilityContextWithoutPublishi
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	_, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	_, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-capability",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -2995,7 +2995,7 @@ func TestAgentConversationServiceUsesSelectedActiveSession(t *testing.T) {
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-selected-session",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -3036,7 +3036,7 @@ func TestAgentConversationServiceInjectsRecentConversationWindowWithoutCurrentTu
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	_, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	_, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-recent-window",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -3095,7 +3095,7 @@ func TestAgentConversationServiceExecutesConversationHistoryToolCall(t *testing.
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-tool-history",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -3158,7 +3158,7 @@ func TestAgentConversationServiceHistoryToolReturnsEarliestBoundary(t *testing.T
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-earliest-history",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -3217,7 +3217,7 @@ func TestAgentConversationServiceHistoryToolUsesTimeRange(t *testing.T) {
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	if _, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	if _, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-time-range-history",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -3260,7 +3260,7 @@ func TestAgentConversationServiceScheduleMessageRequiresConfirmation(t *testing.
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	if _, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	if _, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-schedule-confirm",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -3285,7 +3285,7 @@ func TestAgentConversationServicePlanStartedFeedbackUsesTemplateSource(t *testin
 		AllowedScopes: []string{"web.search"},
 		UpdatedAt:     now,
 	}
-	reply := service.generateAgentWeChatFeedbackText(context.Background(), agentWeChatFeedbackRequest{
+	reply := service.generateAgentFeedbackText(context.Background(), agentFeedbackRequest{
 		Stage:       "started",
 		Plan:        plan,
 		ProgressURL: service.agentPlanURL(plan.ID),
@@ -3303,7 +3303,7 @@ func TestAgentConversationServicePlanStartedFeedbackUsesTemplateSource(t *testin
 func TestAgentConversationServiceTaskAcceptedFeedbackUsesTemplateText(t *testing.T) {
 	now := time.Date(2026, 7, 4, 20, 30, 0, 0, time.UTC)
 	repository := newFakeAgentConversationRepository()
-	sender := &fakeAgentConversationSender{result: notifier.WeChatWorkSendResult{MessageID: "wx-accepted-generated"}}
+	sender := &fakeAgentConversationSender{result: notifier.ChannelSendResult{MessageID: "wx-accepted-generated"}}
 	llmClient := &fakeAgentConversationLLM{
 		feedbackResponses: []llm.ChatResponse{
 			{Provider: "openai_compatible", Model: "feedback-model", Content: "我先接住这个任务，开始处理。"},
@@ -3321,7 +3321,7 @@ func TestAgentConversationServiceTaskAcceptedFeedbackUsesTemplateText(t *testing
 		domain.ExternalAccount{UserID: 1},
 		domain.AgentSession{ID: 2},
 		domain.AgentTurn{ID: 3},
-		ReceiveWeChatWorkAppMessageInput{
+		ReceiveChannelMessageInput{
 			Provider:          domain.AgentProviderWeChatWorkApp,
 			ProviderMessageID: "msg-accepted-generated",
 			ExternalUserID:    "zhangsan",
@@ -3371,7 +3371,7 @@ func TestAgentConversationServiceFeedbackMarksThinkingTimeout(t *testing.T) {
 	now := time.Date(2026, 6, 28, 18, 0, 0, 0, time.UTC)
 	service := NewAgentConversationService(newFakeAgentConversationRepository(), WithAgentConversationNow(func() time.Time { return now }))
 	cause := domain.NewAppError(domain.ErrorKindUnavailable, "llm_thinking_timeout", "model thinking timed out", "test", true, context.DeadlineExceeded)
-	reply := service.generateAgentWeChatFeedbackText(context.Background(), agentWeChatFeedbackRequest{
+	reply := service.generateAgentFeedbackText(context.Background(), agentFeedbackRequest{
 		Stage: "failed",
 		Plan: domain.AgentPlan{
 			ID:        8,
@@ -3408,7 +3408,7 @@ func TestAgentConversationServiceTemplateFeedbackUsesPlainText(t *testing.T) {
 		WithAgentConversationNow(func() time.Time { return now }),
 		WithAgentConversationLLM(llmClient),
 	)
-	reply := service.generateAgentWeChatFeedbackText(context.Background(), agentWeChatFeedbackRequest{
+	reply := service.generateAgentFeedbackText(context.Background(), agentFeedbackRequest{
 		Stage: "started",
 		Plan: domain.AgentPlan{
 			ID:        9,
@@ -3434,7 +3434,7 @@ func TestAgentFeedbackHidesProtocolFields(test *testing.T) {
 		"context deadline exceeded",
 		"database internal request failed",
 	} {
-		data := (agentWeChatFeedbackRequest{Stage: "failed", ErrorText: failure}).templateData()
+		data := (agentFeedbackRequest{Stage: "failed", ErrorText: failure}).templateData()
 		if data.Error == "" || strings.Contains(data.Error, failure) || strings.ContainsAny(data.Error, "{}") || strings.Contains(data.Error, "resp_") {
 			test.Fatal("失败提示包含内部协议内容")
 		}
@@ -3448,7 +3448,7 @@ func TestAgentConversationServiceApprovalRequiredReplyUsesGeneratedFeedback(t *t
 		WithAgentConversationPublicBaseURL("https://messagefeed.example"),
 		WithAgentConversationNow(func() time.Time { return now }),
 	)
-	reply := service.approvalRequiredReply(context.Background(), ReceiveWeChatWorkAppMessageInput{TextContent: "approve"}, domain.AgentPlan{
+	reply := service.approvalRequiredReply(context.Background(), ReceiveChannelMessageInput{TextContent: "approve"}, domain.AgentPlan{
 		ID:            11,
 		Status:        domain.AgentPlanStatusAwaitingApproval,
 		Summary:       "发送外部通知",
@@ -3493,7 +3493,7 @@ func TestAgentConversationServiceScheduleMessageCreatesNotificationJobWhenConfir
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	if _, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	if _, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-schedule-create",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -3546,7 +3546,7 @@ func TestAgentConversationServiceScheduleMessageCreatesFromNormalizedConfirmatio
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	if _, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	if _, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-schedule-normalized-confirm",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -3596,7 +3596,7 @@ func TestAgentConversationServiceSendsFallbackWhenScheduleCreationFails(t *testi
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-schedule-write-failed",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -3633,7 +3633,7 @@ func TestAgentConversationServiceFailsTurnWhenPlanCreationFails(t *testing.T) {
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-plan-json-failed",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -3673,7 +3673,7 @@ func TestAgentConversationServiceCreatesPlanWhenMainPlanningFails(t *testing.T) 
 		WithAgentConversationPublicBaseURL("https://messagefeed.example"),
 	)
 
-	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "msg-main-plan-failed",
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -4868,7 +4868,7 @@ func testAgentExternalAccount(now time.Time) domain.ExternalAccount {
 	}
 }
 
-func waitForWeChatTextMessage(t *testing.T, messages <-chan notifier.WeChatWorkTextMessage, match func(notifier.WeChatWorkTextMessage) bool) notifier.WeChatWorkTextMessage {
+func waitForWeChatTextMessage(t *testing.T, messages <-chan notifier.ChannelTextMessage, match func(notifier.ChannelTextMessage) bool) notifier.ChannelTextMessage {
 	t.Helper()
 	deadline := time.After(2 * time.Second)
 	for {
@@ -5320,20 +5320,20 @@ func compactTestStrings(values []string) []string {
 type fakeAgentConversationSender struct {
 	calls          int
 	templateCalls  int
-	sent           notifier.WeChatWorkTextMessage
-	sentTemplate   notifier.WeChatWorkTemplateCardMessage
-	sentMessages   []notifier.WeChatWorkTextMessage
-	sentTemplates  []notifier.WeChatWorkTemplateCardMessage
-	result         notifier.WeChatWorkSendResult
-	templateResult notifier.WeChatWorkSendResult
+	sent           notifier.ChannelTextMessage
+	sentTemplate   notifier.ChannelTemplateCardMessage
+	sentMessages   []notifier.ChannelTextMessage
+	sentTemplates  []notifier.ChannelTemplateCardMessage
+	result         notifier.ChannelSendResult
+	templateResult notifier.ChannelSendResult
 	err            error
 	templateErr    error
-	sentEvents     chan notifier.WeChatWorkTextMessage
+	sentEvents     chan notifier.ChannelTextMessage
 	sentSignal     chan struct{}
 	sentOnce       sync.Once
 }
 
-func (f *fakeAgentConversationSender) SendText(_ context.Context, message notifier.WeChatWorkTextMessage) (notifier.WeChatWorkSendResult, error) {
+func (f *fakeAgentConversationSender) SendText(_ context.Context, message notifier.ChannelTextMessage) (notifier.ChannelSendResult, error) {
 	f.calls++
 	f.sent = message
 	f.sentMessages = append(f.sentMessages, message)
@@ -5344,20 +5344,20 @@ func (f *fakeAgentConversationSender) SendText(_ context.Context, message notifi
 		f.sentOnce.Do(func() { close(f.sentSignal) })
 	}
 	if f.err != nil {
-		return notifier.WeChatWorkSendResult{}, f.err
+		return notifier.ChannelSendResult{}, f.err
 	}
 	return f.result, nil
 }
 
-func (f *fakeAgentConversationSender) SendTemplateCard(_ context.Context, message notifier.WeChatWorkTemplateCardMessage) (notifier.WeChatWorkSendResult, error) {
+func (f *fakeAgentConversationSender) SendTemplateCard(_ context.Context, message notifier.ChannelTemplateCardMessage) (notifier.ChannelSendResult, error) {
 	f.templateCalls++
 	f.sentTemplate = message
 	f.sentTemplates = append(f.sentTemplates, message)
 	if f.templateErr != nil {
-		return notifier.WeChatWorkSendResult{}, f.templateErr
+		return notifier.ChannelSendResult{}, f.templateErr
 	}
 	if f.sentEvents != nil {
-		f.sentEvents <- notifier.WeChatWorkTextMessage{ToUser: message.ToUser, Content: message.FallbackText}
+		f.sentEvents <- notifier.ChannelTextMessage{ToUser: message.ToUser, Content: message.FallbackText}
 	}
 	if f.sentSignal != nil {
 		f.sentOnce.Do(func() { close(f.sentSignal) })

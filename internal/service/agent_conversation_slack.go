@@ -45,7 +45,7 @@ func (s *AgentConversationService) ReceiveSlackEvent(ctx context.Context, event 
 	if event.ChannelID != "" && event.MessageTS != "" {
 		providerMsgID = fmt.Sprintf("slack:%s:%s:%s", event.TeamID, event.ChannelID, event.MessageTS)
 	}
-	result, err := s.ReceiveSlackMessage(ctx, ReceiveWeChatWorkAppMessageInput{
+	result, err := s.ReceiveSlackMessage(ctx, ReceiveChannelMessageInput{
 		Provider:          domain.AgentProviderSlack,
 		ProviderMessageID: providerMsgID,
 		CorpID:            event.TeamID,
@@ -70,18 +70,18 @@ type slackInboundStore interface {
 }
 
 // ReceiveSlackMessage 接收 Slack 群聊 @ 与私聊消息，复用现有幂等入库、会话与 Agent 执行管线。
-func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, input ReceiveWeChatWorkAppMessageInput) (ReceiveWeChatWorkAppMessageResult, error) {
+func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, input ReceiveChannelMessageInput) (ReceiveChannelMessageResult, error) {
 	startedAt := time.Now()
 	if s == nil || s.repository == nil {
 		metrics.AgentTurnsTotal.WithLabelValues(domain.AgentProviderSlack, "failed").Inc()
 		metrics.AgentTurnDuration.WithLabelValues(domain.AgentProviderSlack, "failed").Observe(time.Since(startedAt).Seconds())
-		return ReceiveWeChatWorkAppMessageResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_conversation_unavailable", "agent conversation service is unavailable", "service.agent.receive_slack", true, nil)
+		return ReceiveChannelMessageResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_conversation_unavailable", "agent conversation service is unavailable", "service.agent.receive_slack", true, nil)
 	}
 	if strings.TrimSpace(input.ChatID) == "" || strings.TrimSpace(input.ThreadTS) == "" {
-		return ReceiveWeChatWorkAppMessageResult{}, fmt.Errorf("%w: Slack channel and thread are required", domain.ErrInvalidInput)
+		return ReceiveChannelMessageResult{}, fmt.Errorf("%w: Slack channel and thread are required", domain.ErrInvalidInput)
 	}
 	input.Provider = domain.AgentProviderSlack
-	input = normalizeReceiveWeChatWorkInput(input)
+	input = normalizeReceiveChannelInput(input)
 	if input.MsgType == "" {
 		input.MsgType = "text"
 	}
@@ -101,37 +101,37 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 		observability.EndSpan(span, opErr)
 	}()
 
-	if err := validateReceiveWeChatWorkInput(input); err != nil {
+	if err := validateReceiveChannelInput(input); err != nil {
 		status = "failed"
 		opErr = err
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "failed").Inc()
-		return ReceiveWeChatWorkAppMessageResult{}, err
+		return ReceiveChannelMessageResult{}, err
 	}
 
 	if !s.isSlackUserAllowed(input.ExternalUserID) {
 		status = "unauthorized"
 		reply := "当前 Slack 账号不在 messageFeed 允许名单中，无法触发 Agent。"
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "unauthorized").Inc()
-		return ReceiveWeChatWorkAppMessageResult{Reply: reply, BindingRequired: true}, nil
+		return ReceiveChannelMessageResult{Reply: reply, BindingRequired: true}, nil
 	}
 
 	now := s.now().UTC()
 	if s.resolver == nil {
 		status = "failed"
 		opErr = fmt.Errorf("slack account resolver is unavailable")
-		return ReceiveWeChatWorkAppMessageResult{}, opErr
+		return ReceiveChannelMessageResult{}, opErr
 	}
 	account, err := s.resolver.ResolveExternalAccount(ctx, domain.AgentProviderSlack, input.CorpID, input.AgentID, input.ExternalUserID)
 	if domain.ClassifyError(err) == domain.ErrorKindNotFound || (err == nil && account.BindingStatus != domain.ExternalAccountBindingStatusActive) {
 		status = "unauthorized"
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "unauthorized").Inc()
-		return ReceiveWeChatWorkAppMessageResult{Reply: "当前 Slack 账号需要完成 messageFeed 账号绑定。", BindingRequired: true}, nil
+		return ReceiveChannelMessageResult{Reply: "当前 Slack 账号需要完成 messageFeed 账号绑定。", BindingRequired: true}, nil
 	}
 	if err != nil {
 		status = "failed"
 		opErr = err
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "failed").Inc()
-		return ReceiveWeChatWorkAppMessageResult{}, err
+		return ReceiveChannelMessageResult{}, err
 	}
 	admission := s.agentTaskAdmissionDecision(ctx, account.UserID, "slack", 0)
 	if !admission.Allowed {
@@ -148,14 +148,14 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 			CreatedAt: now,
 		})
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "throttled").Inc()
-		return ReceiveWeChatWorkAppMessageResult{ExternalAccount: account, Reply: reply}, nil
+		return ReceiveChannelMessageResult{ExternalAccount: account, Reply: reply}, nil
 	}
 
 	store, ok := s.repository.(slackInboundStore)
 	if !ok {
 		status = "failed"
 		opErr = fmt.Errorf("slack inbound queue is unavailable")
-		return ReceiveWeChatWorkAppMessageResult{}, opErr
+		return ReceiveChannelMessageResult{}, opErr
 	}
 	inbound, session, turn, err := store.EnqueueSlackInbound(ctx, domain.AgentInboundMessage{
 		UserID:            account.UserID,
@@ -191,12 +191,12 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 		status = "failed"
 		opErr = err
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "failed").Inc()
-		return ReceiveWeChatWorkAppMessageResult{}, err
+		return ReceiveChannelMessageResult{}, err
 	}
 	if turn.ID == 0 {
 		status = "duplicate"
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "duplicate").Inc()
-		return ReceiveWeChatWorkAppMessageResult{
+		return ReceiveChannelMessageResult{
 			ExternalAccount: account,
 			InboundMessage:  inbound,
 			Duplicate:       true,
@@ -226,7 +226,7 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 		CreatedAt: now,
 	})
 
-	return ReceiveWeChatWorkAppMessageResult{
+	return ReceiveChannelMessageResult{
 		ExternalAccount: account,
 		InboundMessage:  inbound,
 		Session:         session,
@@ -243,7 +243,7 @@ func (s *AgentConversationService) isSlackUserAllowed(externalUserID string) boo
 	return ok
 }
 
-func (s *AgentConversationService) sendSlackReply(ctx context.Context, channelID string, reply string) (notifier.WeChatWorkSendResult, int, error) {
+func (s *AgentConversationService) sendSlackReply(ctx context.Context, channelID string, reply string) (notifier.ChannelSendResult, int, error) {
 	chunks := splitUTF8Bytes(reply, notifier.SlackTextByteLimit)
 	ctx, span := observability.StartSpan(ctx, "service.agent.send_slack_reply",
 		attribute.Int("agent.reply_chunks", len(chunks)),
@@ -261,13 +261,13 @@ func (s *AgentConversationService) sendSlackReply(ctx context.Context, channelID
 		observability.EndSpan(span, sendErr)
 	}()
 
-	var lastResult notifier.WeChatWorkSendResult
+	var lastResult notifier.ChannelSendResult
 	for i, chunk := range chunks {
 		res, err := s.slackSender.PostMessage(sendCtx, notifier.SlackMessage{
 			Channel: strings.TrimSpace(channelID),
 			Text:    chunk,
 		})
-		lastResult = notifier.WeChatWorkSendResult{
+		lastResult = notifier.ChannelSendResult{
 			MessageID:    res.TS,
 			ResponseBody: res.ResponseBody,
 		}
@@ -279,10 +279,10 @@ func (s *AgentConversationService) sendSlackReply(ctx context.Context, channelID
 	return lastResult, len(chunks), nil
 }
 
-func (s *AgentConversationService) sendSlackFinalReportDelivery(ctx context.Context, input ReceiveWeChatWorkAppMessageInput, reply string) (agentWeChatFinalReportDeliveryResult, error) {
+func (s *AgentConversationService) sendSlackFinalReportDelivery(ctx context.Context, input ReceiveChannelMessageInput, reply string) (agentFinalReportDeliveryResult, error) {
 	text := strings.TrimSpace(reply)
 	chunks := splitUTF8Bytes(text, notifier.SlackTextByteLimit)
-	result := agentWeChatFinalReportDeliveryResult{
+	result := agentFinalReportDeliveryResult{
 		DeliveryMode:   "slack_top_level",
 		TemplateStatus: "unsupported",
 		TextStatus:     "not_attempted",

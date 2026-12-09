@@ -572,18 +572,7 @@ export interface AgentProductionDrill {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatAction {
-  key: string
-  label: string
-  url: string
-  fallback: string
-}
 
-export interface AgentWeChatComponentSet {
-  mode: string
-  summary: string
-  actions: AgentWeChatAction[]
-}
 
 export interface AgentLoadTestMetrics {
   users: number
@@ -603,11 +592,6 @@ export interface AgentLoadTestSummary {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatCallbackReadiness {
-  status: string
-  summary: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentWriteSandbox {
   status: string
@@ -631,19 +615,7 @@ export interface AgentRealIntegration {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatNativeAction {
-  key: string
-  label: string
-  style: string
-  url: string
-  fallback: string
-}
 
-export interface AgentWeChatNativeActionSet {
-  mode: string
-  summary: string
-  actions: AgentWeChatNativeAction[]
-}
 
 export interface AgentWriteLeastPrivilege {
   status: string
@@ -660,22 +632,7 @@ export interface AgentOpsAcceptance {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatNativeButton {
-  key: string
-  label: string
-  style: string
-  url: string
-  fallback: string
-}
 
-export interface AgentWeChatNativePayload {
-  status: string
-  summary: string
-  message_type: string
-  fallback_text: string
-  buttons: AgentWeChatNativeButton[]
-  payload: Record<string, unknown>
-}
 
 export interface AgentWriteGrayPolicy {
   status: string
@@ -714,14 +671,6 @@ export interface AgentLaunchDrillRecord {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatNativeIntegration {
-  status: string
-  summary: string
-  risks: string[]
-  blockers: string[]
-  next_action: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentWriteReplay {
   status: string
@@ -779,7 +728,7 @@ export interface AgentButtonLoop {
   status: string
   summary: string
   fallback_text: string
-  actions: AgentWeChatNativeButton[]
+  actions: Array<{ key: string; label: string; url: string; fallback: string; kind: string; status: string }>
   checks: AgentDeploymentCheck[]
 }
 
@@ -888,11 +837,6 @@ export interface AgentButtonDirectControl {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatE2EAcceptance {
-  status: string
-  summary: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentReleaseWindowReadiness {
   status: string
@@ -960,18 +904,6 @@ export interface AgentWriteGrayReview {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatAcceptanceReview {
-  status: string
-  summary: string
-  entry_status: string
-  progress_status: string
-  button_control_status: string
-  web_sync_status: string
-  final_report_status: string
-  failure_fallback_status: string
-  next_action: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentOperationsDailyClosure {
   status: string
@@ -1022,19 +954,6 @@ export interface AgentWriteRamp {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatSignoff {
-  status: string
-  summary: string
-  signoff_state: string
-  entry_confirmed: string
-  progress_confirmed: string
-  button_control_confirmed: string
-  web_sync_confirmed: string
-  final_report_confirmed: string
-  failure_fallback_confirmed: string
-  audit_event: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentOperationsHandoff {
   status: string
@@ -1089,20 +1008,6 @@ export interface AgentWriteRampPolicy {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatFinalReport {
-  status: string
-  summary: string
-  completion_notice_status: string
-  final_report_entry: string
-  failure_summary: string
-  delivery_status: string
-  template_status: string
-  text_status: string
-  progress_url: string
-  next_action: string
-  audit_event: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentLaunchRuntimeOverview {
   status: string
@@ -1154,16 +1059,6 @@ export interface AgentWriteRampRecommendation {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatUserFeedback {
-  status: string
-  summary: string
-  completion_feedback: string
-  failure_feedback: string
-  button_feedback: string
-  web_tracking_feedback: string
-  next_action: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentOperationsRuntimeClosure {
   status: string
@@ -1212,17 +1107,6 @@ export interface AgentWriteRampStage {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatFeedbackLoop {
-  status: string
-  summary: string
-  completion_state: string
-  failure_state: string
-  button_state: string
-  web_trace_state: string
-  processing_state: string
-  next_action: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentOperationsClosedLoop {
   status: string
@@ -1270,16 +1154,6 @@ export interface AgentWriteStageRecord {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatFeedbackTicket {
-  status: string
-  summary: string
-  ticket_type: string
-  processing_state: string
-  owner_entry: string
-  user_next_action: string
-  audit_event: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentOperationsHandling {
   status: string
@@ -1442,17 +1316,6 @@ export interface AgentOpsExecutionRecord {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatApprovalCallback {
-  status: string
-  summary: string
-  callback_key: string
-  source: string
-  decision: string
-  signature: string
-  storage_state: string
-  fallback_path: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentFeedbackSLAReport {
   status: string
@@ -1550,17 +1413,6 @@ export interface AgentDualEndProgressEvidence {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatProgressCard {
-  status: string
-  summary: string
-  card_key: string
-  phase_status: string
-  progress_percent: number
-  detail_entry: string
-  actions: AgentButtonCallbackAction[]
-  fallback_text: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentWebEvidenceInteraction {
   status: string
@@ -1610,17 +1462,6 @@ export interface AgentDualEndInteraction {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatTemplateRender {
-  status: string
-  summary: string
-  template_key: string
-  render_status: string
-  phase_fields: string[]
-  button_fields: string[]
-  fallback_text: string
-  send_entry: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentWebEvidenceRoute {
   status: string
@@ -1670,19 +1511,6 @@ export interface AgentDualEndInteractionLaunch {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatTemplateSend {
-  status: string
-  summary: string
-  message_type: string
-  title: string
-  phase_fields: string[]
-  button_fields: string[]
-  fallback_text: string
-  send_entry: string
-  send_result: string
-  audit_event: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentWebEvidenceDetailView {
   status: string
@@ -1737,17 +1565,6 @@ export interface AgentDualEndRealInteraction {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatTemplateIntegration {
-  status: string
-  summary: string
-  send_path: string
-  template_status: string
-  fallback_status: string
-  degrade_strategy: string
-  message_id_readback: string
-  audit_evidence: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentWebEvidenceInteractionDetail {
   status: string
@@ -1794,17 +1611,6 @@ export interface AgentDualEndRunLoop {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatTemplatePilot {
-  status: string
-  summary: string
-  pilot_batch: string
-  target_scope: string
-  template_status: string
-  fallback_hit: string
-  message_id_status: string
-  audit_evidence: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentWebEvidenceUserAction {
   status: string
@@ -1853,17 +1659,6 @@ export interface AgentDualEndTaskClosure {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatTemplatePilotMetric {
-  status: string
-  summary: string
-  batch_id: string
-  target_user_scope: string
-  send_status: string
-  fallback_count: number
-  message_id_status: string
-  audit_ref: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentWebEvidenceOperation {
   status: string
@@ -1917,19 +1712,6 @@ export interface AgentRealInteractionAutomation {
   checks: AgentDeploymentCheck[]
 }
 
-export interface AgentWeChatWebProgressLink {
-  status: string
-  summary: string
-  progress_url: string
-  url_source: string
-  delivery_channel: string
-  template_status: string
-  fallback_status: string
-  browser_target: string
-  audit_ref: string
-  next_action: string
-  checks: AgentDeploymentCheck[]
-}
 
 export interface AgentCallbackReplayInput {
   plan_id?: number
@@ -1954,20 +1736,15 @@ export interface AgentTaskListResult {
   trend_snapshot: AgentTrendSnapshot
   deployment: AgentDeploymentVerification
   drill: AgentProductionDrill
-  wechat_components: AgentWeChatComponentSet
   load_test: AgentLoadTestSummary
-  wechat_callback: AgentWeChatCallbackReadiness
   write_sandbox: AgentWriteSandbox
   e2e: AgentE2EAcceptance
   real_integration: AgentRealIntegration
-  wechat_native: AgentWeChatNativeActionSet
   write_least_privilege: AgentWriteLeastPrivilege
   ops_acceptance: AgentOpsAcceptance
-  wechat_native_payload: AgentWeChatNativePayload
   write_gray: AgentWriteGrayPolicy
   alert_channel: AgentAlertChannel
   launch_drill: AgentLaunchDrillRecord
-  wechat_native_integration: AgentWeChatNativeIntegration
   write_replay: AgentWriteReplay
   launch_approval: AgentLaunchApproval
   daily_report: AgentDailyReport
@@ -1982,39 +1759,32 @@ export interface AgentTaskListResult {
   daily_send: AgentDailySend
   monitor_alert: AgentMonitorAlertDrill
   button_direct_control: AgentButtonDirectControl
-  wechat_e2e: AgentWeChatE2EAcceptance
   release_window: AgentReleaseWindowReadiness
   write_gray_expansion: AgentWriteGrayExpansion
   external_monitor: AgentExternalMonitorIntegration
   release_window_execution: AgentReleaseWindowExecution
   external_monitor_runtime: AgentExternalMonitorRuntime
   write_gray_review: AgentWriteGrayReview
-  wechat_acceptance_review: AgentWeChatAcceptanceReview
   operations_daily_closure: AgentOperationsDailyClosure
   production_release: AgentProductionRelease
   external_monitor_config: AgentExternalMonitorConfig
   write_ramp: AgentWriteRamp
-  wechat_signoff: AgentWeChatSignoff
   operations_handoff: AgentOperationsHandoff
   production_execution: AgentProductionExecution
   monitor_integration: AgentMonitorIntegration
   write_ramp_policy: AgentWriteRampPolicy
-  wechat_final_report: AgentWeChatFinalReport
   launch_runtime_overview: AgentLaunchRuntimeOverview
   runtime_parameters: AgentRuntimeParameters
   monitor_readback: AgentMonitorReadback
   write_ramp_recommendation: AgentWriteRampRecommendation
-  wechat_user_feedback: AgentWeChatUserFeedback
   operations_runtime_closure: AgentOperationsRuntimeClosure
   ops_panel_config: AgentOpsPanelConfig
   monitor_auto_report: AgentMonitorAutoReport
   write_ramp_stage: AgentWriteRampStage
-  wechat_feedback_loop: AgentWeChatFeedbackLoop
   operations_closed_loop: AgentOperationsClosedLoop
   ops_dashboard_interaction: AgentOpsDashboardInteraction
   alert_dedupe_escalation: AgentAlertDedupeEscalation
   write_stage_record: AgentWriteStageRecord
-  wechat_feedback_ticket: AgentWeChatFeedbackTicket
   operations_handling: AgentOperationsHandling
   ops_action_definition: AgentOpsActionDefinition
   alert_escalation_policy: AgentAlertEscalationPolicy
@@ -2027,7 +1797,6 @@ export interface AgentTaskListResult {
   feedback_ticket_sla: AgentFeedbackTicketSLA
   operations_execution: AgentOperationsExecution
   ops_execution_record: AgentOpsExecutionRecord
-  wechat_approval_callback: AgentWeChatApprovalCallback
   feedback_sla_report: AgentFeedbackSLAReport
   alert_auto_recovery: AgentAlertAutoRecovery
   operations_evidence: AgentOperationsEvidence
@@ -2036,37 +1805,30 @@ export interface AgentTaskListResult {
   callback_replay_tool: AgentCallbackReplayTool
   recovery_policy_config: AgentRecoveryPolicyConfig
   dual_end_progress_evidence: AgentDualEndProgressEvidence
-  wechat_progress_card: AgentWeChatProgressCard
   web_evidence_interaction: AgentWebEvidenceInteraction
   callback_replay_permission: AgentCallbackReplayPermission
   recovery_policy_audit: AgentRecoveryPolicyAudit
   dual_end_interaction: AgentDualEndInteraction
-  wechat_template_render: AgentWeChatTemplateRender
   web_evidence_route: AgentWebEvidenceRoute
   callback_replay_approval: AgentCallbackReplayApproval
   recovery_policy_persist: AgentRecoveryPolicyPersist
   dual_end_interaction_launch: AgentDualEndInteractionLaunch
-  wechat_template_send: AgentWeChatTemplateSend
   web_evidence_detail_view: AgentWebEvidenceDetailView
   callback_replay_execution: AgentCallbackReplayExecution
   recovery_policy_version: AgentRecoveryPolicyVersion
   dual_end_real_interaction: AgentDualEndRealInteraction
-  wechat_template_integration: AgentWeChatTemplateIntegration
   web_evidence_interaction_detail: AgentWebEvidenceInteractionDetail
   callback_replay_safety_audit: AgentCallbackReplaySafetyAudit
   recovery_policy_gray_release: AgentRecoveryPolicyGrayRelease
   dual_end_run_loop: AgentDualEndRunLoop
-  wechat_template_pilot: AgentWeChatTemplatePilot
   web_evidence_user_action: AgentWebEvidenceUserAction
   callback_replay_result_trace: AgentCallbackReplayResultTrace
   recovery_policy_automation: AgentRecoveryPolicyAutomation
   dual_end_task_closure: AgentDualEndTaskClosure
-  wechat_template_pilot_metric: AgentWeChatTemplatePilotMetric
   web_evidence_operation: AgentWebEvidenceOperation
   callback_replay_result_query: AgentCallbackReplayResultQuery
   recovery_automation_execution: AgentRecoveryAutomationExecution
   real_interaction_automation: AgentRealInteractionAutomation
-  wechat_web_progress_link: AgentWeChatWebProgressLink
   report: AgentTaskReport
 }
 

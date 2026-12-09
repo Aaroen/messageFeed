@@ -41,7 +41,7 @@ func TestSlackSkipsTaskAcceptanceAndPlanProgress(t *testing.T) {
 		slackSender:            &notifier.SlackClient{},
 		progressNotifyInterval: time.Minute,
 	}
-	input := ReceiveWeChatWorkAppMessageInput{Provider: domain.AgentProviderSlack, ChatID: "D123"}
+	input := ReceiveChannelMessageInput{Provider: domain.AgentProviderSlack, ChatID: "D123"}
 	account := domain.ExternalAccount{UserID: 1}
 	session := domain.AgentSession{ID: 2}
 	turn := domain.AgentTurn{ID: 3}
@@ -64,7 +64,7 @@ func TestReceiveSlackMessageRequiresBindingWithoutAllowlist(t *testing.T) {
 		repo,
 		WithAgentConversationExternalAccountResolver(&fakeAgentExternalAccountResolver{err: domain.ErrNotFound}),
 	)
-	result, err := svc.ReceiveSlackMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	result, err := svc.ReceiveSlackMessage(context.Background(), ReceiveChannelMessageInput{
 		ProviderMessageID: "slack:T123:C123:1700000100.000100", CorpID: "T123", AgentID: "U123",
 		ExternalUserID: "U456", ChatID: "C123", ThreadTS: "1700000100.000100", TextContent: "今日摘要",
 	})
@@ -83,7 +83,7 @@ func TestReceiveSlackMessageRejectsUnauthorizedUser(t *testing.T) {
 		WithAgentConversationInlineProcessing(true),
 	)
 
-	res, err := svc.ReceiveSlackMessage(context.Background(), ReceiveWeChatWorkAppMessageInput{
+	res, err := svc.ReceiveSlackMessage(context.Background(), ReceiveChannelMessageInput{
 		Provider:          domain.AgentProviderSlack,
 		ProviderMessageID: "slack:C_HUB:1700000200.000100",
 		CorpID:            "T_TEAM",

@@ -15,15 +15,15 @@ import (
 )
 
 // ReceiveWeChatWorkAppMessage 接收企业微信消息，完成入口校验、幂等入库和执行调度。
-func (s *AgentConversationService) ReceiveWeChatWorkAppMessage(ctx context.Context, input ReceiveWeChatWorkAppMessageInput) (ReceiveWeChatWorkAppMessageResult, error) {
+func (s *AgentConversationService) ReceiveWeChatWorkAppMessage(ctx context.Context, input ReceiveChannelMessageInput) (ReceiveChannelMessageResult, error) {
 	ctx = context.WithValue(ctx, agentTurnRoutingKey{}, &agentTurnRouting{})
 	startedAt := time.Now()
 	if s == nil || s.repository == nil {
 		metrics.AgentTurnsTotal.WithLabelValues(domain.AgentProviderWeChatWorkApp, "failed").Inc()
 		metrics.AgentTurnDuration.WithLabelValues(domain.AgentProviderWeChatWorkApp, "failed").Observe(time.Since(startedAt).Seconds())
-		return ReceiveWeChatWorkAppMessageResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_conversation_unavailable", "agent conversation service is unavailable", "service.agent.receive_wechat_work", true, nil)
+		return ReceiveChannelMessageResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_conversation_unavailable", "agent conversation service is unavailable", "service.agent.receive_wechat_work", true, nil)
 	}
-	input = normalizeReceiveWeChatWorkInput(input)
+	input = normalizeReceiveChannelInput(input)
 	status := "succeeded"
 	ctx, span := observability.StartSpan(ctx, "service.agent.receive_wechat_work",
 		attribute.String("agent.provider", input.Provider),
@@ -39,11 +39,11 @@ func (s *AgentConversationService) ReceiveWeChatWorkAppMessage(ctx context.Conte
 		observability.EndSpan(span, opErr)
 	}()
 
-	if err := validateReceiveWeChatWorkInput(input); err != nil {
+	if err := validateReceiveChannelInput(input); err != nil {
 		status = "failed"
 		opErr = err
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "failed").Inc()
-		return ReceiveWeChatWorkAppMessageResult{}, err
+		return ReceiveChannelMessageResult{}, err
 	}
 
 	now := s.now().UTC()
@@ -51,21 +51,21 @@ func (s *AgentConversationService) ReceiveWeChatWorkAppMessage(ctx context.Conte
 		status = "failed"
 		opErr = domain.NewAppError(domain.ErrorKindUnavailable, "agent_identity_resolver_unavailable", "external account resolver is unavailable", "service.agent.receive_wechat_work", true, nil)
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "failed").Inc()
-		return ReceiveWeChatWorkAppMessageResult{}, opErr
+		return ReceiveChannelMessageResult{}, opErr
 	}
 	account, err := s.resolver.ResolveExternalAccount(ctx, input.Provider, input.CorpID, input.AgentID, input.ExternalUserID)
 	if err != nil {
 		if domain.ClassifyError(err) == domain.ErrorKindNotFound {
 			status = "binding_required"
 			reply := "请先登录 messageFeed，在设置页完成企业微信绑定后再发送消息。"
-			sendResult := notifier.WeChatWorkSendResult{}
+			sendResult := notifier.ChannelSendResult{}
 			sendCount := 0
 			if s.shouldSendWeChatWorkReply(input) {
 				sendResult, sendCount, _ = s.sendWeChatWorkReply(ctx, input.ExternalUserID, reply)
 				metrics.AgentReplyChunksTotal.WithLabelValues(input.Provider, "binding_required").Add(float64(sendCount))
 			}
 			metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "binding_required").Inc()
-			return ReceiveWeChatWorkAppMessageResult{
+			return ReceiveChannelMessageResult{
 				Reply:           reply,
 				SendResult:      sendResult,
 				BindingRequired: true,
@@ -74,19 +74,19 @@ func (s *AgentConversationService) ReceiveWeChatWorkAppMessage(ctx context.Conte
 		status = "failed"
 		opErr = err
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "failed").Inc()
-		return ReceiveWeChatWorkAppMessageResult{}, err
+		return ReceiveChannelMessageResult{}, err
 	}
 	if account.BindingStatus == domain.ExternalAccountBindingStatusDisabled {
 		status = "failed"
 		opErr = domain.NewAppError(domain.ErrorKindUnavailable, "agent_external_account_disabled", "external account binding is disabled", "service.agent.receive_wechat_work", false, nil)
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "failed").Inc()
-		return ReceiveWeChatWorkAppMessageResult{}, opErr
+		return ReceiveChannelMessageResult{}, opErr
 	}
 	admission := s.agentTaskAdmissionDecision(ctx, account.UserID, "wechat_work", 0)
 	if !admission.Allowed {
 		status = "throttled"
 		reply := "当前 Agent 任务达到用户级运行限制。\n原因：" + admission.Reason + "\n下一步：" + admission.NextAction
-		sendResult := notifier.WeChatWorkSendResult{}
+		sendResult := notifier.ChannelSendResult{}
 		if s.shouldSendWeChatWorkReply(input) {
 			sendResult, _, _ = s.sendWeChatWorkReply(ctx, input.ExternalUserID, reply)
 		}
@@ -101,7 +101,7 @@ func (s *AgentConversationService) ReceiveWeChatWorkAppMessage(ctx context.Conte
 			CreatedAt: now,
 		})
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "throttled").Inc()
-		return ReceiveWeChatWorkAppMessageResult{ExternalAccount: account, Reply: reply, SendResult: sendResult}, nil
+		return ReceiveChannelMessageResult{ExternalAccount: account, Reply: reply, SendResult: sendResult}, nil
 	}
 
 	inbound, created, err := s.repository.CreateInboundMessage(ctx, domain.AgentInboundMessage{
@@ -129,12 +129,12 @@ func (s *AgentConversationService) ReceiveWeChatWorkAppMessage(ctx context.Conte
 		status = "failed"
 		opErr = err
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "failed").Inc()
-		return ReceiveWeChatWorkAppMessageResult{}, err
+		return ReceiveChannelMessageResult{}, err
 	}
 	if !created {
 		status = "duplicate"
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "duplicate").Inc()
-		return ReceiveWeChatWorkAppMessageResult{
+		return ReceiveChannelMessageResult{
 			ExternalAccount: account,
 			InboundMessage:  inbound,
 			Duplicate:       true,
@@ -146,7 +146,7 @@ func (s *AgentConversationService) ReceiveWeChatWorkAppMessage(ctx context.Conte
 	if err != nil {
 		status = "failed"
 		opErr = err
-		return ReceiveWeChatWorkAppMessageResult{}, err
+		return ReceiveChannelMessageResult{}, err
 	}
 	span.SetAttributes(attribute.Int64("agent.session_id", session.ID))
 
@@ -154,7 +154,7 @@ func (s *AgentConversationService) ReceiveWeChatWorkAppMessage(ctx context.Conte
 	if err != nil {
 		status = "failed"
 		opErr = err
-		return ReceiveWeChatWorkAppMessageResult{}, err
+		return ReceiveChannelMessageResult{}, err
 	}
 	span.SetAttributes(attribute.Int64("agent.turn_id", turn.ID))
 
@@ -183,14 +183,14 @@ func (s *AgentConversationService) ReceiveWeChatWorkAppMessage(ctx context.Conte
 		if handled, handledResult, err := s.handleMultiTurnMessage(ctx, account, inbound, session, turn, input); err != nil {
 			status = "failed"
 			opErr = err
-			return ReceiveWeChatWorkAppMessageResult{}, err
+			return ReceiveChannelMessageResult{}, err
 		} else if handled {
 			return handledResult, nil
 		}
 		if handled, handledResult, err := s.handleWeChatButtonCallback(ctx, account, inbound, session, turn, input); err != nil {
 			status = "failed"
 			opErr = err
-			return ReceiveWeChatWorkAppMessageResult{}, err
+			return ReceiveChannelMessageResult{}, err
 		} else if handled {
 			return handledResult, nil
 		}
@@ -198,13 +198,13 @@ func (s *AgentConversationService) ReceiveWeChatWorkAppMessage(ctx context.Conte
 		if handled, handledResult, err := s.handleWeChatButtonCallback(ctx, account, inbound, session, turn, input); err != nil {
 			status = "failed"
 			opErr = err
-			return ReceiveWeChatWorkAppMessageResult{}, err
+			return ReceiveChannelMessageResult{}, err
 		} else if handled {
 			return handledResult, nil
 		}
 	}
 
-	result := ReceiveWeChatWorkAppMessageResult{
+	result := ReceiveChannelMessageResult{
 		ExternalAccount: account,
 		InboundMessage:  inbound,
 		Session:         session,
@@ -243,7 +243,7 @@ func (s *AgentConversationService) processQueuedWeChatWorkTurn(
 	inbound domain.AgentInboundMessage,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	userTranscript domain.AgentTranscriptEntry,
 ) error {
 	defer s.captureMemoryCandidateFromTranscriptAsync(ctx, userTranscript)

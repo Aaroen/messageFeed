@@ -496,7 +496,7 @@ func TestAgentConversationContextFromDatabase(test *testing.T) {
 		test.Fatalf("读取会话失败：%T", err)
 	}
 	account := domain.ExternalAccount{ID: session.ExternalAccountID, UserID: userID}
-	input := ReceiveWeChatWorkAppMessageInput{Provider: session.Provider, MsgType: "text", TextContent: turn.InputText}
+	input := ReceiveChannelMessageInput{Provider: session.Provider, MsgType: "text", TextContent: turn.InputText}
 	service := NewAgentConversationService(store, WithAgentConversationNow(func() time.Time { return turn.CreatedAt }))
 	payload, err := service.multiTurnFollowupAnswerPayload(ctx, account, session, turn, input, plan, turn.InputText)
 	if err != nil {
@@ -880,11 +880,11 @@ func realAgentFlowSession(now time.Time) domain.AgentSession {
 }
 
 // realAgentFlowReceive 执行一次完整企微文本消息闭环，并给真实模型调用设置总超时。
-func realAgentFlowReceive(t *testing.T, service *AgentConversationService, messageID string, text string) ReceiveWeChatWorkAppMessageResult {
+func realAgentFlowReceive(t *testing.T, service *AgentConversationService, messageID string, text string) ReceiveChannelMessageResult {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	result, err := service.ReceiveWeChatWorkAppMessage(ctx, ReceiveWeChatWorkAppMessageInput{
+	result, err := service.ReceiveWeChatWorkAppMessage(ctx, ReceiveChannelMessageInput{
 		ProviderMessageID: messageID,
 		CorpID:            "corp-a",
 		AgentID:           "1000002",
@@ -901,7 +901,7 @@ func realAgentFlowReceive(t *testing.T, service *AgentConversationService, messa
 }
 
 // assertRealAgentFlowCompleted 校验主闭环完成、规划 JSON 有效且最终回复非空。
-func assertRealAgentFlowCompleted(t *testing.T, result ReceiveWeChatWorkAppMessageResult, repository *fakeAgentConversationRepository) {
+func assertRealAgentFlowCompleted(t *testing.T, result ReceiveChannelMessageResult, repository *fakeAgentConversationRepository) {
 	t.Helper()
 	if result.Turn.Status != domain.AgentTurnStatusSucceeded {
 		t.Logf("plan scopes=%#v steps=%#v observations=%#v traces=%s", result.Plan.AllowedScopes, result.Plan.Steps, repository.observations, realAgentFlowTraceKinds(repository.contextTraces))

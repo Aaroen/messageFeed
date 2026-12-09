@@ -122,7 +122,7 @@ type AgentConversationLLM interface {
 }
 
 type AgentConversationSender interface {
-	SendText(ctx context.Context, message notifier.WeChatWorkTextMessage) (notifier.WeChatWorkSendResult, error)
+	SendText(ctx context.Context, message notifier.ChannelTextMessage) (notifier.ChannelSendResult, error)
 }
 
 type AgentRecentItemsProvider interface {
@@ -137,7 +137,7 @@ type AgentNotificationJobStore interface {
 	CreateJob(ctx context.Context, job domain.NotificationJob) (domain.NotificationJob, error)
 }
 
-type ReceiveWeChatWorkAppMessageInput struct {
+type ReceiveChannelMessageInput struct {
 	Provider          string
 	ProviderMessageID string
 	CorpID            string
@@ -155,14 +155,14 @@ type ReceiveWeChatWorkAppMessageInput struct {
 	TraceID           string
 }
 
-type ReceiveWeChatWorkAppMessageResult struct {
+type ReceiveChannelMessageResult struct {
 	ExternalAccount domain.ExternalAccount
 	InboundMessage  domain.AgentInboundMessage
 	Session         domain.AgentSession
 	Turn            domain.AgentTurn
 	Plan            domain.AgentPlan
 	Reply           string
-	SendResult      notifier.WeChatWorkSendResult
+	SendResult      notifier.ChannelSendResult
 	Duplicate       bool
 	BindingRequired bool
 	ProcessingAsync bool

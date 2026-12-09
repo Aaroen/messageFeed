@@ -90,7 +90,7 @@ func (s *AgentConversationService) buildMainAgentPlanSpec(
 	session domain.AgentSession,
 	turn domain.AgentTurn,
 	controllerRun domain.AgentRun,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	loadProjection func() (domain.AgentJSON, error),
 ) (mainAgentPlanSpecResult, error) {
 	startedAt := s.now().UTC()
@@ -262,7 +262,7 @@ func (s *AgentConversationService) mainAgentPlanSpecRequest(
 	account domain.ExternalAccount,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	contextProjection domain.AgentJSON,
 	attempt int,
 	previousErr error,
@@ -311,7 +311,7 @@ func (s *AgentConversationService) mainAgentPlanningContextProjection(
 	account domain.ExternalAccount,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 ) (domain.AgentJSON, error) {
 	snapshot, err := s.buildAgentConversationContext(ctx, account, session, turn, input, agent.ContextBudgetProfileMainPlanning, nil)
 	if err != nil {

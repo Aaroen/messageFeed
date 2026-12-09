@@ -36,25 +36,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -ldflags="-s -w" -trimpath -o messagefeed-notification ./cmd/notification
 
-# ==================== Web 构建阶段 ====================
-FROM node:24-alpine AS web-builder
-
-WORKDIR /build/web
-
-COPY web/package.json web/package-lock.json ./
-RUN npm ci
-
-COPY web ./
-RUN npm run build
-
-# 复用既有 golang-migrate CLI，使同一后端镜像可通过 APP_ROLE=migrate 独立执行迁移。
 FROM migrate/migrate:v4.19.1 AS migrate-bin
-
-# ==================== Web 静态服务阶段 ====================
-FROM caddy:2.10.2-alpine AS web
-
-COPY deploy/caddy/Caddyfile.web /etc/caddy/Caddyfile
-COPY --from=web-builder /build/web/dist /usr/share/caddy
 
 # ==================== 运行阶段 ====================
 # 使用最小化基础镜像

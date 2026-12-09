@@ -48,8 +48,8 @@ func (s *AgentConversationService) Record(ctx context.Context, event agent.Audit
 	return err
 }
 
-func (s *AgentConversationService) sendWeChatWorkReply(ctx context.Context, toUser string, reply string) (notifier.WeChatWorkSendResult, int, error) {
-	chunks := splitUTF8Bytes(reply, notifier.WeChatWorkTextByteLimit)
+func (s *AgentConversationService) sendWeChatWorkReply(ctx context.Context, toUser string, reply string) (notifier.ChannelSendResult, int, error) {
+	chunks := splitUTF8Bytes(reply, notifier.ChannelTextByteLimit)
 	ctx, span := observability.StartSpan(ctx, "service.agent.send_wechat_work_reply",
 		attribute.Int("agent.reply_chunks", len(chunks)),
 		attribute.Int("agent.reply_bytes", len([]byte(reply))),
@@ -66,11 +66,11 @@ func (s *AgentConversationService) sendWeChatWorkReply(ctx context.Context, toUs
 		observability.EndSpan(span, sendErr)
 	}()
 
-	var result notifier.WeChatWorkSendResult
+	var result notifier.ChannelSendResult
 	for i, chunk := range chunks {
 		var err error
 		span.SetAttributes(attribute.Int("agent.reply_chunk_index", i+1))
-		result, err = s.sender.SendText(sendCtx, notifier.WeChatWorkTextMessage{
+		result, err = s.sender.SendText(sendCtx, notifier.ChannelTextMessage{
 			ToUser:  toUser,
 			Content: chunk,
 		})
@@ -118,7 +118,7 @@ func utf8ByteLengths(values []string) []int {
 	return lengths
 }
 
-func normalizeReceiveWeChatWorkInput(input ReceiveWeChatWorkAppMessageInput) ReceiveWeChatWorkAppMessageInput {
+func normalizeReceiveChannelInput(input ReceiveChannelMessageInput) ReceiveChannelMessageInput {
 	input.Provider = strings.TrimSpace(input.Provider)
 	if input.Provider == "" {
 		input.Provider = domain.AgentProviderWeChatWorkApp
@@ -145,7 +145,7 @@ func normalizeReceiveWeChatWorkInput(input ReceiveWeChatWorkAppMessageInput) Rec
 	return input
 }
 
-func validateReceiveWeChatWorkInput(input ReceiveWeChatWorkAppMessageInput) error {
+func validateReceiveChannelInput(input ReceiveChannelMessageInput) error {
 	if input.ProviderMessageID == "" {
 		return fmt.Errorf("%w: provider message id is required", domain.ErrInvalidInput)
 	}
@@ -167,11 +167,11 @@ func validateReceiveWeChatWorkInput(input ReceiveWeChatWorkAppMessageInput) erro
 	return nil
 }
 
-func weChatWorkSessionKey(input ReceiveWeChatWorkAppMessageInput) string {
+func weChatWorkSessionKey(input ReceiveChannelMessageInput) string {
 	return input.CorpID + ":" + input.AgentID + ":" + input.ExternalUserID
 }
 
-func (s *AgentConversationService) shouldSendWeChatWorkReply(input ReceiveWeChatWorkAppMessageInput) bool {
+func (s *AgentConversationService) shouldSendWeChatWorkReply(input ReceiveChannelMessageInput) bool {
 	if s == nil {
 		return false
 	}
@@ -183,7 +183,7 @@ func (s *AgentConversationService) shouldSendWeChatWorkReply(input ReceiveWeChat
 		strings.TrimSpace(input.ExternalUserID) != ""
 }
 
-func (s *AgentConversationService) shouldSendWeChatWorkNotification(ctx context.Context, userID int64, input ReceiveWeChatWorkAppMessageInput, kind string) bool {
+func (s *AgentConversationService) shouldSendWeChatWorkNotification(ctx context.Context, userID int64, input ReceiveChannelMessageInput, kind string) bool {
 	if !s.shouldSendWeChatWorkReply(input) {
 		return false
 	}

@@ -30,7 +30,7 @@ type agentWorkflowDraftStep struct {
 
 var agentWorkflowSchema = llm.SchemaFor[agentWorkflowDraft]("agent_workflow_draft_v1", "name", "steps")
 
-func (s *AgentConversationService) runAgentWorkflowCommand(ctx context.Context, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, input ReceiveWeChatWorkAppMessageInput, command string) (string, error) {
+func (s *AgentConversationService) runAgentWorkflowCommand(ctx context.Context, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, input ReceiveChannelMessageInput, command string) (string, error) {
 	store, ok := s.repository.(agentWorkflowStore)
 	if !ok {
 		return "", fmt.Errorf("工作流存储不可用")
@@ -164,7 +164,7 @@ func (s *AgentConversationService) validateAgentWorkflow(workflow domain.AgentWo
 	return nil
 }
 
-func (s *AgentConversationService) executeAgentWorkflow(ctx context.Context, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, input ReceiveWeChatWorkAppMessageInput, workflow domain.AgentWorkflow) (string, error) {
+func (s *AgentConversationService) executeAgentWorkflow(ctx context.Context, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, input ReceiveChannelMessageInput, workflow domain.AgentWorkflow) (string, error) {
 	if err := s.validateAgentWorkflow(workflow); err != nil {
 		return "", err
 	}

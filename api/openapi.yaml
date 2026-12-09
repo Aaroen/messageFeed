@@ -846,60 +846,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/APIResponse'
-  /api/v1/auth/wechat-work/oauth-url:
-    get:
-      summary: Build a WeChat Work OAuth URL for binding or confirmation
-      parameters:
-        - name: redirect
-          in: query
-          schema:
-            type: string
-            default: /settings
-        - name: purpose
-          in: query
-          schema:
-            type: string
-            enum:
-              - bind
-              - confirm
-            default: bind
-      responses:
-        '200':
-          description: WeChat Work OAuth URL
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/APIResponse'
-                  - type: object
-                    properties:
-                      data:
-                        $ref: '#/components/schemas/WeChatWorkOAuthURL'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-  /api/v1/auth/wechat-work/callback:
-    get:
-      summary: Handle WeChat Work OAuth callback
-      parameters:
-        - name: code
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: state
-          in: query
-          required: true
-          schema:
-            type: string
-      responses:
-        '302':
-          description: Redirects back to the configured frontend path
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
   /api/v1/auth/bindings:
     get:
       summary: List external account bindings
@@ -989,158 +935,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
-  /api/v1/admin/config/tests/wechat-work:
-    post:
-      summary: Test WeChat Work app message sending
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-                - to_user
-              properties:
-                to_user:
-                  type: string
-                content:
-                  type: string
-      responses:
-        '200':
-          description: WeChat Work send test result
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/APIResponse'
-                  - type: object
-                    properties:
-                      data:
-                        $ref: '#/components/schemas/AdminWeChatWorkTestResult'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-  /api/v1/admin/invites:
-    get:
-      summary: List invite codes created by the current owner
-      responses:
-        '200':
-          description: Invite code list
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/APIResponse'
-                  - type: object
-                    properties:
-                      data:
-                        type: array
-                        items:
-                          $ref: '#/components/schemas/InviteCode'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-    post:
-      summary: Create a single-use invite code whose plain value is visible once
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateInviteRequest'
-      responses:
-        '201':
-          description: Invite code created
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/APIResponse'
-                  - type: object
-                    properties:
-                      data:
-                        $ref: '#/components/schemas/CreateInviteResult'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-  /api/v1/admin/invites/{id}:
-    delete:
-      summary: Revoke an invite code
-      parameters:
-        - $ref: '#/components/parameters/ID'
-      responses:
-        '200':
-          description: Invite code revoked
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/APIResponse'
-                  - type: object
-                    properties:
-                      data:
-                        $ref: '#/components/schemas/InviteCode'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/v1/admin/users:
-    get:
-      summary: List users for owner administration
-      responses:
-        '200':
-          description: User list
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/APIResponse'
-                  - type: object
-                    properties:
-                      data:
-                        type: array
-                        items:
-                          $ref: '#/components/schemas/AdminUser'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-  /api/v1/admin/users/{id}:
-    delete:
-      summary: Soft-delete a non-owner user as owner
-      parameters:
-        - $ref: '#/components/parameters/ID'
-      responses:
-        '200':
-          description: User soft-deleted
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/APIResponse'
-                  - type: object
-                    properties:
-                      data:
-                        $ref: '#/components/schemas/AdminUser'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
   /api/v1/agent/approvals/{token}:
     get:
       summary: Get an Agent approval by one-time token
@@ -1343,84 +1137,6 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
-  /api/v1/channels/wechat-work/app/callback:
-    get:
-      summary: Verify WeChat Work app callback URL
-      description: Returns the decrypted echostr as plain text for WeChat Work callback URL verification.
-      parameters:
-        - name: msg_signature
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: timestamp
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: nonce
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: echostr
-          in: query
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Decrypted callback echo string
-          content:
-            text/plain:
-              schema:
-                type: string
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-    post:
-      summary: Receive WeChat Work app callback message
-      description: Verifies callback signature, decrypts XML payload and acknowledges the inbound message quickly.
-      parameters:
-        - name: msg_signature
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: timestamp
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: nonce
-          in: query
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/xml:
-            schema:
-              type: string
-          text/xml:
-            schema:
-              type: string
-      responses:
-        '200':
-          description: Callback acknowledged
-          content:
-            text/plain:
-              schema:
-                type: string
-                example: success
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '413':
-          description: Callback body is too large
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
 components:
   parameters:
     ID:
@@ -1549,7 +1265,6 @@ components:
         - authenticated
         - login_enabled
         - registration_enabled
-        - wechat_work_oauth_enabled
         - bindings
       properties:
         authenticated:
@@ -1557,8 +1272,6 @@ components:
         login_enabled:
           type: boolean
         registration_enabled:
-          type: boolean
-        wechat_work_oauth_enabled:
           type: boolean
         user:
           $ref: '#/components/schemas/AuthUser'
@@ -1880,18 +1593,6 @@ components:
         code:
           type: string
           description: Plain invite code. It is only returned once when created.
-    WeChatWorkOAuthURL:
-      type: object
-      required:
-        - url
-        - expires_at
-      properties:
-        url:
-          type: string
-          format: uri
-        expires_at:
-          type: string
-          format: date-time
     AdminConfigStatus:
       type: object
       properties:
@@ -1921,9 +1622,6 @@ components:
             oauth_state_ttl_seconds:
               type: integer
               format: int64
-        wechat_work:
-          type: object
-          additionalProperties: true
         llm:
           type: object
           additionalProperties: true
@@ -1966,31 +1664,6 @@ components:
           format: int64
         response_text:
           type: string
-        checked_at:
-          type: string
-          format: date-time
-    AdminWeChatWorkTestResult:
-      type: object
-      properties:
-        status:
-          type: string
-        errcode:
-          type: integer
-        errmsg:
-          type: string
-        message_id:
-          type: string
-        invalid_user:
-          type: string
-        invalid_party:
-          type: string
-        invalid_tag:
-          type: string
-        unlicensed_user:
-          type: string
-        latency_ms:
-          type: integer
-          format: int64
         checked_at:
           type: string
           format: date-time

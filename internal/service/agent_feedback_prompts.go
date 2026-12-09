@@ -1,5 +1,5 @@
 package service
 
-func agentWeChatFeedbackText(request agentWeChatFeedbackRequest) string {
+func agentWeChatFeedbackText(request agentFeedbackRequest) string {
 	return finalizeAgentWeChatFeedbackText(renderAgentWeChatFeedbackTemplate(request.templateKey(), request.templateData()))
 }

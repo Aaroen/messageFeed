@@ -13,7 +13,7 @@ func (s *AgentConversationService) createControllerRun(
 	inbound domain.AgentInboundMessage,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 ) (domain.AgentRun, error) {
 	if s.runManager == nil {
 		return domain.AgentRun{}, nil

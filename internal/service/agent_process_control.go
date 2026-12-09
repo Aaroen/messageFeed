@@ -284,7 +284,7 @@ func (s *AgentConversationService) supersedeActivePlanForNewTask(
 	sessionID int64,
 	turnID int64,
 	plan domain.AgentPlan,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 ) error {
 	if s == nil || s.repository == nil || plan.ID < 1 {
 		return nil
@@ -425,14 +425,14 @@ func (s *AgentConversationService) finishStoppedAgentProcess(
 	session domain.AgentSession,
 	turn domain.AgentTurn,
 	plan domain.AgentPlan,
-) (ReceiveWeChatWorkAppMessageResult, error) {
+) (ReceiveChannelMessageResult, error) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	completed, err := s.commitFailedAgentTurn(cleanupCtx, turn, errors.New("用户停止执行"))
 	if err != nil {
-		return ReceiveWeChatWorkAppMessageResult{ExternalAccount: account, InboundMessage: inbound, Session: session, Turn: turn, Plan: plan}, err
+		return ReceiveChannelMessageResult{ExternalAccount: account, InboundMessage: inbound, Session: session, Turn: turn, Plan: plan}, err
 	}
-	return ReceiveWeChatWorkAppMessageResult{
+	return ReceiveChannelMessageResult{
 		ExternalAccount: account,
 		InboundMessage:  completed.InboundMessage,
 		Session:         session,

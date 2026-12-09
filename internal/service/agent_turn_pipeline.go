@@ -21,8 +21,8 @@ func (s *AgentConversationService) processTurn(
 	inbound domain.AgentInboundMessage,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
-) (ReceiveWeChatWorkAppMessageResult, error) {
+	input ReceiveChannelMessageInput,
+) (ReceiveChannelMessageResult, error) {
 	ctx, activeProcess, stopWatch := s.watchAgentProcess(ctx, turn)
 	defer stopWatch()
 	ctx = withAgentLLMUserID(ctx, account.UserID)
@@ -100,7 +100,7 @@ func (s *AgentConversationService) processTurn(
 	}
 	if plan.Status == domain.AgentPlanStatusRejected {
 		s.recordAgentApprovalTraceEvent(ctx, input, account, session, turn, controllerRun, plan, "rejected", domain.AgentTraceEventSucceeded)
-		reply := s.generateAgentWeChatFeedbackText(ctx, agentWeChatFeedbackRequest{
+		reply := s.generateAgentFeedbackText(ctx, agentFeedbackRequest{
 			Stage:       "rejected",
 			UserMessage: input.TextContent,
 			Plan:        plan,
@@ -439,7 +439,7 @@ func (s *AgentConversationService) applyAgentPlanTerminalMetadata(ctx context.Co
 	return updated
 }
 
-func (s *AgentConversationService) alignControllerRunWithPlan(ctx context.Context, run domain.AgentRun, plan domain.AgentPlan, input ReceiveWeChatWorkAppMessageInput) domain.AgentRun {
+func (s *AgentConversationService) alignControllerRunWithPlan(ctx context.Context, run domain.AgentRun, plan domain.AgentPlan, input ReceiveChannelMessageInput) domain.AgentRun {
 	if s == nil || s.repository == nil || run.ID == 0 || plan.ID == 0 {
 		return run
 	}
@@ -517,7 +517,7 @@ func (s *AgentConversationService) createPlanForTurn(
 	session domain.AgentSession,
 	turn domain.AgentTurn,
 	controllerRun domain.AgentRun,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 ) (domain.AgentPlan, string, error) {
 	if s.planner == nil || s.repository == nil {
 		return domain.AgentPlan{}, "", nil
@@ -834,7 +834,7 @@ func (s *AgentConversationService) createPlanningFailedPlan(
 	session domain.AgentSession,
 	turn domain.AgentTurn,
 	controllerRun domain.AgentRun,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	cause error,
 ) (domain.AgentPlan, error) {
 	if s == nil || s.repository == nil || cause == nil {
@@ -918,7 +918,7 @@ func (s *AgentConversationService) createPlanningFailedPlan(
 	return created, nil
 }
 
-func (s *AgentConversationService) applyCapabilityPolicyToPlan(ctx context.Context, userID int64, sessionID int64, turnID int64, plan domain.AgentPlan, input ReceiveWeChatWorkAppMessageInput) (domain.AgentPlan, error) {
+func (s *AgentConversationService) applyCapabilityPolicyToPlan(ctx context.Context, userID int64, sessionID int64, turnID int64, plan domain.AgentPlan, input ReceiveChannelMessageInput) (domain.AgentPlan, error) {
 	if s == nil || s.repository == nil || plan.ID == 0 {
 		return plan, nil
 	}

@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-type agentWeChatFinalReportDeliveryResult struct {
-	SendResult     notifier.WeChatWorkSendResult
+type agentFinalReportDeliveryResult struct {
+	SendResult     notifier.ChannelSendResult
 	SendCount      int
 	ReplyBytes     int
 	TextChunkCount int
@@ -21,25 +21,25 @@ type agentWeChatFinalReportDeliveryResult struct {
 	ProgressURL    string
 }
 
-func (s *AgentConversationService) sendWeChatWorkFinalReportDelivery(ctx context.Context, toUser string, plan domain.AgentPlan, reply string, outcome string) (agentWeChatFinalReportDeliveryResult, error) {
+func (s *AgentConversationService) sendWeChatWorkFinalReportDelivery(ctx context.Context, toUser string, plan domain.AgentPlan, reply string, outcome string) (agentFinalReportDeliveryResult, error) {
 	progressURL := ""
 	if plan.ID > 0 {
 		progressURL = s.agentPlanURL(plan.ID)
 	}
 	sendCtx, cancelSend := s.outboundNotificationContext(ctx)
 	defer cancelSend()
-	result := agentWeChatFinalReportDeliveryResult{
+	result := agentFinalReportDeliveryResult{
 		DeliveryMode:   "text",
 		TemplateStatus: "not_attempted",
 		TextStatus:     "not_attempted",
 		ProgressURL:    progressURL,
 		ReplyBytes:     len([]byte(reply)),
 	}
-	textChunks := splitUTF8Bytes(reply, notifier.WeChatWorkTextByteLimit)
+	textChunks := splitUTF8Bytes(reply, notifier.ChannelTextByteLimit)
 	result.TextChunkCount = len(textChunks)
 	result.TextChunkBytes = utf8ByteLengths(textChunks)
 	if progressURL != "" {
-		templateData := agentWeChatFeedbackRequest{
+		templateData := agentFeedbackRequest{
 			Stage:       "final",
 			Plan:        plan,
 			ProgressURL: progressURL,
@@ -51,13 +51,13 @@ func (s *AgentConversationService) sendWeChatWorkFinalReportDelivery(ctx context
 			if strings.TrimSpace(cardTitle) == "" || strings.TrimSpace(cardDescription) == "" || strings.TrimSpace(buttonText) == "" {
 				result.TemplateStatus = "unsupported"
 			} else {
-				sendResult, err := templateSender.SendTemplateCard(sendCtx, notifier.WeChatWorkTemplateCardMessage{
+				sendResult, err := templateSender.SendTemplateCard(sendCtx, notifier.ChannelTemplateCardMessage{
 					ToUser:       toUser,
 					Title:        cardTitle,
 					Description:  cardDescription,
 					URL:          progressURL,
 					FallbackText: reply,
-					Buttons: []notifier.WeChatWorkTemplateCardButton{
+					Buttons: []notifier.ChannelTemplateCardButton{
 						{Key: "view_final_report", Text: buttonText, URL: progressURL},
 					},
 				})
@@ -92,7 +92,7 @@ func (s *AgentConversationService) sendWeChatWorkFinalReportDelivery(ctx context
 	return result, nil
 }
 
-func agentWeChatFinalReportMetadata(delivery agentWeChatFinalReportDeliveryResult) domain.AgentJSON {
+func agentFinalReportMetadata(delivery agentFinalReportDeliveryResult) domain.AgentJSON {
 	return domain.AgentJSON{
 		"message_type":     delivery.DeliveryMode,
 		"template_status":  delivery.TemplateStatus,

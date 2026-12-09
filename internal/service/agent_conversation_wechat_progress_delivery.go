@@ -8,11 +8,11 @@ import (
 )
 
 type agentWeChatTemplateCardSender interface {
-	SendTemplateCard(ctx context.Context, message notifier.WeChatWorkTemplateCardMessage) (notifier.WeChatWorkSendResult, error)
+	SendTemplateCard(ctx context.Context, message notifier.ChannelTemplateCardMessage) (notifier.ChannelSendResult, error)
 }
 
 type agentWeChatProgressDeliveryResult struct {
-	SendResult     notifier.WeChatWorkSendResult
+	SendResult     notifier.ChannelSendResult
 	SendCount      int
 	DeliveryMode   string
 	TemplateStatus string
@@ -25,7 +25,7 @@ func (s *AgentConversationService) sendWeChatWorkProgressDelivery(ctx context.Co
 	progressURL := s.agentPlanURL(plan.ID)
 	sendCtx, cancelSend := s.outboundNotificationContext(ctx)
 	defer cancelSend()
-	templateData := agentWeChatFeedbackRequest{
+	templateData := agentFeedbackRequest{
 		Stage:       stage,
 		Plan:        plan,
 		ProgressURL: progressURL,
@@ -40,13 +40,13 @@ func (s *AgentConversationService) sendWeChatWorkProgressDelivery(ctx context.Co
 	}
 	templateSender, ok := s.sender.(agentWeChatTemplateCardSender)
 	if ok && strings.TrimSpace(cardTitle) != "" && strings.TrimSpace(cardDescription) != "" && strings.TrimSpace(buttonText) != "" {
-		sendResult, err := templateSender.SendTemplateCard(sendCtx, notifier.WeChatWorkTemplateCardMessage{
+		sendResult, err := templateSender.SendTemplateCard(sendCtx, notifier.ChannelTemplateCardMessage{
 			ToUser:       toUser,
 			Title:        cardTitle,
 			Description:  cardDescription,
 			URL:          progressURL,
 			FallbackText: fallbackText,
-			Buttons: []notifier.WeChatWorkTemplateCardButton{
+			Buttons: []notifier.ChannelTemplateCardButton{
 				{Key: "view_progress", Text: buttonText, URL: progressURL},
 			},
 		})

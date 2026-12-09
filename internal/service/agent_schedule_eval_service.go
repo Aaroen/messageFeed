@@ -322,7 +322,7 @@ func (s *AgentScheduledTaskWorkerService) reportScheduledTask(ctx context.Contex
 			}
 		}
 	} else if task.TargetChannel == domain.AgentProviderWeChatWorkApp && strings.TrimSpace(task.TargetRef) != "" && s.sender != nil {
-		sendResult, err := s.sender.SendText(ctx, notifier.WeChatWorkTextMessage{
+		sendResult, err := s.sender.SendText(ctx, notifier.ChannelTextMessage{
 			ToUser:  strings.TrimSpace(task.TargetRef),
 			Content: reportText,
 		})

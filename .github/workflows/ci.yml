@@ -101,12 +101,6 @@ jobs:
           tags: ${{ env.IMAGE_REGISTRY }}/messagefeed-notification:${{ env.IMAGE_TAG }}
       - uses: docker/build-push-action@v6
         with:
-          context: .
-          target: web
-          push: true
-          tags: ${{ env.IMAGE_REGISTRY }}/messagefeed-web:${{ env.IMAGE_TAG }}
-      - uses: docker/build-push-action@v6
-        with:
           context: deploy/x-rss-bridge
           push: true
           tags: ${{ env.IMAGE_REGISTRY }}/messagefeed-x-rss-bridge:${{ env.IMAGE_TAG }}
@@ -187,8 +181,6 @@ jobs:
             --set api.image.tag="$IMAGE_TAG" \
             --set workers.notification.image.repository="$IMAGE_REGISTRY/messagefeed-notification" \
             --set workers.notification.image.tag="$IMAGE_TAG" \
-            --set web.image.repository="$IMAGE_REGISTRY/messagefeed-web" \
-            --set web.image.tag="$IMAGE_TAG" \
             --set-string communitySources.xBridgeImage="$IMAGE_REGISTRY/messagefeed-x-rss-bridge:$IMAGE_TAG" \
             "${x_bridge_args[@]}" \
             --set imagePullSecrets[0].name=ghcr-pull \
@@ -262,8 +254,6 @@ jobs:
             --set api.image.tag="$IMAGE_TAG" \
             --set workers.notification.image.repository="$IMAGE_REGISTRY/messagefeed-notification" \
             --set workers.notification.image.tag="$IMAGE_TAG" \
-            --set web.image.repository="$IMAGE_REGISTRY/messagefeed-web" \
-            --set web.image.tag="$IMAGE_TAG" \
             --set-string communitySources.xBridgeImage="$IMAGE_REGISTRY/messagefeed-x-rss-bridge:$IMAGE_TAG" \
             "${x_bridge_args[@]}" \
             --set imagePullSecrets[0].name=ghcr-pull \

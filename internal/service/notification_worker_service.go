@@ -26,7 +26,7 @@ type ownedNotificationWorkerStore interface {
 }
 
 type NotificationSender interface {
-	SendText(ctx context.Context, message notifier.WeChatWorkTextMessage) (notifier.WeChatWorkSendResult, error)
+	SendText(ctx context.Context, message notifier.ChannelTextMessage) (notifier.ChannelSendResult, error)
 }
 
 type NotificationWorkerService struct {
@@ -180,17 +180,17 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 		}
 		return job.Status, err
 	}
-	var sendResult notifier.WeChatWorkSendResult
+	var sendResult notifier.ChannelSendResult
 	var err error
 	if job.Channel == domain.NotificationChannelSlack {
 		res, sendErr := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
 			Channel: slackChannel,
 			Text:    content,
 		})
-		sendResult = notifier.WeChatWorkSendResult{MessageID: res.TS, ResponseBody: res.ResponseBody}
+		sendResult = notifier.ChannelSendResult{MessageID: res.TS, ResponseBody: res.ResponseBody}
 		err = sendErr
 	} else {
-		sendResult, err = s.sender.SendText(ctx, notifier.WeChatWorkTextMessage{
+		sendResult, err = s.sender.SendText(ctx, notifier.ChannelTextMessage{
 			ToUser:  toUser,
 			Content: content,
 		})

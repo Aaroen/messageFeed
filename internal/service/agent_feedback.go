@@ -14,22 +14,22 @@ import (
 
 const (
 	agentWeChatFeedbackMaxRunes         = 180
-	agentWeChatFeedbackTemplateFileName = "configs/agent_wechat_feedback.zh-CN.json"
+	agentWeChatFeedbackTemplateFileName = "configs/agent_feedback.zh-CN.json"
 )
 
-type agentWeChatFeedbackRequest struct {
+type agentFeedbackRequest struct {
 	Stage       string
 	UserMessage string
 	Plan        domain.AgentPlan
 	Step        domain.AgentPlanStep
-	Control     agentWeChatFeedbackControl
+	Control     agentFeedbackControl
 	ErrorText   string
 	Cause       error
 	ProgressURL string
 	ApprovalURL string
 }
 
-type agentWeChatFeedbackControl struct {
+type agentFeedbackControl struct {
 	ActionKey           string
 	Handler             string
 	Type                string
@@ -79,11 +79,11 @@ func (s *AgentConversationService) outboundNotificationContext(parent context.Co
 	return context.WithTimeout(context.WithoutCancel(parent), timeout)
 }
 
-func (s *AgentConversationService) generateAgentWeChatFeedbackText(ctx context.Context, request agentWeChatFeedbackRequest) string {
+func (s *AgentConversationService) generateAgentFeedbackText(ctx context.Context, request agentFeedbackRequest) string {
 	return agentWeChatFeedbackText(request)
 }
 
-func (request agentWeChatFeedbackRequest) templateData() agentWeChatFeedbackTemplateData {
+func (request agentFeedbackRequest) templateData() agentWeChatFeedbackTemplateData {
 	errorText := strings.TrimSpace(request.ErrorText)
 	if errorText == "" && request.Cause != nil {
 		errorText = request.Cause.Error()
@@ -130,7 +130,7 @@ func agentUserFacingFailureReason(errorText string) string {
 	return "任务处理遇到异常，请稍后重新发送。"
 }
 
-func (request agentWeChatFeedbackRequest) templateKey() string {
+func (request agentFeedbackRequest) templateKey() string {
 	stage := strings.TrimSpace(request.Stage)
 	if stage == "" {
 		stage = "progress"

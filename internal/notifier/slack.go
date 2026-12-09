@@ -288,3 +288,20 @@ func (c *SlackClient) OpenSocketModeURL(ctx context.Context) (string, error) {
 	}
 	return strings.TrimSpace(parsed.URL), nil
 }
+
+func truncateUTF8Bytes(value string, limit int) string {
+	if limit <= 0 || len(value) <= limit {
+		return value
+	}
+	output := make([]rune, 0, len(value))
+	total := 0
+	for _, r := range value {
+		size := len(string(r))
+		if total+size > limit {
+			break
+		}
+		output = append(output, r)
+		total += size
+	}
+	return string(output)
+}

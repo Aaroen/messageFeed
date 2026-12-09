@@ -48,7 +48,6 @@ spec:
   (dict "name" "item-event-worker" "enabled" .Values.workers.itemEvent.enabled)
   (dict "name" "agent-worker" "enabled" .Values.workers.agent.enabled)
   (dict "name" "gateway" "enabled" .Values.gateway.enabled)
-  (dict "name" "web" "enabled" .Values.web.enabled)
   (dict "name" "cloudflared" "enabled" .Values.cloudflared.enabled)
   (dict "name" "messagefeed-postgres" "enabled" .Values.postgresql.enabled)
   (dict "name" "prometheus" "enabled" .Values.observability.enabled)

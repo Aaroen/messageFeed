@@ -12,7 +12,7 @@ func (s *AgentConversationService) buildAgentConversationContext(
 	account domain.ExternalAccount,
 	session domain.AgentSession,
 	turn domain.AgentTurn,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	profile agent.ContextBudgetProfile,
 	plan *domain.AgentPlan,
 ) (agent.ContextSnapshot, error) {

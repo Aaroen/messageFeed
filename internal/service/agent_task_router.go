@@ -27,7 +27,7 @@ type agentTurnRouting struct {
 	projection domain.AgentJSON
 }
 
-func (s *AgentConversationService) turnPlanningProjection(ctx context.Context, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, input ReceiveWeChatWorkAppMessageInput) (domain.AgentJSON, error) {
+func (s *AgentConversationService) turnPlanningProjection(ctx context.Context, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, input ReceiveChannelMessageInput) (domain.AgentJSON, error) {
 	routing, _ := ctx.Value(agentTurnRoutingKey{}).(*agentTurnRouting)
 	if routing != nil && routing.projection != nil {
 		return routing.projection, nil
@@ -70,7 +70,7 @@ type agentTaskRouteJSON struct {
 
 var agentRouteSchema = llm.SchemaFor[agentTaskRouteJSON]("agent_task_route_v2", "task_type")
 
-func (s *AgentConversationService) classifyAgentTaskRoute(ctx context.Context, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, controllerRun domain.AgentRun, input ReceiveWeChatWorkAppMessageInput, loadProjection func() (domain.AgentJSON, error)) (agentTaskRouteClassification, error) {
+func (s *AgentConversationService) classifyAgentTaskRoute(ctx context.Context, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, controllerRun domain.AgentRun, input ReceiveChannelMessageInput, loadProjection func() (domain.AgentJSON, error)) (agentTaskRouteClassification, error) {
 	var startedAt time.Time
 	if s != nil {
 		startedAt = s.now().UTC()
@@ -251,7 +251,7 @@ func fallbackAgentTaskRoute(reason string) agentTaskRouteClassification {
 	}
 }
 
-func (s *AgentConversationService) recordAgentTaskRouteTrace(ctx context.Context, input ReceiveWeChatWorkAppMessageInput, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, controllerRun domain.AgentRun, route agentTaskRouteClassification, status domain.AgentTraceEventStatus, startedAt time.Time, errorCode string, errorMessage string) {
+func (s *AgentConversationService) recordAgentTaskRouteTrace(ctx context.Context, input ReceiveChannelMessageInput, account domain.ExternalAccount, session domain.AgentSession, turn domain.AgentTurn, controllerRun domain.AgentRun, route agentTaskRouteClassification, status domain.AgentTraceEventStatus, startedAt time.Time, errorCode string, errorMessage string) {
 	if s == nil {
 		return
 	}

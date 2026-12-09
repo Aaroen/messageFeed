@@ -23,7 +23,7 @@ func TestNotificationWorkerSendsDueWeChatWorkJob(t *testing.T) {
 			},
 		},
 	}
-	sender := &fakeNotificationSender{result: notifier.WeChatWorkSendResult{MessageID: "wx-1", ResponseBody: `{"errcode":0}`}}
+	sender := &fakeNotificationSender{result: notifier.ChannelSendResult{MessageID: "wx-1", ResponseBody: `{"errcode":0}`}}
 	worker := NewNotificationWorkerService(store, sender, WithNotificationWorkerNow(func() time.Time { return now }))
 
 	result, err := worker.RunOnce(context.Background(), RunNotificationWorkerOnceInput{WorkerID: "worker-a", Limit: 10})
@@ -87,11 +87,11 @@ func (s *fakeNotificationWorkerStore) CreateDelivery(_ context.Context, delivery
 }
 
 type fakeNotificationSender struct {
-	result   notifier.WeChatWorkSendResult
-	messages []notifier.WeChatWorkTextMessage
+	result   notifier.ChannelSendResult
+	messages []notifier.ChannelTextMessage
 }
 
-func (s *fakeNotificationSender) SendText(_ context.Context, message notifier.WeChatWorkTextMessage) (notifier.WeChatWorkSendResult, error) {
+func (s *fakeNotificationSender) SendText(_ context.Context, message notifier.ChannelTextMessage) (notifier.ChannelSendResult, error) {
 	s.messages = append(s.messages, message)
 	return s.result, nil
 }

@@ -167,24 +167,6 @@ services:
     # 日志配置
     logging: *default-logging
 
-  # ==================== 生产态 Web 静态服务 ====================
-  web:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: web
-    image: messagefeed-web:latest
-    container_name: messagefeed-web
-    restart: "no"
-
-    expose:
-      - "8080"
-
-    networks:
-      - messagefeed-network
-
-    logging: *default-logging
-
   # ==================== 生产态统一入口 ====================
   gateway:
     image: caddy:2.10.2-alpine
@@ -208,8 +190,6 @@ services:
     depends_on:
       api:
         condition: service_healthy
-      web:
-        condition: service_started
 
     networks:
       messagefeed-network:

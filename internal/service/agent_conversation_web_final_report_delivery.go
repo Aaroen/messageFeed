@@ -15,7 +15,7 @@ func (s *AgentConversationService) sendWebAgentTaskFinalReport(
 	turn domain.AgentTurn,
 	plan domain.AgentPlan,
 	reply string,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 ) error {
 	if input.ChatType == "assistant" {
 		return nil
@@ -55,7 +55,7 @@ func (s *AgentConversationService) sendWebAgentTaskFinalReport(
 		deliveryError = message
 	}
 	_, deliveryErr := s.repository.UpdateAgentTurnDelivery(ctx, account.UserID, turn.ID, status, deliveryError, s.now().UTC())
-	metadata := agentWeChatFinalReportMetadata(delivery)
+	metadata := agentFinalReportMetadata(delivery)
 	metadata["source_provider"] = domain.AgentProviderWeb
 	metadata["provider_message_id"] = input.ProviderMessageID
 	metadata["plan_id"] = plan.ID
@@ -131,7 +131,7 @@ func (s *AgentConversationService) recordWebAgentTaskFinalReportSkipped(
 	session domain.AgentSession,
 	turn domain.AgentTurn,
 	plan domain.AgentPlan,
-	input ReceiveWeChatWorkAppMessageInput,
+	input ReceiveChannelMessageInput,
 	reason string,
 ) {
 	if s == nil || s.repository == nil || account.UserID < 1 || plan.ID < 1 {

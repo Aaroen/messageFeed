@@ -133,6 +133,8 @@ gateway:
 
 # cloudflared 复用现有 Tunnel Secret，并使用 WSL 节点网络出站。
 cloudflared:
+  compatibilityConnector:
+    enabled: false
   replicaCount: 2
   image:
     tag: "2026.6.1"
