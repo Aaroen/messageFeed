@@ -278,25 +278,6 @@ var NotificationDuration = promauto.NewHistogramVec(
 	[]string{"channel", "status"},
 )
 
-// WeChatWorkCallbacksTotal 记录企业微信回调处理数，按操作和状态分类。
-var WeChatWorkCallbacksTotal = promauto.NewCounterVec(
-	prometheus.CounterOpts{
-		Name: "messagefeed_wechat_work_callbacks_total",
-		Help: "企业微信回调处理总数，按操作和状态分类",
-	},
-	[]string{"operation", "status"},
-)
-
-// WeChatWorkCallbackDuration 记录企业微信回调处理耗时。
-var WeChatWorkCallbackDuration = promauto.NewHistogramVec(
-	prometheus.HistogramOpts{
-		Name:    "messagefeed_wechat_work_callback_duration_seconds",
-		Help:    "企业微信回调处理耗时分布（秒），按操作和状态分类",
-		Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0},
-	},
-	[]string{"operation", "status"},
-)
-
 // AgentInboundMessagesTotal 记录 Agent 入站消息数，按 provider、消息类型和处理状态分类。
 var AgentInboundMessagesTotal = promauto.NewCounterVec(
 	prometheus.CounterOpts{

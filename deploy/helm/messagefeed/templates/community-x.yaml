@@ -197,7 +197,7 @@ spec:
     {{- end }}
     - {name: feed, port: 1201, targetPort: feed}
 {{- end }}
-{{- if .Values.communitySources.xBrowserUsers }}
+{{- if and .Values.communitySources.xBrowserUsers (ne (.Values.communitySources.xMode | default "browser") "lightweight") }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
