@@ -522,6 +522,8 @@ export async function selectAgentSession(id: number) {
   return response.data.data
 }
 
+export type WebSearchMode = 'auto' | 'on' | 'off'
+
 export interface AgentContextItemInput {
   id?: number
   title?: string
@@ -530,7 +532,7 @@ export interface AgentContextItemInput {
   summary?: string
 }
 
-export async function createAgentTask(input: { message: string; session_id?: number; channel?: string; model_config_id?: number; model?: string; reasoning_effort?: string; context_item?: AgentContextItemInput }) {
+export async function createAgentTask(input: { message: string; session_id?: number; channel?: string; model_config_id?: number; model?: string; reasoning_effort?: string; context_item?: AgentContextItemInput; web_search_mode?: WebSearchMode }) {
   const response = await apiClient.post<APIEnvelope<AgentTaskResult>>('/api/v1/agent/tasks', input, { timeout: 180000 })
   return response.data.data
 }

@@ -45,6 +45,9 @@ func (s *AgentConversationService) handleMultiTurnMessage(
 		result, err := s.finishTurnWithReply(ctx, account, inbound, session, turn, input, domain.AgentPlan{}, reply, nil, "")
 		return true, result, err
 	}
+	if s.directReAct {
+		return false, ReceiveChannelMessageResult{}, nil
+	}
 	candidates, err := s.selectMultiTurnPlanCandidates(ctx, account.UserID, session.ID)
 	if err != nil {
 		return false, ReceiveChannelMessageResult{}, err

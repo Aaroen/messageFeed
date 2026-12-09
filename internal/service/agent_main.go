@@ -47,6 +47,10 @@ type AgentConversationService struct {
 	sessionTaskLocker      AgentSessionTaskLocker
 	webFetcher             agentWebFetcher
 	firecrawl              *firecrawlMCP
+	searXNG                *searxngSearchProvider
+	tavily                 *tavilySearchProvider
+	jinaReaderEnabled      bool
+	directReAct            bool
 	xConnector             *XConnector
 	contextBuilder         *agent.DefaultContextBuilder
 	turnRunner             *agent.TurnRunner
@@ -72,6 +76,34 @@ type AgentConversationService struct {
 }
 
 type AgentConversationServiceOption func(*AgentConversationService)
+
+func WithAgentConversationSearXNG(baseURL string) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		if trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/"); trimmed != "" {
+			service.searXNG = newSearXNGSearchProvider(trimmed)
+		}
+	}
+}
+
+func WithAgentConversationTavily(apiKey string) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		if trimmed := strings.TrimSpace(apiKey); trimmed != "" {
+			service.tavily = newTavilySearchProvider(trimmed)
+		}
+	}
+}
+
+func WithAgentConversationJinaReader(enabled bool) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.jinaReaderEnabled = enabled
+	}
+}
+
+func WithAgentConversationDirectReAct(enabled bool) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.directReAct = enabled
+	}
+}
 
 func WithAgentConversationLLM(client AgentConversationLLM) AgentConversationServiceOption {
 	return func(service *AgentConversationService) {
@@ -291,6 +323,9 @@ func (s *AgentConversationService) agentCapabilityExecutor() agentRunRecordingEx
 			scheduledTasks:   s.scheduledTasks,
 			webFetcher:       s.webFetcher,
 			firecrawl:        s.firecrawl,
+			searXNG:          s.searXNG,
+			tavily:           s.tavily,
+			jinaReaderEnabled: s.jinaReaderEnabled,
 			xConnector:       s.xConnector,
 			xApprovalURL:     s.agentApprovalURL,
 			factRetriever:    newAgentFactRetriever(s.repository, s.embeddingClient, s.embeddingModel, s.now),

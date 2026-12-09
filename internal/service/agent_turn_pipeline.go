@@ -82,6 +82,14 @@ func (s *AgentConversationService) processTurn(
 		return s.failTurnWithFeedback(ctx, account, inbound, session, turn, input, domain.AgentPlan{}, err)
 	}
 	processRunID = controllerRun.ID
+	if s.directReAct {
+		result, directErr := s.processDirectReActTurn(ctx, account, inbound, session, turn, controllerRun, activeProcess, input, span)
+		opErr = directErr
+		if directErr == nil && result.Turn.Status == domain.AgentTurnStatusSucceeded {
+			processStatus = domain.AgentTraceEventSucceeded
+		}
+		return result, directErr
+	}
 	plan, approvalToken, err := s.createPlanForTurn(ctx, account, session, turn, controllerRun, input)
 	if err != nil {
 		opErr = err
@@ -214,6 +222,103 @@ func (s *AgentConversationService) processTurn(
 		processStatus = domain.AgentTraceEventSucceeded
 	}
 	return result, err
+}
+
+func normalizeWebSearchMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "on":
+		return "on"
+	case "off":
+		return "off"
+	default:
+		return "auto"
+	}
+}
+
+func directReActAllowedToolKeys(webSearchMode string) []string {
+	keys := []string{
+		"feed.query_recent_items",
+		"source.query_latest_items",
+		"conversation.query_history",
+		"memory.fact_recall",
+	}
+	if normalizeWebSearchMode(webSearchMode) != "off" {
+		keys = append(keys, "web.search", "web.extract_page")
+	}
+	keys = append(keys,
+		"repo.search",
+		"repo.inspect_remote",
+		"x.follow_user",
+		"x.unfollow_user",
+		"agent.schedule_task",
+	)
+	return keys
+}
+
+func (s *AgentConversationService) processDirectReActTurn(
+	ctx context.Context,
+	account domain.ExternalAccount,
+	inbound domain.AgentInboundMessage,
+	session domain.AgentSession,
+	turn domain.AgentTurn,
+	controllerRun domain.AgentRun,
+	activeProcess *agentActiveProcess,
+	input ReceiveChannelMessageInput,
+	span interface{ SetAttributes(...attribute.KeyValue) },
+) (ReceiveChannelMessageResult, error) {
+	webSearchMode := normalizeWebSearchMode(metadataString(inbound.Payload, "web_search_mode"))
+	activeGoal := ""
+	if webSearchMode == "on" {
+		activeGoal = "用户已开启强制联网搜索，请优先调用 web.search / web.extract_page 核实最新外部事实后再作答。"
+	}
+	ctx = WithAgentLLMCallContext(ctx, AgentLLMCallContext{
+		UserID:      account.UserID,
+		SessionID:   session.ID,
+		TurnID:      turn.ID,
+		ParentRunID: controllerRun.ID,
+		Stage:       AgentLLMCallStageGeneration,
+	})
+	runResult, err := s.turnRunner.Run(ctx, agent.TurnRunInput{
+		UserID:            account.UserID,
+		Session:           session,
+		Turn:              turn,
+		InboundMessage:    inbound,
+		ControllerRunID:   controllerRun.ID,
+		AllowedToolKeys:   directReActAllowedToolKeys(webSearchMode),
+		MessageType:       input.MsgType,
+		MessageText:       input.TextContent,
+		RequestID:         input.RequestID,
+		TraceID:           input.TraceID,
+		ActiveGoal:        activeGoal,
+		AllowDirectAnswer: webSearchMode != "on",
+	})
+	if err != nil {
+		if isAgentProcessStopError(ctx, err, activeProcess) {
+			return s.finishStoppedAgentProcess(ctx, account, inbound, session, turn, domain.AgentPlan{})
+		}
+		s.recordControllerTrace(ctx, controllerRun, runResult, "controller_error")
+		_, _ = s.runManager.FailRun(ctx, controllerRun, err)
+		return s.failTurnWithFeedback(ctx, account, inbound, session, turn, input, domain.AgentPlan{}, err)
+	}
+	if activeProcess.stoppedByUser() {
+		return s.finishStoppedAgentProcess(ctx, account, inbound, session, turn, domain.AgentPlan{})
+	}
+	s.recordControllerTrace(ctx, controllerRun, runResult, "controller_output")
+	_, _ = s.runManager.CompleteRun(ctx, controllerRun, "direct_react_succeeded")
+
+	reply := sanitizeAgentReportText(runResult.Reply)
+	observations := runResult.Context.Observations
+	turn = runResult.Turn
+	if span != nil {
+		span.SetAttributes(
+			attribute.String("llm.provider", runResult.ModelProvider),
+			attribute.String("llm.model", runResult.Model),
+			attribute.Int("agent.reply_bytes", len([]byte(reply))),
+			attribute.Int("agent.observation_count", len(observations)),
+			attribute.String("agent.web_search_mode", webSearchMode),
+		)
+	}
+	return s.finishTurnWithReply(ctx, account, inbound, session, turn, input, domain.AgentPlan{}, reply, observations, "succeeded")
 }
 
 // markInterruptedPlanSteps 在主流程异常中断时收敛 Web 计划步骤状态。

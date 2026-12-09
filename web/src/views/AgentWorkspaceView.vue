@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { LayoutGrid, ArrowUp, GitBranch, X, Code2, Copy, History, Square, RotateCcw, Eraser, Sparkles } from '@lucide/vue'
+import { LayoutGrid, ArrowUp, GitBranch, Globe, X, Code2, Copy, History, Square, RotateCcw, Eraser, Sparkles } from '@lucide/vue'
 import type { AgentContextItemInput, AgentTurn } from '@/api/agent'
 import { cancelAgentTurn, getAgentActivity, type AgentActivity } from '@/api/assistant'
 import { formatAPIError } from '@/api/client'
@@ -240,6 +240,12 @@ function toggleRun(id: number) {
     ++detailVersion
   }
 }
+
+const webSearchLabel = computed(() => {
+  if (store.webSearchMode === 'on') return '联网: 开启'
+  if (store.webSearchMode === 'off') return '仅站内'
+  return '联网: 自动'
+})
 
 async function sendText(rawMessage: string, contextItem?: AgentContextItemInput) {
   const message = rawMessage.trim()
@@ -494,7 +500,21 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
           </div>
         </div>
         <AgentComposer ref="composer" v-model="draft" class="assistant-composer" label="发送给助理的消息" :disabled="store.sending" @submit="sendMessage">
-          <AgentModelSelect v-model="store.selectedModelKey" v-model:effort="reasoningEffort" :models="store.models" :disabled="store.sending || store.active" />
+          <div class="assistant-composer-controls">
+            <AgentModelSelect v-model="store.selectedModelKey" v-model:effort="reasoningEffort" :models="store.models" :disabled="store.sending || store.active" />
+            <button
+              type="button"
+              class="assistant-search-toggle"
+              :class="`is-${store.webSearchMode}`"
+              :disabled="store.sending || store.active"
+              :aria-label="`切换联网检索模式，当前：${webSearchLabel}`"
+              :title="`点击切换联网模式（自动 / 强制开启 / 仅站内）：${webSearchLabel}`"
+              @click="store.cycleWebSearchMode()"
+            >
+              <Globe aria-hidden="true" />
+              <span>{{ webSearchLabel }}</span>
+            </button>
+          </div>
           <button v-if="store.active" type="button" class="assistant-send-button stop" :disabled="stopping || latestTurn?.cancel_requested" aria-label="停止当前任务" @click="stopTurn"><Square /></button>
           <button v-else type="submit" class="assistant-send-button" :disabled="!draft.trim() || store.sending || !store.selectedModel" aria-label="发送消息"><ArrowUp /></button>
         </AgentComposer>
@@ -549,6 +569,13 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-attached-chips button { border: 1px solid var(--mf-border); background: var(--mf-surface); color: var(--mf-text-muted); border-radius: 999px; padding: 4px 11px; font-size: 12px; cursor: pointer; }
 .assistant-attached-chips button:hover:not(:disabled) { color: var(--mf-text); border-color: var(--mf-accent-border); }
 .assistant-send-button { flex: none; display: grid; place-items: center; width: 35px; height: 35px; border: 0; border-radius: 50%; background: var(--mf-text); color: var(--mf-surface); cursor: pointer; font-size: 17px; }
+.assistant-composer-controls { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.assistant-search-toggle { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid var(--mf-border); border-radius: 999px; background: var(--mf-surface-muted, #f4f5f7); color: var(--mf-text-muted); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background 140ms ease, color 140ms ease, border-color 140ms ease; }
+.assistant-search-toggle svg { width: 13px; height: 13px; flex: none; }
+.assistant-search-toggle:hover:not(:disabled) { color: var(--mf-text); border-color: var(--mf-border-strong, var(--mf-border)); }
+.assistant-search-toggle.is-on { background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); color: var(--mf-primary-strong, var(--mf-primary)); border-color: color-mix(in oklab, var(--mf-primary) 38%, var(--mf-border)); }
+.assistant-search-toggle.is-off { opacity: .78; }
+.assistant-search-toggle:disabled { opacity: .45; cursor: default; }
 .assistant-send-button:disabled { opacity: .28; cursor: default; }
 .assistant-send-button.stop { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); border: 1px solid var(--mf-border); }
 .assistant-composer-hint { text-align: center; color: var(--mf-text-muted); font-size: 12px; margin: 9px 0 0; line-height: 1.6; }

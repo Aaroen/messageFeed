@@ -1,0 +1,118 @@
+{{- if .Values.searxng.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: messagefeed-searxng-config
+  labels:
+    {{- include "messagefeed.labels" . | nindent 4 }}
+data:
+  settings.yml: |
+    use_default_settings: true
+    server:
+      secret_key: "messagefeed-internal-searxng-key"
+      limiter: false
+      image_proxy: false
+      bind_address: "0.0.0.0"
+      port: 8080
+    search:
+      safe_search: 0
+      autocomplete: ""
+      formats:
+        - html
+        - json
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: searxng
+  labels:
+    {{- include "messagefeed.labels" . | nindent 4 }}
+    app.kubernetes.io/name: searxng
+    app.kubernetes.io/component: search
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "messagefeed.selectorLabels" (dict "name" "searxng" "root" .) | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ .Values.searxng.image.tag | default "latest" | sha256sum }}
+      labels:
+        {{- include "messagefeed.selectorLabels" (dict "name" "searxng" "root" .) | nindent 8 }}
+        app.kubernetes.io/component: search
+        app.kubernetes.io/part-of: messagefeed
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 15
+      {{- with .Values.scheduling.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: searxng
+          image: "{{ .Values.searxng.image.repository }}:{{ .Values.searxng.image.tag }}"
+          imagePullPolicy: {{ .Values.searxng.image.pullPolicy | default "IfNotPresent" }}
+          env:
+            - name: SEARXNG_SETTINGS_PATH
+              value: "/etc/searxng-config/settings.yml"
+            - name: SEARXNG_LIMITER
+              value: "false"
+            - name: UWSGI_WORKERS
+              value: "2"
+            - name: UWSGI_THREADS
+              value: "2"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.searxng.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/searxng-config
+              readOnly: true
+            - name: searxng-state
+              mountPath: /etc/searxng
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: messagefeed-searxng-config
+        - name: searxng-state
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: searxng
+  labels:
+    {{- include "messagefeed.labels" . | nindent 4 }}
+    app.kubernetes.io/name: searxng
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "messagefeed.selectorLabels" (dict "name" "searxng" "root" .) | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+{{- end }}

@@ -186,6 +186,7 @@ type ReceiveWebAgentTaskInput struct {
 	Model           string
 	ReasoningEffort string
 	ContextItem     *AgentContextItemInput
+	WebSearchMode   string
 }
 
 type AgentTurnResponse struct {

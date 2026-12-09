@@ -316,7 +316,11 @@ type agentP0CapabilityExecutor struct {
 	notificationJobs AgentNotificationJobStore
 	scheduledTasks   AgentScheduleEvalRepository
 	webFetcher       agentWebFetcher
-	firecrawl        *firecrawlMCP
+	firecrawl         *firecrawlMCP
+	searXNG           *searxngSearchProvider
+	tavily            *tavilySearchProvider
+	jinaReaderEnabled bool
+	jinaReaderURL     string
 	xConnector       *XConnector
 	xApprovalURL     func(string) string
 	factRetriever    *agentFactRetriever
@@ -1325,11 +1329,47 @@ func (e agentP0CapabilityExecutor) summarizeTextTool(input agent.MCPCallToolInpu
 
 func (e agentP0CapabilityExecutor) webSearch(ctx context.Context, input agent.MCPCallToolInput) (agent.MCPCallToolResult, error) {
 	args := parseWebSearchToolArgs(input.RawArguments)
-	if e.firecrawl != nil {
-		return e.firecrawlSearch(ctx, input, args)
-	}
 	if args.Query == "" {
 		args.Query = strings.TrimSpace(input.Message)
+	}
+	query := normalizeWebSearchQuery(args.Query)
+	limit := args.Limit
+	if limit < 1 {
+		limit = 5
+	}
+	if limit > 8 {
+		limit = 8
+	}
+	if query != "" {
+		now := e.currentTime()
+		if temporal := validateAgentToolTemporalRequest(query, input.Message, now); !temporal.OK {
+			obs := agent.CapabilityObservation{
+				Capability: input.Capability.Key,
+				Decision:   string(agent.PolicyDecisionAllow),
+				Status:     "failed",
+				Summary:    "web search query temporal validation failed: " + temporal.Status,
+			}
+			return agent.NewMCPTextCallToolResult(formatAgentToolTemporalValidationFailure("web.search", query, temporal), true, obs), nil
+		}
+		if e.searXNG != nil {
+			if res, ok := e.executeConfiguredSearchProvider(ctx, "searxng", e.searXNG.baseURL, query, input.Message, input.Capability.Key, func(c context.Context) ([]agentWebSearchResult, error) {
+				return e.searXNG.search(c, query, limit)
+			}); ok {
+				return res, nil
+			}
+		}
+		if e.firecrawl != nil {
+			if res, fcErr := e.firecrawlSearch(ctx, input, args); fcErr == nil && !res.Result.IsError {
+				return res, nil
+			}
+		}
+		if e.tavily != nil {
+			if res, ok := e.executeConfiguredSearchProvider(ctx, "tavily", e.tavily.endpoint, query, input.Message, input.Capability.Key, func(c context.Context) ([]agentWebSearchResult, error) {
+				return e.tavily.search(c, query, limit)
+			}); ok {
+				return res, nil
+			}
+		}
 	}
 	content, observation, _, err := e.runWebSearch(ctx, input.Capability.Key, args.Query, args.Limit, input.Message)
 	return agent.NewMCPTextCallToolResult(content, observation.Status == "failed", observation), err
@@ -1483,12 +1523,32 @@ func (e agentP0CapabilityExecutor) webExtractPage(ctx context.Context, input age
 		return agent.NewMCPTextCallToolResult(formatAgentToolTemporalValidationFailure("web.extract_page", args.URL, temporal), true, observation), nil
 	}
 	body, finalURL, statusCode, contentType, err := e.fetchWebURL(ctx, args.URL)
+	var extracted agentWebExtractedPage
+	if err == nil {
+		extracted = extractAgentWebPage(body, finalURL)
+	}
+	if (err != nil || isSparseWebExtract(extracted)) && e.jinaReaderEnabled {
+		if jinaPage, jinaErr := fetchWebMarkdownWithJinaReader(ctx, e.jinaReaderURL, firstNonEmptyString(finalURL, args.URL)); jinaErr == nil {
+			if extracted.Title != "" && jinaPage.Title == "" {
+				jinaPage.Title = extracted.Title
+			}
+			if len(extracted.Links) > 0 {
+				jinaPage.Links = extracted.Links
+			}
+			extracted = jinaPage
+			finalURL = firstNonEmptyString(finalURL, args.URL)
+			if statusCode == 0 {
+				statusCode = http.StatusOK
+			}
+			contentType = "text/markdown; charset=utf-8"
+			err = nil
+		}
+	}
 	if err != nil {
 		observation.Status = "failed"
 		observation.Summary = safeSummary(err.Error(), 300)
 		return agent.NewMCPTextCallToolResult("web.extract_page 执行失败："+err.Error(), true, observation), nil
 	}
-	extracted := extractAgentWebPage(body, finalURL)
 	evidenceTemporal := assessAgentWebEvidenceTemporalStatus(args.URL, input.Message, strings.Join([]string{finalURL, extracted.Title, extracted.Summary}, " "), extracted.PublishedAt, now)
 	if !evidenceTemporal.OK {
 		observation.Status = "empty"
@@ -2384,10 +2444,8 @@ func formatWebSearchResult(query string, source string, statusCode int, contentT
 			builder.WriteString(result.Source)
 			builder.WriteString("）")
 		}
-		if result.PublishedAt != "" {
-			builder.WriteString("\n发布时间：")
-			builder.WriteString(result.PublishedAt)
-		}
+		builder.WriteString("\n发布时间：")
+		builder.WriteString(firstNonEmptyString(result.PublishedAt, "发布时间未知"))
 		builder.WriteString("\nURL：")
 		builder.WriteString(result.URL)
 		builder.WriteString("\nEvidence ref：url:")

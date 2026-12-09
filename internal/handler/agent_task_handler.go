@@ -29,6 +29,7 @@ type createAgentTaskRequest struct {
 	Model           string `json:"model"`
 	ReasoningEffort string                         `json:"reasoning_effort"`
 	ContextItem     *service.AgentContextItemInput `json:"context_item,omitempty"`
+	WebSearchMode   string                         `json:"web_search_mode,omitempty"`
 }
 
 type stopAgentPlanRequest struct {
@@ -66,6 +67,7 @@ func (h agentTaskHandler) create(c *gin.Context) {
 		Model:           request.Model,
 		ReasoningEffort: request.ReasoningEffort,
 		ContextItem:     request.ContextItem,
+		WebSearchMode:   request.WebSearchMode,
 	})
 	if err != nil {
 		RenderError(c, err, "create agent task failed")

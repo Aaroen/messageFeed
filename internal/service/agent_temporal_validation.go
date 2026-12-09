@@ -136,6 +136,7 @@ func filterAgentWebSearchResultsByTemporalEvidence(query string, userMessage str
 		agentTemporalEvidenceDateConflict: 0,
 	}
 	filtered := make([]agentWebSearchResult, 0, len(results))
+	staleFallback := make([]agentWebSearchResult, 0, len(results))
 	for _, result := range results {
 		status := assessAgentWebEvidenceTemporalStatus(
 			query,
@@ -145,12 +146,21 @@ func filterAgentWebSearchResultsByTemporalEvidence(query string, userMessage str
 			now,
 		)
 		switch status.Status {
-		case agentTemporalEvidenceFuture, agentTemporalEvidenceStale, agentTemporalEvidenceDateConflict:
+		case agentTemporalEvidenceFuture, agentTemporalEvidenceDateConflict:
 			counts[status.Status]++
+			continue
+		case agentTemporalEvidenceStale:
+			counts[status.Status]++
+			staleFallback = append(staleFallback, result)
 			continue
 		default:
 			filtered = append(filtered, result)
 		}
+	}
+	if len(filtered) == 0 && len(staleFallback) > 0 {
+		// 当所有检索结果均较早（如技术文档、百科或非当日热点），保留结果并由模型自行结合时间判断，避免误杀返回空集。
+		counts[agentTemporalEvidenceStale] = 0
+		return staleFallback, counts
 	}
 	return filtered, counts
 }

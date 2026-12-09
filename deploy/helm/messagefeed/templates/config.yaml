@@ -41,6 +41,9 @@ data:
   EMBEDDING_BASE_URL: {{ .Values.appConfig.embeddingBaseURL | quote }}
   EMBEDDING_MODEL: {{ .Values.appConfig.embeddingModel | quote }}
   EMBEDDING_DIMENSION: {{ .Values.appConfig.embeddingDimension | quote }}
+  SEARXNG_BASE_URL: {{ .Values.appConfig.searxngBaseURL | default "" | quote }}
+  JINA_READER_ENABLED: {{ .Values.appConfig.jinaReaderEnabled | default "true" | quote }}
+  AGENT_DIRECT_REACT: {{ .Values.appConfig.agentDirectReact | default "true" | quote }}
   TZ: {{ .Values.appConfig.timezone | quote }}
 {{- if .Values.gateway.enabled }}
 ---

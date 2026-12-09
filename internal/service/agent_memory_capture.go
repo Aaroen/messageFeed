@@ -10,6 +10,7 @@ import (
 	"messagefeed/internal/observability"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type agentMemoryTopicChunkStore interface {
@@ -41,8 +42,19 @@ type agentMemoryCaptureClassification struct {
 	Classifier           string
 }
 
+func shouldClassifyMemoryCandidate(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || strings.HasPrefix(trimmed, "/") {
+		return false
+	}
+	return utf8.RuneCountInString(trimmed) >= 12
+}
+
 func (s *AgentConversationService) captureMemoryCandidateFromTranscript(ctx context.Context, entry domain.AgentTranscriptEntry) error {
 	if s == nil || s.repository == nil || entry.ID == 0 || entry.UserID == 0 || entry.Role != domain.AgentTranscriptRoleUser {
+		return nil
+	}
+	if s.directReAct && !shouldClassifyMemoryCandidate(entry.Content) {
 		return nil
 	}
 	activeTopic, hasActiveTopic := s.activeMemoryTopic(ctx, entry)

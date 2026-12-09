@@ -89,6 +89,10 @@ type Config struct {
 	LLM                LLMConfig
 	Embedding          EmbeddingConfig
 	FirecrawlAPIKey    string
+	SearXNGURL         string
+	TavilyAPIKey       string
+	JinaReaderEnabled  bool
+	AgentDirectReAct   bool
 	WeChatRSSBindings  string
 	XBrowserBindings   string
 	XBridgeBindings    string
@@ -331,6 +335,10 @@ func Load() (Config, error) {
 	cfg.LLM.Model = envString("LLM_MODEL", cfg.LLM.Model)
 	cfg.LLM.ConfigSecret = envString("LLM_CONFIG_SECRET", cfg.LLM.ConfigSecret)
 	cfg.FirecrawlAPIKey = envString("FIRECRAWL_API_KEY", "")
+	cfg.SearXNGURL = strings.TrimRight(envString("SEARXNG_BASE_URL", ""), "/")
+	cfg.TavilyAPIKey = envString("TAVILY_API_KEY", "")
+	cfg.JinaReaderEnabled = envBool("JINA_READER_ENABLED", true)
+	cfg.AgentDirectReAct = envBool("AGENT_DIRECT_REACT", true)
 	cfg.WeChatRSSBindings = envString("WECHAT_RSS_BINDINGS", "")
 	cfg.XBrowserBindings = envString("X_BROWSER_BINDINGS", "")
 	cfg.XBridgeBindings = envString("X_BRIDGE_BINDINGS", "")

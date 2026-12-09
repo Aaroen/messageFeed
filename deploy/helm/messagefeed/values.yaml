@@ -357,6 +357,9 @@ appConfig:
   embeddingBaseURL: ""
   embeddingModel: ""
   embeddingDimension: "4096"
+  searxngBaseURL: ""
+  jinaReaderEnabled: "true"
+  agentDirectReact: "true"
   timezone: UTC
 
 # 应用敏感参数，生产环境应设置 existingSecret，避免在 values 文件中保存明文。
@@ -418,3 +421,18 @@ observability:
     existingSecret: ""
   promtail:
     image: grafana/promtail:3.5.8
+
+# 可选 SearXNG 元搜索引擎（内部仅允许 api/agent-worker 访问）。
+searxng:
+  enabled: false
+  image:
+    repository: docker.io/searxng/searxng
+    tag: latest
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

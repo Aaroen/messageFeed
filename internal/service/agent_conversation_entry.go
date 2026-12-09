@@ -330,6 +330,9 @@ func (s *AgentConversationService) ReceiveWebAgentTask(ctx context.Context, auth
 	if contextItem := normalizeAgentContextItemInput(input.ContextItem); contextItem != nil {
 		payload["context_item"] = contextItem
 	}
+	if mode := normalizeWebSearchMode(input.WebSearchMode); mode != "" {
+		payload["web_search_mode"] = mode
+	}
 	inbound, created, err := s.repository.CreateInboundMessage(ctx, domain.AgentInboundMessage{
 		UserID:            account.UserID,
 		ExternalAccountID: account.ID,
@@ -367,7 +370,11 @@ func (s *AgentConversationService) ReceiveWebAgentTask(ctx context.Context, auth
 		return ReceiveWebAgentTaskResult{}, err
 	}
 	if !s.persistentQueue || s.processInline {
-		s.captureMemoryCandidateFromTranscript(ctx, userTranscript)
+		if s.directReAct {
+			s.captureMemoryCandidateFromTranscriptAsync(ctx, userTranscript)
+		} else {
+			s.captureMemoryCandidateFromTranscript(ctx, userTranscript)
+		}
 	}
 	_, _ = s.repository.CreateAuditLog(ctx, domain.AgentAuditLog{
 		SessionID: session.ID,

@@ -144,7 +144,10 @@
           "enum": ["all", "api", "source-worker", "notification-worker", "agent-scheduler-worker", "embedding-worker", "item-event-worker", "agent-worker", "migrate"]
         },
         "databaseMaxOpenConns": { "type": "string", "pattern": "^[1-9][0-9]*$" },
-        "databaseMaxIdleConns": { "type": "string", "pattern": "^[0-9]+$" }
+        "databaseMaxIdleConns": { "type": "string", "pattern": "^[0-9]+$" },
+        "searxngBaseURL": { "type": "string" },
+        "jinaReaderEnabled": { "type": "string" },
+        "agentDirectReact": { "type": "string" }
       }
     },
     "web": {
@@ -221,6 +224,21 @@
             "existingSecret": { "type": "string", "minLength": 1 }
           }
         }
+      }
+    },
+    "searxng": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "image": {
+          "type": "object",
+          "properties": {
+            "repository": { "type": "string", "minLength": 1 },
+            "tag": { "type": "string", "minLength": 1 },
+            "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+          }
+        },
+        "resources": { "type": "object" }
       }
     }
   },

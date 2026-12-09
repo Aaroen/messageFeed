@@ -158,6 +158,9 @@ appConfig:
   embeddingProvider: openai_compatible
   embeddingBaseURL: https://ai.hybgzs.com/v1
   embeddingModel: Qwen/Qwen3-Embedding-8B
+  searxngBaseURL: http://searxng:8080
+  jinaReaderEnabled: "true"
+  agentDirectReact: "true"
 
 # 启用完整观测栈；现有观测 PVC 继续使用不可变的 local-path StorageClass。
 observability:
@@ -170,3 +173,7 @@ observability:
     remoteWriteURL: "https://prometheus-prod-49-prod-ap-northeast-0.grafana.net/api/prom/push"
     username: "3840661"
     existingSecret: "messagefeed-grafana-cloud-secret"
+
+# 启用集群内 SearXNG 元搜索引擎提供 JSON 搜索能力。
+searxng:
+  enabled: true

@@ -89,7 +89,7 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 	registry.Register(Capability{
 		Key:         "conversation.query_history",
 		Name:        "查询历史聊天",
-		Description: "按关键词、时间、角色或会话边界读取当前用户企微长期会话的历史聊天原文。",
+		Description: "按关键词、时间、角色或会话边界读取当前用户长期会话的历史聊天原文。",
 		Mode:        CapabilityModeCore,
 		Risk:        CapabilityRiskLow,
 		DataDomain:  "long_term_memory",

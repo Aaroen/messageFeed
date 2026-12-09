@@ -10,6 +10,7 @@ import (
 	"messagefeed/internal/observability"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -185,6 +186,7 @@ type TurnRunInput struct {
 	ActiveGoal       string
 	ActivePlan       *ContextBlock
 	Complexity       PlanningComplexity
+	AllowDirectAnswer bool
 }
 
 type TurnRunResult struct {
@@ -320,15 +322,15 @@ func (r *TurnRunner) chatWithTools(ctx context.Context, input TurnRunInput, snap
 	observedToolRounds := 0
 	for round := 0; round <= maxToolRounds; round++ {
 		hasToolObservation := toolInteractionObserved || hasObservationForMCPTools(snapshot.Observations, tools)
-		response, effectiveMessages, err := r.chatWithEmptyResponseRetry(ctx, input, messages, tools, false, hasToolObservation, len(tools) > 0 && !hasToolObservation)
+		requireToolCall := len(tools) > 0 && !hasToolObservation && !input.AllowDirectAnswer
+		response, effectiveMessages, err := r.chatWithEmptyResponseRetry(ctx, input, messages, tools, false, hasToolObservation, requireToolCall)
 		if err != nil {
 			return llm.ChatResponse{}, snapshot, err
 		}
 		messages = effectiveMessages
 		if len(response.ToolCalls) == 0 {
-			// 主 Agent 已下发工具 scope 时，子 Agent 至少要产生一次真实 observation。
-			// 如果模型首轮直接给出文本，runner 不把它当作完成结果，而是拉回工具执行路径。
-			if len(tools) > 0 && !toolInteractionObserved && !hasObservationForMCPTools(snapshot.Observations, tools) {
+			// 主 Agent 已下发工具 scope 时，子 Agent 至少要产生一次真实 observation（直连 ReAct 模式允许首轮直接文本回复）。
+			if !input.AllowDirectAnswer && len(tools) > 0 && !toolInteractionObserved && !hasObservationForMCPTools(snapshot.Observations, tools) {
 				requiredToolRetries++
 				if requiredToolRetries > requiredToolCallRetryLimit {
 					return llm.ChatResponse{}, snapshot, domain.NewAppError(domain.ErrorKindUnavailable, "agent_required_tool_skipped", "agent did not call an approved tool before answering", "agent.turn_runner.tools", true, nil)
@@ -372,10 +374,10 @@ func (r *TurnRunner) chatWithTools(ctx context.Context, input TurnRunInput, snap
 			ReasoningContent: response.ReasoningContent,
 		})
 		var approvalReplies []string
-		for _, call := range response.ToolCalls {
+		outcomes := r.executeToolCallsBatch(ctx, input, response.ToolCalls)
+		for i, call := range response.ToolCalls {
 			toolInteractionObserved = true
-			result, callErr := r.executeToolCall(ctx, input, call)
-			result, executionErr := NormalizeToolResult(result, callErr)
+			result, executionErr := NormalizeToolResult(outcomes[i].result, outcomes[i].err)
 			observation := result.Observation
 			if observation.Capability == "" {
 				observation.Capability = capabilityKeyForToolName(call.Name)
@@ -422,6 +424,46 @@ func (r *TurnRunner) chatWithTools(ctx context.Context, input TurnRunInput, snap
 		return response, snapshot, err
 	}
 	return llm.ChatResponse{}, snapshot, domain.NewAppError(domain.ErrorKindUnavailable, "agent_tool_round_limit", "agent tool call round limit exceeded", "agent.turn_runner.tools", true, nil)
+}
+
+type toolCallBatchOutcome struct {
+	result MCPCallToolResult
+	err    error
+}
+
+func (r *TurnRunner) canExecuteToolCallsInParallel(calls []llm.ToolCall) bool {
+	if len(calls) <= 1 || r.toolRegistry == nil {
+		return false
+	}
+	for _, call := range calls {
+		capability, ok := r.toolRegistry.Get(capabilityKeyForToolName(call.Name))
+		if !ok || capability.Mutates || capability.Schedulable || capability.createsXApproval() {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *TurnRunner) executeToolCallsBatch(ctx context.Context, input TurnRunInput, calls []llm.ToolCall) []toolCallBatchOutcome {
+	outcomes := make([]toolCallBatchOutcome, len(calls))
+	if !r.canExecuteToolCallsInParallel(calls) {
+		for i, call := range calls {
+			result, err := r.executeToolCall(ctx, input, call)
+			outcomes[i] = toolCallBatchOutcome{result: result, err: err}
+		}
+		return outcomes
+	}
+	var wg sync.WaitGroup
+	wg.Add(len(calls))
+	for i, call := range calls {
+		go func(idx int, toolCall llm.ToolCall) {
+			defer wg.Done()
+			result, err := r.executeToolCall(ctx, input, toolCall)
+			outcomes[idx] = toolCallBatchOutcome{result: result, err: err}
+		}(i, call)
+	}
+	wg.Wait()
+	return outcomes
 }
 
 func (r *TurnRunner) finalizeWithToolObservations(ctx context.Context, input TurnRunInput, snapshot ContextSnapshot, messages []llm.ChatMessage, reason string) (llm.ChatResponse, error) {

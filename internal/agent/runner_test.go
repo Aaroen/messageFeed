@@ -6,6 +6,8 @@ import (
 	"messagefeed/internal/domain"
 	"messagefeed/internal/llm"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -871,6 +873,152 @@ func TestTurnRunnerReturnsFinalReplyWithoutPunctuationReview(t *testing.T) {
 	}
 	if runnerAuditContains(audit.events, "agent.reply_completeness_repair_retry") {
 		t.Fatalf("audit events = %#v", audit.events)
+	}
+}
+
+func TestTurnRunnerAllowDirectAnswerSkipsRequiredToolCall(t *testing.T) {
+	now := time.Date(2026, 6, 24, 21, 0, 0, 0, time.UTC)
+	chat := &runnerFakeChatClient{
+		responses: []llm.ChatResponse{
+			{
+				Provider: "openai_compatible",
+				Model:    "custom-model",
+				Content:  "你好！我是助手，随时可以帮你处理问题。",
+			},
+		},
+	}
+	executor := &runnerFakeToolExecutor{content: `{"items":[]}`}
+	audit := &runnerFakeAuditLogger{}
+	runner := NewTurnRunner(TurnRunnerOptions{
+		LLMClient:      chat,
+		ToolExecutor:   executor,
+		ContextBuilder: runnerFakeContextBuilder{snapshot: ContextSnapshot{}},
+		Store:          &runnerFakeTurnStore{},
+		AuditLogger:    audit,
+		Now:            func() time.Time { return now },
+	})
+
+	result, err := runner.Run(context.Background(), TurnRunInput{
+		UserID:            1,
+		Session:           domain.AgentSession{ID: 10, UserID: 1},
+		Turn:              domain.AgentTurn{ID: 20, SessionID: 10, UserID: 1, Status: domain.AgentTurnStatusRunning},
+		InboundMessage:    domain.AgentInboundMessage{ID: 30, UserID: 1},
+		AllowedToolKeys:   []string{"web.search"},
+		MessageType:       "text",
+		MessageText:       "你好",
+		AllowDirectAnswer: true,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.Reply != "你好！我是助手，随时可以帮你处理问题。" {
+		t.Fatalf("reply = %q", result.Reply)
+	}
+	if chat.calls != 1 {
+		t.Fatalf("chat calls = %d, want 1", chat.calls)
+	}
+	if chat.requests[0].ToolChoice == "required" {
+		t.Fatalf("tool_choice = %q, want non-required", chat.requests[0].ToolChoice)
+	}
+	if runnerAuditContains(audit.events, "agent.required_tool_call_retry") {
+		t.Fatalf("unexpected required_tool_call_retry event: %#v", audit.events)
+	}
+}
+
+type runnerParallelToolExecutor struct {
+	active  atomic.Int32
+	maxSeen atomic.Int32
+	barrier chan struct{}
+	mu      sync.Mutex
+	calls   []string
+}
+
+func (e *runnerParallelToolExecutor) CallTool(_ context.Context, input MCPCallToolInput) (MCPCallToolResult, error) {
+	cur := e.active.Add(1)
+	for {
+		prev := e.maxSeen.Load()
+		if cur <= prev || e.maxSeen.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	e.mu.Lock()
+	e.calls = append(e.calls, input.Capability.Key)
+	allArrived := len(e.calls) == 2
+	e.mu.Unlock()
+	if allArrived {
+		close(e.barrier)
+	} else {
+		select {
+		case <-e.barrier:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	e.active.Add(-1)
+	return NewMCPTextCallToolResult("ok:"+input.Capability.Key, false, CapabilityObservation{
+		Capability: input.Capability.Key,
+		Decision:   string(PolicyDecisionAllow),
+		Status:     "succeeded",
+		Summary:    "ok:" + input.Capability.Key,
+	}), nil
+}
+
+func TestTurnRunnerExecutesReadOnlyToolCallsInParallel(t *testing.T) {
+	now := time.Date(2026, 6, 24, 21, 0, 0, 0, time.UTC)
+	chat := &runnerFakeChatClient{
+		responses: []llm.ChatResponse{
+			{
+				Provider: "openai_compatible",
+				Model:    "custom-model",
+				ToolCalls: []llm.ToolCall{
+					{ID: "call_1", Name: "feed__query_recent_items", Arguments: `{"hours":24}`},
+					{ID: "call_2", Name: "web__search", Arguments: `{"query":"golang"}`},
+				},
+			},
+			{
+				Provider: "openai_compatible",
+				Model:    "custom-model",
+				Content:  "已综合站内与全网结果。",
+			},
+		},
+	}
+	executor := &runnerParallelToolExecutor{barrier: make(chan struct{})}
+	runner := NewTurnRunner(TurnRunnerOptions{
+		LLMClient:      chat,
+		ToolExecutor:   executor,
+		ContextBuilder: runnerFakeContextBuilder{snapshot: ContextSnapshot{}},
+		Store:          &runnerFakeTurnStore{},
+		AuditLogger:    &runnerFakeAuditLogger{},
+		Now:            func() time.Time { return now },
+	})
+
+	if runner.canExecuteToolCallsInParallel([]llm.ToolCall{
+		{Name: "feed__query_recent_items"},
+		{Name: "x__follow_user"},
+	}) {
+		t.Fatalf("expected mutating/approval batch not to run in parallel")
+	}
+
+	result, err := runner.Run(context.Background(), TurnRunInput{
+		UserID:            1,
+		Session:           domain.AgentSession{ID: 10, UserID: 1},
+		Turn:              domain.AgentTurn{ID: 20, SessionID: 10, UserID: 1, Status: domain.AgentTurnStatusRunning},
+		InboundMessage:    domain.AgentInboundMessage{ID: 30, UserID: 1},
+		AllowedToolKeys:   []string{"feed.query_recent_items", "web.search"},
+		MessageType:       "text",
+		MessageText:       "对比站内和全网信息",
+		AllowDirectAnswer: true,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.Reply != "已综合站内与全网结果。" {
+		t.Fatalf("reply = %q", result.Reply)
+	}
+	if executor.maxSeen.Load() < 2 {
+		t.Fatalf("max concurrent tool calls = %d, want 2", executor.maxSeen.Load())
+	}
+	if len(result.Context.Observations) != 2 || result.Context.Observations[0].Capability != "feed.query_recent_items" || result.Context.Observations[1].Capability != "web.search" {
+		t.Fatalf("observations order = %#v", result.Context.Observations)
 	}
 }
 
