@@ -1,3 +1,48 @@
+{{- define "messagefeed.searxngSettings" -}}
+use_default_settings: true
+general:
+  contact_url: "mailto:admin@aroen.eu.cc"
+server:
+  secret_key: "messagefeed-internal-searxng-key"
+  limiter: false
+  image_proxy: false
+  bind_address: "0.0.0.0"
+  port: 8080
+outgoing:
+  request_timeout: 8.0
+  max_request_timeout: 12.0
+search:
+  safe_search: 0
+  autocomplete: ""
+  formats:
+    - html
+    - json
+engines:
+  - name: bing
+    disabled: false
+  - name: startpage
+    disabled: false
+  - name: wikipedia
+    disabled: false
+  - name: github
+    disabled: false
+  - name: stackoverflow
+    disabled: false
+  - name: google
+    disabled: true
+  - name: google cse
+    disabled: true
+  - name: duckduckgo
+    disabled: true
+  - name: brave
+    disabled: true
+  - name: qwant
+    disabled: true
+  - name: baidu
+    disabled: true
+  - name: sogou
+    disabled: true
+{{- end -}}
 {{- $searxng := .Values.searxng | default dict -}}
 {{- if $searxng.enabled }}
 {{- $searxngImage := $searxng.image | default dict -}}
@@ -12,19 +57,7 @@ metadata:
     {{- include "messagefeed.labels" . | nindent 4 }}
 data:
   settings.yml: |
-    use_default_settings: true
-    server:
-      secret_key: "messagefeed-internal-searxng-key"
-      limiter: false
-      image_proxy: false
-      bind_address: "0.0.0.0"
-      port: 8080
-    search:
-      safe_search: 0
-      autocomplete: ""
-      formats:
-        - html
-        - json
+    {{- include "messagefeed.searxngSettings" . | nindent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -42,7 +75,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: {{ $searxngTag | sha256sum }}
+        checksum/config: {{ include "messagefeed.searxngSettings" . | sha256sum }}
       labels:
         {{- include "messagefeed.selectorLabels" (dict "name" "searxng" "root" .) | nindent 8 }}
         app.kubernetes.io/component: search
