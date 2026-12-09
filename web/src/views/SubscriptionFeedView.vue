@@ -1162,9 +1162,6 @@ watch(
     <ReaderSourceNotice :notice="feedNotice" />
 
     <div ref="feedBodyRef" class="feed-list-body feed-reading" :class="{ 'management-reading': isFavoritesMode || isHistoryMode }" :style="feedBodyStyle">
-      <header v-if="isFavoritesMode || isHistoryMode" class="management-page-heading">
-        <h1>{{ isFavoritesMode ? '收藏' : '阅读历史' }}</h1>
-      </header>
       <header v-if="isMainFeed" class="feed-heading">
         <div class="feed-title-row">
           <h1>{{ feedTitle }}</h1>

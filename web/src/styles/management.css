@@ -131,7 +131,7 @@ body[data-theme='dark'] .refresh-notice-region .sources-toast--warning { color: 
 
 .management-page-heading { padding-block: 8px 10px; }
 .management-reading .empty-surface { min-block-size: min(52dvh, 26rem); }
-.sources-page { max-inline-size: 66rem; margin-inline: auto; container-type: inline-size; gap: 16px; }
+.sources-page { max-inline-size: 56rem; margin-inline: auto; padding-block: 4px 48px; container-type: inline-size; gap: 16px; }
 .settings-page { max-inline-size: 56rem; margin-inline: auto; padding-block: 4px 48px; container-type: inline-size; gap: 16px; }
 .settings-content { min-inline-size: 0; gap: 16px; }
 .settings-content__header { align-items: flex-start; flex-wrap: wrap; padding: 8px 0 4px; }
@@ -157,24 +157,21 @@ body[data-theme='dark'] .refresh-notice-region .sources-toast--warning { color: 
 .sources-page h2 { margin: 0; }
 .settings-panel__header { flex-wrap: wrap; }
 .settings-field, .settings-input, .sources-toolbar__group { min-inline-size: 0; max-inline-size: 100%; }
+.sources-page .sources-panel { padding: clamp(14px, 2vw, 20px); }
 .settings-page .settings-input, .settings-page .settings-textarea, .settings-page .settings-field input:not([type='checkbox']):not([type='radio']), .sources-page .sources-input, .sources-page .sources-textarea { background: var(--mf-page); }
-.sources-page .sources-input { width: min(24rem, 100%); }
-.sources-page .sources-toolbar__group { width: 100%; flex-wrap: nowrap; }
-.sources-page .sources-toolbar__group .sources-button { flex-shrink: 0; }
-.sources-page .source-row { padding-block: 7px; }
+.sources-page .sources-input { width: 100%; min-width: 0; }
 .sources-page .source-row__open {
   display: grid;
   justify-items: start;
-  gap: 3px;
-  min-inline-size: 0;
-  padding: 8px;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 8px;
   border: 0;
   border-radius: 8px;
   background: transparent;
-  text-align: start;
+  text-align: left;
   cursor: pointer;
 }
-
 .sources-page .source-row__open:hover { background: var(--mf-page); }
 .sources-page .source-row__meta { max-inline-size: 100%; overflow-wrap: anywhere; }
 .sources-page .source-row__title { max-inline-size: 100%; }

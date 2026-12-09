@@ -175,13 +175,16 @@ async function subscribePublisher(publisher: Publisher) {
 </script>
 
 <template>
-  <section v-if="available" class="sources-panel wechat-rss" aria-label="微信公众号">
-    <div class="wechat-rss__header">
-      <div>
-        <h2>微信公众号</h2>
+  <section v-if="available" class="sources-panel wechat-rss integration-card" aria-label="微信公众号">
+    <div class="integration-card__header">
+      <div class="integration-card__copy">
+        <div class="integration-card__title-row">
+          <h2>微信公众号</h2>
+          <span class="source-badge" :class="{ 'source-badge--ok': connected }">{{ connected ? '已连接' : '未连接' }}</span>
+        </div>
         <p>{{ connected ? '选择公众号，将文章加入订阅信息流。' : '使用微信扫码授权，选择需要订阅的公众号。' }}</p>
       </div>
-      <div class="sources-toolbar__group">
+      <div class="integration-card__actions">
         <button class="sources-button" type="button" :disabled="pending" @click="openLogin">
           {{ connected ? '重新扫码' : '微信扫码登录' }}
         </button>
@@ -190,7 +193,7 @@ async function subscribePublisher(publisher: Publisher) {
         </button>
       </div>
     </div>
-    <p v-if="error" role="alert" class="wechat-rss__error">{{ error }}</p>
+    <p v-if="error" role="alert" class="settings-inline-alert settings-inline-alert--warning">{{ error }}</p>
     <p v-if="pending" role="status">正在读取微信公众号数据。</p>
     <p v-if="publishers?.length === 0">微信读书书架中没有公众号。</p>
     <ul v-else-if="publishers?.length" class="wechat-rss__list">
@@ -233,23 +236,6 @@ async function subscribePublisher(publisher: Publisher) {
 </template>
 
 <style scoped>
-.wechat-rss__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.wechat-rss p {
-  margin: 0.375rem 0;
-  color: var(--mf-text-muted);
-}
-
-.wechat-rss .wechat-rss__error {
-  color: var(--mf-text);
-}
-
 .wechat-rss__list {
   display: flex;
   flex-wrap: wrap;

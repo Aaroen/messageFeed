@@ -34,6 +34,7 @@ const sourcesPageRef = ref<HTMLElement | null>(null)
 const sources = ref<Source[]>([])
 const catalog = ref<SourceCatalogEntry[]>([])
 const catalogQuery = ref('')
+const catalogFilter = ref<'all' | 'active' | 'inactive'>('all')
 const urlInput = ref('')
 const opmlFile = ref<File | null>(null)
 const loading = ref(false)
@@ -88,6 +89,13 @@ const sourceByNormalizedURL = computed(() => {
     sourceMap.set(source.normalized_url, source)
   }
   return sourceMap
+})
+const activeCatalogCount = computed(() => catalog.value.filter((entry) => catalogStatus(entry) === 'active').length)
+const inactiveCatalogCount = computed(() => catalog.value.length - activeCatalogCount.value)
+const filteredCatalog = computed(() => {
+  if (catalogFilter.value === 'active') return catalog.value.filter((entry) => catalogStatus(entry) === 'active')
+  if (catalogFilter.value === 'inactive') return catalog.value.filter((entry) => catalogStatus(entry) !== 'active')
+  return catalog.value
 })
 
 function nextPageRequestToken() {
@@ -639,55 +647,67 @@ defineExpose({ refreshPage, clearNotice })
   <section ref="sourcesPageRef" class="sources-page" :style="refreshLayoutFreeze.style.value">
     <ReaderSourceNotice :notice="notice" />
 
-    <header class="management-page-heading">
-      <h1>订阅管理</h1>
-    </header>
-    <WeChatRSSPanel @subscribed="loadSources({ silent: true, notify: false })" @open-source="emit('open-source', $event)" />
-    <XBrowserPanel
-      :following-subscribed="sources.some((source) => source.normalized_url === 'https://x.com/home' && source.status === 'active')"
-      @subscribed="loadSources({ silent: true, notify: false })"
-      @open-source="emit('open-source', $event)"
-    />
-    <form class="sources-toolbar" role="search" @submit.prevent="handleCatalogSearch">
-      <div class="sources-toolbar__group">
-        <input v-model="catalogQuery" class="sources-input" type="search" aria-label="搜索订阅源" placeholder="搜索订阅源" />
-        <button
-          class="sources-button"
-          type="submit"
-          :disabled="pageBusy"
-        >
-          <Search />
-          <span>搜索</span>
-        </button>
-      </div>
-    </form>
+    <div class="sources-integrations">
+      <WeChatRSSPanel @subscribed="loadSources({ silent: true, notify: false })" @open-source="emit('open-source', $event)" />
+      <XBrowserPanel
+        :following-subscribed="sources.some((source) => source.normalized_url === 'https://x.com/home' && source.status === 'active')"
+        @subscribed="loadSources({ silent: true, notify: false })"
+        @open-source="emit('open-source', $event)"
+      />
+    </div>
 
-    <section class="sources-panel">
-      <div v-if="catalogLoading || loading || (pageRefreshing && !catalog.length)" class="sources-empty">加载中</div>
-      <div v-else-if="!catalog.length" class="sources-empty">没有找到订阅源</div>
-      <div v-else class="sources-list">
+    <section class="sources-panel sources-catalog-panel">
+      <div class="sources-catalog-toolbar">
+        <div class="settings-tabs" role="tablist" aria-label="订阅状态筛选">
+          <button type="button" class="settings-tab" :class="{ 'is-active': catalogFilter === 'all' }" @click="catalogFilter = 'all'">
+            全部 ({{ catalog.length }})
+          </button>
+          <button type="button" class="settings-tab" :class="{ 'is-active': catalogFilter === 'active' }" @click="catalogFilter = 'active'">
+            已开启 ({{ activeCatalogCount }})
+          </button>
+          <button type="button" class="settings-tab" :class="{ 'is-active': catalogFilter === 'inactive' }" @click="catalogFilter = 'inactive'">
+            未开启 ({{ inactiveCatalogCount }})
+          </button>
+        </div>
+        <form class="sources-search-form" role="search" @submit.prevent="handleCatalogSearch">
+          <input v-model="catalogQuery" class="sources-input" type="search" aria-label="搜索订阅源" placeholder="搜索订阅源名称、分类或地址" />
+          <button class="sources-button" type="submit" :disabled="pageBusy">
+            <Search />
+            <span>搜索</span>
+          </button>
+        </form>
+      </div>
+
+      <div v-if="catalogLoading || loading || (pageRefreshing && !catalog.length)" class="sources-empty">加载中…</div>
+      <div v-else-if="!filteredCatalog.length" class="sources-empty">没有符合条件的订阅源</div>
+      <div v-else class="sources-list sources-list--divided">
         <div
-          v-for="entry in catalog"
+          v-for="entry in filteredCatalog"
           :key="entry.id"
           class="source-row source-row--catalog"
         >
           <button class="source-row__open" type="button" @click="openCatalogSource(entry)">
-            <div class="source-row__title">{{ entry.name }}</div>
-            <div class="source-row__meta">
-              {{ entry.category }} · {{ catalogHealthLabel(entry.health_status) }}
+            <div class="source-row__head">
+              <span class="source-row__title">{{ entry.name }}</span>
+              <span v-if="entry.category" class="source-badge">{{ entry.category }}</span>
+              <span class="source-health" :class="`is-${entry.health_status || 'unknown'}`">
+                <span class="source-health__dot" aria-hidden="true" />
+                {{ catalogHealthLabel(entry.health_status) }}
+              </span>
             </div>
             <div class="source-row__meta">{{ entry.feed_url }}</div>
           </button>
           <div class="source-row__actions">
-            <button
-              class="sources-button"
-              :class="{ 'sources-button--active': catalogStatus(entry) === 'active' }"
-              type="button"
-              :disabled="pageBusy"
-              @click.stop="toggleCatalogSource(entry)"
-            >
-              {{ catalogToggleLabel(entry) }}
-            </button>
+            <span class="source-toggle-label">{{ catalogStatus(entry) === 'active' ? '已开启' : '未开启' }}</span>
+            <label class="settings-switch" :aria-label="`${catalogToggleLabel(entry)} ${entry.name}`">
+              <input
+                type="checkbox"
+                :checked="catalogStatus(entry) === 'active'"
+                :disabled="pageBusy"
+                @change="toggleCatalogSource(entry)"
+              />
+              <span />
+            </label>
           </div>
         </div>
       </div>
@@ -695,7 +715,10 @@ defineExpose({ refreshPage, clearNotice })
 
     <section class="sources-layout sources-layout--imports">
       <article class="sources-panel">
-        <h2>导入订阅文件</h2>
+        <div class="sources-import-head">
+          <h2>导入订阅文件</h2>
+          <p class="sources-import-meta">支持标准 OPML / XML 订阅导出文件</p>
+        </div>
         <label class="sources-button sources-button--file">
           <Upload />
           <span>导入 OPML</span>
@@ -704,9 +727,12 @@ defineExpose({ refreshPage, clearNotice })
       </article>
 
       <article class="sources-panel">
-        <h2>导入订阅地址</h2>
-        <textarea v-model="urlInput" class="sources-textarea" rows="4" aria-label="订阅地址" placeholder="每行一个订阅地址"></textarea>
-        <div class="sources-toolbar__group">
+        <div class="sources-import-head">
+          <h2>导入订阅地址</h2>
+          <p class="sources-import-meta">每行粘贴一个 RSS / Atom 订阅链接</p>
+        </div>
+        <textarea v-model="urlInput" class="sources-textarea" rows="4" aria-label="订阅地址" placeholder="https://example.com/feed.xml"></textarea>
+        <div class="sources-import-actions">
           <button class="sources-button" type="button" :disabled="pageBusy" @click="handleImportURLs">
             导入 URL
           </button>

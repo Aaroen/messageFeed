@@ -53,11 +53,11 @@ func NewXBrowserProxies(endpoints map[int64]*url.URL) XBrowserProxies {
 	return proxies
 }
 
-func registerXBrowserRoutes(router *gin.RouterGroup, connector *service.XConnector, sources *service.SourceService) {
+func registerXBrowserRoutes(router *gin.RouterGroup, connector *service.XConnector, sources *service.SourceService, allowedOrigins ...string) {
 	proxies := NewXBrowserProxies(connector.BrowserEndpoints)
 	browser := router.Group("/community/x", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		if site := c.GetHeader("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		if !isAllowedBrowserFetch(c, allowedOrigins) {
 			c.AbortWithStatus(http.StatusForbidden)
 			return
 		}

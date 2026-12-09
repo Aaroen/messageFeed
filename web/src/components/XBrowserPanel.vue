@@ -101,22 +101,32 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section v-if="available || error" class="sources-panel x-browser" aria-label="X">
-    <div>
-      <h2>X</h2>
-      <p role="status">{{ displayStatus }}</p>
+  <section v-if="available || error" class="sources-panel x-browser integration-card" aria-label="X">
+    <div class="integration-card__header">
+      <div class="integration-card__copy">
+        <div class="integration-card__title-row">
+          <h2>X</h2>
+          <span class="source-badge" :class="{ 'source-badge--ok': connected }">{{ connected ? '已连接' : '未连接' }}</span>
+        </div>
+        <p role="status">{{ displayStatus }}</p>
+      </div>
+      <div class="integration-card__actions">
+        <button
+          v-if="available"
+          class="sources-button"
+          type="button"
+          :aria-expanded="credentialsOpen"
+          :aria-controls="credentialID"
+          :disabled="credentialPending"
+          @click="credentialsOpen = !credentialsOpen"
+        >
+          {{ connected ? '更换 X 凭据' : '配置 X 凭据' }}
+        </button>
+        <button v-if="connected" class="sources-button" type="button" :disabled="pending" @click="subscribe('')">
+          {{ followingSubscribed ? '刷新关注动态' : '订阅关注动态' }}
+        </button>
+      </div>
     </div>
-    <button
-      v-if="available"
-      class="sources-button"
-      type="button"
-      :aria-expanded="credentialsOpen"
-      :aria-controls="credentialID"
-      :disabled="credentialPending"
-      @click="credentialsOpen = !credentialsOpen"
-    >
-      {{ connected ? '更换 X 凭据' : '配置 X 凭据' }}
-    </button>
     <form
       v-if="credentialsOpen"
       :id="credentialID"
@@ -135,14 +145,11 @@ onUnmounted(() => {
       <input :id="`${credentialID}-ct0`" class="sources-input" type="password" name="ct0" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="512" required />
       <button class="sources-button" type="submit" :disabled="credentialPending">{{ credentialPending ? '正在验证…' : '验证并保存' }}</button>
     </form>
-    <button v-if="connected" class="sources-button" type="button" :disabled="pending" @click="subscribe('')">
-      {{ followingSubscribed ? '刷新关注动态' : '订阅关注动态' }}
-    </button>
     <form v-if="connected" class="x-browser__row" @submit.prevent="subscribe(account)">
       <input v-model.trim="account" class="sources-input" aria-label="X 用户名或列表 ID" placeholder="@用户名 或 list:列表ID" maxlength="29" autocapitalize="none" :spellcheck="false" required />
       <button class="sources-button" type="submit" :disabled="pending">添加订阅</button>
     </form>
-    <p v-if="error" class="x-browser__wide" role="alert">{{ error }}</p>
+    <p v-if="error" class="settings-inline-alert settings-inline-alert--warning x-browser__wide" role="alert">{{ error }}</p>
     <p v-if="pending" class="x-browser__wide" role="status">正在同步推文…</p>
     <div v-if="subscription" class="x-browser__row" role="status">
       <span>{{ subscription.source.name }}已同步 {{ subscription.item_count }} 条推文</span>
@@ -152,19 +159,6 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.x-browser {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-
-.x-browser p {
-  margin: 0.375rem 0;
-  color: var(--mf-text-muted);
-}
-
 .x-browser__row {
   display: flex;
   flex-wrap: wrap;

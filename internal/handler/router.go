@@ -88,16 +88,16 @@ func NewRouter(options RouterOptions) *gin.Engine {
 	protectedAPI.Use(requireAuth(options.AuthService))
 	registerProtectedSourceRoutes(protectedAPI, options.SourceService)
 	if options.AuthService != nil && options.WeChatSources != nil {
-		registerWeChatRSSRoutes(protectedAPI, options.WeChatRSS, options.WeChatSources)
+		registerWeChatRSSRoutes(protectedAPI, options.WeChatRSS, options.WeChatSources, corsOrigins...)
 	}
 	if options.AuthService != nil && options.WeChatSources != nil && options.XConnector != nil {
-		registerXBrowserRoutes(protectedAPI, options.XConnector, options.WeChatSources)
+		registerXBrowserRoutes(protectedAPI, options.XConnector, options.WeChatSources, corsOrigins...)
 	}
 	registerProtectedItemRoutes(protectedAPI, options.ItemService)
 	registerFeedViewRoutes(protectedAPI, options.FeedViewService)
 	registerAdminConfigRoutes(protectedAPI, options.AdminConfigService)
 	registerSlackSettingsRoutes(protectedAPI, options.SlackSettingsService)
-	registerAgentApprovalRoutes(protectedAPI, options.AgentApprovalService)
+	registerAgentApprovalRoutes(protectedAPI, options.AgentApprovalService, corsOrigins...)
 	registerAgentSessionRoutes(protectedAPI, options.AgentSessionService, options.AuthService)
 	registerAgentTaskRoutes(protectedAPI, options.AgentTaskService)
 	registerAgentEvalRoutes(protectedAPI, options.AgentEvalService)

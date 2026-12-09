@@ -103,6 +103,52 @@ func normalizeCORSOrigin(raw string) string {
 	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
 }
 
+func isAllowedBrowserFetch(c *gin.Context, allowedOrigins []string) bool {
+	if c == nil || c.Request == nil {
+		return false
+	}
+	allowedSet := make(map[string]struct{}, len(allowedOrigins))
+	for _, rawOrigin := range allowedOrigins {
+		if normalized := normalizeCORSOrigin(rawOrigin); normalized != "" {
+			allowedSet[normalized] = struct{}{}
+		}
+	}
+	site := strings.TrimSpace(c.GetHeader("Sec-Fetch-Site"))
+	origin := strings.TrimSpace(c.GetHeader("Origin"))
+	normalizedOrigin := normalizeCORSOrigin(origin)
+
+	originAllowed := func() bool {
+		if origin == "" {
+			return true
+		}
+		if normalizedOrigin == "" {
+			return false
+		}
+		parsed, err := url.Parse(origin)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return false
+		}
+		if c.Request.Host != "" && strings.EqualFold(parsed.Host, c.Request.Host) {
+			return true
+		}
+		_, ok := allowedSet[normalizedOrigin]
+		return ok
+	}
+
+	switch site {
+	case "", "same-origin", "none":
+		return originAllowed()
+	case "same-site", "cross-site":
+		if origin == "" || normalizedOrigin == "" {
+			return false
+		}
+		_, ok := allowedSet[normalizedOrigin]
+		return ok
+	default:
+		return false
+	}
+}
+
 // AccessLog 记录基础访问日志，并同步更新 HTTP Prometheus 指标。
 func AccessLog(logger *slog.Logger) gin.HandlerFunc {
 	if logger == nil {

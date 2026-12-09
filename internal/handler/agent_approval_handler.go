@@ -3,9 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
-	"net/url"
 	"strconv"
-	"strings"
 
 	"messagefeed/internal/service"
 
@@ -22,22 +20,14 @@ type agentApprovalHandler struct {
 	service agentApprovalService
 }
 
-func registerAgentApprovalRoutes(router *gin.RouterGroup, approvalService agentApprovalService) {
+func registerAgentApprovalRoutes(router *gin.RouterGroup, approvalService agentApprovalService, allowedOrigins ...string) {
 	handler := agentApprovalHandler{service: approvalService}
 	approvals := router.Group("/agent", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		if c.Request.Method == http.MethodPost {
-			site := c.GetHeader("Sec-Fetch-Site")
-			if site != "" && site != "same-origin" && site != "none" {
+			if !isAllowedBrowserFetch(c, allowedOrigins) {
 				c.AbortWithStatus(http.StatusForbidden)
 				return
-			}
-			if value := c.GetHeader("Origin"); value != "" {
-				origin, err := url.Parse(value)
-				if err != nil || !strings.EqualFold(origin.Host, c.Request.Host) || (origin.Scheme != "https" && origin.Scheme != "http") {
-					c.AbortWithStatus(http.StatusForbidden)
-					return
-				}
 			}
 		}
 		c.Next()

@@ -10,11 +10,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func registerWeChatRSSRoutes(router *gin.RouterGroup, provider *service.WeChatRSS, sources *service.SourceService) {
+func registerWeChatRSSRoutes(router *gin.RouterGroup, provider *service.WeChatRSS, sources *service.SourceService, allowedOrigins ...string) {
 	connector := router.Group("/community/wechat", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		site := c.GetHeader("Sec-Fetch-Site")
-		if site != "" && site != "same-origin" {
+		if !isAllowedBrowserFetch(c, allowedOrigins) {
 			Error(c, http.StatusForbidden, http.StatusForbidden, "请在订阅管理页面操作")
 			c.Abort()
 			return
