@@ -12,7 +12,6 @@ import (
 	"messagefeed/internal/config"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/observability"
-	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -1068,18 +1067,6 @@ func (s *AuthService) createSession(ctx context.Context, user domain.User, userA
 		return AuthSessionResult{}, err
 	}
 	return AuthSessionResult{User: user, Session: session, Token: token, ExpiresAt: expiresAt}, nil
-}
-
-func sanitizeRedirectPath(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return "/settings"
-	}
-	parsed, err := url.Parse(path)
-	if err != nil || parsed.IsAbs() || parsed.Host != "" || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
-		return "/settings"
-	}
-	return path
 }
 
 func (s *AuthService) buildUserContext(ctx context.Context, user domain.User) (UserContextResult, error) {
