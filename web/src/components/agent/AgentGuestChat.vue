@@ -15,7 +15,7 @@ const models = ref<AgentModel[]>([])
 const fullscreen = defineModel<boolean>('fullscreen', { default: false })
 const selectedKey = ref('')
 const reasoningEffort = ref('')
-type Message = GuestChatMessage & { id: string; model?: string; reasoning?: string; failed?: boolean }
+type Message = GuestChatMessage & { id: string; model?: string; reasoning?: string; statusText?: string; failed?: boolean }
 const messages = ref<Message[]>([])
 const history = ref<GuestHistory | null>(null)
 const conversationID = ref(0)
@@ -78,10 +78,19 @@ async function send() {
     await streamGuestChat(model, [{ role: 'user', content }], controller.signal, (kind, event) => {
       if (kind === 'completed') {
         reply.content = event.content || ''
+        reply.statusText = ''
         conversationID.value = event.conversation_id || conversationID.value
         if (!reply.content.trim()) throw new Error('没有收到回答正文，请重试。')
       }
+      if (kind === 'delta' && event.kind === 'status') {
+        reply.statusText = event.delta || ''
+        for (const [key, item] of items) {
+          if (item.kind === 'text') items.delete(key)
+        }
+        reply.content = ''
+      }
       if (kind === 'delta' && (event.kind === 'text' || event.kind === 'reasoning')) {
+        if (event.kind === 'text' && event.delta) reply.statusText = ''
         const item = items.get(event.item_id || event.kind) || { kind: event.kind, text: '' }
         item.text = event.replace ? event.delta || '' : item.text + (event.delta || '')
         items.set(event.item_id || event.kind, item)
@@ -146,7 +155,7 @@ onBeforeUnmount(() => { controller?.abort(); if (copyTimer) clearTimeout(copyTim
       </div>
       <article v-for="(message, index) in messages" :key="message.id" :class="['guest-message', message.role]">
         <p v-if="message.role === 'user'">{{ message.content }}</p>
-        <template v-else><div class="guest-answer-heading"><span class="guest-answer-mark"><LayoutGrid aria-hidden="true" /></span><strong>助理</strong><small>{{ message.model }}</small></div><AgentReasoningStream v-if="message.reasoning" :content="message.reasoning" :active="sending && index === messages.length - 1 && !message.content" /><AgentMarkdown v-if="message.content" :content="message.content" :streaming="sending && index === messages.length - 1" /><p v-else>{{ sending && index === messages.length - 1 ? '正在生成…' : '本次未完成回答' }}</p><small v-if="message.failed" class="guest-error">回答未完成</small><div v-if="!sending || index < messages.length - 1" class="guest-answer-footer"><button v-if="message.content" type="button" class="guest-footer-btn" @click="copyMessage(message)"><Copy aria-hidden="true" /><span>{{ copiedID === message.id ? '已复制' : '复制' }}</span></button><button type="button" class="guest-footer-btn" @click="regenerateAt(index)"><RotateCcw aria-hidden="true" /><span>重新生成</span></button></div></template>
+        <template v-else><div class="guest-answer-heading"><span class="guest-answer-mark"><LayoutGrid aria-hidden="true" /></span><strong>助理</strong><small>{{ message.model }}</small></div><AgentReasoningStream v-if="message.reasoning" :content="message.reasoning" :active="sending && index === messages.length - 1 && !message.content" /><p v-if="sending && index === messages.length - 1 && message.statusText && message.content" class="guest-status-note">{{ message.statusText }}</p><AgentMarkdown v-if="message.content" :content="message.content" :streaming="sending && index === messages.length - 1" /><p v-else>{{ sending && index === messages.length - 1 ? (message.statusText || '正在生成…') : '本次未完成回答' }}</p><small v-if="message.failed" class="guest-error">回答未完成</small><div v-if="!sending || index < messages.length - 1" class="guest-answer-footer"><button v-if="message.content" type="button" class="guest-footer-btn" @click="copyMessage(message)"><Copy aria-hidden="true" /><span>{{ copiedID === message.id ? '已复制' : '复制' }}</span></button><button type="button" class="guest-footer-btn" @click="regenerateAt(index)"><RotateCcw aria-hidden="true" /><span>重新生成</span></button></div></template>
       </article>
       </div>
     </div>
@@ -188,4 +197,5 @@ onBeforeUnmount(() => { controller?.abort(); if (copyTimer) clearTimeout(copyTim
 .guest-footer-btn { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 6px; background: transparent; padding: 5px 8px; color: var(--mf-text-muted); font-size: 12px; cursor: pointer; }
 .guest-footer-btn:hover { background: var(--mf-surface-muted); color: var(--mf-text); }
 .guest-error { color: #bf4343; font-size: 12px; }
+.guest-status-note { color: var(--mf-text-muted); font-size: 12px; margin: 0 0 8px; }
 </style>

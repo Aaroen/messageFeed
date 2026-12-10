@@ -310,21 +310,21 @@ func conversationHistoryPlanHasContent(plan agent.PlanHistoryQueryPlan) bool {
 }
 
 type agentP0CapabilityExecutor struct {
-	repository       AgentConversationRepository
-	recentItems      AgentRecentItemsProvider
-	sourceProvider   AgentSourceProvider
-	notificationJobs AgentNotificationJobStore
-	scheduledTasks   AgentScheduleEvalRepository
-	webFetcher       agentWebFetcher
+	repository        AgentConversationRepository
+	recentItems       AgentRecentItemsProvider
+	sourceProvider    AgentSourceProvider
+	notificationJobs  AgentNotificationJobStore
+	scheduledTasks    AgentScheduleEvalRepository
+	webFetcher        agentWebFetcher
 	firecrawl         *firecrawlMCP
 	searXNG           *searxngSearchProvider
 	tavily            *tavilySearchProvider
 	jinaReaderEnabled bool
 	jinaReaderURL     string
-	xConnector       *XConnector
-	xApprovalURL     func(string) string
-	factRetriever    *agentFactRetriever
-	now              func() time.Time
+	xConnector        *XConnector
+	xApprovalURL      func(string) string
+	factRetriever     *agentFactRetriever
+	now               func() time.Time
 }
 
 type agentWebFetcher func(ctx context.Context, rawURL string) ([]byte, string, int, string, error)

@@ -67,7 +67,9 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 		}()
 	}
 	if plan.SourceWorker && workers.source != nil {
-		start(config.AppRoleSourceWorker, func() { runSourceSyncWorker(ctx, logger, workerID(nodeID, config.AppRoleSourceWorker), workers.source, sourceInterval) })
+		start(config.AppRoleSourceWorker, func() {
+			runSourceSyncWorker(ctx, logger, workerID(nodeID, config.AppRoleSourceWorker), workers.source, sourceInterval)
+		})
 	}
 	if plan.SourceWorker && workers.edgeSnapshot != nil && workers.edgeSnapshot.Enabled() {
 		start(config.AppRoleSourceWorker, func() {

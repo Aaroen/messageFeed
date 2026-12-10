@@ -129,7 +129,7 @@ func TestPhase4WriteApprovalsAndMarkdownExport(t *testing.T) {
 			UserID:          1,
 			ControllerRunID: 12,
 			Tool:            PiToolNoteExport,
-			Arguments: []byte(`{"title":"AI 周报归档","summary":"本周核心进展","tags":["ai","digest"],"folder":"AI/Weekly","body_markdown":"## 重点\n- 新模型发布","sources":[{"title":"OpenAI News","url":"https://openai.com/news","source_name":"OpenAI"}]}`),
+			Arguments:       []byte(`{"title":"AI 周报归档","summary":"本周核心进展","tags":["ai","digest"],"folder":"AI/Weekly","body_markdown":"## 重点\n- 新模型发布","sources":[{"title":"OpenAI News","url":"https://openai.com/news","source_name":"OpenAI"}]}`),
 		})
 		if err != nil {
 			t.Fatalf("note_export_markdown error: %v", err)

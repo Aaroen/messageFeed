@@ -74,7 +74,11 @@ func (s *AgentLLMConfigService) GuestChat(ctx context.Context, clientAddress str
 	if input.ConfigID < 1 || input.ConversationID < 0 || strings.TrimSpace(input.Model) == "" || len(input.Messages) < 1 || input.Messages[len(input.Messages)-1].Role != "user" {
 		return AgentGuestChatResult{}, fmt.Errorf("%w: 游客对话参数无效", domain.ErrInvalidInput)
 	}
-	messages := []llm.ChatMessage{{Role: "system", Content: "你是网页助理。遵守用户指定的语言和输出格式；用户没有指定语言时使用简体中文。"}}
+	guestTools := s.guestChatTools()
+	messages := []llm.ChatMessage{{
+		Role:    "system",
+		Content: s.buildGuestSystemPrompt(s.recommendations != nil, s.guestWebExec != nil, s.now()),
+	}}
 	for index, message := range input.Messages {
 		expected := "user"
 		if index%2 == 1 {
@@ -131,8 +135,88 @@ func (s *AgentLLMConfigService) GuestChat(ctx context.Context, clientAddress str
 			}
 		}
 	}
-	messages = append(messages, llm.ChatMessage{Role: "user", Content: input.Messages[len(input.Messages)-1].Content})
-	response, err := client.Chat(ctx, llm.ChatRequest{Messages: messages, ReasoningEffort: input.ReasoningEffort, UserAgent: llm.GuestUserAgent, OnEvent: emit})
+	lastUserContent := input.Messages[len(input.Messages)-1].Content
+	messages = append(messages, llm.ChatMessage{Role: "user", Content: lastUserContent})
+	budget := newGuestToolBudget()
+	emittedAnyOutput := false
+	needsTextReplace := false
+
+	var response llm.ChatResponse
+	for round := 0; round <= guestMaxToolRounds; round++ {
+		roundTools := guestTools
+		if round >= guestMaxToolRounds {
+			roundTools = nil
+		}
+		roundEmittedText := false
+		wrappedEmit := func(event llm.StreamEvent) error {
+			if event.Kind == "tool" {
+				return nil
+			}
+			if (event.Kind == "text" || event.Kind == "reasoning") && event.Delta != "" {
+				emittedAnyOutput = true
+				if event.Kind == "text" {
+					roundEmittedText = true
+					if needsTextReplace {
+						event.Replace = true
+						needsTextReplace = false
+					}
+				}
+			}
+			if emit != nil {
+				return emit(event)
+			}
+			return nil
+		}
+		var streamEmit func(llm.StreamEvent) error
+		if emit != nil {
+			streamEmit = wrappedEmit
+		}
+		response, err = client.Chat(ctx, llm.ChatRequest{
+			Messages:        messages,
+			Tools:           roundTools,
+			ReasoningEffort: input.ReasoningEffort,
+			UserAgent:       llm.GuestUserAgent,
+			OnEvent:         streamEmit,
+		})
+		if err != nil && round == 0 && len(roundTools) > 0 && !emittedAnyOutput {
+			response, err = client.Chat(ctx, llm.ChatRequest{
+				Messages:        messages,
+				ReasoningEffort: input.ReasoningEffort,
+				UserAgent:       llm.GuestUserAgent,
+				OnEvent:         streamEmit,
+			})
+			break
+		}
+		if err != nil {
+			break
+		}
+		if len(response.ToolCalls) > 0 && round < guestMaxToolRounds {
+			messages = append(messages, llm.ChatMessage{
+				Role:             "assistant",
+				Content:          response.Content,
+				ToolCalls:        response.ToolCalls,
+				ResponseItems:    response.ResponseItems,
+				ReasoningContent: response.ReasoningContent,
+			})
+			for _, call := range response.ToolCalls {
+				if emit != nil {
+					_ = emit(llm.StreamEvent{Kind: "status", Delta: guestToolStatusLabel(call.Name)})
+				}
+				output := s.executeGuestToolCall(ctx, lastUserContent, budget, call)
+				messages = append(messages, llm.ChatMessage{
+					Role:       "tool",
+					ToolCallID: call.ID,
+					Name:       call.Name,
+					Content:    output,
+				})
+			}
+			if roundEmittedText {
+				needsTextReplace = true
+			}
+			continue
+		}
+		break
+	}
 	if err == nil && strings.TrimSpace(response.Content) == "" {
 		err = fmt.Errorf("供应商未返回回答正文")
 	}

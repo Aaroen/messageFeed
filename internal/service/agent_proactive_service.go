@@ -137,12 +137,12 @@ type AgentProactiveListResponse struct {
 }
 
 type AgentProactiveDueResult struct {
-	CheckedCount    int `json:"checked_count"`
-	TriggeredCount  int `json:"triggered_count"`
-	PushedCount     int `json:"pushed_count"`
-	NoPushCount     int `json:"no_push_count"`
-	DeferredCount   int `json:"deferred_count"`
-	FailedCount     int `json:"failed_count"`
+	CheckedCount   int `json:"checked_count"`
+	TriggeredCount int `json:"triggered_count"`
+	PushedCount    int `json:"pushed_count"`
+	NoPushCount    int `json:"no_push_count"`
+	DeferredCount  int `json:"deferred_count"`
+	FailedCount    int `json:"failed_count"`
 }
 
 func (s *AgentProactiveService) ListRules(ctx context.Context, auth CurrentAuth) (AgentProactiveListResponse, error) {

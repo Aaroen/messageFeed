@@ -152,7 +152,17 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	recommendationService.SetLocalHistoryRepositories(sourceRepository, itemRepository)
 	recommendationService.SetSnapshotRepository(repository.NewFeedRecommendationRepository(database))
 	agentLLMConfigSecret := service.AgentLLMConfigSecretFromConfig(cfg)
-	agentLLMConfigService := service.NewAgentLLMConfigService(agentRepository, service.WithAgentLLMConfigDefaultConfig(cfg.LLM), service.WithAgentLLMConfigSecret(agentLLMConfigSecret))
+	agentLLMConfigService := service.NewAgentLLMConfigService(agentRepository,
+		service.WithAgentLLMConfigDefaultConfig(cfg.LLM),
+		service.WithAgentLLMConfigSecret(agentLLMConfigSecret),
+		service.WithAgentLLMConfigRecommendations(recommendationService),
+		service.WithAgentLLMConfigWebTools(service.GuestWebToolsConfig{
+			SearXNGURL:        cfg.SearXNGURL,
+			TavilyAPIKey:      cfg.TavilyAPIKey,
+			FirecrawlAPIKey:   cfg.FirecrawlAPIKey,
+			JinaReaderEnabled: cfg.JinaReaderEnabled,
+		}),
+	)
 	agentLLMRuntime := service.NewAgentLLMRuntime(agentRepository,
 		service.WithAgentLLMRuntimeDefaultClient(llmClient),
 		service.WithAgentLLMRuntimeDefaultConfig(cfg.LLM),
@@ -226,10 +236,10 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 			service.WithAgentApprovalSourceWriter(sourceService),
 			service.WithAgentApprovalItemWriter(itemService),
 		),
-		agentSession:      service.NewAgentSessionService(agentRepository, service.WithAgentSessionEmbeddingClient(embeddingClient, cfg.Embedding.Model)),
-		agentSchedule:     service.NewAgentScheduleEvalService(agentRepository),
-		agentProactive:    agentProactiveService,
-		agentLLMConfig:    agentLLMConfigService,
+		agentSession:   service.NewAgentSessionService(agentRepository, service.WithAgentSessionEmbeddingClient(embeddingClient, cfg.Embedding.Model)),
+		agentSchedule:  service.NewAgentScheduleEvalService(agentRepository),
+		agentProactive: agentProactiveService,
+		agentLLMConfig: agentLLMConfigService,
 	}
 	adminConfigService := service.NewAdminConfigService(cfg,
 		service.WithAdminConfigDatabase(database), service.WithAdminConfigLLM(llmClient),
@@ -271,8 +281,8 @@ func newRouter(cfg config.Config, logger *slog.Logger, database *gorm.DB, adminC
 		RecommendationService: services.recommendation, ItemService: services.item, FeedViewService: services.feedView,
 		AdminConfigService: adminConfigService, AgentApprovalService: services.agentApproval,
 		SlackSettingsService: services.slackSettings,
-		AgentSessionService:       services.agentSession, AgentTaskService: services.agentConversation,
-		AgentEvalService:          services.agentSchedule, AgentLLMConfigService: services.agentLLMConfig,
+		AgentSessionService:  services.agentSession, AgentTaskService: services.agentConversation,
+		AgentEvalService: services.agentSchedule, AgentLLMConfigService: services.agentLLMConfig,
 		AgentProactiveService:     services.agentProactive,
 		AgentInternalToolsService: services.agentConversation,
 		AgentInternalToolToken:    cfg.AgentInternalToolToken,

@@ -37,12 +37,25 @@ type AgentLLMProviderConfigStore interface {
 	MarkAgentLLMProviderConfigUsed(ctx context.Context, userID int64, id int64, now time.Time) error
 }
 
+type GuestRecommendationProvider interface {
+	ListRecommendations(ctx context.Context, input ListRecommendationsInput) (ListItemsResult, error)
+}
+
+type GuestWebToolsConfig struct {
+	SearXNGURL        string
+	TavilyAPIKey      string
+	FirecrawlAPIKey   string
+	JinaReaderEnabled bool
+}
+
 type AgentLLMConfigService struct {
-	store         AgentLLMProviderConfigStore
-	codec         agentLLMConfigCodec
-	defaultConfig config.LLMConfig
-	now           func() time.Time
-	catalog       agentModelCatalogCache
+	store           AgentLLMProviderConfigStore
+	codec           agentLLMConfigCodec
+	defaultConfig   config.LLMConfig
+	now             func() time.Time
+	catalog         agentModelCatalogCache
+	recommendations GuestRecommendationProvider
+	guestWebExec    *agentP0CapabilityExecutor
 }
 
 type AgentLLMConfigServiceOption func(*AgentLLMConfigService)
@@ -67,6 +80,36 @@ func WithAgentLLMConfigNow(now func() time.Time) AgentLLMConfigServiceOption {
 	}
 }
 
+func WithAgentLLMConfigRecommendations(provider GuestRecommendationProvider) AgentLLMConfigServiceOption {
+	return func(service *AgentLLMConfigService) {
+		service.recommendations = provider
+	}
+}
+
+func WithAgentLLMConfigWebTools(cfg GuestWebToolsConfig) AgentLLMConfigServiceOption {
+	return func(service *AgentLLMConfigService) {
+		exec := &agentP0CapabilityExecutor{
+			jinaReaderEnabled: cfg.JinaReaderEnabled,
+		}
+		if trimmed := strings.TrimRight(strings.TrimSpace(cfg.SearXNGURL), "/"); trimmed != "" {
+			exec.searXNG = newSearXNGSearchProvider(trimmed)
+		}
+		if trimmed := strings.TrimSpace(cfg.TavilyAPIKey); trimmed != "" {
+			exec.tavily = newTavilySearchProvider(trimmed)
+		}
+		if trimmed := strings.TrimSpace(cfg.FirecrawlAPIKey); trimmed != "" {
+			exec.firecrawl = newFirecrawlMCP(trimmed)
+		}
+		service.guestWebExec = exec
+	}
+}
+
+func withAgentLLMConfigGuestWebExecutor(exec *agentP0CapabilityExecutor) AgentLLMConfigServiceOption {
+	return func(service *AgentLLMConfigService) {
+		service.guestWebExec = exec
+	}
+}
+
 func NewAgentLLMConfigService(store AgentLLMProviderConfigStore, options ...AgentLLMConfigServiceOption) *AgentLLMConfigService {
 	service := &AgentLLMConfigService{
 		store: store,
@@ -75,6 +118,9 @@ func NewAgentLLMConfigService(store AgentLLMProviderConfigStore, options ...Agen
 	}
 	for _, option := range options {
 		option(service)
+	}
+	if service.guestWebExec != nil && service.guestWebExec.now == nil {
+		service.guestWebExec.now = service.now
 	}
 	return service
 }
