@@ -301,8 +301,10 @@ export async function importOPMLSource(file: File) {
   return response.data.data
 }
 
-export async function getFeedItem(id: number) {
-  const response = await apiClient.get<APIEnvelope<FeedItem>>(`/api/v1/items/${id}`)
+export async function getFeedItem(id: number, requestOptions: { silentMaintenance?: boolean } = {}) {
+  const response = await apiClient.get<APIEnvelope<FeedItem>>(`/api/v1/items/${id}`, {
+    silentMaintenance: requestOptions.silentMaintenance,
+  })
   return response.data.data
 }
 
@@ -327,8 +329,10 @@ export async function setItemHidden(id: number, isHidden: boolean) {
   return response.data.data
 }
 
-export async function getFeedViewMode() {
-  const response = await apiClient.get<APIEnvelope<FeedViewPreference>>('/api/v1/feed/view-mode')
+export async function getFeedViewMode(requestOptions: { silentMaintenance?: boolean } = {}) {
+  const response = await apiClient.get<APIEnvelope<FeedViewPreference>>('/api/v1/feed/view-mode', {
+    silentMaintenance: requestOptions.silentMaintenance,
+  })
   return response.data.data
 }
 
@@ -351,6 +355,7 @@ export async function listTimelineItems(
     include_hidden?: boolean
     order?: 'asc' | 'desc'
   } = {},
+  requestOptions: { silentMaintenance?: boolean } = {},
 ) {
   const response = await apiClient.get<APIEnvelope<FeedItemList>>('/api/v1/feed/timeline', {
     params: {
@@ -358,12 +363,14 @@ export async function listTimelineItems(
       offset: 0,
       ...params,
     },
+    silentMaintenance: requestOptions.silentMaintenance,
   })
   return response.data.data
 }
 
 export async function listRecommendationItems(
   params: { limit?: number; offset?: number; source_id?: number; order?: 'asc' | 'desc'; refresh?: boolean; generation?: string } = {},
+  requestOptions: { silentMaintenance?: boolean } = {},
 ) {
   const response = await apiClient.get<APIEnvelope<FeedItemList>>('/api/v1/feed/recommendations', {
     params: {
@@ -371,6 +378,40 @@ export async function listRecommendationItems(
       offset: 0,
       ...params,
     },
+    silentMaintenance: requestOptions.silentMaintenance,
   })
   return response.data.data
+}
+
+export interface EdgeFeedSnapshot {
+  kind: 'recommendations' | 'subscriptions'
+  updated_at: string
+  total: number
+  items: FeedItem[]
+}
+
+export async function fetchEdgeFeedSnapshot(kind: 'recommendations' | 'subscriptions'): Promise<EdgeFeedSnapshot | null> {
+  if (typeof fetch === 'undefined') return null
+  const controller = new AbortController()
+  const timer = globalThis.setTimeout(() => controller.abort(), 5000)
+  try {
+    const response = await fetch(`/api/snapshot/${kind}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    })
+    if (!response.ok) return null
+    const data = (await response.json()) as Partial<EdgeFeedSnapshot>
+    if (!data || !Array.isArray(data.items) || !data.items.length) return null
+    return {
+      kind,
+      updated_at: typeof data.updated_at === 'string' ? data.updated_at : '',
+      total: typeof data.total === 'number' ? data.total : data.items.length,
+      items: data.items,
+    }
+  } catch {
+    return null
+  } finally {
+    globalThis.clearTimeout(timer)
+  }
 }

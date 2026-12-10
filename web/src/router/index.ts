@@ -40,7 +40,7 @@ async function restoreFeedViewModeForRoute(routeName: string | symbol | null | u
     return null
   }
   try {
-    const preference = await getFeedViewMode()
+    const preference = await getFeedViewMode({ silentMaintenance: true })
     window.localStorage.setItem(feedViewModeStorageKey, preference.view_mode)
     if (preference.view_mode === 'timeline' && routeName !== 'subscriptions') {
       return { name: 'subscriptions' }

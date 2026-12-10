@@ -123,7 +123,7 @@ export function invalidateCurrentAuthCache() {
   currentAuthRequest = null
 }
 
-export async function getCurrentAuth(input: { force?: boolean } = {}) {
+export async function getCurrentAuth(input: { force?: boolean; silent?: boolean } = {}) {
   const now = Date.now()
   if (!input.force && currentAuthCache && currentAuthCache.expiresAt > now) {
     return currentAuthCache.value
@@ -133,7 +133,9 @@ export async function getCurrentAuth(input: { force?: boolean } = {}) {
   }
 
   currentAuthRequest = apiClient
-    .get<APIEnvelope<CurrentAuth>>('/api/v1/auth/me')
+    .get<APIEnvelope<CurrentAuth>>('/api/v1/auth/me', {
+      silentMaintenance: input.silent,
+    })
     .then((nextResponse) => {
       currentAuthCache = {
         value: nextResponse.data.data,

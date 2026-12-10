@@ -44,6 +44,8 @@ data:
   SEARXNG_BASE_URL: {{ .Values.appConfig.searxngBaseURL | default "" | quote }}
   JINA_READER_ENABLED: {{ .Values.appConfig.jinaReaderEnabled | default "true" | quote }}
   AGENT_DIRECT_REACT: {{ .Values.appConfig.agentDirectReact | default "true" | quote }}
+  EDGE_SNAPSHOT_URL: {{ .Values.appConfig.edgeSnapshotURL | default "" | quote }}
+  EDGE_SNAPSHOT_INTERVAL: {{ .Values.appConfig.edgeSnapshotInterval | default "15m" | quote }}
   TZ: {{ .Values.appConfig.timezone | quote }}
 {{- if .Values.gateway.enabled }}
 ---

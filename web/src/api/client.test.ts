@@ -2,6 +2,7 @@ import { AxiosError, AxiosHeaders } from 'axios'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import {
+  apiClient,
   apiUrl,
   backendMaintenanceState,
   formatAPIError,
@@ -65,5 +66,23 @@ describe('api client helpers', () => {
     markBackendOnline()
     expect(backendMaintenanceState.unavailable).toBe(false)
     expect(backendMaintenanceState.since).toBeNull()
+  })
+
+  it('skips marking backend maintenance when silentMaintenance is true', async () => {
+    await expect(
+      apiClient.get('/api/v1/auth/me', {
+        silentMaintenance: true,
+        adapter: async (config) => {
+          throw new AxiosError('Service Unavailable', undefined, config, undefined, {
+            status: 530,
+            statusText: 'Origin Error',
+            headers: {},
+            config,
+            data: {},
+          })
+        },
+      }),
+    ).rejects.toThrow()
+    expect(backendMaintenanceState.unavailable).toBe(false)
   })
 })

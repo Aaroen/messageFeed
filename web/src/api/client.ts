@@ -1,6 +1,12 @@
 import axios, { AxiosError } from 'axios'
 import { reactive, readonly } from 'vue'
 
+declare module 'axios' {
+  export interface AxiosRequestConfig {
+    silentMaintenance?: boolean
+  }
+}
+
 export const API_BASE_URL = ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL ?? '')
   .trim()
   .replace(/\/+$/, '')
@@ -88,7 +94,7 @@ apiClient.interceptors.response.use(
     return response
   },
   (error) => {
-    if (isBackendUnavailableError(error)) {
+    if (!error?.config?.silentMaintenance && isBackendUnavailableError(error)) {
       markBackendMaintenance()
     }
     return Promise.reject(error)

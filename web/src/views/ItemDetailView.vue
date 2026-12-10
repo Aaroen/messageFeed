@@ -4,7 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Sparkles } from '@lucide/vue'
 
-import { formatAPIError } from '@/api/client'
+import { formatAPIError, isBackendUnavailableError, markBackendMaintenance } from '@/api/client'
 import {
   type FeedItem,
   getFeedItem,
@@ -15,6 +15,7 @@ import {
 import ActionBar from '@/components/ActionBar.vue'
 import FeedItemTime from '@/components/FeedItemTime.vue'
 import { useThemeState } from '@/composables/useThemeState'
+import { useFeedListCacheStore } from '@/stores/feedListCache'
 import { escapeHTML, sanitizeDetailHTML } from '@/utils/readerContent'
 
 type ItemStateKey = 'read' | 'favorite' | 'hidden'
@@ -22,7 +23,9 @@ type ItemStateKey = 'read' | 'favorite' | 'hidden'
 const route = useRoute()
 const router = useRouter()
 const { dark } = useThemeState()
+const feedListCache = useFeedListCacheStore()
 const item = ref<FeedItem | null>(null)
+const offlineCached = ref(false)
 const loading = ref(false)
 const actionBusy = ref<ItemStateKey | ''>('')
 const error = ref('')
@@ -153,11 +156,22 @@ async function loadItem() {
   loading.value = true
   error.value = ''
   actionError.value = ''
+  offlineCached.value = false
   try {
-    item.value = await getFeedItem(itemID.value)
+    item.value = await getFeedItem(itemID.value, { silentMaintenance: true })
   } catch (err) {
-    item.value = null
-    error.value = formatAPIError(err)
+    const cached = feedListCache.findItemByID(itemID.value)
+    if (cached) {
+      item.value = cached
+      offlineCached.value = true
+      error.value = ''
+    } else {
+      if (isBackendUnavailableError(err)) {
+        markBackendMaintenance()
+      }
+      item.value = null
+      error.value = formatAPIError(err)
+    }
   } finally {
     loading.value = false
   }
@@ -200,6 +214,7 @@ watch(itemID, loadItem)
       <div class="item-detail-page__meta">
         <span>{{ item.source_name || '未知来源' }}</span>
         <FeedItemTime :item="item" />
+        <span v-if="offlineCached" class="feed-offline-badge">离线缓存</span>
       </div>
       <h1>{{ item.title }}</h1>
       <div class="item-detail-page__toolbar">

@@ -81,15 +81,31 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 
 	// 各 worker 角色只构造自己消费的仓储；仓储无状态，多角色进程（APP_ROLE=all）重复构造无害。
 	if plan.SourceWorker {
+		sourceRepo := repository.NewSourceRepository(database)
+		itemRepo := repository.NewItemRepository(database)
 		result.workers.source = service.NewSourceSyncService(
-			repository.NewSourceRepository(database),
-			repository.NewItemRepository(database),
+			sourceRepo,
+			itemRepo,
 			sourceFetcher,
 			repository.NewSourceFetchJobRepository(database),
 			repository.NewItemEventRepository(database),
 			service.WithSourceSyncTaskLocker(repository.NewTaskLockRepository(database)),
 			service.WithArticlePublicationVerifier(feedFetcher),
 		)
+		if cfg.EdgeSnapshotURL != "" && cfg.EdgeSnapshotToken != "" {
+			recService := service.NewRecommendationService(repository.NewSourceCatalogRepository(database), feedFetcher)
+			recService.SetLocalHistoryRepositories(sourceRepo, itemRepo)
+			recService.SetSnapshotRepository(repository.NewFeedRecommendationRepository(database))
+			result.workers.edgeSnapshot = service.NewEdgeSnapshotPublisher(
+				recService,
+				service.NewTimelineService(itemRepo),
+				cfg.EdgeSnapshotURL,
+				cfg.EdgeSnapshotToken,
+				cfg.EdgeSnapshotLimit,
+				fetcher.NewPublicHTTPClient(15*time.Second),
+			)
+			result.workers.edgeSnapshotInterval = cfg.EdgeSnapshotInterval
+		}
 	}
 	if plan.NotificationWorker {
 		result.workers.notification = service.NewNotificationWorkerService(repository.NewNotificationRepository(database), nil,

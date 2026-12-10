@@ -161,6 +161,8 @@ appConfig:
   searxngBaseURL: http://searxng:8080
   jinaReaderEnabled: "true"
   agentDirectReact: "true"
+  edgeSnapshotURL: https://aroen.eu.cc/api/snapshot
+  edgeSnapshotInterval: "15m"
 
 # 启用完整观测栈；现有观测 PVC 继续使用不可变的 local-path StorageClass。
 observability:

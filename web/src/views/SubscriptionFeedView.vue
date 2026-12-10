@@ -4,9 +4,10 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { FileText, ExternalLink, RefreshCw, Sparkles } from '@lucide/vue'
 
-import { formatAPIError } from '@/api/client'
+import { formatAPIError, isBackendUnavailableError, markBackendMaintenance } from '@/api/client'
 import { getCurrentAuth } from '@/api/auth'
 import {
+  fetchEdgeFeedSnapshot,
   fetchSource,
   type FeedItem,
   listRecommendationItems,
@@ -103,6 +104,7 @@ const nextOffset = ref(0)
 const nextCursor = ref<string>()
 const generation = ref<string>()
 const reachedEnd = ref(false)
+const offlineCachedAt = ref('')
 const feedPageRef = ref<HTMLElement | null>(null)
 const feedBodyRef = ref<HTMLElement | null>(null)
 const itemActionBusy = ref<Record<number, ItemStateKey | ''>>({})
@@ -325,12 +327,13 @@ function restoreItemsFromCache() {
   generation.value = entry.generation
   reachedEnd.value = entry.reachedEnd
   lastUpdatedAt.value = entry.lastUpdatedAt
+  offlineCachedAt.value = entry.fromOfflineSnapshot ? entry.lastUpdatedAt || '离线快照' : ''
   error.value = ''
   scheduleLoadMoreObserver()
   return entry
 }
 
-function writeItemsToCache(cacheKey = viewKey.value) {
+function writeItemsToCache(cacheKey = viewKey.value, fromOfflineSnapshot = false) {
   feedListCache.set(cacheKey, {
     items: items.value,
     total: totalCount.value,
@@ -340,6 +343,21 @@ function writeItemsToCache(cacheKey = viewKey.value) {
     reachedEnd: reachedEnd.value,
     lastUpdatedAt: lastUpdatedAt.value,
     cachedAt: Date.now(),
+    fromOfflineSnapshot,
+  })
+}
+
+function formatSnapshotTime(raw: string) {
+  const parsed = raw ? new Date(raw) : null
+  if (!parsed || Number.isNaN(parsed.getTime())) {
+    return new Date().toLocaleTimeString('zh-CN', { hour12: false })
+  }
+  return parsed.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
   })
 }
 
@@ -579,6 +597,8 @@ async function loadItems(
   }
   try {
     const usesRecommendations = effectiveSourceKind.value === 'recommendations'
+    const isExplicitUserRefresh = (isRefresh && !isBackgroundRefresh) || isAppend
+    const silentMaintenance = !isExplicitUserRefresh
     const requestOffset = isAppend ? nextOffset.value : 0
     const params = {
       limit: pageSize,
@@ -588,10 +608,10 @@ async function loadItems(
       ...(isSourceMode.value && effectiveSourceId.value > 0 ? { source_id: effectiveSourceId.value } : {}),
     }
     const loadPage = () => usesRecommendations
-      ? listRecommendationItems({ ...params, offset: requestOffset, generation: isAppend ? generation.value : undefined, refresh: isRefresh && !isAppend && !isBackgroundRefresh })
-      : listTimelineItems({ ...params, cursor: isAppend ? nextCursor.value : 'start' })
+      ? listRecommendationItems({ ...params, offset: requestOffset, generation: isAppend ? generation.value : undefined, refresh: isRefresh && !isAppend && !isBackgroundRefresh }, { silentMaintenance })
+      : listTimelineItems({ ...params, cursor: isAppend ? nextCursor.value : 'start' }, { silentMaintenance })
     if (isSourceMode.value && !usesRecommendations && isRefresh && !isBackgroundRefresh && effectiveSourceId.value > 0) {
-      const auth = await getCurrentAuth()
+      const auth = await getCurrentAuth({ silent: silentMaintenance })
       if (!loadRequestIsCurrent(requestToken, requestViewKey)) return
       if (auth.authenticated) await fetchSource(effectiveSourceId.value)
     }
@@ -607,7 +627,7 @@ async function loadItems(
       while (result.refresh_status === 'running' && Date.now() < deadline) {
         await new Promise(resolve => window.setTimeout(resolve, 850))
         if (!loadRequestIsCurrent(requestToken, requestViewKey)) return
-        result = await listRecommendationItems({ ...params, generation: pendingGeneration })
+        result = await listRecommendationItems({ ...params, generation: pendingGeneration }, { silentMaintenance })
         if (!loadRequestIsCurrent(requestToken, requestViewKey)) return
       }
     }
@@ -623,13 +643,39 @@ async function loadItems(
     generation.value = result.generation
     reachedEnd.value = usesRecommendations ? shouldMarkReachedEnd(nextItems, nextOffset.value, nextTotal) : !result.next_cursor
     lastUpdatedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
-    writeItemsToCache(requestViewKey)
+    offlineCachedAt.value = ''
+    writeItemsToCache(requestViewKey, false)
     if (sequencesRefreshNotice) {
       refreshNoticeSequence.showAfterRefreshReleased(localRefreshNotice(previousItemIDs, items.value))
     }
   } catch (err) {
     if (!loadRequestIsCurrent(requestToken, requestViewKey)) {
       return
+    }
+    const isExplicitUserRefresh = (isRefresh && !isBackgroundRefresh) || isAppend
+    if (isBackendUnavailableError(err) && !isExplicitUserRefresh) {
+      if (hasItems.value) {
+        offlineCachedAt.value = lastUpdatedAt.value || '本地缓存'
+        return
+      }
+      if (!isFavoritesMode.value && !isHistoryMode.value && !isSourceMode.value) {
+        const snapshotKind = effectiveSourceKind.value === 'recommendations' ? 'recommendations' : 'subscriptions'
+        const snapshot = await fetchEdgeFeedSnapshot(snapshotKind)
+        if (!loadRequestIsCurrent(requestToken, requestViewKey)) return
+        if (snapshot && snapshot.items.length > 0) {
+          items.value = snapshot.items
+          totalCount.value = snapshot.total
+          nextOffset.value = snapshot.items.length
+          nextCursor.value = undefined
+          generation.value = undefined
+          reachedEnd.value = true
+          lastUpdatedAt.value = formatSnapshotTime(snapshot.updated_at)
+          offlineCachedAt.value = lastUpdatedAt.value
+          writeItemsToCache(requestViewKey, true)
+          return
+        }
+      }
+      markBackendMaintenance()
     }
     const message = formatAPIError(err)
     if (isRefresh) {
@@ -1165,7 +1211,9 @@ watch(
       <header v-if="isMainFeed" class="feed-heading">
         <div class="feed-title-row">
           <h1>{{ feedTitle }}</h1>
-          <span class="feed-refresh-notice" role="status">{{ refreshing || buttonRefreshing ? '正在刷新' : '' }}</span>
+          <span v-if="refreshing || buttonRefreshing" class="feed-refresh-notice" role="status">正在刷新</span>
+          <span v-else-if="offlineCachedAt" class="feed-offline-badge" role="status">离线缓存 · {{ offlineCachedAt }}</span>
+          <span v-else class="feed-refresh-notice" role="status" />
           <button class="feed-refresh-button" type="button" :disabled="loading || loadingMore || refreshing || buttonRefreshing" :aria-label="`刷新${feedTitle}`" :title="`刷新${feedTitle}`" @click="loadItems({ refresh: true, fromButton: true })"><RefreshCw aria-hidden="true" /></button>
         </div>
         <p>{{ isRecommendations ? '值得继续阅读的内容' : '来自已关注来源的文章' }}</p>

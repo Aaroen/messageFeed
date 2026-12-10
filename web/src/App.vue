@@ -679,7 +679,7 @@ const visibleManagementItems = computed(() =>
 
 async function refreshNavigationAuth() {
   try {
-    const auth = await getCurrentAuth()
+    const auth = await getCurrentAuth({ silent: true })
     currentUserRole.value = auth.authenticated ? auth.user?.role || '' : ''
   } catch {
     currentUserRole.value = ''

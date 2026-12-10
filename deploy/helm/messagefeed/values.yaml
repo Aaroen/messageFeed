@@ -360,6 +360,8 @@ appConfig:
   searxngBaseURL: ""
   jinaReaderEnabled: "true"
   agentDirectReact: "true"
+  edgeSnapshotURL: ""
+  edgeSnapshotInterval: "15m"
   timezone: UTC
 
 # 应用敏感参数，生产环境应设置 existingSecret，避免在 values 文件中保存明文。

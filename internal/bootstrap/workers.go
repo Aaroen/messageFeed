@@ -18,13 +18,15 @@ import (
 )
 
 type workerSet struct {
-	source         *service.SourceSyncService
-	notification   *service.NotificationWorkerService
-	agentScheduler *service.AgentScheduledTaskWorkerService
-	embedding      *service.AgentEmbeddingWorkerService
-	itemEvent      *service.ItemEventWorkerService
-	agent          *service.AgentConversationService
-	slackSocket    *service.SlackSettingsService
+	source               *service.SourceSyncService
+	edgeSnapshot         *service.EdgeSnapshotPublisher
+	edgeSnapshotInterval time.Duration
+	notification         *service.NotificationWorkerService
+	agentScheduler       *service.AgentScheduledTaskWorkerService
+	embedding            *service.AgentEmbeddingWorkerService
+	itemEvent            *service.ItemEventWorkerService
+	agent                *service.AgentConversationService
+	slackSocket          *service.SlackSettingsService
 }
 
 func (workers workerSet) validate(role config.AppRole, plan RolePlan) error {
@@ -61,6 +63,11 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 	}
 	if plan.SourceWorker && workers.source != nil {
 		start(config.AppRoleSourceWorker, func() { runSourceSyncWorker(ctx, logger, workerID(nodeID, config.AppRoleSourceWorker), workers.source) })
+	}
+	if plan.SourceWorker && workers.edgeSnapshot != nil && workers.edgeSnapshot.Enabled() {
+		start(config.AppRoleSourceWorker, func() {
+			runEdgeSnapshotPublisher(ctx, logger, workers.edgeSnapshot, workers.edgeSnapshotInterval)
+		})
 	}
 	if plan.NotificationWorker && workers.notification != nil {
 		start(config.AppRoleNotificationWorker, func() {
@@ -305,6 +312,40 @@ func collectDatabaseMetrics(ctx context.Context, database *gorm.DB, logger *slog
 			return
 		case <-ticker.C:
 			update()
+		}
+	}
+}
+
+func runEdgeSnapshotPublisher(ctx context.Context, logger *slog.Logger, publisher *service.EdgeSnapshotPublisher, interval time.Duration) {
+	if publisher == nil || !publisher.Enabled() {
+		return
+	}
+	if interval <= 0 {
+		interval = 15 * time.Minute
+	}
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(15 * time.Second):
+	}
+	publish := func() {
+		pubCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		if err := publisher.PublishOnce(pubCtx); err != nil && ctx.Err() == nil {
+			logger.Warn("publish edge snapshot failed", "error", err)
+		} else if err == nil {
+			logger.Info("edge feed snapshot published")
+		}
+	}
+	publish()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			publish()
 		}
 	}
 }

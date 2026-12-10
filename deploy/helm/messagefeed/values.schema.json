@@ -147,7 +147,9 @@
         "databaseMaxIdleConns": { "type": "string", "pattern": "^[0-9]+$" },
         "searxngBaseURL": { "type": "string" },
         "jinaReaderEnabled": { "type": "string" },
-        "agentDirectReact": { "type": "string" }
+        "agentDirectReact": { "type": "string" },
+        "edgeSnapshotURL": { "type": "string" },
+        "edgeSnapshotInterval": { "type": "string" }
       }
     },
     "web": {

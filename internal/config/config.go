@@ -88,12 +88,16 @@ type Config struct {
 	Slack              SlackConfig
 	LLM                LLMConfig
 	Embedding          EmbeddingConfig
-	FirecrawlAPIKey    string
-	SearXNGURL         string
-	TavilyAPIKey       string
-	JinaReaderEnabled  bool
-	AgentDirectReAct   bool
-	WeChatRSSBindings  string
+	FirecrawlAPIKey      string
+	SearXNGURL           string
+	TavilyAPIKey         string
+	JinaReaderEnabled    bool
+	AgentDirectReAct     bool
+	EdgeSnapshotURL      string
+	EdgeSnapshotToken    string
+	EdgeSnapshotInterval time.Duration
+	EdgeSnapshotLimit    int
+	WeChatRSSBindings    string
 	XBrowserBindings   string
 	XBridgeBindings    string
 	XBridgeWriteTokens string
@@ -339,6 +343,10 @@ func Load() (Config, error) {
 	cfg.TavilyAPIKey = envString("TAVILY_API_KEY", "")
 	cfg.JinaReaderEnabled = envBool("JINA_READER_ENABLED", true)
 	cfg.AgentDirectReAct = envBool("AGENT_DIRECT_REACT", true)
+	cfg.EdgeSnapshotURL = strings.TrimRight(envString("EDGE_SNAPSHOT_URL", ""), "/")
+	cfg.EdgeSnapshotToken = envString("EDGE_SNAPSHOT_TOKEN", "")
+	cfg.EdgeSnapshotInterval = envDuration("EDGE_SNAPSHOT_INTERVAL", 15*time.Minute)
+	cfg.EdgeSnapshotLimit = envInt("EDGE_SNAPSHOT_LIMIT", 30)
 	cfg.WeChatRSSBindings = envString("WECHAT_RSS_BINDINGS", "")
 	cfg.XBrowserBindings = envString("X_BROWSER_BINDINGS", "")
 	cfg.XBridgeBindings = envString("X_BRIDGE_BINDINGS", "")
