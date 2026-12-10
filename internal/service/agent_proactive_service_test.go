@@ -1,0 +1,294 @@
+package service
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"messagefeed/internal/domain"
+)
+
+type fakeProactiveStore struct {
+	rules      map[int64]domain.AgentProactiveRule
+	runs       []domain.AgentProactiveRun
+	nextRuleID int64
+	nextRunID  int64
+	pref       domain.AgentNotificationPreference
+}
+
+func newFakeProactiveStore(pref domain.AgentNotificationPreference) *fakeProactiveStore {
+	return &fakeProactiveStore{
+		rules:      map[int64]domain.AgentProactiveRule{},
+		nextRuleID: 1,
+		nextRunID:  1,
+		pref:       pref,
+	}
+}
+
+func (f *fakeProactiveStore) CreateAgentProactiveRule(_ context.Context, rule domain.AgentProactiveRule) (domain.AgentProactiveRule, error) {
+	rule.ID = f.nextRuleID
+	f.nextRuleID++
+	f.rules[rule.ID] = rule
+	return rule, nil
+}
+
+func (f *fakeProactiveStore) GetAgentProactiveRule(_ context.Context, userID int64, ruleID int64) (domain.AgentProactiveRule, error) {
+	rule, ok := f.rules[ruleID]
+	if !ok || rule.UserID != userID {
+		return domain.AgentProactiveRule{}, domain.ErrNotFound
+	}
+	return rule, nil
+}
+
+func (f *fakeProactiveStore) ListAgentProactiveRules(_ context.Context, userID int64, _ int) ([]domain.AgentProactiveRule, error) {
+	var out []domain.AgentProactiveRule
+	for _, r := range f.rules {
+		if r.UserID == userID {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeProactiveStore) ListDueAgentProactiveRules(_ context.Context, now time.Time, _ int) ([]domain.AgentProactiveRule, error) {
+	var out []domain.AgentProactiveRule
+	for _, r := range f.rules {
+		if r.Enabled && r.TriggerKind == domain.AgentProactiveTriggerSchedule && r.NextRunAt != nil && !r.NextRunAt.After(now) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeProactiveStore) ListEnabledEventProactiveRules(_ context.Context, _ int) ([]domain.AgentProactiveRule, error) {
+	var out []domain.AgentProactiveRule
+	for _, r := range f.rules {
+		if r.Enabled && r.TriggerKind == domain.AgentProactiveTriggerEvent {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeProactiveStore) UpdateAgentProactiveRule(_ context.Context, rule domain.AgentProactiveRule) (domain.AgentProactiveRule, error) {
+	if _, ok := f.rules[rule.ID]; !ok {
+		return domain.AgentProactiveRule{}, domain.ErrNotFound
+	}
+	f.rules[rule.ID] = rule
+	return rule, nil
+}
+
+func (f *fakeProactiveStore) DeleteAgentProactiveRule(_ context.Context, userID int64, ruleID int64) error {
+	r, ok := f.rules[ruleID]
+	if !ok || r.UserID != userID {
+		return domain.ErrNotFound
+	}
+	delete(f.rules, ruleID)
+	return nil
+}
+
+func (f *fakeProactiveStore) CreateAgentProactiveRun(_ context.Context, run domain.AgentProactiveRun) (domain.AgentProactiveRun, error) {
+	run.ID = f.nextRunID
+	f.nextRunID++
+	f.runs = append(f.runs, run)
+	return run, nil
+}
+
+func (f *fakeProactiveStore) UpdateAgentProactiveRun(_ context.Context, run domain.AgentProactiveRun) (domain.AgentProactiveRun, error) {
+	for i := range f.runs {
+		if f.runs[i].ID == run.ID {
+			f.runs[i] = run
+		}
+	}
+	return run, nil
+}
+
+func (f *fakeProactiveStore) ListAgentProactiveRuns(_ context.Context, userID int64, _ int) ([]domain.AgentProactiveRun, error) {
+	var out []domain.AgentProactiveRun
+	for _, run := range f.runs {
+		if run.UserID == userID {
+			out = append(out, run)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeProactiveStore) GetAgentNotificationPreference(_ context.Context, _ int64) (domain.AgentNotificationPreference, error) {
+	return f.pref, nil
+}
+
+type fakeProactiveTurnRunner struct {
+	calls  int
+	result ProactivePrimaryTurnResult
+	err    error
+}
+
+func (f *fakeProactiveTurnRunner) RunProactivePrimaryTurn(_ context.Context, _ ProactivePrimaryTurnInput) (ProactivePrimaryTurnResult, error) {
+	f.calls++
+	return f.result, f.err
+}
+
+type fakeProactiveItemLister struct {
+	items []domain.Item
+}
+
+func (f *fakeProactiveItemLister) ListByUser(_ context.Context, _ domain.ItemListOptions) (domain.ItemListResult, error) {
+	return domain.ItemListResult{Items: f.items}, nil
+}
+
+func TestAgentProactiveServiceQuietHoursNoPushAndSlackDelivery(t *testing.T) {
+	shanghai, _ := time.LoadLocation("Asia/Shanghai")
+
+	t.Run("defers schedule trigger during quiet hours without calling LLM", func(t *testing.T) {
+		now := time.Date(2026, 12, 10, 23, 30, 0, 0, shanghai).UTC()
+		store := newFakeProactiveStore(domain.AgentNotificationPreference{
+			UserID:             1,
+			QuietHoursEnabled:  true,
+			QuietHoursStart:    "23:00",
+			QuietHoursEnd:      "08:00",
+			QuietHoursTimezone: "Asia/Shanghai",
+		})
+		dueAt := now.Add(-time.Minute)
+		_, _ = store.CreateAgentProactiveRule(context.Background(), domain.AgentProactiveRule{
+			UserID:       1,
+			Name:         "每小时 AI 盯盘",
+			RuleType:     domain.AgentProactiveRuleTypeTopicWatch,
+			TriggerKind:  domain.AgentProactiveTriggerSchedule,
+			SkillName:    "proactive-watch",
+			ScheduleCron: "every:1h",
+			Timezone:     "Asia/Shanghai",
+			Enabled:      true,
+			NextRunAt:    &dueAt,
+		})
+
+		runner := &fakeProactiveTurnRunner{}
+		slack := &fakeSlackSender{}
+		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			Store:               store,
+			Conversation:        runner,
+			SlackSender:         slack,
+			SlackDefaultChannel: "C_PROACTIVE",
+			Now:                 func() time.Time { return now },
+		})
+
+		res, err := svc.RunDueOnce(context.Background(), 10)
+		if err != nil {
+			t.Fatalf("RunDueOnce error: %v", err)
+		}
+		if res.DeferredCount != 1 || runner.calls != 0 || len(slack.snapshot()) != 0 {
+			t.Fatalf("expected quiet hours deferral without LLM or Slack calls: res=%+v runnerCalls=%d slack=%d", res, runner.calls, len(slack.snapshot()))
+		}
+		rule := store.rules[1]
+		wantResume := time.Date(2026, 12, 11, 8, 0, 0, 0, shanghai).UTC()
+		if rule.NextRunAt == nil || !rule.NextRunAt.Equal(wantResume) {
+			t.Fatalf("expected NextRunAt deferred to %v, got %v", wantResume, rule.NextRunAt)
+		}
+	})
+
+	t.Run("skips Slack push cleanly on NO_PUSH reply", func(t *testing.T) {
+		now := time.Date(2026, 12, 11, 10, 0, 0, 0, shanghai).UTC()
+		store := newFakeProactiveStore(domain.AgentNotificationPreference{UserID: 1, QuietHoursEnabled: false})
+		dueAt := now.Add(-time.Minute)
+		_, _ = store.CreateAgentProactiveRule(context.Background(), domain.AgentProactiveRule{
+			UserID:       1,
+			Name:         "定时巡检",
+			RuleType:     domain.AgentProactiveRuleTypeTopicWatch,
+			TriggerKind:  domain.AgentProactiveTriggerSchedule,
+			SkillName:    "proactive-watch",
+			ScheduleCron: "every:2h",
+			Timezone:     "Asia/Shanghai",
+			Enabled:      true,
+			NextRunAt:    &dueAt,
+		})
+		runner := &fakeProactiveTurnRunner{
+			result: ProactivePrimaryTurnResult{SkippedNoPush: true, SkipReason: "no new updates"},
+		}
+		slack := &fakeSlackSender{}
+		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			Store:               store,
+			Conversation:        runner,
+			SlackSender:         slack,
+			SlackDefaultChannel: "C_PROACTIVE",
+			Now:                 func() time.Time { return now },
+		})
+
+		res, err := svc.RunDueOnce(context.Background(), 10)
+		if err != nil {
+			t.Fatalf("RunDueOnce error: %v", err)
+		}
+		if res.NoPushCount != 1 || len(slack.snapshot()) != 0 {
+			t.Fatalf("expected NO_PUSH skip without Slack message: res=%+v slack=%d", res, len(slack.snapshot()))
+		}
+	})
+
+	t.Run("event rule filters in Go first and pushes Slack briefing when matched", func(t *testing.T) {
+		now := time.Date(2026, 12, 11, 10, 0, 0, 0, shanghai).UTC()
+		store := newFakeProactiveStore(domain.AgentNotificationPreference{UserID: 1, QuietHoursEnabled: false})
+		_, _ = store.CreateAgentProactiveRule(context.Background(), domain.AgentProactiveRule{
+			UserID:          1,
+			Name:            "OpenAI 发布追踪",
+			RuleType:        domain.AgentProactiveRuleTypeTopicWatch,
+			TriggerKind:     domain.AgentProactiveTriggerEvent,
+			SkillName:       "proactive-watch",
+			Keywords:        []string{"GPT-5"},
+			CooldownMinutes: 60,
+			Enabled:         true,
+		})
+		runner := &fakeProactiveTurnRunner{
+			result: ProactivePrimaryTurnResult{TurnID: 88, Reply: "GPT-5 新版已发布，支持多模态长推理。"},
+		}
+		slack := &fakeSlackSender{}
+		lister := &fakeProactiveItemLister{
+			items: []domain.Item{
+				{ID: 1, Title: "OpenAI launches GPT-5 update", SourceName: "OpenAI News", URL: "https://openai.com/news", FetchedAt: now.Add(-5 * time.Minute)},
+			},
+		}
+		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			Store:               store,
+			Conversation:        runner,
+			ItemLister:          lister,
+			SlackSender:         slack,
+			SlackDefaultChannel: "C_PROACTIVE",
+			Now:                 func() time.Time { return now },
+		})
+
+		res, err := svc.RunDueOnce(context.Background(), 10)
+		if err != nil {
+			t.Fatalf("RunDueOnce error: %v", err)
+		}
+		sent := slack.snapshot()
+		if res.PushedCount != 1 || len(sent) != 1 || sent[0].Channel != "C_PROACTIVE" {
+			t.Fatalf("expected 1 Slack push, got res=%+v sent=%+v", res, sent)
+		}
+	})
+
+	t.Run("HandleToolCall supports create list toggle delete", func(t *testing.T) {
+		now := time.Date(2026, 12, 11, 10, 0, 0, 0, shanghai).UTC()
+		store := newFakeProactiveStore(domain.AgentNotificationPreference{UserID: 1})
+		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			Store: store,
+			Now:   func() time.Time { return now },
+		})
+
+		text, _, err := svc.HandleToolCall(context.Background(), 1, `{"action":"create","name":"每日精选","rule_type":"daily_digest","schedule_cron":"0 8 * * *"}`)
+		if err != nil || text == "" {
+			t.Fatalf("create failed: text=%q err=%v", text, err)
+		}
+		listText, _, err := svc.HandleToolCall(context.Background(), 1, `{"action":"list"}`)
+		if err != nil || len(store.rules) != 1 {
+			t.Fatalf("list failed: text=%q err=%v", listText, err)
+		}
+		if _, _, err := svc.HandleToolCall(context.Background(), 1, `{"action":"toggle","rule_id":1,"enabled":false}`); err != nil {
+			t.Fatalf("toggle failed: %v", err)
+		}
+		if store.rules[1].Enabled {
+			t.Fatal("expected rule disabled after toggle")
+		}
+		if _, _, err := svc.HandleToolCall(context.Background(), 1, `{"action":"delete","rule_id":1}`); err != nil {
+			t.Fatalf("delete failed: %v", err)
+		}
+		if len(store.rules) != 0 {
+			t.Fatal("expected rule deleted")
+		}
+	})
+}

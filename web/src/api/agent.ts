@@ -451,7 +451,66 @@ export interface AgentNotificationPreference {
   daily_task_quota: number
   daily_external_call_quota: number
   daily_capability_call_quota: number
+  quiet_hours_enabled: boolean
+  quiet_hours_start: string
+  quiet_hours_end: string
+  quiet_hours_timezone: string
   updated_at?: string
+}
+
+export interface AgentProactiveRule {
+  id: number
+  name: string
+  rule_type: 'daily_digest' | 'topic_watch' | 'custom_prompt'
+  trigger_kind: 'schedule' | 'event'
+  skill_name: 'daily-digest' | 'proactive-watch'
+  schedule_cron: string
+  timezone: string
+  prompt_template: string
+  keywords: string[]
+  target_channel: string
+  cooldown_minutes: number
+  enabled: boolean
+  next_run_at?: string
+  last_run_at?: string
+  last_pushed_at?: string
+  last_status?: string
+  last_summary?: string
+  created_at?: string
+  updated_at?: string
+}
+
+export interface AgentProactiveRun {
+  id: number
+  rule_id: number
+  trigger_kind: string
+  status: string
+  turn_id?: number
+  slack_channel?: string
+  slack_ts?: string
+  summary?: string
+  error_message?: string
+  created_at?: string
+  completed_at?: string
+}
+
+export interface AgentProactiveListResult {
+  rules: AgentProactiveRule[]
+  recent_runs: AgentProactiveRun[]
+}
+
+export interface CreateAgentProactiveRuleInput {
+  name: string
+  rule_type?: 'daily_digest' | 'topic_watch' | 'custom_prompt'
+  trigger_kind?: 'schedule' | 'event'
+  skill_name?: 'daily-digest' | 'proactive-watch'
+  schedule_cron?: string
+  timezone?: string
+  prompt_template?: string
+  keywords?: string[]
+  target_channel?: string
+  cooldown_minutes?: number
+  enabled?: boolean
 }
 
 export interface AgentLLMFallbackConfig {
@@ -647,6 +706,31 @@ export async function updateAgentNotificationPreference(input: Partial<AgentNoti
     '/api/v1/agent/notification-preferences',
     input,
   )
+  return response.data.data
+}
+
+export async function listAgentProactiveRules() {
+  const response = await apiClient.get<APIEnvelope<AgentProactiveListResult>>('/api/v1/agent/proactive-rules')
+  return response.data.data
+}
+
+export async function createAgentProactiveRule(input: CreateAgentProactiveRuleInput) {
+  const response = await apiClient.post<APIEnvelope<AgentProactiveRule>>('/api/v1/agent/proactive-rules', input)
+  return response.data.data
+}
+
+export async function updateAgentProactiveRule(id: number, input: Partial<CreateAgentProactiveRuleInput>) {
+  const response = await apiClient.patch<APIEnvelope<AgentProactiveRule>>(`/api/v1/agent/proactive-rules/${id}`, input)
+  return response.data.data
+}
+
+export async function deleteAgentProactiveRule(id: number) {
+  const response = await apiClient.delete<APIEnvelope<{ deleted_rule_id: number }>>(`/api/v1/agent/proactive-rules/${id}`)
+  return response.data.data
+}
+
+export async function runAgentProactiveRuleNow(id: number) {
+  const response = await apiClient.post<APIEnvelope<AgentProactiveRun>>(`/api/v1/agent/proactive-rules/${id}/run`)
   return response.data.data
 }
 

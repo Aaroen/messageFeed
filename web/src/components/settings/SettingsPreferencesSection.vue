@@ -1,7 +1,18 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ChevronDown } from '@lucide/vue'
-import { getAgentNotificationPreference, updateAgentNotificationPreference, type AgentNotificationPreference } from '@/api/agent'
+import {
+  createAgentProactiveRule,
+  deleteAgentProactiveRule,
+  getAgentNotificationPreference,
+  listAgentProactiveRules,
+  runAgentProactiveRuleNow,
+  updateAgentNotificationPreference,
+  updateAgentProactiveRule,
+  type AgentNotificationPreference,
+  type AgentProactiveRule,
+  type AgentProactiveRun,
+} from '@/api/agent'
 import { formatAPIError } from '@/api/client'
 import { readSourceTimelinePreloadSetting, updateSourceTimelinePreloadSetting } from '@/composables/useReaderSettingsSync'
 
@@ -24,11 +35,45 @@ const agentNotificationPreference = ref<AgentNotificationPreference>({
   daily_task_quota: 50,
   daily_external_call_quota: 200,
   daily_capability_call_quota: 500,
+  quiet_hours_enabled: false,
+  quiet_hours_start: '23:00',
+  quiet_hours_end: '08:00',
+  quiet_hours_timezone: 'Asia/Shanghai',
 })
 const capabilityPolicyText = ref('')
 const loading = ref(false)
 const saving = ref(false)
 const resultMessage = ref('')
+
+const proactiveRules = ref<AgentProactiveRule[]>([])
+const proactiveRuns = ref<AgentProactiveRun[]>([])
+const proactiveBusy = ref(false)
+const proactiveMessage = ref('')
+const proactiveError = ref('')
+const newRuleForm = ref({
+  preset: 'daily_digest' as 'daily_digest' | 'topic_watch',
+  name: '每日精选日报',
+  trigger_kind: 'schedule' as 'schedule' | 'event',
+  schedule_cron: '0 8 * * *',
+  timezone: 'Asia/Shanghai',
+  keywordsText: '',
+  prompt_template: '',
+  cooldown_minutes: 60,
+})
+
+function applyRulePreset(preset: 'daily_digest' | 'topic_watch') {
+  newRuleForm.value.preset = preset
+  if (preset === 'daily_digest') {
+    newRuleForm.value.name = '每日精选日报'
+    newRuleForm.value.trigger_kind = 'schedule'
+    newRuleForm.value.schedule_cron = '0 8 * * *'
+    newRuleForm.value.keywordsText = ''
+  } else {
+    newRuleForm.value.name = '重点主题盯盘'
+    newRuleForm.value.trigger_kind = 'schedule'
+    newRuleForm.value.schedule_cron = 'every:2h'
+  }
+}
 
 function formatCapabilityPolicy(policy: Record<string, string> | undefined) {
   if (!policy) return ''
@@ -52,12 +97,97 @@ async function refresh() {
   loading.value = true
   resultMessage.value = ''
   try {
-    agentNotificationPreference.value = await getAgentNotificationPreference()
-    capabilityPolicyText.value = formatCapabilityPolicy(agentNotificationPreference.value.capability_policy)
+    const [pref, proactive] = await Promise.all([
+      getAgentNotificationPreference(),
+      listAgentProactiveRules().catch(() => ({ rules: [], recent_runs: [] })),
+    ])
+    agentNotificationPreference.value = pref
+    capabilityPolicyText.value = formatCapabilityPolicy(pref.capability_policy)
+    proactiveRules.value = proactive.rules ?? []
+    proactiveRuns.value = proactive.recent_runs ?? []
   } catch (error) {
     resultMessage.value = formatAPIError(error)
   } finally {
     loading.value = false
+  }
+}
+
+async function createProactiveRule() {
+  if (proactiveBusy.value || !newRuleForm.value.name.trim()) return
+  proactiveBusy.value = true
+  proactiveError.value = ''
+  proactiveMessage.value = ''
+  try {
+    const keywords = newRuleForm.value.keywordsText
+      .split(/[,，\s]+/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+    const ruleType = newRuleForm.value.preset
+    await createAgentProactiveRule({
+      name: newRuleForm.value.name.trim(),
+      rule_type: ruleType,
+      trigger_kind: newRuleForm.value.trigger_kind,
+      skill_name: ruleType === 'daily_digest' ? 'daily-digest' : 'proactive-watch',
+      schedule_cron: newRuleForm.value.trigger_kind === 'schedule' ? newRuleForm.value.schedule_cron.trim() : '',
+      timezone: newRuleForm.value.timezone,
+      keywords,
+      prompt_template: newRuleForm.value.prompt_template.trim(),
+      cooldown_minutes: newRuleForm.value.cooldown_minutes,
+    })
+    proactiveMessage.value = '主动推送规则已创建'
+    const listed = await listAgentProactiveRules()
+    proactiveRules.value = listed.rules ?? []
+    proactiveRuns.value = listed.recent_runs ?? []
+  } catch (error) {
+    proactiveError.value = formatAPIError(error)
+  } finally {
+    proactiveBusy.value = false
+  }
+}
+
+async function toggleProactiveRule(rule: AgentProactiveRule) {
+  if (proactiveBusy.value) return
+  proactiveBusy.value = true
+  proactiveError.value = ''
+  try {
+    const updated = await updateAgentProactiveRule(rule.id, { enabled: !rule.enabled })
+    proactiveRules.value = proactiveRules.value.map((item) => (item.id === updated.id ? updated : item))
+  } catch (error) {
+    proactiveError.value = formatAPIError(error)
+  } finally {
+    proactiveBusy.value = false
+  }
+}
+
+async function triggerProactiveRuleNow(rule: AgentProactiveRule) {
+  if (proactiveBusy.value) return
+  proactiveBusy.value = true
+  proactiveError.value = ''
+  proactiveMessage.value = ''
+  try {
+    const run = await runAgentProactiveRuleNow(rule.id)
+    proactiveMessage.value = `「${rule.name}」执行完成：${run.status}${run.summary ? `（${run.summary.slice(0, 60)}）` : ''}`
+    const listed = await listAgentProactiveRules()
+    proactiveRules.value = listed.rules ?? []
+    proactiveRuns.value = listed.recent_runs ?? []
+  } catch (error) {
+    proactiveError.value = formatAPIError(error)
+  } finally {
+    proactiveBusy.value = false
+  }
+}
+
+async function removeProactiveRule(rule: AgentProactiveRule) {
+  if (proactiveBusy.value) return
+  proactiveBusy.value = true
+  proactiveError.value = ''
+  try {
+    await deleteAgentProactiveRule(rule.id)
+    proactiveRules.value = proactiveRules.value.filter((item) => item.id !== rule.id)
+  } catch (error) {
+    proactiveError.value = formatAPIError(error)
+  } finally {
+    proactiveBusy.value = false
   }
 }
 
@@ -144,8 +274,117 @@ defineExpose({ refresh })
           </div>
           <label class="settings-switch"><input v-model="agentNotificationPreference.recovery_notifications_enabled" type="checkbox" /><span /></label>
         </div>
+        <div class="settings-switch-item">
+          <div class="settings-switch-item__copy">
+            <strong>静默时段（免打扰）</strong>
+            <span>默认关闭；开启后在该时段内不向 Slack 发送定时与主动提醒，自动顺延到结束时间</span>
+          </div>
+          <label class="settings-switch"><input v-model="agentNotificationPreference.quiet_hours_enabled" type="checkbox" /><span /></label>
+        </div>
+      </div>
+      <div v-if="agentNotificationPreference.quiet_hours_enabled" class="settings-quota-grid" style="margin-top: 12px;">
+        <label class="settings-field">
+          <span>开始时间 (HH:MM)</span>
+          <input v-model="agentNotificationPreference.quiet_hours_start" class="settings-input" type="text" placeholder="23:00" />
+        </label>
+        <label class="settings-field">
+          <span>结束时间 (HH:MM)</span>
+          <input v-model="agentNotificationPreference.quiet_hours_end" class="settings-input" type="text" placeholder="08:00" />
+        </label>
+        <label class="settings-field">
+          <span>时区</span>
+          <select v-model="agentNotificationPreference.quiet_hours_timezone" class="settings-input">
+            <option value="Asia/Shanghai">Asia/Shanghai (UTC+8)</option>
+            <option value="Asia/Tokyo">Asia/Tokyo (UTC+9)</option>
+            <option value="UTC">UTC</option>
+            <option value="America/Los_Angeles">America/Los_Angeles</option>
+          </select>
+        </label>
       </div>
       <div v-if="resultMessage" class="settings-inline-alert settings-inline-alert--success">{{ resultMessage }}</div>
+    </section>
+
+    <section class="settings-panel">
+      <div class="settings-panel__header">
+        <div>
+          <div class="settings-panel__title">主动引擎与 Slack 推送</div>
+          <div class="settings-panel__meta">配置每日精选日报与主题巡检，命中高价值动态时推送到 Slack 并同步记入网页主会话</div>
+        </div>
+        <button class="settings-action-button settings-action-button--primary" type="button" :disabled="proactiveBusy || !newRuleForm.name.trim()" @click="createProactiveRule">
+          {{ proactiveBusy ? '处理中…' : '创建规则' }}
+        </button>
+      </div>
+      <div class="settings-quota-grid">
+        <label class="settings-field">
+          <span>技能模板</span>
+          <select :value="newRuleForm.preset" class="settings-input" @change="applyRulePreset(($event.target as HTMLSelectElement).value as 'daily_digest' | 'topic_watch')">
+            <option value="daily_digest">每日精选日报 (daily-digest)</option>
+            <option value="topic_watch">主题主动巡检 (proactive-watch)</option>
+          </select>
+        </label>
+        <label class="settings-field">
+          <span>规则名称</span>
+          <input v-model="newRuleForm.name" class="settings-input" type="text" placeholder="每日精选日报" />
+        </label>
+        <label class="settings-field">
+          <span>触发方式</span>
+          <select v-model="newRuleForm.trigger_kind" class="settings-input">
+            <option value="schedule">定时调度 (schedule)</option>
+            <option value="event">关键词事件 (event)</option>
+          </select>
+        </label>
+        <label v-if="newRuleForm.trigger_kind === 'schedule'" class="settings-field">
+          <span>Cron 或间隔（如 0 8 * * * / every:2h）</span>
+          <input v-model="newRuleForm.schedule_cron" class="settings-input" type="text" placeholder="0 8 * * *" />
+        </label>
+        <label v-else class="settings-field">
+          <span>监控关键词（逗号或空格分隔）</span>
+          <input v-model="newRuleForm.keywordsText" class="settings-input" type="text" placeholder="OpenAI, Claude, DeepSeek" />
+        </label>
+        <label class="settings-field">
+          <span>时区</span>
+          <select v-model="newRuleForm.timezone" class="settings-input">
+            <option value="Asia/Shanghai">Asia/Shanghai (UTC+8)</option>
+            <option value="Asia/Tokyo">Asia/Tokyo (UTC+9)</option>
+            <option value="UTC">UTC</option>
+          </select>
+        </label>
+        <label class="settings-field">
+          <span>补充说明（可选）</span>
+          <input v-model="newRuleForm.prompt_template" class="settings-input" type="text" placeholder="例如：重点突出开源模型发布与工程实践" />
+        </label>
+      </div>
+      <div v-if="proactiveMessage" class="settings-inline-alert settings-inline-alert--success">{{ proactiveMessage }}</div>
+      <div v-if="proactiveError" class="settings-inline-alert settings-inline-alert--error">{{ proactiveError }}</div>
+
+      <div v-if="proactiveRules.length > 0" class="settings-switch-list" style="margin-top: 12px;">
+        <div v-for="rule in proactiveRules" :key="rule.id" class="settings-switch-item">
+          <div class="settings-switch-item__copy">
+            <strong>{{ rule.name }} <small>({{ rule.skill_name }} · {{ rule.trigger_kind === 'event' ? `关键词: ${rule.keywords.join(', ')}` : rule.schedule_cron }})</small></strong>
+            <span>状态：{{ rule.last_status || (rule.enabled ? '等待触发' : '已暂停') }}<template v-if="rule.next_run_at"> · 下次：{{ rule.next_run_at }}</template></span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button class="settings-action-button" type="button" :disabled="proactiveBusy" @click="triggerProactiveRuleNow(rule)">立即运行</button>
+            <button class="settings-action-button" type="button" :disabled="proactiveBusy" @click="removeProactiveRule(rule)">删除</button>
+            <label class="settings-switch"><input :checked="rule.enabled" type="checkbox" :disabled="proactiveBusy" @change="toggleProactiveRule(rule)" /><span /></label>
+          </div>
+        </div>
+      </div>
+
+      <details v-if="proactiveRuns.length > 0" class="settings-advanced-disclosure" style="margin-top: 12px;">
+        <summary class="settings-advanced-disclosure__summary">
+          <div>
+            <div class="settings-panel__title">最近主动推送记录 ({{ proactiveRuns.length }})</div>
+          </div>
+          <ChevronDown class="settings-advanced-disclosure__chevron" aria-hidden="true" />
+        </summary>
+        <div class="settings-advanced-disclosure__body">
+          <div v-for="run in proactiveRuns.slice(0, 8)" :key="run.id" style="font-size: 13px; padding: 4px 0;">
+            <strong>#{{ run.rule_id }}</strong> · {{ run.status }} <span v-if="run.slack_channel">→ Slack {{ run.slack_channel }}</span>
+            <span v-if="run.summary"> · {{ run.summary.slice(0, 120) }}</span>
+          </div>
+        </div>
+      </details>
     </section>
   </div>
 

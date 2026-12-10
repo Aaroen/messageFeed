@@ -56,6 +56,10 @@ type updateAgentNotificationPreferenceRequest struct {
 	DailyTaskQuota               *int             `json:"daily_task_quota"`
 	DailyExternalCallQuota       *int             `json:"daily_external_call_quota"`
 	DailyCapabilityCallQuota     *int             `json:"daily_capability_call_quota"`
+	QuietHoursEnabled            *bool            `json:"quiet_hours_enabled"`
+	QuietHoursStart              *string          `json:"quiet_hours_start"`
+	QuietHoursEnd                *string          `json:"quiet_hours_end"`
+	QuietHoursTimezone           *string          `json:"quiet_hours_timezone"`
 }
 
 func registerAgentEvalRoutes(router *gin.RouterGroup, evalService agentEvalService) {
@@ -111,6 +115,10 @@ func (h agentEvalHandler) updateNotificationPreference(c *gin.Context) {
 		DailyTaskQuota:               request.DailyTaskQuota,
 		DailyExternalCallQuota:       request.DailyExternalCallQuota,
 		DailyCapabilityCallQuota:     request.DailyCapabilityCallQuota,
+		QuietHoursEnabled:            request.QuietHoursEnabled,
+		QuietHoursStart:              request.QuietHoursStart,
+		QuietHoursEnd:                request.QuietHoursEnd,
+		QuietHoursTimezone:           request.QuietHoursTimezone,
 	})
 	if err != nil {
 		RenderError(c, err, "update agent notification preference failed")

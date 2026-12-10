@@ -1,5 +1,7 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { Skill } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { readRegisteredSkillContent } from "./resources.ts";
 
 export interface ToolCallbackContext {
   userId: number;
@@ -15,26 +17,30 @@ export interface ToolCallbackContext {
   fetchFn?: typeof fetch;
 }
 
-export const PHASE1_TOOL_ALLOWLIST = [
+export const PHASE_TOOL_ALLOWLIST = [
   "feed_recent",
   "source_latest",
   "history_query",
   "memory_recall",
   "web_search",
   "web_extract",
+  "proactive_rules_manage",
 ] as const;
 
-export type Phase1ToolName = (typeof PHASE1_TOOL_ALLOWLIST)[number];
+export const PHASE1_TOOL_ALLOWLIST = PHASE_TOOL_ALLOWLIST;
+
+export type AllowedToolName = (typeof PHASE_TOOL_ALLOWLIST)[number];
+export type Phase1ToolName = AllowedToolName;
 
 interface ToolSpec {
-  name: Phase1ToolName;
+  name: AllowedToolName;
   label: string;
   description: string;
   promptSnippet: string;
   parameters: ReturnType<typeof Type.Object>;
 }
 
-const TOOL_SPECS: Record<Phase1ToolName, ToolSpec> = {
+const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
   feed_recent: {
     name: "feed_recent",
     label: "查询最近资讯",
@@ -115,6 +121,46 @@ const TOOL_SPECS: Record<Phase1ToolName, ToolSpec> = {
       max_chars: Type.Optional(Type.Integer({ description: "正文截取最大字符数。" })),
     }),
   },
+  proactive_rules_manage: {
+    name: "proactive_rules_manage",
+    label: "管理主动推送规则",
+    description: "查看、创建、启停、删除或立即触发当前用户的主动定时/事件 Slack 推送规则（支持每日日报与主题盯盘）。",
+    promptSnippet: "Manage user's proactive Slack notification rules (list, create, toggle, delete, run_now).",
+    parameters: Type.Object({
+      action: Type.Union([
+        Type.Literal("list"),
+        Type.Literal("create"),
+        Type.Literal("toggle"),
+        Type.Literal("delete"),
+        Type.Literal("run_now"),
+      ], { description: "操作类型。" }),
+      rule_id: Type.Optional(Type.Integer({ description: "规则 ID（toggle/delete/run_now 时必填）。" })),
+      name: Type.Optional(Type.String({ description: "规则名称，例如 每日 AI 日报。" })),
+      rule_type: Type.Optional(
+        Type.Union([
+          Type.Literal("daily_digest"),
+          Type.Literal("topic_watch"),
+          Type.Literal("custom_prompt"),
+        ], { description: "规则类型。" }),
+      ),
+      trigger_kind: Type.Optional(
+        Type.Union([Type.Literal("schedule"), Type.Literal("event")], {
+          description: "触发模式：schedule 定时或 event 关键词事件。",
+        }),
+      ),
+      skill_name: Type.Optional(
+        Type.Union([Type.Literal("daily-digest"), Type.Literal("proactive-watch")], {
+          description: "关联执行的 Skill 名称。",
+        }),
+      ),
+      schedule_cron: Type.Optional(Type.String({ description: "5段 Cron 表达式（如 0 8 * * *）或周期表达式（如 every:2h）。" })),
+      timezone: Type.Optional(Type.String({ description: "IANA 时区，例如 Asia/Shanghai。" })),
+      prompt_template: Type.Optional(Type.String({ description: "追加给主动巡检的补充指令。" })),
+      keywords: Type.Optional(Type.Array(Type.String(), { description: "事件盯盘关键词列表。" })),
+      cooldown_minutes: Type.Optional(Type.Integer({ description: "事件触发冷却分钟数，默认 60。" })),
+      enabled: Type.Optional(Type.Boolean({ description: "是否启用规则。" })),
+    }),
+  },
 };
 
 export interface InternalToolEnvelope {
@@ -187,19 +233,19 @@ export async function invokeGoInternalTool(
   return { text: content, ok, capability, error };
 }
 
-export function createPhase1Tools(
+export function createAllowedTools(
   ctx: ToolCallbackContext,
   enabledTools?: readonly string[],
 ): ToolDefinition[] {
   const requested = enabledTools && enabledTools.length > 0
     ? enabledTools
-    : [...PHASE1_TOOL_ALLOWLIST];
+    : [...PHASE_TOOL_ALLOWLIST];
 
-  const seen = new Set<Phase1ToolName>();
+  const seen = new Set<AllowedToolName>();
   const definitions: ToolDefinition[] = [];
 
   for (const rawName of requested) {
-    const name = rawName.trim() as Phase1ToolName;
+    const name = rawName.trim() as AllowedToolName;
     if (!Object.prototype.hasOwnProperty.call(TOOL_SPECS, name) || seen.has(name)) {
       continue;
     }
@@ -233,4 +279,36 @@ export function createPhase1Tools(
   }
 
   return definitions;
+}
+
+export const createPhase1Tools = createAllowedTools;
+
+export function createSkillReadTool(skills: readonly Skill[]): ToolDefinition {
+  const names = skills.map((s) => s.name).join(", ");
+  return {
+    name: "skill_read",
+    label: "读取技能说明",
+    description: `读取已注册技能的详细工作流说明。可用技能：${names || "无"}。`,
+    promptSnippet: "Load full workflow instructions for a registered skill by name before executing it.",
+    parameters: Type.Object({
+      name: Type.String({ description: "已注册的技能名称（如 daily-digest 或 proactive-watch）。" }),
+    }),
+    execute: async (_toolCallId, params) => {
+      try {
+        const skillName = String((params as { name?: unknown })?.name ?? "");
+        const content = readRegisteredSkillContent(skills, skillName);
+        return {
+          content: [{ type: "text", text: content }],
+          details: { ok: true, skill: skillName },
+        };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return {
+          content: [{ type: "text", text: `读取技能失败: ${message}` }],
+          details: { ok: false, error: message },
+          isError: true,
+        };
+      }
+    },
+  };
 }

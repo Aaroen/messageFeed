@@ -44,6 +44,7 @@ type RouterOptions struct {
 	AgentTaskService      agentTaskService
 	AgentEvalService          agentEvalService
 	AgentLLMConfigService     agentLLMConfigService
+	AgentProactiveService     agentProactiveService
 	AgentInternalToolsService agentInternalToolsService
 	AgentInternalToolToken    string
 	ServiceName               string
@@ -104,6 +105,7 @@ func NewRouter(options RouterOptions) *gin.Engine {
 	registerAgentSessionRoutes(protectedAPI, options.AgentSessionService, options.AuthService)
 	registerAgentTaskRoutes(protectedAPI, options.AgentTaskService)
 	registerAgentEvalRoutes(protectedAPI, options.AgentEvalService)
+	registerAgentProactiveRoutes(protectedAPI, options.AgentProactiveService)
 	registerAgentLLMConfigRoutes(protectedAPI, options.AgentLLMConfigService)
 	registerAgentModelsRoutes(protectedAPI, apiV1, options.AgentLLMConfigService)
 

@@ -30,6 +30,10 @@ type agentNotificationPreferenceModel struct {
 	DailyTaskQuota               int
 	DailyExternalCallQuota       int
 	DailyCapabilityCallQuota     int
+	QuietHoursEnabled            bool
+	QuietHoursStart              string
+	QuietHoursEnd                string
+	QuietHoursTimezone           string
 	CreatedAt                    time.Time
 	UpdatedAt                    time.Time
 }
@@ -77,6 +81,10 @@ func (r *AgentRepository) UpsertAgentNotificationPreference(ctx context.Context,
 				"daily_task_quota":               model.DailyTaskQuota,
 				"daily_external_call_quota":      model.DailyExternalCallQuota,
 				"daily_capability_call_quota":    model.DailyCapabilityCallQuota,
+				"quiet_hours_enabled":            model.QuietHoursEnabled,
+				"quiet_hours_start":              model.QuietHoursStart,
+				"quiet_hours_end":                model.QuietHoursEnd,
+				"quiet_hours_timezone":           model.QuietHoursTimezone,
 				"updated_at":                     model.UpdatedAt,
 			}),
 		}).
@@ -152,6 +160,15 @@ func normalizeAgentNotificationPreference(preference domain.AgentNotificationPre
 	if preference.DailyCapabilityCallQuota > 100000 {
 		preference.DailyCapabilityCallQuota = 100000
 	}
+	if preference.QuietHoursStart == "" {
+		preference.QuietHoursStart = "23:00"
+	}
+	if preference.QuietHoursEnd == "" {
+		preference.QuietHoursEnd = "08:00"
+	}
+	if preference.QuietHoursTimezone == "" {
+		preference.QuietHoursTimezone = "Asia/Shanghai"
+	}
 	if preference.CreatedAt.IsZero() {
 		preference.CreatedAt = time.Now().UTC()
 	}
@@ -189,6 +206,10 @@ func agentNotificationPreferenceModelFromDomain(preference domain.AgentNotificat
 		DailyTaskQuota:               preference.DailyTaskQuota,
 		DailyExternalCallQuota:       preference.DailyExternalCallQuota,
 		DailyCapabilityCallQuota:     preference.DailyCapabilityCallQuota,
+		QuietHoursEnabled:            preference.QuietHoursEnabled,
+		QuietHoursStart:              preference.QuietHoursStart,
+		QuietHoursEnd:                preference.QuietHoursEnd,
+		QuietHoursTimezone:           preference.QuietHoursTimezone,
 		CreatedAt:                    preference.CreatedAt,
 		UpdatedAt:                    preference.UpdatedAt,
 	}
@@ -212,6 +233,10 @@ func agentNotificationPreferenceModelToDomain(model agentNotificationPreferenceM
 		DailyTaskQuota:               model.DailyTaskQuota,
 		DailyExternalCallQuota:       model.DailyExternalCallQuota,
 		DailyCapabilityCallQuota:     model.DailyCapabilityCallQuota,
+		QuietHoursEnabled:            model.QuietHoursEnabled,
+		QuietHoursStart:              model.QuietHoursStart,
+		QuietHoursEnd:                model.QuietHoursEnd,
+		QuietHoursTimezone:           model.QuietHoursTimezone,
 		CreatedAt:                    model.CreatedAt,
 		UpdatedAt:                    model.UpdatedAt,
 	}

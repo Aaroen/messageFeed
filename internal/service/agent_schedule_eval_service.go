@@ -300,6 +300,9 @@ func (s *AgentScheduledTaskWorkerService) reportScheduledTask(ctx context.Contex
 		metadata["preference_skipped"] = true
 		metadata["final_reports_enabled"] = preference.FinalReportsEnabled
 		metadata["failure_notifications_enabled"] = preference.FailureNotificationsEnabled
+	} else if inQuiet, resumeAt := IsInQuietHours(s.now().UTC(), preference); inQuiet && task.TargetChannel == domain.AgentProviderSlack {
+		metadata["quiet_hours_skipped"] = true
+		metadata["quiet_hours_resume_at"] = resumeAt.UTC().Format(time.RFC3339)
 	} else if task.TargetChannel == domain.AgentProviderSlack && s.slackSender != nil {
 		channelID := strings.TrimSpace(task.TargetRef)
 		if channelID == "" {
@@ -684,6 +687,10 @@ type AgentNotificationPreferenceResponse struct {
 	DailyTaskQuota               int              `json:"daily_task_quota"`
 	DailyExternalCallQuota       int              `json:"daily_external_call_quota"`
 	DailyCapabilityCallQuota     int              `json:"daily_capability_call_quota"`
+	QuietHoursEnabled            bool             `json:"quiet_hours_enabled"`
+	QuietHoursStart              string           `json:"quiet_hours_start"`
+	QuietHoursEnd                string           `json:"quiet_hours_end"`
+	QuietHoursTimezone           string           `json:"quiet_hours_timezone"`
 	UpdatedAt                    string           `json:"updated_at,omitempty"`
 }
 
@@ -703,6 +710,10 @@ type UpdateAgentNotificationPreferenceInput struct {
 	DailyTaskQuota               *int
 	DailyExternalCallQuota       *int
 	DailyCapabilityCallQuota     *int
+	QuietHoursEnabled            *bool
+	QuietHoursStart              *string
+	QuietHoursEnd                *string
+	QuietHoursTimezone           *string
 }
 
 type RetryAgentPlanStepInput struct {
@@ -963,6 +974,30 @@ func (s *AgentScheduleEvalService) UpdateNotificationPreference(ctx context.Cont
 	}
 	if input.DailyCapabilityCallQuota != nil {
 		preference.DailyCapabilityCallQuota = *input.DailyCapabilityCallQuota
+	}
+	if input.QuietHoursEnabled != nil {
+		preference.QuietHoursEnabled = *input.QuietHoursEnabled
+	}
+	if input.QuietHoursStart != nil {
+		start, err := normalizeClockHHMM(*input.QuietHoursStart)
+		if err != nil {
+			return AgentNotificationPreferenceResponse{}, err
+		}
+		preference.QuietHoursStart = start
+	}
+	if input.QuietHoursEnd != nil {
+		end, err := normalizeClockHHMM(*input.QuietHoursEnd)
+		if err != nil {
+			return AgentNotificationPreferenceResponse{}, err
+		}
+		preference.QuietHoursEnd = end
+	}
+	if input.QuietHoursTimezone != nil {
+		tz, err := normalizeProactiveTimezone(*input.QuietHoursTimezone)
+		if err != nil {
+			return AgentNotificationPreferenceResponse{}, err
+		}
+		preference.QuietHoursTimezone = tz
 	}
 	if preference.CreatedAt.IsZero() {
 		preference.CreatedAt = now
@@ -1562,6 +1597,10 @@ func defaultAgentNotificationPreference(userID int64, now time.Time) domain.Agen
 		DailyTaskQuota:               50,
 		DailyExternalCallQuota:       200,
 		DailyCapabilityCallQuota:     500,
+		QuietHoursEnabled:            false,
+		QuietHoursStart:              "23:00",
+		QuietHoursEnd:                "08:00",
+		QuietHoursTimezone:           "Asia/Shanghai",
 		CreatedAt:                    now,
 		UpdatedAt:                    now,
 	}
@@ -1585,6 +1624,10 @@ func agentNotificationPreferenceResponse(preference domain.AgentNotificationPref
 		DailyTaskQuota:               preference.DailyTaskQuota,
 		DailyExternalCallQuota:       preference.DailyExternalCallQuota,
 		DailyCapabilityCallQuota:     preference.DailyCapabilityCallQuota,
+		QuietHoursEnabled:            preference.QuietHoursEnabled,
+		QuietHoursStart:              preference.QuietHoursStart,
+		QuietHoursEnd:                preference.QuietHoursEnd,
+		QuietHoursTimezone:           preference.QuietHoursTimezone,
 		UpdatedAt:                    formatOptionalTime(&preference.UpdatedAt),
 	}
 }

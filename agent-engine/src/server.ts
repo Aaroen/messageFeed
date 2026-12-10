@@ -1,5 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { discoverAgentResources } from "./resources.ts";
 import { runPiTurn, type PiStreamFrame, type PiTurnRequest } from "./session.ts";
 
 export interface AgentPiServerOptions {
@@ -8,6 +10,9 @@ export interface AgentPiServerOptions {
   internalToken: string;
   sessionsDir: string;
   agentDir: string;
+  skillsDirs?: string[];
+  extensionsDirs?: string[];
+  extensionsEnabled?: boolean;
   defaultToolExecuteUrl: string;
   idleExitMs?: number;
   onTurn?: (
@@ -58,6 +63,12 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
     }
   };
 
+  const packageRoot = resolve(dirname(import.meta.dir));
+  const skillsDirs = options.skillsDirs ?? [join(packageRoot, "skills"), process.env.AGENT_PI_SKILLS_DIR || ""].filter(Boolean);
+  const extensionsDirs =
+    options.extensionsDirs ?? [join(packageRoot, "extensions"), process.env.AGENT_PI_EXTENSIONS_DIR || ""].filter(Boolean);
+  const extensionsEnabled = options.extensionsEnabled ?? process.env.AGENT_PI_EXTENSIONS_ENABLED !== "false";
+
   const turnHandler =
     options.onTurn ??
     ((req, emit, signal) =>
@@ -66,6 +77,9 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
         {
           sessionsDir: options.sessionsDir,
           agentDir: options.agentDir,
+          skillsDirs,
+          extensionsDirs,
+          extensionsEnabled,
           defaultToolExecuteUrl: options.defaultToolExecuteUrl,
           defaultInternalToken: options.internalToken,
         },
@@ -85,6 +99,50 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
           ok: true,
           active_turns: activeTurns,
           uptime_sec: Math.floor((Date.now() - startedAt) / 1000),
+        });
+      }
+
+      if (req.method === "GET" && url.pathname === "/v1/capabilities") {
+        if (!tokenMatches(req.headers.get("X-Internal-Agent-Token"), options.internalToken)) {
+          return Response.json({ error: "unauthorized" }, { status: 401 });
+        }
+        scheduleIdleExit();
+        const discovered = discoverAgentResources({
+          skillsDirs,
+          extensionsDirs,
+          extensionsEnabled,
+        });
+        const loader = new DefaultResourceLoader({
+          cwd: options.sessionsDir,
+          agentDir: options.agentDir,
+          settingsManager: SettingsManager.inMemory(),
+          noExtensions: !extensionsEnabled,
+          disabledBuiltinExtensions: ["mcp"],
+          additionalExtensionPaths: discovered.extensionPaths,
+          noSkills: false,
+          additionalSkillPaths: discovered.skillDirs,
+          skillsOverride: () => ({
+            skills: discovered.skills,
+            diagnostics: discovered.diagnostics,
+          }),
+          noPromptTemplates: true,
+          noThemes: true,
+          noContextFiles: true,
+        });
+        await loader.reload();
+        const extResult = loader.getExtensions();
+        return Response.json({
+          skills: discovered.skills.map((s) => ({
+            name: s.name,
+            description: s.description,
+            file_path: s.filePath,
+          })),
+          extensions_enabled: extensionsEnabled,
+          extensions: extResult.extensions.map((ext) => ({
+            path: ext.path,
+            tools: Array.from(ext.tools.keys()),
+          })),
+          diagnostics: discovered.diagnostics,
         });
       }
 

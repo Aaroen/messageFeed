@@ -95,22 +95,30 @@ type AgentPiCallback struct {
 	InternalToken  string `json:"internal_token"`
 }
 
+type AgentPiProactiveContext struct {
+	TriggerKind string `json:"trigger_kind,omitempty"`
+	RuleName    string `json:"rule_name,omitempty"`
+	RuleID      int64  `json:"rule_id,omitempty"`
+}
+
 type AgentPiTurnRequest struct {
-	SessionKey      string               `json:"session_key"`
-	SessionID       int64                `json:"session_id"`
-	TurnID          int64                `json:"turn_id"`
-	UserID          int64                `json:"user_id"`
-	ControllerRunID int64                `json:"controller_run_id"`
-	Channel         string               `json:"channel"`
-	Message         string               `json:"message"`
-	UserContext     string               `json:"user_context,omitempty"`
-	WebSearchMode   string               `json:"web_search_mode,omitempty"`
-	EnabledTools    []string             `json:"enabled_tools"`
-	RequestID       string               `json:"request_id,omitempty"`
-	TraceID         string               `json:"trace_id,omitempty"`
-	LLM             AgentPiLLMConfig     `json:"llm"`
-	History         []AgentPiHistoryItem `json:"history,omitempty"`
-	Callback        AgentPiCallback      `json:"callback"`
+	SessionKey      string                   `json:"session_key"`
+	SessionID       int64                    `json:"session_id"`
+	TurnID          int64                    `json:"turn_id"`
+	UserID          int64                    `json:"user_id"`
+	ControllerRunID int64                    `json:"controller_run_id"`
+	Channel         string                   `json:"channel"`
+	Message         string                   `json:"message"`
+	UserContext     string                   `json:"user_context,omitempty"`
+	WebSearchMode   string                   `json:"web_search_mode,omitempty"`
+	EnabledTools    []string                 `json:"enabled_tools"`
+	ActiveSkill     string                   `json:"active_skill,omitempty"`
+	Proactive       *AgentPiProactiveContext `json:"proactive,omitempty"`
+	RequestID       string                   `json:"request_id,omitempty"`
+	TraceID         string                   `json:"trace_id,omitempty"`
+	LLM             AgentPiLLMConfig         `json:"llm"`
+	History         []AgentPiHistoryItem     `json:"history,omitempty"`
+	Callback        AgentPiCallback          `json:"callback"`
 }
 
 type AgentPiStreamEvent struct {
@@ -366,7 +374,7 @@ func (s *AgentConversationService) processPiEngineTurn(
 	}
 
 	webSearchMode := normalizeWebSearchMode(metadataString(inbound.Payload, "web_search_mode"))
-	enabledTools := piPhase1ToolsForWebSearchMode(webSearchMode)
+	enabledTools := piInteractiveToolsForWebSearchMode(webSearchMode, s.proactiveService != nil)
 	modelKey := directLLM.ModelKey
 
 	var (

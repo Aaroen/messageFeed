@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
 import { createAgentPiServer } from "./server.ts";
-import { createPhase1Tools, invokeGoInternalTool } from "./tools.ts";
+import { createAllowedTools, createSkillReadTool, invokeGoInternalTool } from "./tools.ts";
 
-describe("phase1 tool allowlist and proxy", () => {
-  test("filters enabled tools strictly against Phase 1 allowlist and exposes zero builtin shell/fs tools", () => {
-    const tools = createPhase1Tools(
+describe("phase1/2 tool allowlist and proxy", () => {
+  test("filters enabled tools strictly against allowlist and exposes zero builtin shell/fs tools", () => {
+    const tools = createAllowedTools(
       {
         userId: 1,
         sessionId: 2,
@@ -18,11 +20,11 @@ describe("phase1 tool allowlist and proxy", () => {
         toolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
         internalToken: "tok",
       },
-      ["feed_recent", "source_latest", "history_query", "memory_recall", "bash", "read", "write", "edit"],
+      ["feed_recent", "source_latest", "history_query", "memory_recall", "proactive_rules_manage", "bash", "read", "write", "edit"],
     );
 
     const names = tools.map((t) => t.name);
-    expect(names).toEqual(["feed_recent", "source_latest", "history_query", "memory_recall"]);
+    expect(names).toEqual(["feed_recent", "source_latest", "history_query", "memory_recall", "proactive_rules_manage"]);
     expect(names).not.toContain("web_search");
     expect(names).not.toContain("bash");
     expect(names).not.toContain("read");
@@ -74,14 +76,114 @@ describe("phase1 tool allowlist and proxy", () => {
   });
 });
 
+describe("skills and extension loader", () => {
+  test("discovers only daily-digest and proactive-watch bundled skills and validates skill_read", async () => {
+    const skillsDir = resolve(dirname(import.meta.dir), "skills");
+    const discovered = discoverAgentResources({
+      skillsDirs: [skillsDir],
+      extensionsDirs: [],
+      extensionsEnabled: true,
+    });
+    expect(discovered.skills.map((s) => s.name).sort()).toEqual(["daily-digest", "proactive-watch"]);
+
+    const digestBody = readRegisteredSkillContent(discovered.skills, "daily-digest");
+    expect(digestBody).toContain("feed_recent");
+    expect(() => readRegisteredSkillContent(discovered.skills, "../etc/passwd")).toThrow();
+
+    const readTool = createSkillReadTool(discovered.skills);
+    const okRes = await readTool.execute("c1", { name: "proactive-watch" }, undefined, undefined, {} as never);
+    expect(okRes.details).toEqual({ ok: true, skill: "proactive-watch" });
+    expect((okRes.content[0] as { text: string }).text).toContain("NO_PUSH:");
+
+    const badRes = await readTool.execute("c2", { name: "unknown-skill" }, undefined, undefined, {} as never);
+    expect((badRes.details as { ok: boolean }).ok).toBe(false);
+  });
+
+  test("loads custom Pi extension plugins while keeping builtin shell/fs tools disabled", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "mf-pi-ext-"));
+    const extDir = join(tmp, "extensions");
+    mkdirSync(extDir, { recursive: true });
+    writeFileSync(
+      join(extDir, "hello-plugin.ts"),
+      `import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+export default function (pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "plugin_echo",
+    label: "Plugin Echo",
+    description: "Test extension tool",
+    parameters: Type.Object({ text: Type.String() }),
+    execute: async (_id, params) => ({
+      content: [{ type: "text", text: "echo:" + params.text }],
+      details: {},
+    }),
+  });
+}
+`,
+    );
+
+    try {
+      const discovered = discoverAgentResources({
+        skillsDirs: [resolve(dirname(import.meta.dir), "skills")],
+        extensionsDirs: [extDir],
+        extensionsEnabled: true,
+      });
+      expect(discovered.extensionPaths.length).toBe(1);
+
+      const settingsManager = SettingsManager.inMemory();
+      const loader = new DefaultResourceLoader({
+        cwd: tmp,
+        agentDir: join(tmp, ".agent"),
+        settingsManager,
+        noExtensions: false,
+        disabledBuiltinExtensions: ["mcp"],
+        additionalExtensionPaths: discovered.extensionPaths,
+        noSkills: false,
+        additionalSkillPaths: discovered.skillDirs,
+        skillsOverride: () => ({ skills: discovered.skills, diagnostics: [] }),
+        noPromptTemplates: true,
+        noThemes: true,
+        noContextFiles: true,
+      });
+      await loader.reload();
+
+      const { session } = await createAgentSession({
+        cwd: tmp,
+        agentDir: join(tmp, ".agent"),
+        noTools: "builtin",
+        customTools: [createSkillReadTool(discovered.skills)],
+        resourceLoader: loader,
+        sessionManager: SessionManager.inMemory(tmp),
+        settingsManager,
+      });
+      try {
+        const active = session.getActiveToolNames();
+        expect(active).toContain("plugin_echo");
+        expect(active).toContain("skill_read");
+        expect(active).not.toContain("bash");
+        expect(active).not.toContain("read");
+        expect(active).not.toContain("write");
+        expect(active).not.toContain("edit");
+      } finally {
+        session.dispose();
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("agent-engine HTTP server", () => {
-  test("healthz works, /v1/turns enforces token, and streams NDJSON frames", async () => {
+  test("healthz works, /v1/turns & /v1/capabilities enforce token, and streams NDJSON frames", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "mf-pi-test-"));
     const instance = createAgentPiServer({
       port: 0,
       internalToken: "secret-xyz",
       sessionsDir: tmp,
       agentDir: join(tmp, ".state"),
+      skillsDirs: [resolve(dirname(import.meta.dir), "skills")],
+      extensionsDirs: [resolve(dirname(import.meta.dir), "extensions")],
+      extensionsEnabled: true,
       defaultToolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
       idleExitMs: 0,
       onTurn: async (req, emit) => {
@@ -103,6 +205,17 @@ describe("agent-engine HTTP server", () => {
       expect(healthRes.status).toBe(200);
       const healthJson = (await healthRes.json()) as { ok: boolean; active_turns: number };
       expect(healthJson.ok).toBe(true);
+
+      const capUnauth = await fetch(`${baseUrl}/v1/capabilities`);
+      expect(capUnauth.status).toBe(401);
+
+      const capRes = await fetch(`${baseUrl}/v1/capabilities`, {
+        headers: { "X-Internal-Agent-Token": "secret-xyz" },
+      });
+      expect(capRes.status).toBe(200);
+      const capJson = (await capRes.json()) as { skills: Array<{ name: string }>; extensions_enabled: boolean };
+      expect(capJson.extensions_enabled).toBe(true);
+      expect(capJson.skills.map((s) => s.name).sort()).toEqual(["daily-digest", "proactive-watch"]);
 
       const unauthRes = await fetch(`${baseUrl}/v1/turns`, {
         method: "POST",

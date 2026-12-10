@@ -11,13 +11,18 @@ import (
 )
 
 const (
-	PiToolFeedRecent   = "feed_recent"
-	PiToolSourceLatest = "source_latest"
-	PiToolHistoryQuery = "history_query"
-	PiToolMemoryRecall = "memory_recall"
-	PiToolWebSearch    = "web_search"
-	PiToolWebExtract   = "web_extract"
+	PiToolFeedRecent     = "feed_recent"
+	PiToolSourceLatest   = "source_latest"
+	PiToolHistoryQuery   = "history_query"
+	PiToolMemoryRecall   = "memory_recall"
+	PiToolWebSearch      = "web_search"
+	PiToolWebExtract     = "web_extract"
+	PiToolProactiveRules = "proactive_rules_manage"
 )
+
+type AgentProactiveRuleManager interface {
+	HandleToolCall(ctx context.Context, userID int64, rawArgs string) (string, map[string]any, error)
+}
 
 type piToolMapping struct {
 	PiName        string
@@ -31,6 +36,7 @@ var phase1PiToolMappings = []piToolMapping{
 	{PiName: PiToolMemoryRecall, CapabilityKey: "memory.fact_recall"},
 	{PiName: PiToolWebSearch, CapabilityKey: "web.search"},
 	{PiName: PiToolWebExtract, CapabilityKey: "web.extract_page"},
+	{PiName: PiToolProactiveRules, CapabilityKey: "agent.proactive_rules"},
 }
 
 type ExecuteInternalToolInput struct {
@@ -82,6 +88,14 @@ func piPhase1ToolsForWebSearchMode(webSearchMode string) []string {
 	return tools
 }
 
+func piInteractiveToolsForWebSearchMode(webSearchMode string, includeProactive bool) []string {
+	tools := piPhase1ToolsForWebSearchMode(webSearchMode)
+	if includeProactive {
+		tools = append(tools, PiToolProactiveRules)
+	}
+	return tools
+}
+
 func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, input ExecuteInternalToolInput) (ExecuteInternalToolResult, error) {
 	if s == nil {
 		return ExecuteInternalToolResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_service_unavailable", "agent service is unavailable", "service.agent_pi_tools.execute", true, nil)
@@ -114,6 +128,35 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 			Capability: capability.Key,
 			Content:    "参数校验失败: " + err.Error(),
 			Error:      err.Error(),
+		}, nil
+	}
+
+	if mapping.PiName == PiToolProactiveRules {
+		if s.proactiveService == nil {
+			return ExecuteInternalToolResult{
+				OK:         false,
+				Tool:       mapping.PiName,
+				Capability: capability.Key,
+				Content:    "主动引擎服务当前未启用。",
+				Error:      "proactive service unavailable",
+			}, nil
+		}
+		text, structured, toolErr := s.proactiveService.HandleToolCall(ctx, input.UserID, rawArgs)
+		if toolErr != nil {
+			return ExecuteInternalToolResult{
+				OK:         false,
+				Tool:       mapping.PiName,
+				Capability: capability.Key,
+				Content:    "规则操作失败: " + toolErr.Error(),
+				Error:      toolErr.Error(),
+			}, nil
+		}
+		return ExecuteInternalToolResult{
+			OK:                true,
+			Tool:              mapping.PiName,
+			Capability:        capability.Key,
+			Content:           text,
+			StructuredContent: structured,
 		}, nil
 	}
 

@@ -338,6 +338,10 @@ type AgentNotificationPreference struct {
 	DailyTaskQuota               int
 	DailyExternalCallQuota       int
 	DailyCapabilityCallQuota     int
+	QuietHoursEnabled            bool
+	QuietHoursStart              string
+	QuietHoursEnd                string
+	QuietHoursTimezone           string
 	CreatedAt                    time.Time
 	UpdatedAt                    time.Time
 }

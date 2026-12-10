@@ -7,8 +7,10 @@ import {
   SessionManager,
   SettingsManager,
   type AgentSessionEvent,
+  type Skill,
 } from "@earendil-works/pi-coding-agent";
-import { createPhase1Tools, type ToolCallbackContext } from "./tools.ts";
+import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
+import { createAllowedTools, createSkillReadTool, type ToolCallbackContext } from "./tools.ts";
 
 export interface PiTurnLLMConfig {
   provider: string;
@@ -35,6 +37,12 @@ export interface PiTurnRequest {
   user_context?: string;
   web_search_mode?: string;
   enabled_tools: string[];
+  active_skill?: string;
+  proactive?: {
+    trigger_kind?: string;
+    rule_name?: string;
+    rule_id?: number;
+  };
   request_id?: string;
   trace_id?: string;
   llm: PiTurnLLMConfig;
@@ -65,6 +73,9 @@ export interface PiStreamFrame {
 export interface PiSessionRuntimeOptions {
   sessionsDir: string;
   agentDir: string;
+  skillsDirs: string[];
+  extensionsDirs: string[];
+  extensionsEnabled?: boolean;
   defaultToolExecuteUrl: string;
   defaultInternalToken: string;
   fetchFn?: typeof fetch;
@@ -95,13 +106,34 @@ function mapThinkingLevel(raw?: string): "off" | "minimal" | "low" | "medium" | 
   }
 }
 
-function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolean): string {
+function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolean, skills: readonly Skill[]): string {
   const lines = [
     "你是 messageFeed 个人资讯与知识助手（Pi 引擎运行态）。",
     "回答准则：简洁、准确、诚实、引用真实查到的条目与来源；无法获取的信息明确说明原因，不要编造。",
-    "仅使用当前注册给你的只读资讯、历史记忆与联网工具；若需要最新订阅条目优先调用 feed_recent 或 source_latest，若需要互联网资料调用 web_search / web_extract。",
+    "仅使用当前注册给你的只读资讯、历史记忆、主动规则管理与联网工具；若需要最新订阅条目优先调用 feed_recent 或 source_latest，若需要互联网资料调用 web_search / web_extract。",
     `当前入口渠道：${req.channel || "web"}（会话键：${req.session_key}）。`,
   ];
+  if (skills.length > 0) {
+    const catalog = skills.map((skill) => `- ${skill.name}: ${skill.description}`).join("\n");
+    lines.push(
+      "\n<available_skills>\n以下为当前已加载的专属技能。如果用户请求匹配某个技能且下文未直接展开其正文，请先调用 `skill_read` 读取完整步骤再执行：\n" +
+        catalog +
+        "\n</available_skills>",
+    );
+  }
+  if (req.active_skill && req.active_skill.trim()) {
+    try {
+      const skillBody = readRegisteredSkillContent(skills, req.active_skill);
+      lines.push(`\n<active_skill name="${req.active_skill.trim()}">\n${skillBody}\n</active_skill>`);
+    } catch {
+      // ignore unknown active_skill override
+    }
+  }
+  if (req.proactive) {
+    lines.push(
+      `\n<proactive_context>\n本次为主动引擎触发（trigger_kind=${req.proactive.trigger_kind || "schedule"}, rule=${req.proactive.rule_name || ""}, rule_id=${req.proactive.rule_id || 0}）。最终输出将仅尝试投递到 Slack，若无高价值新进展请按技能要求返回 NO_PUSH: <原因>。\n</proactive_context>`,
+    );
+  }
   if (req.user_context && req.user_context.trim()) {
     lines.push("\n<user_context>\n" + req.user_context.trim() + "\n</user_context>");
   }
@@ -231,18 +263,36 @@ export async function runPiTurn(
       fetchFn: runtimeOpts.fetchFn,
     };
 
-    const customTools = createPhase1Tools(callbackCtx, req.enabled_tools);
+    const resources = discoverAgentResources({
+      skillsDirs: runtimeOpts.skillsDirs,
+      extensionsDirs: runtimeOpts.extensionsDirs,
+      extensionsEnabled: runtimeOpts.extensionsEnabled !== false,
+    });
+
+    const allowedTools = createAllowedTools(callbackCtx, req.enabled_tools);
+    const customTools =
+      resources.skills.length > 0
+        ? [...allowedTools, createSkillReadTool(resources.skills)]
+        : allowedTools;
+
     const settingsManager = SettingsManager.inMemory();
     const resourceLoader = new DefaultResourceLoader({
       cwd: sessionDir,
       agentDir: runtimeOpts.agentDir,
       settingsManager,
-      noExtensions: true,
-      noSkills: true,
+      noExtensions: runtimeOpts.extensionsEnabled === false,
+      disabledBuiltinExtensions: ["mcp"],
+      additionalExtensionPaths: resources.extensionPaths,
+      noSkills: false,
+      additionalSkillPaths: resources.skillDirs,
+      skillsOverride: () => ({
+        skills: resources.skills,
+        diagnostics: resources.diagnostics,
+      }),
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: true,
-      systemPrompt: buildSystemPrompt(req, isFreshPiSession),
+      systemPrompt: buildSystemPrompt(req, isFreshPiSession, resources.skills),
     });
     await resourceLoader.reload();
 
@@ -252,7 +302,7 @@ export async function runPiTurn(
       modelRuntime,
       model,
       thinkingLevel,
-      noTools: customTools.length > 0 ? "builtin" : "all",
+      noTools: customTools.length > 0 || resources.extensionPaths.length > 0 ? "builtin" : "all",
       customTools,
       resourceLoader,
       sessionManager,
@@ -321,7 +371,7 @@ export async function runPiTurn(
     abortSignal?.addEventListener("abort", onAbort, { once: true });
 
     try {
-      await session.prompt(req.message, { expandPromptTemplates: false });
+      await session.prompt(req.message, { expandPromptTemplates: true });
       const finalReply = (textStreamed || lastAssistantText).trim();
       if (!finalReply) {
         await emit({

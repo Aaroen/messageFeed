@@ -298,6 +298,32 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 		},
 	})
 	registry.Register(Capability{
+		Key:         "agent.proactive_rules",
+		Name:        "管理主动推送规则",
+		Description: "查看、创建、启停、删除或立即运行当前用户的主动定时或关键词事件推送规则。",
+		Mode:        CapabilityModeCore,
+		Risk:        CapabilityRiskLow,
+		DataDomain:  "agent_proactive",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"action":           map[string]any{"type": "string", "enum": []string{"list", "create", "toggle", "delete", "run_now"}},
+				"rule_id":          map[string]any{"type": "integer"},
+				"name":             map[string]any{"type": "string"},
+				"rule_type":        map[string]any{"type": "string", "enum": []string{"daily_digest", "topic_watch", "custom_prompt"}},
+				"trigger_kind":     map[string]any{"type": "string", "enum": []string{"schedule", "event"}},
+				"skill_name":       map[string]any{"type": "string", "enum": []string{"daily-digest", "proactive-watch"}},
+				"schedule_cron":    map[string]any{"type": "string"},
+				"timezone":         map[string]any{"type": "string"},
+				"prompt_template":  map[string]any{"type": "string"},
+				"keywords":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"cooldown_minutes": map[string]any{"type": "integer"},
+				"enabled":          map[string]any{"type": "boolean"},
+			},
+			"required": []string{"action"},
+		},
+	})
+	registry.Register(Capability{
 		Key:            "web.search",
 		Name:           "搜索网页",
 		Description:    "搜索公开网页，提供来源和摘要。支持正文的供应商可在同一次调用中返回正文；已有正文时按需补充读取。",

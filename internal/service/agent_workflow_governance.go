@@ -55,6 +55,15 @@ func normalizeAgentPolicyPreference(preference domain.AgentNotificationPreferenc
 	if preference.DailyCapabilityCallQuota < 1 {
 		preference.DailyCapabilityCallQuota = 500
 	}
+	if strings.TrimSpace(preference.QuietHoursStart) == "" {
+		preference.QuietHoursStart = "23:00"
+	}
+	if strings.TrimSpace(preference.QuietHoursEnd) == "" {
+		preference.QuietHoursEnd = "08:00"
+	}
+	if strings.TrimSpace(preference.QuietHoursTimezone) == "" {
+		preference.QuietHoursTimezone = "Asia/Shanghai"
+	}
 	preference.CapabilityPolicy = normalizeAgentCapabilityPolicy(preference.CapabilityPolicy)
 	return preference
 }

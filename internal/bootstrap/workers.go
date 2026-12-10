@@ -23,6 +23,7 @@ type workerSet struct {
 	edgeSnapshotInterval time.Duration
 	notification         *service.NotificationWorkerService
 	agentScheduler       *service.AgentScheduledTaskWorkerService
+	agentProactive       *service.AgentProactiveService
 	embedding            *service.AgentEmbeddingWorkerService
 	itemEvent            *service.ItemEventWorkerService
 	agent                *service.AgentConversationService
@@ -81,6 +82,11 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 	if plan.AgentSchedulerWorker && workers.agentScheduler != nil {
 		start(config.AppRoleAgentSchedulerWorker, func() {
 			runAgentScheduledTaskWorker(ctx, logger, workerID(nodeID, config.AppRoleAgentSchedulerWorker), workers.agentScheduler, backgroundInterval)
+		})
+	}
+	if plan.AgentSchedulerWorker && workers.agentProactive != nil {
+		start(config.AppRoleAgentSchedulerWorker, func() {
+			runAgentProactiveWorker(ctx, logger, workers.agentProactive, 30*time.Second)
 		})
 	}
 	if plan.EmbeddingWorker && workers.embedding != nil {
@@ -233,6 +239,33 @@ func runAgentScheduledTaskWorker(ctx context.Context, logger *slog.Logger, worke
 			logger.Warn("agent scheduled task worker run failed", "error", err)
 		} else if result.Claimed > 0 {
 			logger.Info("agent scheduled task worker run completed", "claimed", result.Claimed, "succeeded", result.Succeeded, "failed", result.Failed, "report_sent", result.ReportSent, "report_failed", result.ReportFailed, "report_skipped", result.ReportSkipped)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func runAgentProactiveWorker(ctx context.Context, logger *slog.Logger, workerService *service.AgentProactiveService, pollInterval time.Duration) {
+	ticker := time.NewTicker(positiveDurationOrDefault(pollInterval, 30*time.Second))
+	defer ticker.Stop()
+	for {
+		runCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
+		result, err := workerService.RunDueOnce(runCtx, 10)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("agent proactive worker run failed", "error", err)
+		} else if result.TriggeredCount > 0 {
+			logger.Info("agent proactive worker run completed",
+				"checked", result.CheckedCount,
+				"triggered", result.TriggeredCount,
+				"pushed", result.PushedCount,
+				"no_push", result.NoPushCount,
+				"deferred", result.DeferredCount,
+				"failed", result.FailedCount,
+			)
 		}
 		select {
 		case <-ctx.Done():

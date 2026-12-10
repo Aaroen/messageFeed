@@ -192,9 +192,20 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		conversationOpts = append(conversationOpts, service.WithAgentConversationPersistentQueue(true))
 	}
 	agentConversationService := service.NewAgentConversationService(agentRepository, conversationOpts...)
+	agentProactiveService := service.NewAgentProactiveService(service.AgentProactiveServiceOptions{
+		Store:               agentRepository,
+		Conversation:        agentConversationService,
+		ItemLister:          itemRepository,
+		SlackSender:         slackSettings,
+		SlackDefaultChannel: cfg.Slack.DefaultChannelID,
+	})
+	agentConversationService.SetProactiveService(agentProactiveService)
 	if plan.AgentWorker {
 		result.workers.agent = agentConversationService
 		result.workers.slackSocket = slackSettings
+	}
+	if plan.AgentSchedulerWorker {
+		result.workers.agentProactive = agentProactiveService
 	}
 	if !plan.API {
 		return result, nil
@@ -211,6 +222,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		agentApproval:     service.NewAgentApprovalService(repository.NewAgentApprovalRepository(database), service.WithAgentApprovalXConnector(xConnector)),
 		agentSession:      service.NewAgentSessionService(agentRepository, service.WithAgentSessionEmbeddingClient(embeddingClient, cfg.Embedding.Model)),
 		agentSchedule:     service.NewAgentScheduleEvalService(agentRepository),
+		agentProactive:    agentProactiveService,
 		agentLLMConfig:    agentLLMConfigService,
 	}
 	adminConfigService := service.NewAdminConfigService(cfg,
@@ -234,6 +246,7 @@ type apiServices struct {
 	agentApproval     *service.AgentApprovalService
 	agentSession      *service.AgentSessionService
 	agentSchedule     *service.AgentScheduleEvalService
+	agentProactive    *service.AgentProactiveService
 	agentLLMConfig    *service.AgentLLMConfigService
 }
 
@@ -254,6 +267,7 @@ func newRouter(cfg config.Config, logger *slog.Logger, database *gorm.DB, adminC
 		SlackSettingsService: services.slackSettings,
 		AgentSessionService:       services.agentSession, AgentTaskService: services.agentConversation,
 		AgentEvalService:          services.agentSchedule, AgentLLMConfigService: services.agentLLMConfig,
+		AgentProactiveService:     services.agentProactive,
 		AgentInternalToolsService: services.agentConversation,
 		AgentInternalToolToken:    cfg.AgentInternalToolToken,
 		ServiceName:               cfg.Observability.ServiceName,

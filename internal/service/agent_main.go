@@ -54,6 +54,7 @@ type AgentConversationService struct {
 	agentEngine            string
 	piClient               *AgentPiClient
 	llmRuntime             *AgentLLMRuntime
+	proactiveService       AgentProactiveRuleManager
 	xConnector             *XConnector
 	contextBuilder         *agent.DefaultContextBuilder
 	turnRunner             *agent.TurnRunner
@@ -113,6 +114,12 @@ func WithAgentConversationPiEngine(engine string, client *AgentPiClient, llmRunt
 		service.agentEngine = strings.TrimSpace(engine)
 		service.piClient = client
 		service.llmRuntime = llmRuntime
+	}
+}
+
+func WithAgentConversationProactiveService(proactive AgentProactiveRuleManager) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.proactiveService = proactive
 	}
 }
 
@@ -288,6 +295,13 @@ func (s *AgentConversationService) SetWorkerID(workerID string) {
 	}
 	s.workerID = strings.TrimSpace(workerID)
 	s.rebuildTurnRunner()
+}
+
+func (s *AgentConversationService) SetProactiveService(proactive AgentProactiveRuleManager) {
+	if s == nil {
+		return
+	}
+	s.proactiveService = proactive
 }
 
 func (s *AgentConversationService) rebuildTurnRunner() {
