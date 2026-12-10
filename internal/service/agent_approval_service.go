@@ -21,16 +21,39 @@ type AgentApprovalStore interface {
 	CreateAuditLog(ctx context.Context, log domain.AgentAuditLog) (domain.AgentAuditLog, error)
 }
 
+type approvalSourceWriter interface {
+	CreateSource(ctx context.Context, input CreateSourceInput) (domain.Source, error)
+	UpdateSource(ctx context.Context, input UpdateSourceInput) (domain.Source, error)
+}
+
+type approvalItemWriter interface {
+	SetFavorite(ctx context.Context, input UpdateItemStateInput) (domain.UserItemState, error)
+}
+
+type approvalOutcomeSaver interface {
+	SaveApprovalOutcome(ctx context.Context, approval domain.AgentApproval) error
+}
+
 type AgentApprovalService struct {
-	store      AgentApprovalStore
-	now        func() time.Time
-	xConnector *XConnector
+	store        AgentApprovalStore
+	now          func() time.Time
+	xConnector   *XConnector
+	sourceWriter approvalSourceWriter
+	itemWriter   approvalItemWriter
 }
 
 type AgentApprovalServiceOption func(*AgentApprovalService)
 
 func WithAgentApprovalXConnector(connector *XConnector) AgentApprovalServiceOption {
 	return func(service *AgentApprovalService) { service.xConnector = connector }
+}
+
+func WithAgentApprovalSourceWriter(writer approvalSourceWriter) AgentApprovalServiceOption {
+	return func(service *AgentApprovalService) { service.sourceWriter = writer }
+}
+
+func WithAgentApprovalItemWriter(writer approvalItemWriter) AgentApprovalServiceOption {
+	return func(service *AgentApprovalService) { service.itemWriter = writer }
 }
 
 func WithAgentApprovalNow(now func() time.Time) AgentApprovalServiceOption {
@@ -158,6 +181,9 @@ func (s *AgentApprovalService) applyDecision(ctx context.Context, approval *doma
 	if status == domain.AgentApprovalStatusApproved && approval.PlanID == nil && approval.Metadata["x_action"] != nil {
 		return s.applyXApproval(ctx, approval)
 	}
+	if status == domain.AgentApprovalStatusApproved && approval.PlanID == nil && approval.Metadata["write_action"] != nil {
+		return s.applyWriteApproval(ctx, approval)
+	}
 	if approval.PlanID == nil || *approval.PlanID < 1 {
 		return nil
 	}
@@ -210,6 +236,129 @@ func (s *AgentApprovalService) applyXApproval(ctx context.Context, approval *dom
 	}
 	approval.Metadata["x_execution"] = audit.Status
 	return s.store.SaveXApprovalOutcome(auditCtx, *approval)
+}
+
+func (s *AgentApprovalService) applyWriteApproval(ctx context.Context, approval *domain.AgentApproval) error {
+	writeAction, _ := approval.Metadata["write_action"].(string)
+	execStatus := "succeeded"
+	execMessage := "已执行"
+
+	switch writeAction {
+	case "source.manage_subscription":
+		if s.sourceWriter == nil {
+			execStatus = "failed"
+			execMessage = "订阅源写服务不可用"
+			break
+		}
+		action, _ := approval.Metadata["action"].(string)
+		switch action {
+		case "add":
+			rawURL, _ := approval.Metadata["url"].(string)
+			name, _ := approval.Metadata["name"].(string)
+			cat, _ := approval.Metadata["category"].(string)
+			var tags []string
+			if strings.TrimSpace(cat) != "" {
+				tags = []string{strings.TrimSpace(cat)}
+			}
+			src, err := s.sourceWriter.CreateSource(ctx, CreateSourceInput{
+				UserID: approval.UserID,
+				Name:   name,
+				Type:   domain.SourceTypeRSS,
+				URL:    rawURL,
+				Tags:   tags,
+			})
+			if err != nil {
+				execStatus = "failed"
+				execMessage = err.Error()
+			} else {
+				execMessage = fmt.Sprintf("已新增订阅源 #%d「%s」", src.ID, src.Name)
+			}
+		case "enable", "disable":
+			sourceID := metadataInt64(approval.Metadata, "source_id")
+			targetStatus := domain.SourceStatusActive
+			if action == "disable" {
+				targetStatus = domain.SourceStatusInactive
+			}
+			src, err := s.sourceWriter.UpdateSource(ctx, UpdateSourceInput{
+				UserID: approval.UserID,
+				ID:     sourceID,
+				Status: &targetStatus,
+			})
+			if err != nil {
+				execStatus = "failed"
+				execMessage = err.Error()
+			} else {
+				execMessage = fmt.Sprintf("已更新订阅源 #%d 状态为 %s", src.ID, src.Status)
+			}
+		default:
+			execStatus = "failed"
+			execMessage = "不支持的订阅操作"
+		}
+	case "item.set_favorite":
+		if s.itemWriter == nil {
+			execStatus = "failed"
+			execMessage = "文章状态写服务不可用"
+			break
+		}
+		itemID := metadataInt64(approval.Metadata, "item_id")
+		fav, ok := approval.Metadata["favorite"].(bool)
+		if !ok {
+			fav = true
+		}
+		if _, err := s.itemWriter.SetFavorite(ctx, UpdateItemStateInput{
+			UserID: approval.UserID,
+			ItemID: itemID,
+			Value:  fav,
+		}); err != nil {
+			execStatus = "failed"
+			execMessage = err.Error()
+		} else {
+			execMessage = fmt.Sprintf("文章 #%d 收藏状态已更新为 %v", itemID, fav)
+		}
+	default:
+		execStatus = "failed"
+		execMessage = "未知写操作类型"
+	}
+
+	_, _ = s.store.CreateAuditLog(ctx, domain.AgentAuditLog{
+		UserID:    approval.UserID,
+		EventType: writeAction,
+		Status:    execStatus,
+		Message:   execMessage,
+		Metadata: domain.AgentJSON{
+			"approval_id":  approval.ID,
+			"write_action": writeAction,
+		},
+		RequestID: approval.RequestID,
+		TraceID:   approval.TraceID,
+		CreatedAt: s.now().UTC(),
+	})
+
+	approval.Metadata = cloneApprovalMetadata(approval.Metadata)
+	approval.Metadata["write_execution"] = execStatus
+	approval.Metadata["write_message"] = execMessage
+	if saver, ok := s.store.(approvalOutcomeSaver); ok {
+		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return saver.SaveApprovalOutcome(auditCtx, *approval)
+	}
+	return nil
+}
+
+func metadataInt64(meta domain.AgentJSON, key string) int64 {
+	if meta == nil {
+		return 0
+	}
+	switch v := meta[key].(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	default:
+		return 0
+	}
 }
 
 func (s *AgentApprovalService) recordDecisionAudit(ctx context.Context, approval domain.AgentApproval, status domain.AgentApprovalStatus) {

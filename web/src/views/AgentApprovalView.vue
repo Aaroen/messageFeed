@@ -21,9 +21,20 @@ const token = computed(() => {
   return typeof value === 'string' ? value : ''
 })
 
+const hiddenApprovalMetadataKeys = new Set([
+  'x_action',
+  'x_target_id',
+  'x_account_id',
+  'x_execution',
+  'handle',
+  'write_action',
+  'write_execution',
+  'write_message',
+])
+
 const metadataRows = computed(() => {
   const metadata = approval.value?.metadata || {}
-  return Object.entries(metadata).filter(([key]) => !['x_action', 'x_target_id', 'x_account_id', 'x_execution', 'handle'].includes(key)).map(([key, value]) => ({
+  return Object.entries(metadata).filter(([key]) => !hiddenApprovalMetadataKeys.has(key)).map(([key, value]) => ({
     key,
     value: formatMetadataValue(value),
   }))
@@ -33,12 +44,25 @@ const canDecide = computed(() => approval.value?.status === 'pending')
 
 const statusLabel = computed(() => {
   const detail = approval.value
-  if (!detail || detail.status !== 'approved' || !detail.metadata.x_action) return detail?.status
-  switch (detail.metadata.x_execution) {
-    case 'succeeded': return '已批准，操作已完成'
-    case 'failed': return '已批准，操作未完成'
-    default: return '已批准，执行结果尚未确认'
+  if (!detail) return undefined
+  if (detail.status === 'approved' && detail.metadata.x_action) {
+    switch (detail.metadata.x_execution) {
+      case 'succeeded': return '已批准，操作已完成'
+      case 'failed': return '已批准，操作未完成'
+      default: return '已批准，执行结果尚未确认'
+    }
   }
+  if (detail.status === 'approved' && detail.metadata.write_action) {
+    const message = typeof detail.metadata.write_message === 'string' && detail.metadata.write_message.trim()
+      ? `（${detail.metadata.write_message.trim()}）`
+      : ''
+    switch (detail.metadata.write_execution) {
+      case 'succeeded': return `已批准，写入操作已完成${message}`
+      case 'failed': return `已批准，写入操作失败${message}`
+      default: return '已批准，写入结果待确认'
+    }
+  }
+  return detail.status
 })
 
 async function loadApproval() {
@@ -105,7 +129,7 @@ onMounted(() => {
       <div class="settings-panel__header">
         <div>
           <div class="settings-panel__title">操作确认</div>
-          <div class="settings-panel__meta">{{ approval?.metadata?.x_action ? '批准后将执行此 X 操作。' : '当前确认只记录决策，后续由 Agent 执行器恢复处理' }}</div>
+          <div class="settings-panel__meta">{{ approval?.metadata?.x_action ? '批准后将执行此 X 操作。' : (approval?.metadata?.write_action ? '批准后将执行此订阅/收藏写入操作。' : '当前确认只记录决策，后续由 Agent 执行器恢复处理') }}</div>
         </div>
         <button class="settings-action-button" type="button" :disabled="loading || Boolean(deciding)" @click="loadApproval">
           {{ loading ? '刷新中' : '刷新' }}

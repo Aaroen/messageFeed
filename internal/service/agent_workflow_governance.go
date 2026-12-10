@@ -267,62 +267,6 @@ func planCostSummary(plan domain.AgentPlan) string {
 	)
 }
 
-func allOpsActionsHave(actions []AgentOpsActionItemResponse, predicate func(AgentOpsActionItemResponse) bool) bool {
-	if len(actions) == 0 {
-		return false
-	}
-	for _, action := range actions {
-		if !predicate(action) {
-			return false
-		}
-	}
-	return true
-}
-
-func allOpsAPIExecutionsHave(executions []AgentOpsAPIExecutionItemResponse, predicate func(AgentOpsAPIExecutionItemResponse) bool) bool {
-	if len(executions) == 0 {
-		return false
-	}
-	for _, execution := range executions {
-		if !predicate(execution) {
-			return false
-		}
-	}
-	return true
-}
-
-func allWriteApprovalButtonsHave(buttons []AgentWriteApprovalButtonItemResponse, predicate func(AgentWriteApprovalButtonItemResponse) bool) bool {
-	if len(buttons) == 0 {
-		return false
-	}
-	for _, button := range buttons {
-		if !predicate(button) {
-			return false
-		}
-	}
-	return true
-}
-
-func allOpsExecutionRecordsHave(records []AgentOpsExecutionRecordItemResponse, predicate func(AgentOpsExecutionRecordItemResponse) bool) bool {
-	if len(records) == 0 {
-		return false
-	}
-	for _, record := range records {
-		if !predicate(record) {
-			return false
-		}
-	}
-	return true
-}
-
-func alertChannelChecks(channels []AgentAlertChannelTargetResponse) []AgentDeploymentCheckResponse {
-	checks := make([]AgentDeploymentCheckResponse, 0, len(channels))
-	for _, channel := range channels {
-		checks = append(checks, AgentDeploymentCheckResponse{Key: channel.Key, Status: channel.Status, Summary: channel.Fallback})
-	}
-	return checks
-}
-
 func agentButtonCallbackHandler(key string) string {
 	switch strings.TrimSpace(key) {
 	case "view_progress":
@@ -340,59 +284,6 @@ func agentButtonCallbackHandler(key string) string {
 	default:
 		return ""
 	}
-}
-
-func buttonCallbackActionExists(actions []AgentButtonCallbackActionResponse, key string) bool {
-	for _, action := range actions {
-		if action.Key == key && action.Handler != "" {
-			return true
-		}
-	}
-	return false
-}
-
-func deploymentCheckStatus(checks []AgentDeploymentCheckResponse, key string) string {
-	for _, check := range checks {
-		if check.Key == key {
-			if check.Status != "" {
-				return check.Status
-			}
-			break
-		}
-	}
-	return "review"
-}
-
-func deploymentCheckSummary(checks []AgentDeploymentCheckResponse, key string) string {
-	for _, check := range checks {
-		if check.Key == key {
-			return check.Summary
-		}
-	}
-	return key + " not represented"
-}
-
-func risksAndBlockersFromChecks(checks []AgentDeploymentCheckResponse) ([]string, []string) {
-	risks := []string{}
-	blockers := []string{}
-	for _, check := range checks {
-		if check.Status == "review" {
-			risks = append(risks, check.Key)
-		}
-		if check.Status == "blocked" || check.Status == "failed" {
-			blockers = append(blockers, check.Key)
-		}
-	}
-	return uniqueStrings(risks), uniqueStrings(blockers)
-}
-
-func stringSliceContainsLocal(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
 }
 
 func uniqueStrings(values []string) []string {
@@ -420,15 +311,6 @@ func readyIf(condition bool) string {
 	return "review"
 }
 
-func checksStatus(checks []AgentDeploymentCheckResponse) string {
-	for _, check := range checks {
-		if check.Status != "ready" && check.Status != "passed" {
-			return "review"
-		}
-	}
-	return "ready"
-}
-
 func auditEventExists(audits []domain.AgentAuditLog, eventType string) bool {
 	for _, audit := range audits {
 		if audit.EventType == eventType {
@@ -436,90 +318,6 @@ func auditEventExists(audits []domain.AgentAuditLog, eventType string) bool {
 		}
 	}
 	return false
-}
-
-func auditEventContains(audits []domain.AgentAuditLog, fragment string) bool {
-	for _, audit := range audits {
-		if strings.Contains(audit.EventType, fragment) {
-			return true
-		}
-	}
-	return false
-}
-
-func deploymentCheckReady(checks []AgentDeploymentCheckResponse, key string) bool {
-	for _, check := range checks {
-		if check.Key == key && (check.Status == "ready" || check.Status == "passed") {
-			return true
-		}
-	}
-	return false
-}
-
-func planEntryExists(plans []domain.AgentPlan, entry string) bool {
-	for _, plan := range plans {
-		if metadataString(metadataMap(plan.Metadata, "admission_policy"), "entry") == entry {
-			return true
-		}
-	}
-	return false
-}
-
-func planStatusExists(plans []domain.AgentPlan, status domain.AgentPlanStatus) bool {
-	for _, plan := range plans {
-		if plan.Status == status {
-			return true
-		}
-	}
-	return false
-}
-
-func recoveryMetadataExists(plans []domain.AgentPlan) bool {
-	for _, plan := range plans {
-		if metadataMap(plan.Metadata, "recovery") != nil {
-			return true
-		}
-	}
-	return false
-}
-
-func agentCapabilityRequiresWriteSandbox(key string) bool {
-	key = strings.TrimSpace(strings.ToLower(key))
-	if key == "" {
-		return false
-	}
-	writeHints := []string{".write", ".create", ".update", ".delete", ".send", ".publish", ".mutate", "repo.commit", "repo.push"}
-	for _, hint := range writeHints {
-		if strings.Contains(key, hint) {
-			return true
-		}
-	}
-	return false
-}
-
-func metadataRecordSlice(value any) []map[string]any {
-	switch typed := value.(type) {
-	case []domain.AgentJSON:
-		output := make([]map[string]any, 0, len(typed))
-		for _, item := range typed {
-			output = append(output, map[string]any(item))
-		}
-		return output
-	case []map[string]any:
-		return typed
-	case []any:
-		output := make([]map[string]any, 0, len(typed))
-		for _, item := range typed {
-			if record, ok := item.(map[string]any); ok {
-				output = append(output, record)
-			} else if record, ok := item.(domain.AgentJSON); ok {
-				output = append(output, map[string]any(record))
-			}
-		}
-		return output
-	default:
-		return nil
-	}
 }
 
 func planDeploymentAcceptanceSummary(plan domain.AgentPlan) string {

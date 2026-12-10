@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "context7": {
+      "enabled": false,
+      "url": "https://mcp.context7.com/mcp",
+      "exposure": "direct",
+      "description": "Read-only up-to-date library and framework documentation search",
+      "timeout": 30
+    },
+    "arxiv": {
+      "enabled": false,
+      "url": "https://arxiv-mcp.example.invalid/mcp",
+      "exposure": "deferred",
+      "description": "Read-only academic paper metadata and abstract search",
+      "timeout": 30
+    }
+  }
+}

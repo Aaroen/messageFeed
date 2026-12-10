@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { loadMcpConfigSummary } from "./mcp.ts";
 import { discoverAgentResources } from "./resources.ts";
 import { runPiTurn, type PiStreamFrame, type PiTurnRequest } from "./session.ts";
 
@@ -13,6 +14,8 @@ export interface AgentPiServerOptions {
   skillsDirs?: string[];
   extensionsDirs?: string[];
   extensionsEnabled?: boolean;
+  mcpConfigPath?: string;
+  mcpEnabled?: boolean;
   defaultToolExecuteUrl: string;
   idleExitMs?: number;
   onTurn?: (
@@ -68,6 +71,8 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
   const extensionsDirs =
     options.extensionsDirs ?? [join(packageRoot, "extensions"), process.env.AGENT_PI_EXTENSIONS_DIR || ""].filter(Boolean);
   const extensionsEnabled = options.extensionsEnabled ?? process.env.AGENT_PI_EXTENSIONS_ENABLED !== "false";
+  const mcpConfigPath = options.mcpConfigPath ?? (process.env.AGENT_PI_MCP_CONFIG_PATH || "").trim();
+  const mcpEnabled = options.mcpEnabled ?? process.env.AGENT_PI_MCP_ENABLED !== "false";
 
   const turnHandler =
     options.onTurn ??
@@ -80,6 +85,8 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
           skillsDirs,
           extensionsDirs,
           extensionsEnabled,
+          mcpConfigPath,
+          mcpEnabled,
           defaultToolExecuteUrl: options.defaultToolExecuteUrl,
           defaultInternalToken: options.internalToken,
         },
@@ -130,6 +137,11 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
           noContextFiles: true,
         });
         await loader.reload();
+        const mcp = loadMcpConfigSummary({
+          configPath: mcpConfigPath,
+          agentDir: options.agentDir,
+          enabled: mcpEnabled,
+        });
         const extResult = loader.getExtensions();
         return Response.json({
           skills: discovered.skills.map((s) => ({
@@ -142,6 +154,7 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
             path: ext.path,
             tools: Array.from(ext.tools.keys()),
           })),
+          mcp,
           diagnostics: discovered.diagnostics,
         });
       }

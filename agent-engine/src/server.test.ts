@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { loadMcpConfigSummary } from "./mcp.ts";
+import { WebDAVNoteAdapter } from "./notes.ts";
 import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
 import { createAgentPiServer } from "./server.ts";
 import { createAllowedTools, createSkillReadTool, invokeGoInternalTool } from "./tools.ts";
@@ -213,8 +215,14 @@ describe("agent-engine HTTP server", () => {
         headers: { "X-Internal-Agent-Token": "secret-xyz" },
       });
       expect(capRes.status).toBe(200);
-      const capJson = (await capRes.json()) as { skills: Array<{ name: string }>; extensions_enabled: boolean };
+      const capJson = (await capRes.json()) as {
+        skills: Array<{ name: string }>;
+        extensions_enabled: boolean;
+        mcp: { enabled: boolean; servers: unknown[] };
+      };
       expect(capJson.extensions_enabled).toBe(true);
+      expect(capJson.mcp.enabled).toBe(true);
+      expect(Array.isArray(capJson.mcp.servers)).toBe(true);
       expect(capJson.skills.map((s) => s.name).sort()).toEqual(["daily-digest", "proactive-watch"]);
 
       const unauthRes = await fetch(`${baseUrl}/v1/turns`, {
@@ -257,5 +265,55 @@ describe("agent-engine HTTP server", () => {
       instance.stop();
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe("phase4 mcp config and webdav adapter reservation", () => {
+  test("parses enabled read-only mcp servers and skips disabled ones", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "mf-mcp-test-"));
+    const cfgPath = join(tmp, "mcp.json");
+    const agentDir = join(tmp, "agent");
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        mcpServers: {
+          arxiv: { enabled: true, url: "https://arxiv.example/mcp", exposure: "direct", description: "arXiv" },
+          disabledOne: { enabled: false, url: "https://disabled.example/mcp" },
+        },
+      }),
+    );
+    try {
+      const summary = loadMcpConfigSummary({ configPath: cfgPath, agentDir, enabled: true });
+      expect(summary.enabled).toBe(true);
+      expect(summary.servers.map((s) => s.name)).toEqual(["arxiv"]);
+      expect(summary.servers[0]?.transport).toBe("http");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("webdav note adapter returns unconfigured when env is absent", async () => {
+    const adapter = new WebDAVNoteAdapter({ baseUrl: "" });
+    expect(adapter.isConfigured()).toBe(false);
+    const res = await adapter.putNote("AI/test.md", "# Test");
+    expect(res.uploaded).toBe(false);
+    expect(res.reason).toBe("webdav_not_configured");
+  });
+
+  test("createAllowedTools includes Phase 4 write and note tools", () => {
+    const tools = createAllowedTools(
+      {
+        userId: 1,
+        sessionId: 1,
+        turnId: 1,
+        controllerRunId: 1,
+        channel: "web",
+        message: "test",
+        toolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
+        internalToken: "tok",
+      },
+      ["source_manage", "item_favorite", "note_export_markdown"],
+    );
+    expect(tools.map((t) => t.name)).toEqual(["source_manage", "item_favorite", "note_export_markdown"]);
   });
 });

@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   createAgentSession,
+  createMcpExtension,
   DefaultResourceLoader,
   ModelRuntime,
   SessionManager,
@@ -9,6 +10,7 @@ import {
   type AgentSessionEvent,
   type Skill,
 } from "@earendil-works/pi-coding-agent";
+import { loadMcpConfigSummary } from "./mcp.ts";
 import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
 import { createAllowedTools, createSkillReadTool, type ToolCallbackContext } from "./tools.ts";
 
@@ -76,6 +78,8 @@ export interface PiSessionRuntimeOptions {
   skillsDirs: string[];
   extensionsDirs: string[];
   extensionsEnabled?: boolean;
+  mcpConfigPath?: string;
+  mcpEnabled?: boolean;
   defaultToolExecuteUrl: string;
   defaultInternalToken: string;
   fetchFn?: typeof fetch;
@@ -268,6 +272,12 @@ export async function runPiTurn(
       extensionsDirs: runtimeOpts.extensionsDirs,
       extensionsEnabled: runtimeOpts.extensionsEnabled !== false,
     });
+    const mcpSummary = loadMcpConfigSummary({
+      configPath: runtimeOpts.mcpConfigPath,
+      agentDir: runtimeOpts.agentDir,
+      enabled: runtimeOpts.mcpEnabled,
+    });
+    const useMcpExtension = mcpSummary.enabled && mcpSummary.servers.length > 0;
 
     const allowedTools = createAllowedTools(callbackCtx, req.enabled_tools);
     const customTools =
@@ -280,8 +290,9 @@ export async function runPiTurn(
       cwd: sessionDir,
       agentDir: runtimeOpts.agentDir,
       settingsManager,
-      noExtensions: runtimeOpts.extensionsEnabled === false,
-      disabledBuiltinExtensions: ["mcp"],
+      noExtensions: runtimeOpts.extensionsEnabled === false && !useMcpExtension,
+      disabledBuiltinExtensions: useMcpExtension ? [] : ["mcp"],
+      extensionFactories: useMcpExtension ? [createMcpExtension()] : [],
       additionalExtensionPaths: resources.extensionPaths,
       noSkills: false,
       additionalSkillPaths: resources.skillDirs,
@@ -302,12 +313,15 @@ export async function runPiTurn(
       modelRuntime,
       model,
       thinkingLevel,
-      noTools: customTools.length > 0 || resources.extensionPaths.length > 0 ? "builtin" : "all",
+      noTools: customTools.length > 0 || resources.extensionPaths.length > 0 || useMcpExtension ? "builtin" : "all",
       customTools,
       resourceLoader,
       sessionManager,
       settingsManager,
     });
+    if (useMcpExtension && typeof session.bindExtensions === "function") {
+      await session.bindExtensions({});
+    }
 
     const activeTools = session.getActiveToolNames?.() ?? [];
     for (const toolName of activeTools) {

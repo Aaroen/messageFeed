@@ -210,16 +210,22 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	if !plan.API {
 		return result, nil
 	}
+	itemService := service.NewItemService(repository.NewUserItemStateRepository(database))
 	services := apiServices{
 		slackSettings: slackSettings,
 		auth:          authService, source: sourceService, timeline: timelineService,
 		weChatRSS:         weChatRSS,
 		xConnector:        xConnector,
 		recommendation:    recommendationService,
-		item:              service.NewItemService(repository.NewUserItemStateRepository(database)),
+		item:              itemService,
 		feedView:          service.NewFeedViewService(repository.NewFeedViewPreferenceRepository(database)),
 		agentConversation: agentConversationService,
-		agentApproval:     service.NewAgentApprovalService(repository.NewAgentApprovalRepository(database), service.WithAgentApprovalXConnector(xConnector)),
+		agentApproval: service.NewAgentApprovalService(
+			repository.NewAgentApprovalRepository(database),
+			service.WithAgentApprovalXConnector(xConnector),
+			service.WithAgentApprovalSourceWriter(sourceService),
+			service.WithAgentApprovalItemWriter(itemService),
+		),
 		agentSession:      service.NewAgentSessionService(agentRepository, service.WithAgentSessionEmbeddingClient(embeddingClient, cfg.Embedding.Model)),
 		agentSchedule:     service.NewAgentScheduleEvalService(agentRepository),
 		agentProactive:    agentProactiveService,

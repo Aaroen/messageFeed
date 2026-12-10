@@ -18,6 +18,9 @@ const (
 	PiToolWebSearch      = "web_search"
 	PiToolWebExtract     = "web_extract"
 	PiToolProactiveRules = "proactive_rules_manage"
+	PiToolSourceManage   = "source_manage"
+	PiToolItemFavorite   = "item_favorite"
+	PiToolNoteExport     = "note_export_markdown"
 )
 
 type AgentProactiveRuleManager interface {
@@ -37,6 +40,9 @@ var phase1PiToolMappings = []piToolMapping{
 	{PiName: PiToolWebSearch, CapabilityKey: "web.search"},
 	{PiName: PiToolWebExtract, CapabilityKey: "web.extract_page"},
 	{PiName: PiToolProactiveRules, CapabilityKey: "agent.proactive_rules"},
+	{PiName: PiToolSourceManage, CapabilityKey: "source.manage_subscription"},
+	{PiName: PiToolItemFavorite, CapabilityKey: "item.set_favorite"},
+	{PiName: PiToolNoteExport, CapabilityKey: "note.export_markdown"},
 }
 
 type ExecuteInternalToolInput struct {
@@ -93,6 +99,7 @@ func piInteractiveToolsForWebSearchMode(webSearchMode string, includeProactive b
 	if includeProactive {
 		tools = append(tools, PiToolProactiveRules)
 	}
+	tools = append(tools, PiToolSourceManage, PiToolItemFavorite, PiToolNoteExport)
 	return tools
 }
 
@@ -131,7 +138,8 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 		}, nil
 	}
 
-	if mapping.PiName == PiToolProactiveRules {
+	switch mapping.PiName {
+	case PiToolProactiveRules:
 		if s.proactiveService == nil {
 			return ExecuteInternalToolResult{
 				OK:         false,
@@ -158,6 +166,12 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 			Content:           text,
 			StructuredContent: structured,
 		}, nil
+	case PiToolSourceManage:
+		return s.executeSourceManageApproval(ctx, input, rawArgs)
+	case PiToolItemFavorite:
+		return s.executeItemFavoriteApproval(ctx, input, rawArgs)
+	case PiToolNoteExport:
+		return s.executeNoteExportMarkdown(ctx, input, rawArgs)
 	}
 
 	provider := strings.TrimSpace(input.Provider)

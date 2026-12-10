@@ -324,6 +324,72 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 		},
 	})
 	registry.Register(Capability{
+		Key:        "source.manage_subscription",
+		Name:       "管理订阅源",
+		Description: "新增 RSS 订阅源或启用/停用现有订阅源（需用户在审批页面确认后才实际执行）。",
+		Mode:       CapabilityModeCore,
+		Risk:       CapabilityRiskMedium,
+		DataDomain: "local_feed",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"action":    map[string]any{"type": "string", "enum": []string{"add", "enable", "disable"}},
+				"url":       map[string]any{"type": "string"},
+				"source_id": map[string]any{"type": "integer"},
+				"name":      map[string]any{"type": "string"},
+				"category":  map[string]any{"type": "string"},
+			},
+			"required": []string{"action"},
+		},
+	})
+	registry.Register(Capability{
+		Key:        "item.set_favorite",
+		Name:       "标记文章收藏",
+		Description: "收藏或取消收藏指定的资讯条目（需用户在审批页面确认后才实际执行）。",
+		Mode:       CapabilityModeCore,
+		Risk:       CapabilityRiskLow,
+		DataDomain: "local_feed",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"item_id":  map[string]any{"type": "integer"},
+				"favorite": map[string]any{"type": "boolean"},
+				"title":    map[string]any{"type": "string"},
+			},
+			"required": []string{"item_id"},
+		},
+	})
+	registry.Register(Capability{
+		Key:        "note.export_markdown",
+		Name:       "导出 Obsidian Markdown 笔记",
+		Description: "生成带 YAML frontmatter 与引用来源的标准化 Obsidian Markdown 笔记并持久化为会话产物。",
+		Mode:       CapabilityModeCore,
+		Risk:       CapabilityRiskLow,
+		DataDomain: "local_note",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"title":         map[string]any{"type": "string"},
+				"body_markdown": map[string]any{"type": "string"},
+				"summary":       map[string]any{"type": "string"},
+				"tags":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"folder":        map[string]any{"type": "string"},
+				"sources": map[string]any{
+					"type": "array",
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"title":       map[string]any{"type": "string"},
+							"url":         map[string]any{"type": "string"},
+							"source_name": map[string]any{"type": "string"},
+						},
+					},
+				},
+			},
+			"required": []string{"title", "body_markdown"},
+		},
+	})
+	registry.Register(Capability{
 		Key:            "web.search",
 		Name:           "搜索网页",
 		Description:    "搜索公开网页，提供来源和摘要。支持正文的供应商可在同一次调用中返回正文；已有正文时按需补充读取。",

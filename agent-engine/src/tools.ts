@@ -25,6 +25,9 @@ export const PHASE_TOOL_ALLOWLIST = [
   "web_search",
   "web_extract",
   "proactive_rules_manage",
+  "source_manage",
+  "item_favorite",
+  "note_export_markdown",
 ] as const;
 
 export const PHASE1_TOOL_ALLOWLIST = PHASE_TOOL_ALLOWLIST;
@@ -159,6 +162,55 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
       keywords: Type.Optional(Type.Array(Type.String(), { description: "事件盯盘关键词列表。" })),
       cooldown_minutes: Type.Optional(Type.Integer({ description: "事件触发冷却分钟数，默认 60。" })),
       enabled: Type.Optional(Type.Boolean({ description: "是否启用规则。" })),
+    }),
+  },
+  source_manage: {
+    name: "source_manage",
+    label: "管理订阅源（需审批）",
+    description: "发起新增 RSS 订阅源或启用/停用现有订阅源的请求；将生成 15 分钟审批链接，用户确认后才会写入数据库。",
+    promptSnippet: "Request adding, enabling, or disabling a feed source (requires user approval link confirmation).",
+    parameters: Type.Object({
+      action: Type.Union([Type.Literal("add"), Type.Literal("enable"), Type.Literal("disable")], {
+        description: "操作类型：add / enable / disable。",
+      }),
+      url: Type.Optional(Type.String({ description: "订阅源 RSS/Atom HTTP(S) URL（add 时必填）。" })),
+      source_id: Type.Optional(Type.Integer({ description: "已有订阅源 ID（enable/disable 时必填）。" })),
+      name: Type.Optional(Type.String({ description: "订阅源名称（可选）。" })),
+      category: Type.Optional(Type.String({ description: "订阅分类标签（可选）。" })),
+    }),
+  },
+  item_favorite: {
+    name: "item_favorite",
+    label: "标记文章收藏（需审批）",
+    description: "请求收藏或取消收藏指定文章；将生成审批确认链接，用户确认后生效。",
+    promptSnippet: "Request favoriting or unfavoriting a feed item (requires user approval link confirmation).",
+    parameters: Type.Object({
+      item_id: Type.Integer({ description: "文章 ID。" }),
+      favorite: Type.Optional(Type.Boolean({ description: "true 为收藏，false 为取消收藏，默认 true。" })),
+      title: Type.Optional(Type.String({ description: "文章标题（便于审批页展示）。" })),
+    }),
+  },
+  note_export_markdown: {
+    name: "note_export_markdown",
+    label: "导出 Obsidian Markdown 笔记",
+    description: "整理研究或简报结论，生成带 YAML frontmatter 与引用来源的标准化 Obsidian Markdown 笔记并保存为产物。",
+    promptSnippet: "Export a structured Obsidian-compatible Markdown note with YAML frontmatter and source links.",
+    parameters: Type.Object({
+      title: Type.String({ description: "笔记标题。" }),
+      body_markdown: Type.String({ description: "笔记 Markdown 正文。" }),
+      summary: Type.Optional(Type.String({ description: "一句话摘要。" })),
+      tags: Type.Optional(Type.Array(Type.String(), { description: "Obsidian 标签列表。" })),
+      folder: Type.Optional(Type.String({ description: "目标目录，默认 messageFeed/Inbox。" })),
+      sources: Type.Optional(
+        Type.Array(
+          Type.Object({
+            title: Type.Optional(Type.String()),
+            url: Type.Optional(Type.String()),
+            source_name: Type.Optional(Type.String()),
+          }),
+          { description: "参考来源列表。" },
+        ),
+      ),
     }),
   },
 };
