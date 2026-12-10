@@ -244,8 +244,16 @@ func normalizeWebAgentChannel(channel string) string {
 	return channel
 }
 
+func primaryAgentSessionKey(userID int64) string {
+	return fmt.Sprintf("primary:user:%d", userID)
+}
+
 func webAgentSessionKey(userID int64, channel string) string {
-	return fmt.Sprintf("web:user:%d:%s", userID, normalizeWebAgentChannel(channel))
+	normalized := normalizeWebAgentChannel(channel)
+	if normalized == "web" || normalized == "assistant" {
+		return primaryAgentSessionKey(userID)
+	}
+	return fmt.Sprintf("web:user:%d:%s", userID, normalized)
 }
 
 func (s *AgentConversationService) agentTurnProgressURL(turnID int64) string {

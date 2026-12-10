@@ -374,6 +374,7 @@ func (s *AgentLLMConfigService) clientForConfig(config domain.AgentLLMProviderCo
 type AgentLLMRuntime struct {
 	store              AgentLLMProviderConfigStore
 	defaultClient      AgentConversationLLM
+	defaultConfig      config.LLMConfig
 	defaultModelConfig domain.AgentJSON
 	runManager         *agent.RunManager
 	modelCatalog       *AgentLLMConfigService

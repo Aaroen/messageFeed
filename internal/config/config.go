@@ -46,6 +46,9 @@ const (
 	DefaultAppRole        = AppRoleAll
 
 	DefaultWorkerMetricsAddr    = "127.0.0.1:9090"
+	DefaultAgentEngine          = "legacy"
+	DefaultAgentPiBaseURL       = "http://127.0.0.1:60010"
+	DefaultAgentPiTimeout       = 180 * time.Second
 	DefaultSourcePollInterval   = 2 * time.Second
 	DefaultBackgroundPoll       = 5 * time.Second
 	DefaultAgentPollInterval    = 2 * time.Second
@@ -92,11 +95,16 @@ type Config struct {
 	Slack              SlackConfig
 	LLM                LLMConfig
 	Embedding          EmbeddingConfig
-	FirecrawlAPIKey      string
-	SearXNGURL           string
-	TavilyAPIKey         string
-	JinaReaderEnabled    bool
-	AgentDirectReAct     bool
+	FirecrawlAPIKey        string
+	SearXNGURL             string
+	TavilyAPIKey           string
+	JinaReaderEnabled      bool
+	AgentDirectReAct       bool
+	AgentEngine            string
+	AgentPiBaseURL         string
+	AgentPiTimeout         time.Duration
+	AgentPiWakeCmd         string
+	AgentInternalToolToken string
 	EdgeSnapshotURL      string
 	EdgeSnapshotToken    string
 	EdgeSnapshotInterval time.Duration
@@ -371,6 +379,11 @@ func Load() (Config, error) {
 	cfg.TavilyAPIKey = envString("TAVILY_API_KEY", "")
 	cfg.JinaReaderEnabled = envBool("JINA_READER_ENABLED", true)
 	cfg.AgentDirectReAct = envBool("AGENT_DIRECT_REACT", true)
+	cfg.AgentEngine = strings.ToLower(envString("AGENT_ENGINE", cfg.AgentEngine))
+	cfg.AgentPiBaseURL = strings.TrimRight(envString("AGENT_PI_BASE_URL", cfg.AgentPiBaseURL), "/")
+	cfg.AgentPiTimeout = envDuration("AGENT_PI_TIMEOUT", cfg.AgentPiTimeout)
+	cfg.AgentPiWakeCmd = envString("AGENT_PI_WAKE_CMD", cfg.AgentPiWakeCmd)
+	cfg.AgentInternalToolToken = envString("AGENT_INTERNAL_TOOL_TOKEN", cfg.AgentInternalToolToken)
 	cfg.EdgeSnapshotURL = strings.TrimRight(envString("EDGE_SNAPSHOT_URL", ""), "/")
 	cfg.EdgeSnapshotToken = envString("EDGE_SNAPSHOT_TOKEN", "")
 	cfg.EdgeSnapshotInterval = envDuration("EDGE_SNAPSHOT_INTERVAL", 15*time.Minute)
@@ -445,8 +458,11 @@ func Defaults() Config {
 			ApprovalTokenTTL: DefaultAuthApprovalTokenTTL,
 		},
 		Slack:     SlackConfig{},
-		LLM:       LLMConfig{},
-		Embedding: EmbeddingConfig{Dimension: 1536},
+		LLM:                    LLMConfig{},
+		Embedding:              EmbeddingConfig{Dimension: 1536},
+		AgentEngine:            DefaultAgentEngine,
+		AgentPiBaseURL:         DefaultAgentPiBaseURL,
+		AgentPiTimeout:         DefaultAgentPiTimeout,
 	}
 }
 
@@ -469,6 +485,20 @@ func (cfg Config) Validate() error {
 	}
 	if cfg.Worker.SourcePollInterval <= 0 || cfg.Worker.BackgroundPollInterval <= 0 || cfg.Worker.AgentPollInterval <= 0 {
 		return fmt.Errorf("worker poll intervals must be positive")
+	}
+	switch cfg.AgentEngine {
+	case "", "legacy":
+		cfg.AgentEngine = DefaultAgentEngine
+	case "pi":
+		parsedPiURL, err := url.Parse(strings.TrimSpace(cfg.AgentPiBaseURL))
+		if err != nil || parsedPiURL.Scheme == "" || parsedPiURL.Host == "" {
+			return fmt.Errorf("invalid AGENT_PI_BASE_URL %q", cfg.AgentPiBaseURL)
+		}
+		if cfg.AgentPiTimeout <= 0 {
+			return fmt.Errorf("AGENT_PI_TIMEOUT must be positive")
+		}
+	default:
+		return fmt.Errorf("unsupported AGENT_ENGINE %q", cfg.AgentEngine)
 	}
 
 	publicBaseURL, err := url.Parse(cfg.Runtime.PublicBaseURL)

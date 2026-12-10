@@ -27,11 +27,12 @@ coverage.html
 # Go module 缓存目录（通常不在项目内，但防止意外创建）
 /vendor/
 
-# Web 前端依赖与构建产物
+# Web 前端与 Agent 引擎依赖及构建产物
 /web/node_modules/
 /web/dist/
 /web/.vite/
 /web/.cache/
+/agent-engine/node_modules/
 
 # ==================== IDE 与编辑器 ====================
 # VS Code

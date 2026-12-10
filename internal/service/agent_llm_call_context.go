@@ -60,6 +60,7 @@ func WithAgentLLMRuntimeRunManager(manager *agent.RunManager) AgentLLMRuntimeOpt
 
 func WithAgentLLMRuntimeDefaultConfig(configuration config.LLMConfig) AgentLLMRuntimeOption {
 	return func(runtime *AgentLLMRuntime) {
+		runtime.defaultConfig = configuration
 		fingerprint := sha256.Sum256([]byte(configuration.Provider + "\x00" + configuration.BaseURL + "\x00" + configuration.Model))
 		runtime.defaultModelConfig = domain.AgentJSON{
 			"source":     "environment",
@@ -104,6 +105,79 @@ type agentLLMResolvedClient struct {
 	configuration domain.AgentJSON
 	configID      int64
 	modelKey      string
+}
+
+type AgentLLMDirectConfig struct {
+	ConfigID        int64
+	Provider        string
+	BaseURL         string
+	APIKey          string
+	Model           string
+	ModelKey        string
+	ReasoningEffort string
+}
+
+func (r *AgentLLMRuntime) ResolveDirectConfig(ctx context.Context, userID int64) (AgentLLMDirectConfig, error) {
+	if r == nil {
+		return AgentLLMDirectConfig{}, domain.NewAppError(domain.ErrorKindUnavailable, "llm_unavailable", "llm runtime is unavailable", "service.agent_llm_runtime.direct", true, nil)
+	}
+	selection, selected := ctx.Value(agentModelSelectionKey{}).(domain.AgentModelSelection)
+	if selected && (selection.UserID != userID || selection.ConfigID < 1 || selection.Model == "") {
+		return AgentLLMDirectConfig{}, fmt.Errorf("%w: 模型选择与当前用户不匹配", domain.ErrInvalidInput)
+	}
+	if r.store != nil {
+		var configuration domain.AgentLLMProviderConfig
+		var err error
+		if selected {
+			configuration, err = r.store.GetAgentLLMProviderConfig(ctx, userID, selection.ConfigID)
+		} else {
+			configuration, err = r.store.GetDefaultAgentLLMProviderConfig(ctx, userID)
+		}
+		if err == nil {
+			model := configuration.Model
+			if selected {
+				if !configuration.Enabled {
+					return AgentLLMDirectConfig{}, fmt.Errorf("%w: 模型供应商已停用", domain.ErrInvalidInput)
+				}
+				model = selection.Model
+			}
+			apiKey, openErr := r.codec.Open(configuration.APIKeyCiphertext)
+			if openErr != nil {
+				return AgentLLMDirectConfig{}, openErr
+			}
+			baseURL := strings.TrimRight(strings.TrimSpace(configuration.BaseURL), "/")
+			if baseURL == "" && strings.EqualFold(configuration.Provider, "openai") {
+				baseURL = "https://api.openai.com/v1"
+			}
+			return AgentLLMDirectConfig{
+				ConfigID:        configuration.ID,
+				Provider:        configuration.Provider,
+				BaseURL:         baseURL,
+				APIKey:          apiKey,
+				Model:           model,
+				ModelKey:        configuration.Provider + "/" + model,
+				ReasoningEffort: selection.ReasoningEffort,
+			}, nil
+		}
+		if selected || !errors.Is(err, domain.ErrNotFound) {
+			return AgentLLMDirectConfig{}, err
+		}
+	}
+	if strings.TrimSpace(r.defaultConfig.Model) == "" || strings.TrimSpace(r.defaultConfig.APIKey) == "" {
+		return AgentLLMDirectConfig{}, domain.NewAppError(domain.ErrorKindUnavailable, "llm_unavailable", "llm direct config is unavailable", "service.agent_llm_runtime.direct", true, nil)
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(r.defaultConfig.BaseURL), "/")
+	if baseURL == "" && r.defaultConfig.Provider == "openai" {
+		baseURL = "https://api.openai.com/v1"
+	}
+	return AgentLLMDirectConfig{
+		Provider:        r.defaultConfig.Provider,
+		BaseURL:         baseURL,
+		APIKey:          r.defaultConfig.APIKey,
+		Model:           r.defaultConfig.Model,
+		ModelKey:        r.defaultConfig.Provider + "/" + r.defaultConfig.Model,
+		ReasoningEffort: selection.ReasoningEffort,
+	}, nil
 }
 
 func (r *AgentLLMRuntime) clientForUser(ctx context.Context, userID int64) (agentLLMResolvedClient, error) {

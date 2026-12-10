@@ -22,7 +22,7 @@ rsync -az --delete -e "ssh -o ConnectTimeout=10" migrations/ "${US_HOST}:${REMOT
   || scp -r -o ConnectTimeout=10 migrations "${US_HOST}:${REMOTE_DIR}/"
 
 echo "[3/4] Swapping binary and restarting ${SERVICE_NAME}..."
-ssh -n -o ConnectTimeout=10 "$US_HOST" "bash -s" <<EOF
+ssh -o ConnectTimeout=10 "$US_HOST" "bash -s" <<EOF
 set -euo pipefail
 if [[ -f "${REMOTE_DIR}/messagefeed" ]]; then
   cp -f "${REMOTE_DIR}/messagefeed" "${REMOTE_DIR}/messagefeed.prev"
@@ -46,7 +46,7 @@ if ssh -n -o ConnectTimeout=10 "$US_HOST" '
   ssh -n -o ConnectTimeout=10 "$US_HOST" 'curl -fsS http://127.0.0.1:60001/readyz; echo ""'
 else
   echo "Readyz check failed! Rolling back to messagefeed.prev..." >&2
-  ssh -n -o ConnectTimeout=10 "$US_HOST" "bash -s" <<EOF
+  ssh -o ConnectTimeout=10 "$US_HOST" "bash -s" <<EOF
 set -euo pipefail
 if [[ -f "${REMOTE_DIR}/messagefeed.prev" ]]; then
   mv -f "${REMOTE_DIR}/messagefeed.prev" "${REMOTE_DIR}/messagefeed"

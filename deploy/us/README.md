@@ -10,9 +10,15 @@ Sanitized reference units and maintenance scripts for running `messageFeed` as a
 - `/etc/messagefeed/certs/`: origin TLS certs + CA bundle for `cloudflared`
 - `/data/messagefeed/backups/`: daily `pg_dump -Fc` snapshots (30-day daily + 365-day monthly retention)
 - `/data/messagefeed/archive/`: weekly `.jsonl.zst` cold archives of `items` (>90d, excluding favorites) and `agent_audit_logs` (>30d)
+- `/opt/messagefeed-agent-pi/`: on-demand Bun + Pi SDK sidecar (`AGENT_ENGINE=pi`, `Restart=on-failure`, idle auto-exit after 10m -> `0 MiB` RAM when idle, capped at `MemoryHigh=150M` / `MemoryMax=200M`)
+- `/data/messagefeed/pi-sessions/`: persistent per-session Pi JSONL files (`chmod 700`)
+- `/etc/messagefeed/agent-pi.env`: internal token & sidecar env (`chmod 600`, not tracked in Git)
 - `/etc/vmagent/scrape.yml` & `/etc/vmagent/remote-write-password`: `vmagent` config & Grafana Cloud password (`chmod 600`, not tracked in Git)
 
 ## One-Command Build, Deploy & Auto-Rollback
 ```bash
 ./deploy/us/deploy.sh
 ```
+
+## Rollback Pi Agent Engine to Legacy DirectReAct
+Set `AGENT_ENGINE=legacy` in `/etc/messagefeed/env`, then run `sudo systemctl restart messagefeed.service && sudo systemctl stop messagefeed-agent-pi.service`.

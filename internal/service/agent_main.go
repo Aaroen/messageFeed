@@ -51,6 +51,9 @@ type AgentConversationService struct {
 	tavily                 *tavilySearchProvider
 	jinaReaderEnabled      bool
 	directReAct            bool
+	agentEngine            string
+	piClient               *AgentPiClient
+	llmRuntime             *AgentLLMRuntime
 	xConnector             *XConnector
 	contextBuilder         *agent.DefaultContextBuilder
 	turnRunner             *agent.TurnRunner
@@ -102,6 +105,14 @@ func WithAgentConversationJinaReader(enabled bool) AgentConversationServiceOptio
 func WithAgentConversationDirectReAct(enabled bool) AgentConversationServiceOption {
 	return func(service *AgentConversationService) {
 		service.directReAct = enabled
+	}
+}
+
+func WithAgentConversationPiEngine(engine string, client *AgentPiClient, llmRuntime *AgentLLMRuntime) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.agentEngine = strings.TrimSpace(engine)
+		service.piClient = client
+		service.llmRuntime = llmRuntime
 	}
 }
 

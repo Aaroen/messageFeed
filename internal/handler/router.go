@@ -42,10 +42,12 @@ type RouterOptions struct {
 	AgentApprovalService  agentApprovalService
 	AgentSessionService   agentSessionService
 	AgentTaskService      agentTaskService
-	AgentEvalService      agentEvalService
-	AgentLLMConfigService agentLLMConfigService
-	ServiceName           string
-	CORSAllowedOrigins    []string
+	AgentEvalService          agentEvalService
+	AgentLLMConfigService     agentLLMConfigService
+	AgentInternalToolsService agentInternalToolsService
+	AgentInternalToolToken    string
+	ServiceName               string
+	CORSAllowedOrigins        []string
 }
 
 // NewRouter 创建 Gin 路由树。
@@ -79,6 +81,7 @@ func NewRouter(options RouterOptions) *gin.Engine {
 	router.GET("/readyz", readyzHandler(options.Database, options.Logger, options.Now))
 	router.GET("/api/runtime/node", runtimeNodeHandler(options.NodeInfo))
 	router.GET("/metrics", gin.WrapH(promhttp.HandlerFor(metrics.Gatherer, promhttp.HandlerOpts{})))
+	registerInternalAgentToolRoutes(router, options.AgentInternalToolsService, options.AgentInternalToolToken)
 
 	apiV1 := router.Group("/api/v1")
 	registerAuthRoutes(apiV1, options.AuthService)

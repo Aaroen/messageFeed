@@ -178,9 +178,9 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 		TraceID:   input.TraceID,
 		Status:    domain.AgentInboundMessageStatusReceived,
 	}, domain.AgentSession{
-		UserID: account.UserID, ExternalAccountID: account.ID, Provider: input.Provider,
-		ChannelSessionKey: fmt.Sprintf("slack:%s:%s:%s:%d", input.CorpID, input.ChatID, input.ThreadTS, account.UserID),
-		Status:            domain.AgentSessionStatusActive, Title: "Slack 对话", StartedAt: now, LastActiveAt: now,
+		UserID: account.UserID, ExternalAccountID: account.ID, Provider: domain.AgentProviderWeb,
+		ChannelSessionKey: primaryAgentSessionKey(account.UserID),
+		Status:            domain.AgentSessionStatusActive, Title: "主会话", StartedAt: now, LastActiveAt: now,
 	}, domain.AgentTurn{
 		UserID: account.UserID, Status: domain.AgentTurnStatusQueued, InputText: input.TextContent, StartedAt: now,
 	}, domain.AgentTranscriptEntry{

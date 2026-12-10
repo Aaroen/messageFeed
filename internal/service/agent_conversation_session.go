@@ -46,13 +46,17 @@ func (s *AgentConversationService) resolveWebConversationSession(ctx context.Con
 		session.LastActiveAt = now
 		return session, nil
 	}
+	title := "Web Agent 任务"
+	if key := webAgentSessionKey(account.UserID, channel); key == primaryAgentSessionKey(account.UserID) {
+		title = "主会话"
+	}
 	return s.repository.GetOrCreateSession(ctx, domain.AgentSession{
 		UserID:            account.UserID,
 		ExternalAccountID: account.ID,
 		Provider:          domain.AgentProviderWeb,
 		ChannelSessionKey: webAgentSessionKey(account.UserID, channel),
 		Status:            domain.AgentSessionStatusActive,
-		Title:             "Web Agent 任务",
+		Title:             title,
 		StartedAt:         now,
 		LastActiveAt:      now,
 	})

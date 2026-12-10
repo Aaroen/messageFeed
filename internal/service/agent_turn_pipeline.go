@@ -82,6 +82,16 @@ func (s *AgentConversationService) processTurn(
 		return s.failTurnWithFeedback(ctx, account, inbound, session, turn, input, domain.AgentPlan{}, err)
 	}
 	processRunID = controllerRun.ID
+	if s.piClient != nil && strings.EqualFold(strings.TrimSpace(s.agentEngine), "pi") {
+		result, piErr := s.processPiEngineTurn(ctx, account, inbound, session, turn, controllerRun, activeProcess, input, span)
+		if piErr == nil || !errors.Is(piErr, errPiEngineFallback) {
+			opErr = piErr
+			if piErr == nil && result.Turn.Status == domain.AgentTurnStatusSucceeded {
+				processStatus = domain.AgentTraceEventSucceeded
+			}
+			return result, piErr
+		}
+	}
 	if s.directReAct {
 		result, directErr := s.processDirectReActTurn(ctx, account, inbound, session, turn, controllerRun, activeProcess, input, span)
 		opErr = directErr

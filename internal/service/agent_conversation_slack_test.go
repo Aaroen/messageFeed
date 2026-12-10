@@ -142,3 +142,81 @@ func TestNotificationWorkerProcessesSlackProactiveJob(t *testing.T) {
 		t.Fatalf("unexpected slack notification: %+v", sent)
 	}
 }
+
+type fakeSlackAgentRepo struct {
+	*fakeAgentConversationRepository
+}
+
+func (r *fakeSlackAgentRepo) EnqueueSlackInbound(
+	ctx context.Context,
+	inbound domain.AgentInboundMessage,
+	session domain.AgentSession,
+	turn domain.AgentTurn,
+	entry domain.AgentTranscriptEntry,
+) (domain.AgentInboundMessage, domain.AgentSession, domain.AgentTurn, error) {
+	createdInbound, _, err := r.CreateInboundMessage(ctx, inbound)
+	if err != nil {
+		return domain.AgentInboundMessage{}, domain.AgentSession{}, domain.AgentTurn{}, err
+	}
+	createdSession, err := r.GetOrCreateSession(ctx, session)
+	if err != nil {
+		return domain.AgentInboundMessage{}, domain.AgentSession{}, domain.AgentTurn{}, err
+	}
+	turn.SessionID = createdSession.ID
+	turn.InboundMessageID = createdInbound.ID
+	createdTurn, err := r.CreateTurn(ctx, turn)
+	if err != nil {
+		return domain.AgentInboundMessage{}, domain.AgentSession{}, domain.AgentTurn{}, err
+	}
+	entry.SessionID = createdSession.ID
+	entry.TurnID = createdTurn.ID
+	_, _ = r.AppendTranscriptEntry(ctx, entry)
+	return createdInbound, createdSession, createdTurn, nil
+}
+
+func TestSlackAndDefaultWebSharePrimarySession(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	repo := &fakeSlackAgentRepo{fakeAgentConversationRepository: newFakeAgentConversationRepository()}
+	svc := NewAgentConversationService(
+		repo,
+		WithAgentConversationExternalAccountResolver(&fakeAgentExternalAccountResolver{
+			account: domain.ExternalAccount{
+				ID:            11,
+				UserID:        1,
+				Provider:      domain.AgentProviderSlack,
+				BindingStatus: domain.ExternalAccountBindingStatusActive,
+			},
+		}),
+		WithAgentConversationSlackAllowedUsers([]string{"U_OWNER"}),
+		WithAgentConversationNow(func() time.Time { return now }),
+		WithAgentConversationInlineProcessing(true),
+		WithAgentConversationDirectReAct(true),
+		WithAgentConversationLLM(&directReActSpyLLM{}),
+	)
+
+	slackRes, err := svc.ReceiveSlackMessage(context.Background(), ReceiveChannelMessageInput{
+		ProviderMessageID: "slack:T1:C1:1700000100.000100",
+		CorpID:            "T1",
+		AgentID:           "B1",
+		ExternalUserID:    "U_OWNER",
+		ChatID:            "C1",
+		ChatType:          "group",
+		ThreadTS:          "1700000100.000100",
+		TextContent:       "Slack hello",
+	})
+	if err != nil {
+		t.Fatalf("ReceiveSlackMessage() error = %v", err)
+	}
+	if slackRes.Session.ChannelSessionKey != primaryAgentSessionKey(1) || slackRes.Session.Title != "主会话" {
+		t.Fatalf("unexpected slack primary session: %+v", slackRes.Session)
+	}
+
+	webAccount := domain.ExternalAccount{ID: 12, UserID: 1, Provider: domain.AgentProviderWeb}
+	webSession, err := svc.resolveWebConversationSession(context.Background(), webAccount, 0, "assistant", now)
+	if err != nil {
+		t.Fatalf("resolveWebConversationSession() error = %v", err)
+	}
+	if webSession.ChannelSessionKey != slackRes.Session.ChannelSessionKey {
+		t.Fatalf("web primary key = %q, slack primary key = %q, want equal", webSession.ChannelSessionKey, slackRes.Session.ChannelSessionKey)
+	}
+}

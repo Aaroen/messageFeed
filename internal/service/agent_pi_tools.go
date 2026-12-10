@@ -1,0 +1,175 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"messagefeed/internal/agent"
+	"messagefeed/internal/domain"
+)
+
+const (
+	PiToolFeedRecent   = "feed_recent"
+	PiToolSourceLatest = "source_latest"
+	PiToolHistoryQuery = "history_query"
+	PiToolMemoryRecall = "memory_recall"
+	PiToolWebSearch    = "web_search"
+	PiToolWebExtract   = "web_extract"
+)
+
+type piToolMapping struct {
+	PiName        string
+	CapabilityKey string
+}
+
+var phase1PiToolMappings = []piToolMapping{
+	{PiName: PiToolFeedRecent, CapabilityKey: "feed.query_recent_items"},
+	{PiName: PiToolSourceLatest, CapabilityKey: "source.query_latest_items"},
+	{PiName: PiToolHistoryQuery, CapabilityKey: "conversation.query_history"},
+	{PiName: PiToolMemoryRecall, CapabilityKey: "memory.fact_recall"},
+	{PiName: PiToolWebSearch, CapabilityKey: "web.search"},
+	{PiName: PiToolWebExtract, CapabilityKey: "web.extract_page"},
+}
+
+type ExecuteInternalToolInput struct {
+	UserID          int64           `json:"user_id"`
+	SessionID       int64           `json:"session_id"`
+	TurnID          int64           `json:"turn_id"`
+	ControllerRunID int64           `json:"controller_run_id"`
+	CallID          string          `json:"call_id"`
+	Tool            string          `json:"tool"`
+	Arguments       json.RawMessage `json:"arguments"`
+	Message         string          `json:"message"`
+	RequestID       string          `json:"request_id"`
+	TraceID         string          `json:"trace_id"`
+	Provider        string          `json:"provider"`
+	ExternalUserID  string          `json:"external_user_id"`
+	ChatID          string          `json:"chat_id"`
+	ThreadTS        string          `json:"thread_ts"`
+}
+
+type ExecuteInternalToolResult struct {
+	OK                bool           `json:"ok"`
+	Tool              string         `json:"tool"`
+	Capability        string         `json:"capability"`
+	Content           string         `json:"content"`
+	StructuredContent map[string]any `json:"structured_content,omitempty"`
+	Error             string         `json:"error,omitempty"`
+}
+
+func resolvePhase1PiToolCapability(toolName string) (piToolMapping, bool) {
+	normalized := strings.ToLower(strings.TrimSpace(toolName))
+	for _, mapping := range phase1PiToolMappings {
+		if normalized == mapping.PiName || normalized == mapping.CapabilityKey {
+			return mapping, true
+		}
+	}
+	return piToolMapping{}, false
+}
+
+func piPhase1ToolsForWebSearchMode(webSearchMode string) []string {
+	tools := []string{
+		PiToolFeedRecent,
+		PiToolSourceLatest,
+		PiToolHistoryQuery,
+		PiToolMemoryRecall,
+	}
+	if !strings.EqualFold(strings.TrimSpace(webSearchMode), "off") {
+		tools = append(tools, PiToolWebSearch, PiToolWebExtract)
+	}
+	return tools
+}
+
+func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, input ExecuteInternalToolInput) (ExecuteInternalToolResult, error) {
+	if s == nil {
+		return ExecuteInternalToolResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_service_unavailable", "agent service is unavailable", "service.agent_pi_tools.execute", true, nil)
+	}
+	if input.UserID < 1 {
+		return ExecuteInternalToolResult{}, fmt.Errorf("%w: user_id is required", domain.ErrInvalidInput)
+	}
+	mapping, allowed := resolvePhase1PiToolCapability(input.Tool)
+	if !allowed {
+		return ExecuteInternalToolResult{}, domain.NewAppError(domain.ErrorKindForbidden, "agent_internal_tool_forbidden", fmt.Sprintf("tool %q is not enabled in Phase 1", strings.TrimSpace(input.Tool)), "service.agent_pi_tools.execute", false, nil)
+	}
+
+	registry := s.capabilityRegistry
+	if registry == nil {
+		registry = agent.NewP0CapabilityRegistry()
+	}
+	capability, ok := registry.Get(mapping.CapabilityKey)
+	if !ok {
+		return ExecuteInternalToolResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_capability_missing", fmt.Sprintf("capability %q is not registered", mapping.CapabilityKey), "service.agent_pi_tools.execute", false, nil)
+	}
+
+	rawArgs := strings.TrimSpace(string(input.Arguments))
+	if rawArgs == "" || rawArgs == "null" {
+		rawArgs = "{}"
+	}
+	if err := capability.ValidateArguments(rawArgs); err != nil {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       mapping.PiName,
+			Capability: capability.Key,
+			Content:    "参数校验失败: " + err.Error(),
+			Error:      err.Error(),
+		}, nil
+	}
+
+	provider := strings.TrimSpace(input.Provider)
+	if provider == "" {
+		provider = string(domain.AgentProviderWeb)
+	}
+	executor := s.agentCapabilityExecutor()
+	res, err := executor.CallTool(ctx, agent.MCPCallToolInput{
+		Capability:      capability,
+		Tool:            capability.MCPDescriptor(),
+		UserID:          input.UserID,
+		SessionID:       input.SessionID,
+		TurnID:          input.TurnID,
+		ControllerRunID: input.ControllerRunID,
+		Message:         strings.TrimSpace(input.Message),
+		ExternalUserID:  strings.TrimSpace(input.ExternalUserID),
+		Provider:        provider,
+		ChatID:          strings.TrimSpace(input.ChatID),
+		ThreadTS:        strings.TrimSpace(input.ThreadTS),
+		CallID:          strings.TrimSpace(input.CallID),
+		Name:            capability.Key,
+		RawArguments:    rawArgs,
+		RequestID:       strings.TrimSpace(input.RequestID),
+		TraceID:         strings.TrimSpace(input.TraceID),
+	})
+	if err != nil {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       mapping.PiName,
+			Capability: capability.Key,
+			Content:    "工具执行失败: " + err.Error(),
+			Error:      err.Error(),
+		}, nil
+	}
+
+	parts := make([]string, 0, len(res.Result.Content))
+	for _, item := range res.Result.Content {
+		if text := strings.TrimSpace(item.Text); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	joined := strings.Join(parts, "\n\n")
+	errMsg := ""
+	if res.Result.IsError {
+		errMsg = joined
+		if errMsg == "" {
+			errMsg = "tool returned error"
+		}
+	}
+	return ExecuteInternalToolResult{
+		OK:                !res.Result.IsError,
+		Tool:              mapping.PiName,
+		Capability:        capability.Key,
+		Content:           joined,
+		StructuredContent: res.Result.StructuredContent,
+		Error:             errMsg,
+	}, nil
+}
