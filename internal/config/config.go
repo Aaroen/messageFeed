@@ -46,6 +46,9 @@ const (
 	DefaultAppRole        = AppRoleAll
 
 	DefaultWorkerMetricsAddr    = "127.0.0.1:9090"
+	DefaultSourcePollInterval   = 2 * time.Second
+	DefaultBackgroundPoll       = 5 * time.Second
+	DefaultAgentPollInterval    = 2 * time.Second
 	DefaultMigrationsPath       = "migrations"
 	DefaultMigrationPhase       = "expand"
 	DefaultMigrationLockTimeout = 60 * time.Second
@@ -79,6 +82,7 @@ const (
 // 第一阶段只从环境变量读取配置，后续可以在该结构上扩展配置文件加载与合并逻辑。
 type Config struct {
 	HTTP               HTTPConfig
+	Worker             WorkerConfig
 	Runtime            RuntimeConfig
 	Migrations         MigrationConfig
 	Log                LogConfig
@@ -111,6 +115,24 @@ type HTTPConfig struct {
 
 	// WorkerMetricsAddr 仅承载 worker 的健康检查和 Prometheus 指标，不注册业务路由。
 	WorkerMetricsAddr string
+
+	// 可选内置 HTTPS 监听配置（用于 Cloudflare Tunnel 直连 HTTPS 源站而无需额外反代进程）。
+	TLSBindAddr string
+	TLSCertFile string
+	TLSKeyFile  string
+}
+
+func (cfg HTTPConfig) TLSEnabled() bool {
+	return strings.TrimSpace(cfg.TLSBindAddr) != "" &&
+		strings.TrimSpace(cfg.TLSCertFile) != "" &&
+		strings.TrimSpace(cfg.TLSKeyFile) != ""
+}
+
+// WorkerConfig 保存后台 worker 轮询周期配置。
+type WorkerConfig struct {
+	SourcePollInterval     time.Duration
+	BackgroundPollInterval time.Duration
+	AgentPollInterval      time.Duration
 }
 
 // RuntimeConfig 保存运行时身份、部署拓扑和公开访问地址。
@@ -291,6 +313,12 @@ func Load() (Config, error) {
 
 	cfg.HTTP.BindAddr = envString("BIND_ADDR", cfg.HTTP.BindAddr)
 	cfg.HTTP.WorkerMetricsAddr = envString("WORKER_METRICS_ADDR", cfg.HTTP.WorkerMetricsAddr)
+	cfg.HTTP.TLSBindAddr = envString("TLS_BIND_ADDR", cfg.HTTP.TLSBindAddr)
+	cfg.HTTP.TLSCertFile = envString("TLS_CERT_FILE", cfg.HTTP.TLSCertFile)
+	cfg.HTTP.TLSKeyFile = envString("TLS_KEY_FILE", cfg.HTTP.TLSKeyFile)
+	cfg.Worker.SourcePollInterval = envDuration("SOURCE_WORKER_POLL_INTERVAL", cfg.Worker.SourcePollInterval)
+	cfg.Worker.BackgroundPollInterval = envDuration("BACKGROUND_WORKER_POLL_INTERVAL", cfg.Worker.BackgroundPollInterval)
+	cfg.Worker.AgentPollInterval = envDuration("AGENT_WORKER_POLL_INTERVAL", cfg.Worker.AgentPollInterval)
 	cfg.Runtime.PublicBaseURL = envString("PUBLIC_BASE_URL", cfg.Runtime.PublicBaseURL)
 	cfg.Runtime.APIPublicBaseURL = envString("API_PUBLIC_BASE_URL", cfg.Runtime.APIPublicBaseURL)
 	cfg.Runtime.CORSAllowedOrigins = envStringList("CORS_ALLOWED_ORIGINS", cfg.Runtime.CORSAllowedOrigins)
@@ -373,6 +401,11 @@ func Defaults() Config {
 			BindAddr:          DefaultBindAddr,
 			WorkerMetricsAddr: DefaultWorkerMetricsAddr,
 		},
+		Worker: WorkerConfig{
+			SourcePollInterval:     DefaultSourcePollInterval,
+			BackgroundPollInterval: DefaultBackgroundPoll,
+			AgentPollInterval:      DefaultAgentPollInterval,
+		},
 		Runtime: RuntimeConfig{
 			PublicBaseURL:  DefaultPublicBaseURL,
 			AppNodeID:      DefaultAppNodeID,
@@ -425,6 +458,17 @@ func (cfg Config) Validate() error {
 	}
 	if err := validateBindAddr(cfg.HTTP.WorkerMetricsAddr); err != nil {
 		return fmt.Errorf("invalid WORKER_METRICS_ADDR %q: %w", cfg.HTTP.WorkerMetricsAddr, err)
+	}
+	if cfg.HTTP.TLSBindAddr != "" || cfg.HTTP.TLSCertFile != "" || cfg.HTTP.TLSKeyFile != "" {
+		if !cfg.HTTP.TLSEnabled() {
+			return fmt.Errorf("TLS_BIND_ADDR, TLS_CERT_FILE and TLS_KEY_FILE must all be set when TLS is enabled")
+		}
+		if err := validateBindAddr(cfg.HTTP.TLSBindAddr); err != nil {
+			return fmt.Errorf("invalid TLS_BIND_ADDR %q: %w", cfg.HTTP.TLSBindAddr, err)
+		}
+	}
+	if cfg.Worker.SourcePollInterval <= 0 || cfg.Worker.BackgroundPollInterval <= 0 || cfg.Worker.AgentPollInterval <= 0 {
+		return fmt.Errorf("worker poll intervals must be positive")
 	}
 
 	publicBaseURL, err := url.Parse(cfg.Runtime.PublicBaseURL)
@@ -743,18 +787,20 @@ func envFloat(key string, fallback float64) float64 {
 	return value
 }
 
-// envDuration 读取时长环境变量（秒），并在变量为空或解析失败时返回默认值。
+// envDuration 读取时长环境变量（支持整数秒或 Go duration 字符串，如 "15s"、"15m"），并在变量为空或解析失败时返回默认值。
 func envDuration(key string, fallback time.Duration) time.Duration {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
 		return fallback
 	}
 
-	seconds, err := strconv.Atoi(raw)
-	if err != nil {
-		return fallback
+	if seconds, err := strconv.Atoi(raw); err == nil {
+		return time.Duration(seconds) * time.Second
 	}
-	return time.Duration(seconds) * time.Second
+	if parsed, err := time.ParseDuration(raw); err == nil {
+		return parsed
+	}
+	return fallback
 }
 
 // validateBindAddr 校验监听地址必须符合 host:port 形式，并显式限制端口范围。

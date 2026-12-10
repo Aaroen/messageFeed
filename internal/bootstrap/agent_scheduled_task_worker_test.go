@@ -32,7 +32,7 @@ func TestRunAgentScheduledTaskWorkerProcessesOneTick(t *testing.T) {
 	worker := service.NewAgentScheduledTaskWorkerService(store, service.WithAgentScheduleEvalNow(func() time.Time { return now }))
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	runAgentScheduledTaskWorker(ctx, logger, "node-a", worker)
+	runAgentScheduledTaskWorker(ctx, logger, "node-a", worker, 5*time.Second)
 
 	if len(store.runs) != 1 || store.runs[0].Status != domain.AgentRunStatusSucceeded {
 		t.Fatalf("runs = %#v", store.runs)

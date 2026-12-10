@@ -323,3 +323,40 @@ func TestLoadSplitFrontendBackendConfig(t *testing.T) {
 		t.Fatalf("SessionCookieDomain = %q", cfg.Auth.SessionCookieDomain)
 	}
 }
+
+func TestLoadWorkerIntervalsAndTLSConfig(t *testing.T) {
+	t.Setenv("SOURCE_WORKER_POLL_INTERVAL", "15s")
+	t.Setenv("BACKGROUND_WORKER_POLL_INTERVAL", "20s")
+	t.Setenv("AGENT_WORKER_POLL_INTERVAL", "3")
+	t.Setenv("EDGE_SNAPSHOT_INTERVAL", "15m")
+	t.Setenv("TLS_BIND_ADDR", "127.0.0.1:8443")
+	t.Setenv("TLS_CERT_FILE", "/tmp/cert.pem")
+	t.Setenv("TLS_KEY_FILE", "/tmp/key.pem")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Worker.SourcePollInterval.Seconds() != 15 {
+		t.Fatalf("SourcePollInterval = %s, want 15s", cfg.Worker.SourcePollInterval)
+	}
+	if cfg.Worker.BackgroundPollInterval.Seconds() != 20 {
+		t.Fatalf("BackgroundPollInterval = %s, want 20s", cfg.Worker.BackgroundPollInterval)
+	}
+	if cfg.Worker.AgentPollInterval.Seconds() != 3 {
+		t.Fatalf("AgentPollInterval = %s, want 3s", cfg.Worker.AgentPollInterval)
+	}
+	if cfg.EdgeSnapshotInterval.Minutes() != 15 {
+		t.Fatalf("EdgeSnapshotInterval = %s, want 15m", cfg.EdgeSnapshotInterval)
+	}
+	if !cfg.HTTP.TLSEnabled() {
+		t.Fatal("HTTP.TLSEnabled() = false, want true")
+	}
+}
+
+func TestLoadRejectsPartialTLSConfig(t *testing.T) {
+	t.Setenv("TLS_BIND_ADDR", "127.0.0.1:8443")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() error = nil, want incomplete TLS config error")
+	}
+}

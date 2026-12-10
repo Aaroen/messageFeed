@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -29,10 +30,16 @@ type searxngSearchProvider struct {
 }
 
 func newSearXNGSearchProvider(baseURL string) *searxngSearchProvider {
+	transport := &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: 1500 * time.Millisecond}).DialContext,
+		TLSHandshakeTimeout:   2 * time.Second,
+		ResponseHeaderTimeout: 4 * time.Second,
+	}
 	return &searxngSearchProvider{
 		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		httpClient: &http.Client{
-			Timeout: 12 * time.Second,
+			Timeout:   5 * time.Second,
+			Transport: transport,
 		},
 	}
 }

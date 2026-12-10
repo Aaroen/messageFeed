@@ -82,6 +82,21 @@ func TestNewAPIApplicationDoesNotConstructWorkerOperations(t *testing.T) {
 	}
 }
 
+func TestNewAPIApplicationConstructsOptionalTLSServer(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Runtime.AppRole = config.AppRoleAPI
+	cfg.HTTP.TLSBindAddr = "127.0.0.1:18443"
+	cfg.HTTP.TLSCertFile = "/tmp/cert.pem"
+	cfg.HTTP.TLSKeyFile = "/tmp/key.pem"
+	app, err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if app.tlsServer == nil || app.tlsServer.Addr != "127.0.0.1:18443" {
+		t.Fatalf("tlsServer = %#v, want 127.0.0.1:18443", app.tlsServer)
+	}
+}
+
 func TestWorkerOperationsHandlerExposesOnlyOperationalEndpoints(t *testing.T) {
 	var ready atomic.Bool
 	handler := newWorkerOperationsHandler(config.AppRoleSourceWorker, &ready, nil)

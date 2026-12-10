@@ -74,8 +74,12 @@ func TestEdgeSnapshotPublisherUploadsBothKindsAndTruncatesHTML(t *testing.T) {
 	)
 	pub.now = func() time.Time { return now }
 
-	if err := pub.PublishOnce(context.Background()); err != nil {
-		t.Fatalf("PublishOnce() error = %v", err)
+	summary, err := pub.PublishDetailed(context.Background())
+	if err != nil {
+		t.Fatalf("PublishDetailed() error = %v", err)
+	}
+	if summary.RecommendationsCount != 1 || summary.SubscriptionsCount != 1 {
+		t.Fatalf("unexpected PublishDetailed summary: %#v", summary)
 	}
 
 	mu.Lock()

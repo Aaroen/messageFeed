@@ -94,9 +94,20 @@ func (p *EdgeSnapshotPublisher) Enabled() bool {
 	return p != nil && p.baseURL != "" && p.token != "" && p.httpClient != nil
 }
 
+type EdgeSnapshotSummary struct {
+	RecommendationsCount int
+	SubscriptionsCount   int
+}
+
 func (p *EdgeSnapshotPublisher) PublishOnce(ctx context.Context) error {
+	_, err := p.PublishDetailed(ctx)
+	return err
+}
+
+func (p *EdgeSnapshotPublisher) PublishDetailed(ctx context.Context) (EdgeSnapshotSummary, error) {
+	var summary EdgeSnapshotSummary
 	if !p.Enabled() {
-		return nil
+		return summary, nil
 	}
 	if p.recommendations != nil {
 		recResult, err := p.recommendations.ListRecommendations(ctx, ListRecommendationsInput{
@@ -104,11 +115,12 @@ func (p *EdgeSnapshotPublisher) PublishOnce(ctx context.Context) error {
 			Order: "desc",
 		})
 		if err != nil {
-			return fmt.Errorf("list recommendations for edge snapshot: %w", err)
+			return summary, fmt.Errorf("list recommendations for edge snapshot: %w", err)
 		}
 		if err := p.putSnapshot(ctx, "recommendations", recResult.Total, recResult.Items); err != nil {
-			return err
+			return summary, err
 		}
+		summary.RecommendationsCount = len(recResult.Items)
 	}
 	if p.timeline != nil {
 		subResult, err := p.timeline.ListItems(ctx, ListItemsInput{
@@ -116,13 +128,14 @@ func (p *EdgeSnapshotPublisher) PublishOnce(ctx context.Context) error {
 			Order: "desc",
 		})
 		if err != nil {
-			return fmt.Errorf("list timeline for edge snapshot: %w", err)
+			return summary, fmt.Errorf("list timeline for edge snapshot: %w", err)
 		}
 		if err := p.putSnapshot(ctx, "subscriptions", subResult.Total, subResult.Items); err != nil {
-			return err
+			return summary, err
 		}
+		summary.SubscriptionsCount = len(subResult.Items)
 	}
-	return nil
+	return summary, nil
 }
 
 func (p *EdgeSnapshotPublisher) putSnapshot(ctx context.Context, kind string, total int64, items []domain.Item) error {

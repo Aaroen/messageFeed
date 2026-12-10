@@ -50,7 +50,18 @@ export async function onRequestGet(context: SnapshotRequestContext): Promise<Res
     status: 200,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'public, max-age=60',
+      'Cache-Control': 'public, max-age=60, stale-while-revalidate=300',
+      'Vary': 'Accept-Encoding',
+      'X-Snapshot-Kind': kind,
+    },
+  })
+}
+
+export async function onRequestOptions(): Promise<Response> {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      Allow: 'GET, PUT, OPTIONS',
     },
   })
 }

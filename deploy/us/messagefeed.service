@@ -1,0 +1,22 @@
+[Unit]
+Description=messageFeed Single-Binary Backend & Workers
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aroen
+Group=aroen
+WorkingDirectory=/opt/messagefeed
+EnvironmentFile=/etc/messagefeed/env
+ExecStart=/opt/messagefeed/messagefeed
+Restart=on-failure
+RestartSec=5s
+MemoryHigh=160M
+MemoryMax=220M
+OOMScoreAdjust=300
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

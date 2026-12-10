@@ -22,6 +22,7 @@ type Application struct {
 	database         *gorm.DB
 	dependencies     dependencies
 	apiServer        *http.Server
+	tlsServer        *http.Server
 	operationsServer *http.Server
 	ready            atomic.Bool
 	migrations       MigrationRunner
@@ -98,6 +99,9 @@ func New(cfg config.Config, logger *slog.Logger, options ...Option) (*Applicatio
 	}
 	if plan.API {
 		application.apiServer = &http.Server{Addr: cfg.HTTP.BindAddr, Handler: application.dependencies.router, ReadHeaderTimeout: 5 * time.Second}
+		if cfg.HTTP.TLSEnabled() {
+			application.tlsServer = &http.Server{Addr: cfg.HTTP.TLSBindAddr, Handler: application.dependencies.router, ReadHeaderTimeout: 5 * time.Second}
+		}
 	}
 	if plan.HasWorkers() && !plan.API {
 		application.operationsServer = &http.Server{
@@ -138,7 +142,7 @@ func (application *Application) Run(ctx context.Context) error {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 3)
 	var waitGroup sync.WaitGroup
 
 	if application.database != nil {
@@ -148,15 +152,21 @@ func (application *Application) Run(ctx context.Context) error {
 			collectDatabaseMetrics(runCtx, application.database, application.logger)
 		}()
 	}
-	startServer := func(name string, server *http.Server) {
+	startServer := func(name string, server *http.Server, tlsCert, tlsKey string) {
 		if server == nil {
 			return
 		}
 		waitGroup.Add(1)
 		go func() {
 			defer waitGroup.Done()
-			application.logger.Info(name+" server starting", "addr", server.Addr)
-			if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			application.logger.Info(name+" server starting", "addr", server.Addr, "tls", tlsCert != "" && tlsKey != "")
+			var err error
+			if tlsCert != "" && tlsKey != "" {
+				err = server.ListenAndServeTLS(tlsCert, tlsKey)
+			} else {
+				err = server.ListenAndServe()
+			}
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
 				select {
 				case errCh <- fmt.Errorf("%s server: %w", name, err):
 				default:
@@ -164,9 +174,10 @@ func (application *Application) Run(ctx context.Context) error {
 			}
 		}()
 	}
-	startServer("api", application.apiServer)
-	startServer("worker operations", application.operationsServer)
-	startWorkerLoops(runCtx, application.logger, application.cfg.Runtime.AppNodeID, application.plan, application.dependencies.workers, &waitGroup)
+	startServer("api", application.apiServer, "", "")
+	startServer("api-tls", application.tlsServer, application.cfg.HTTP.TLSCertFile, application.cfg.HTTP.TLSKeyFile)
+	startServer("worker operations", application.operationsServer, "", "")
+	startWorkerLoops(runCtx, application.logger, application.cfg.Runtime.AppNodeID, application.plan, application.cfg.Worker, application.dependencies.workers, &waitGroup)
 	application.ready.Store(true)
 	application.logger.Info("application role started")
 
@@ -182,7 +193,7 @@ func (application *Application) Run(ctx context.Context) error {
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer shutdownCancel()
-	for name, server := range map[string]*http.Server{"api": application.apiServer, "worker operations": application.operationsServer} {
+	for name, server := range map[string]*http.Server{"api": application.apiServer, "api-tls": application.tlsServer, "worker operations": application.operationsServer} {
 		if server == nil {
 			continue
 		}

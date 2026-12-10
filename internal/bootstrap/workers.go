@@ -51,7 +51,11 @@ func (workers workerSet) validate(role config.AppRole, plan RolePlan) error {
 	return nil
 }
 
-func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, plan RolePlan, workers workerSet, waitGroup *sync.WaitGroup) {
+func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, plan RolePlan, pollCfg config.WorkerConfig, workers workerSet, waitGroup *sync.WaitGroup) {
+	sourceInterval := positiveDurationOrDefault(pollCfg.SourcePollInterval, 2*time.Second)
+	backgroundInterval := positiveDurationOrDefault(pollCfg.BackgroundPollInterval, 5*time.Second)
+	agentInterval := positiveDurationOrDefault(pollCfg.AgentPollInterval, 2*time.Second)
+
 	start := func(role config.AppRole, run func()) {
 		waitGroup.Add(1)
 		go func() {
@@ -62,7 +66,7 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 		}()
 	}
 	if plan.SourceWorker && workers.source != nil {
-		start(config.AppRoleSourceWorker, func() { runSourceSyncWorker(ctx, logger, workerID(nodeID, config.AppRoleSourceWorker), workers.source) })
+		start(config.AppRoleSourceWorker, func() { runSourceSyncWorker(ctx, logger, workerID(nodeID, config.AppRoleSourceWorker), workers.source, sourceInterval) })
 	}
 	if plan.SourceWorker && workers.edgeSnapshot != nil && workers.edgeSnapshot.Enabled() {
 		start(config.AppRoleSourceWorker, func() {
@@ -71,30 +75,31 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 	}
 	if plan.NotificationWorker && workers.notification != nil {
 		start(config.AppRoleNotificationWorker, func() {
-			runNotificationWorker(ctx, logger, workerID(nodeID, config.AppRoleNotificationWorker), workers.notification)
+			runNotificationWorker(ctx, logger, workerID(nodeID, config.AppRoleNotificationWorker), workers.notification, backgroundInterval)
 		})
 	}
 	if plan.AgentSchedulerWorker && workers.agentScheduler != nil {
 		start(config.AppRoleAgentSchedulerWorker, func() {
-			runAgentScheduledTaskWorker(ctx, logger, workerID(nodeID, config.AppRoleAgentSchedulerWorker), workers.agentScheduler)
+			runAgentScheduledTaskWorker(ctx, logger, workerID(nodeID, config.AppRoleAgentSchedulerWorker), workers.agentScheduler, backgroundInterval)
 		})
 	}
 	if plan.EmbeddingWorker && workers.embedding != nil {
 		start(config.AppRoleEmbeddingWorker, func() {
-			runAgentEmbeddingWorker(ctx, logger, workerID(nodeID, config.AppRoleEmbeddingWorker), workers.embedding)
+			runAgentEmbeddingWorker(ctx, logger, workerID(nodeID, config.AppRoleEmbeddingWorker), workers.embedding, backgroundInterval)
 		})
 	}
 	if plan.ItemEventWorker && workers.itemEvent != nil {
 		start(config.AppRoleItemEventWorker, func() {
-			runItemEventWorker(ctx, logger, workerID(nodeID, config.AppRoleItemEventWorker), workers.itemEvent)
+			runItemEventWorker(ctx, logger, workerID(nodeID, config.AppRoleItemEventWorker), workers.itemEvent, backgroundInterval)
 		})
 	}
 	if plan.AgentWorker && workers.agent != nil {
 		start(config.AppRoleAgentWorker, func() {
-			runAgentWorker(ctx, logger, workerID(nodeID, config.AppRoleAgentWorker), workers.agent)
+			runAgentWorker(ctx, logger, workerID(nodeID, config.AppRoleAgentWorker), workers.agent, agentInterval)
 		})
 		for _, operation := range []string{"memory", "delivery"} {
-			start(config.AppRoleAgentWorker, func() { runAgentTurnEffects(ctx, logger, workers.agent, operation) })
+			op := operation
+			start(config.AppRoleAgentWorker, func() { runAgentTurnEffects(ctx, logger, workers.agent, op, agentInterval) })
 		}
 		if workers.slackSocket != nil {
 			start(config.AppRoleAgentWorker, func() {
@@ -104,8 +109,15 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 	}
 }
 
-func runAgentTurnEffects(ctx context.Context, logger *slog.Logger, worker *service.AgentConversationService, operation string) {
-	ticker := time.NewTicker(2 * time.Second)
+func positiveDurationOrDefault(value, fallback time.Duration) time.Duration {
+	if value > 0 {
+		return value
+	}
+	return fallback
+}
+
+func runAgentTurnEffects(ctx context.Context, logger *slog.Logger, worker *service.AgentConversationService, operation string, pollInterval time.Duration) {
+	ticker := time.NewTicker(positiveDurationOrDefault(pollInterval, 2*time.Second))
 	defer ticker.Stop()
 	for {
 		if err := worker.RunAgentTurnEffectOnce(ctx, operation); err != nil && ctx.Err() == nil {
@@ -126,8 +138,8 @@ func workerID(nodeID string, role config.AppRole) string {
 	return nodeID + ":" + string(role)
 }
 
-func runSourceSyncWorker(ctx context.Context, logger *slog.Logger, workerID string, sourceSyncService *service.SourceSyncService) {
-	ticker := time.NewTicker(2 * time.Second)
+func runSourceSyncWorker(ctx context.Context, logger *slog.Logger, workerID string, sourceSyncService *service.SourceSyncService, pollInterval time.Duration) {
+	ticker := time.NewTicker(positiveDurationOrDefault(pollInterval, 2*time.Second))
 	defer ticker.Stop()
 
 	var lastMetricsAt time.Time
@@ -190,8 +202,8 @@ func runSourceSyncWorker(ctx context.Context, logger *slog.Logger, workerID stri
 	}
 }
 
-func runNotificationWorker(ctx context.Context, logger *slog.Logger, workerID string, workerService *service.NotificationWorkerService) {
-	ticker := time.NewTicker(5 * time.Second)
+func runNotificationWorker(ctx context.Context, logger *slog.Logger, workerID string, workerService *service.NotificationWorkerService, pollInterval time.Duration) {
+	ticker := time.NewTicker(positiveDurationOrDefault(pollInterval, 5*time.Second))
 	defer ticker.Stop()
 	for {
 		runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -210,8 +222,8 @@ func runNotificationWorker(ctx context.Context, logger *slog.Logger, workerID st
 	}
 }
 
-func runAgentScheduledTaskWorker(ctx context.Context, logger *slog.Logger, workerID string, workerService *service.AgentScheduledTaskWorkerService) {
-	ticker := time.NewTicker(5 * time.Second)
+func runAgentScheduledTaskWorker(ctx context.Context, logger *slog.Logger, workerID string, workerService *service.AgentScheduledTaskWorkerService, pollInterval time.Duration) {
+	ticker := time.NewTicker(positiveDurationOrDefault(pollInterval, 5*time.Second))
 	defer ticker.Stop()
 	for {
 		runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -230,8 +242,8 @@ func runAgentScheduledTaskWorker(ctx context.Context, logger *slog.Logger, worke
 	}
 }
 
-func runAgentEmbeddingWorker(ctx context.Context, logger *slog.Logger, workerID string, workerService *service.AgentEmbeddingWorkerService) {
-	ticker := time.NewTicker(5 * time.Second)
+func runAgentEmbeddingWorker(ctx context.Context, logger *slog.Logger, workerID string, workerService *service.AgentEmbeddingWorkerService, pollInterval time.Duration) {
+	ticker := time.NewTicker(positiveDurationOrDefault(pollInterval, 5*time.Second))
 	defer ticker.Stop()
 	for {
 		runCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
@@ -250,8 +262,8 @@ func runAgentEmbeddingWorker(ctx context.Context, logger *slog.Logger, workerID 
 	}
 }
 
-func runItemEventWorker(ctx context.Context, logger *slog.Logger, workerID string, workerService *service.ItemEventWorkerService) {
-	ticker := time.NewTicker(5 * time.Second)
+func runItemEventWorker(ctx context.Context, logger *slog.Logger, workerID string, workerService *service.ItemEventWorkerService, pollInterval time.Duration) {
+	ticker := time.NewTicker(positiveDurationOrDefault(pollInterval, 5*time.Second))
 	defer ticker.Stop()
 	for {
 		runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -270,8 +282,8 @@ func runItemEventWorker(ctx context.Context, logger *slog.Logger, workerID strin
 	}
 }
 
-func runAgentWorker(ctx context.Context, logger *slog.Logger, workerID string, workerService *service.AgentConversationService) {
-	ticker := time.NewTicker(2 * time.Second)
+func runAgentWorker(ctx context.Context, logger *slog.Logger, workerID string, workerService *service.AgentConversationService, pollInterval time.Duration) {
+	ticker := time.NewTicker(positiveDurationOrDefault(pollInterval, 2*time.Second))
 	defer ticker.Stop()
 	for {
 		runCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
@@ -331,10 +343,15 @@ func runEdgeSnapshotPublisher(ctx context.Context, logger *slog.Logger, publishe
 	publish := func() {
 		pubCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		if err := publisher.PublishOnce(pubCtx); err != nil && ctx.Err() == nil {
+		summary, err := publisher.PublishDetailed(pubCtx)
+		if err != nil && ctx.Err() == nil {
 			logger.Warn("publish edge snapshot failed", "error", err)
 		} else if err == nil {
-			logger.Info("edge feed snapshot published")
+			logger.Info(
+				"edge feed snapshot published",
+				"recommendations_count", summary.RecommendationsCount,
+				"subscriptions_count", summary.SubscriptionsCount,
+			)
 		}
 	}
 	publish()
