@@ -1,0 +1,25 @@
+[Unit]
+Description=VictoriaMetrics vmagent -> Grafana Cloud remote_write
+After=network-online.target messagefeed.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aroen
+Group=aroen
+ExecStart=/usr/local/bin/vmagent \
+  -promscrape.config=/etc/vmagent/scrape.yml \
+  -remoteWrite.url=https://prometheus-prod-49-prod-ap-northeast-0.grafana.net/api/prom/push \
+  -remoteWrite.basicAuth.username=3840661 \
+  -remoteWrite.basicAuth.passwordFile=/etc/vmagent/remote-write-password \
+  -remoteWrite.tmpDataPath=/var/lib/vmagent \
+  -httpListenAddr=127.0.0.1:8429 \
+  -memory.allowedBytes=24MB
+Restart=on-failure
+RestartSec=5s
+MemoryHigh=32M
+MemoryMax=48M
+OOMScoreAdjust=400
+
+[Install]
+WantedBy=multi-user.target

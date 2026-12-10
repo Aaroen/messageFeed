@@ -1,6 +1,6 @@
 # messageFeed on gcp-us + Supabase (B1 Architecture)
 
-Sanitized reference units and maintenance scripts for running `messageFeed` as a single static Go binary (`APP_ROLE=all`) on a low-memory Debian VM (`gcp-us`) backed by Supabase PostgreSQL (US-West Oregon) with daily backups and weekly cold archiving onto `/data/messagefeed/`.
+Sanitized reference units and maintenance scripts for running `messageFeed` as a single static Go binary (`APP_ROLE=all`) on a low-memory Debian VM (`gcp-us`) backed by Supabase PostgreSQL (US-West Oregon) with daily backups, weekly cold archiving onto `/data/messagefeed/`, and ultra-light `vmagent` metrics push to Grafana Cloud.
 
 ## Layout on `gcp-us`
 - `/opt/messagefeed/messagefeed`: statically compiled `linux/amd64` binary (`APP_ROLE=all`)
@@ -10,10 +10,9 @@ Sanitized reference units and maintenance scripts for running `messageFeed` as a
 - `/etc/messagefeed/certs/`: origin TLS certs + CA bundle for `cloudflared`
 - `/data/messagefeed/backups/`: daily `pg_dump -Fc` snapshots (30-day daily + 365-day monthly retention)
 - `/data/messagefeed/archive/`: weekly `.jsonl.zst` cold archives of `items` (>90d, excluding favorites) and `agent_audit_logs` (>30d)
+- `/etc/vmagent/scrape.yml` & `/etc/vmagent/remote-write-password`: `vmagent` config & Grafana Cloud password (`chmod 600`, not tracked in Git)
 
-## Build & Update Binary
+## One-Command Build, Deploy & Auto-Rollback
 ```bash
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/messagefeed-linux-amd64 ./cmd/api
-scp /tmp/messagefeed-linux-amd64 gcp-us:/opt/messagefeed/messagefeed.new
-ssh gcp-us "mv /opt/messagefeed/messagefeed.new /opt/messagefeed/messagefeed && chmod 755 /opt/messagefeed/messagefeed && sudo systemctl restart messagefeed"
+./deploy/us/deploy.sh
 ```

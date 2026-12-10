@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 60s
+  external_labels:
+    cluster: gcp-us
+    environment: gcp-us-b1
+
+scrape_configs:
+  - job_name: messagefeed
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["127.0.0.1:60001"]
+        labels:
+          instance: gcp-us-1
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: "(messagefeed_.*|process_resident_memory_bytes|go_memstats_alloc_bytes|go_goroutines|up)"
+        action: keep
