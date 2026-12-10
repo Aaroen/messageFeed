@@ -86,6 +86,7 @@ export interface PiSessionRuntimeOptions {
 }
 
 const BUILTIN_FORBIDDEN_TOOLS = new Set(["bash", "read", "write", "edit", "grep", "find", "ls", "powershell"]);
+export const DEFAULT_PI_USER_AGENT = "MF/1.0";
 const sessionLocks = new Map<string, Promise<void>>();
 
 export function sanitizeSessionKey(rawKey: string): string {
@@ -229,6 +230,9 @@ export async function runPiTurn(
       apiKey: req.llm.api_key,
       api: "openai-completions",
       authHeader: true,
+      headers: {
+        "User-Agent": DEFAULT_PI_USER_AGENT,
+      },
       models: [
         {
           id: req.llm.model,

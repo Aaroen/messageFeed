@@ -132,7 +132,7 @@ func (s *AgentLLMConfigService) GuestChat(ctx context.Context, clientAddress str
 		}
 	}
 	messages = append(messages, llm.ChatMessage{Role: "user", Content: input.Messages[len(input.Messages)-1].Content})
-	response, err := client.Chat(ctx, llm.ChatRequest{Messages: messages, ReasoningEffort: input.ReasoningEffort, OnEvent: emit})
+	response, err := client.Chat(ctx, llm.ChatRequest{Messages: messages, ReasoningEffort: input.ReasoningEffort, UserAgent: llm.GuestUserAgent, OnEvent: emit})
 	if err == nil && strings.TrimSpace(response.Content) == "" {
 		err = fmt.Errorf("供应商未返回回答正文")
 	}

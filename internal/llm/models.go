@@ -35,6 +35,7 @@ func FetchModels(ctx context.Context, baseURL, apiKey string) ([]Model, error) {
 	}
 	request.Header.Set("Authorization", "Bearer "+apiKey)
 	request.Header.Set("Accept", "application/json")
+	request.Header.Set("User-Agent", DefaultUserAgent)
 	client := &http.Client{Timeout: 30 * time.Second}
 	response, err := client.Do(request)
 	if err != nil {

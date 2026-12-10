@@ -7,6 +7,7 @@ import { loadMcpConfigSummary } from "./mcp.ts";
 import { WebDAVNoteAdapter } from "./notes.ts";
 import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
 import { createAgentPiServer } from "./server.ts";
+import { DEFAULT_PI_USER_AGENT, runPiTurn } from "./session.ts";
 import { createAllowedTools, createSkillReadTool, invokeGoInternalTool } from "./tools.ts";
 
 describe("phase1/2 tool allowlist and proxy", () => {
@@ -315,5 +316,63 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
       ["source_manage", "item_favorite", "note_export_markdown"],
     );
     expect(tools.map((t) => t.name)).toEqual(["source_manage", "item_favorite", "note_export_markdown"]);
+  });
+
+  test("runPiTurn sends MF/1.0 User-Agent header to upstream LLM", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "mf-pi-ua-test-"));
+    let observedUserAgent = "";
+    const mockLLM = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        observedUserAgent = req.headers.get("user-agent") || "";
+        const sse = [
+          `data: ${JSON.stringify({ id: "cmpl-ua", object: "chat.completion.chunk", created: 1, model: "test-model", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }] })}\n\n`,
+          `data: ${JSON.stringify({ id: "cmpl-ua", object: "chat.completion.chunk", created: 1, model: "test-model", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 } })}\n\n`,
+          "data: [DONE]\n\n",
+        ].join("");
+        return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+      },
+    });
+
+    try {
+      const frames: string[] = [];
+      await runPiTurn(
+        {
+          session_key: "primary:user:1",
+          session_id: 1,
+          turn_id: 1,
+          user_id: 1,
+          controller_run_id: 1,
+          channel: "web",
+          message: "ping",
+          enabled_tools: [],
+          llm: {
+            provider: "magpie",
+            base_url: `http://127.0.0.1:${mockLLM.port}/v1`,
+            api_key: "dummy",
+            model: "test-model",
+          },
+        },
+        {
+          sessionsDir: join(tmp, "sessions"),
+          agentDir: join(tmp, "agent"),
+          skillsDirs: [resolve(dirname(import.meta.dir), "skills")],
+          extensionsDirs: [resolve(dirname(import.meta.dir), "extensions")],
+          extensionsEnabled: false,
+          mcpEnabled: false,
+          defaultToolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
+          defaultInternalToken: "tok",
+        },
+        async (frame) => {
+          frames.push(frame.type);
+        },
+      );
+      expect(observedUserAgent).toBe(DEFAULT_PI_USER_AGENT);
+      expect(frames).toContain("done");
+    } finally {
+      mockLLM.stop(true);
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

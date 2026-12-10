@@ -60,6 +60,7 @@ func (c *OpenAICompatibleClient) chatWithStream(ctx context.Context, request Cha
 	httpRequest.Header.Set("Authorization", "Bearer "+c.apiKey)
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Accept", "text/event-stream")
+	httpRequest.Header.Set("User-Agent", c.requestUserAgent(request.UserAgent))
 	started := time.Now()
 	httpResponse, err := c.httpClient.Do(httpRequest)
 	if err != nil {

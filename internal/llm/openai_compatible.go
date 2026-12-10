@@ -29,6 +29,11 @@ const defaultOpenAIBaseURL = "https://api.openai.com/v1"
 const openAICompatibleChatOperation = "auto_route"
 const openAICompatibleExternalHTTPOperation = "llm_openai_compatible"
 
+const (
+	DefaultUserAgent = "MF/1.0"
+	GuestUserAgent   = "MFtmp/1.0"
+)
+
 const llmDefaultHTTPTimeout = 180 * time.Second
 const llmDefaultHTTPMaxAttempts = 6
 const llmRetryableHTTPStatusDelay = 30 * time.Second
@@ -61,6 +66,7 @@ type ChatRequest struct {
 	ReasoningEffort string
 	OutputSchema    *OutputSchema
 	SchemaLocalOnly bool
+	UserAgent       string
 	OnEvent         func(StreamEvent) error `json:"-"`
 }
 
@@ -111,6 +117,7 @@ type OpenAICompatibleConfig struct {
 	APIKey       string
 	Model        string
 	ProtocolMode string
+	UserAgent    string
 	Timeout      time.Duration
 	MaxAttempts  int
 	HTTPClient   *http.Client
@@ -121,6 +128,7 @@ type OpenAICompatibleClient struct {
 	baseURL           string
 	apiKey            string
 	model             string
+	userAgent         string
 	httpClient        *http.Client
 	protocolMode      string
 	maxAttempts       int
@@ -338,15 +346,30 @@ func NewOpenAICompatibleClient(config OpenAICompatibleConfig) (*OpenAICompatible
 			Transport: otelhttp.NewTransport(http.DefaultTransport),
 		}
 	}
+	userAgent := strings.TrimSpace(config.UserAgent)
+	if userAgent == "" {
+		userAgent = DefaultUserAgent
+	}
 	return &OpenAICompatibleClient{
 		provider:     provider,
 		baseURL:      baseURL,
 		apiKey:       apiKey,
 		model:        model,
+		userAgent:    userAgent,
 		httpClient:   httpClient,
 		protocolMode: protocolMode,
 		maxAttempts:  maxAttempts,
 	}, nil
+}
+
+func (c *OpenAICompatibleClient) requestUserAgent(override string) string {
+	if trimmed := strings.TrimSpace(override); trimmed != "" {
+		return trimmed
+	}
+	if c != nil && strings.TrimSpace(c.userAgent) != "" {
+		return strings.TrimSpace(c.userAgent)
+	}
+	return DefaultUserAgent
 }
 
 func (c *OpenAICompatibleClient) Chat(ctx context.Context, request ChatRequest) (ChatResponse, error) {
@@ -489,7 +512,7 @@ func (c *OpenAICompatibleClient) chatWithChatCompletions(ctx context.Context, re
 		return ChatResponse{}, err
 	}
 	span.SetAttributes(attribute.Int("http.request.body.size", len(body)))
-	responseBody, statusCode, err := c.doLLMHTTPRequest(ctx, "/chat/completions", body, host)
+	responseBody, statusCode, err := c.doLLMHTTPRequest(ctx, "/chat/completions", body, host, c.requestUserAgent(request.UserAgent))
 	if err != nil {
 		return ChatResponse{}, err
 	}
@@ -665,7 +688,7 @@ func (c *OpenAICompatibleClient) chatWithResponses(ctx context.Context, request 
 		return ChatResponse{}, err
 	}
 	span.SetAttributes(attribute.Int("http.request.body.size", len(body)))
-	responseBody, statusCode, err := c.doLLMHTTPRequest(ctx, "/responses", body, host)
+	responseBody, statusCode, err := c.doLLMHTTPRequest(ctx, "/responses", body, host, c.requestUserAgent(request.UserAgent))
 	if err != nil {
 		return ChatResponse{}, err
 	}
@@ -1039,7 +1062,7 @@ func recordLLMUsage(provider string, model string, inputTokens int, outputTokens
 	)
 }
 
-func (c *OpenAICompatibleClient) doLLMHTTPRequest(ctx context.Context, path string, body []byte, host string) ([]byte, int, error) {
+func (c *OpenAICompatibleClient) doLLMHTTPRequest(ctx context.Context, path string, body []byte, host string, userAgent string) ([]byte, int, error) {
 	var lastErr error
 	maxAttempts := c.maxAttempts
 	if maxAttempts < 1 {
@@ -1052,6 +1075,7 @@ func (c *OpenAICompatibleClient) doLLMHTTPRequest(ctx context.Context, path stri
 		}
 		httpRequest.Header.Set("Authorization", "Bearer "+c.apiKey)
 		httpRequest.Header.Set("Content-Type", "application/json")
+		httpRequest.Header.Set("User-Agent", userAgent)
 		httpStartedAt := time.Now()
 		httpResponse, err := c.httpClient.Do(httpRequest)
 		if err != nil {

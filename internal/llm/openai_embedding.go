@@ -211,6 +211,7 @@ func (c *OpenAICompatibleEmbeddingClient) embedOnce(ctx context.Context, input [
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
 	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("User-Agent", DefaultUserAgent)
 	httpStartedAt := time.Now()
 	httpResp, err := c.httpClient.Do(httpReq)
 	if err != nil {
