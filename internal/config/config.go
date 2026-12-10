@@ -488,7 +488,7 @@ func (cfg Config) Validate() error {
 	}
 	switch cfg.AgentEngine {
 	case "", "legacy":
-		cfg.AgentEngine = DefaultAgentEngine
+		// 默认使用 legacy 引擎
 	case "pi":
 		parsedPiURL, err := url.Parse(strings.TrimSpace(cfg.AgentPiBaseURL))
 		if err != nil || parsedPiURL.Scheme == "" || parsedPiURL.Host == "" {
