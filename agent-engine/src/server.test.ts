@@ -313,9 +313,9 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
         toolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
         internalToken: "tok",
       },
-      ["source_manage", "item_favorite", "note_export_markdown"],
+      ["source_manage", "item_favorite", "note_export_markdown", "notification_send"],
     );
-    expect(tools.map((t) => t.name)).toEqual(["source_manage", "item_favorite", "note_export_markdown"]);
+    expect(tools.map((t) => t.name)).toEqual(["source_manage", "item_favorite", "note_export_markdown", "notification_send"]);
   });
 
   test("runPiTurn sends MF/1.0 User-Agent header to upstream LLM", async () => {

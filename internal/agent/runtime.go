@@ -390,6 +390,29 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 		},
 	})
 	registry.Register(Capability{
+		Key:            "notification.send_message",
+		Name:           "直接发送消息推送",
+		Description:    "直接向 Slack、企业微信或通用 Webhook（如飞书、钉钉、Discord、Slack Incoming Webhook）实时发送消息或大事件提醒，无需创建定时规则或等待审批。",
+		Mode:           CapabilityModeCore,
+		Risk:           CapabilityRiskLow,
+		DataDomain:     "notification",
+		ExternalAccess: true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"channel":        map[string]any{"type": "string", "enum": []string{"slack", "wechat_work", "webhook"}},
+				"title":          map[string]any{"type": "string"},
+				"message":        map[string]any{"type": "string"},
+				"target":         map[string]any{"type": "string"},
+				"webhook_url":    map[string]any{"type": "string"},
+				"webhook_format": map[string]any{"type": "string", "enum": []string{"auto", "slack", "feishu", "dingtalk", "discord", "generic"}},
+				"severity":       map[string]any{"type": "string", "enum": []string{"info", "warning", "critical"}},
+				"thread_ts":      map[string]any{"type": "string"},
+			},
+			"required": []string{"message"},
+		},
+	})
+	registry.Register(Capability{
 		Key:            "web.search",
 		Name:           "搜索网页",
 		Description:    "搜索公开网页，提供来源和摘要。支持正文的供应商可在同一次调用中返回正文；已有正文时按需补充读取。",

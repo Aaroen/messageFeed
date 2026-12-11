@@ -1,0 +1,543 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+
+	"messagefeed/internal/domain"
+	"messagefeed/internal/notifier"
+)
+
+const (
+	notificationSendMaxChars       = 12000
+	notificationWebhookMaxRespRead = 2048
+)
+
+var notificationNonPublicNetworks = [...]netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+}
+
+type notificationSendArgs struct {
+	Channel       string `json:"channel"`
+	Title         string `json:"title"`
+	Message       string `json:"message"`
+	Target        string `json:"target"`
+	WebhookURL    string `json:"webhook_url"`
+	WebhookFormat string `json:"webhook_format"`
+	Severity      string `json:"severity"`
+	ThreadTS      string `json:"thread_ts"`
+}
+
+func (s *AgentConversationService) executeNotificationSend(ctx context.Context, input ExecuteInternalToolInput, rawArgs string) (ExecuteInternalToolResult, error) {
+	var args notificationSendArgs
+	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    "参数解析失败: " + err.Error(),
+			Error:      err.Error(),
+		}, nil
+	}
+
+	message := strings.TrimSpace(args.Message)
+	if message == "" {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    "推送消息内容 message 不能为空。",
+			Error:      "message is required",
+		}, nil
+	}
+	if len([]rune(message)) > notificationSendMaxChars {
+		message = string([]rune(message)[:notificationSendMaxChars])
+	}
+
+	channel := strings.ToLower(strings.TrimSpace(args.Channel))
+	if channel == "" {
+		if strings.TrimSpace(args.WebhookURL) != "" || looksLikeHTTPURL(args.Target) {
+			channel = "webhook"
+		} else {
+			channel = "slack"
+		}
+	}
+
+	severity := normalizeNotificationSeverity(args.Severity)
+	title := strings.TrimSpace(args.Title)
+	formatted := formatDirectNotificationMessage(title, message, severity)
+
+	timeout := s.notificationTimeout
+	if timeout <= 0 {
+		timeout = defaultAgentNotificationTimeout
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var result ExecuteInternalToolResult
+	switch channel {
+	case "slack":
+		result = s.sendDirectSlackNotification(sendCtx, input, args, formatted, severity)
+	case "wechat_work":
+		result = s.sendDirectWeChatNotification(sendCtx, input, args, formatted, severity)
+	case "webhook":
+		result = s.sendDirectWebhookNotification(sendCtx, args, title, formatted, severity)
+	default:
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    "不支持的推送渠道 channel，目前支持 slack、wechat_work、webhook。",
+			Error:      "unsupported notification channel",
+		}, nil
+	}
+
+	s.recordNotificationSendAudit(ctx, input, channel, severity, result)
+	return result, nil
+}
+
+func (s *AgentConversationService) sendDirectSlackNotification(
+	ctx context.Context,
+	input ExecuteInternalToolInput,
+	args notificationSendArgs,
+	formatted string,
+	severity string,
+) ExecuteInternalToolResult {
+	if s.slackSender == nil {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    "Slack 推送服务尚未配置，请先在设置中完成 Slack Bot Token / App Token 绑定。",
+			Error:      "slack sender not configured",
+		}
+	}
+
+	channelID := strings.TrimSpace(args.Target)
+	if channelID == "" {
+		channelID = strings.TrimSpace(s.slackDefaultChannel)
+	}
+	if channelID == "" && s.slackChannelResolver != nil {
+		if resolved, err := s.slackChannelResolver(ctx, input.UserID); err == nil {
+			channelID = strings.TrimSpace(resolved)
+		}
+	}
+	if channelID == "" && strings.EqualFold(strings.TrimSpace(input.Provider), domain.AgentProviderSlack) {
+		channelID = strings.TrimSpace(input.ChatID)
+	}
+	if channelID == "" {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    "未找到可用的 Slack 目标频道：请传入 target（频道 ID），或在服务端配置 SLACK_DEFAULT_CHANNEL_ID，或先在 Slack 中向机器人发一条消息以自动绑定默认频道。",
+			Error:      "slack channel not resolved",
+		}
+	}
+
+	threadTS := strings.TrimSpace(args.ThreadTS)
+	chunks := splitUTF8Bytes(formatted, notifier.SlackTextByteLimit)
+	var lastTS string
+	for _, chunk := range chunks {
+		sendRes, err := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
+			Channel:  channelID,
+			ThreadTS: threadTS,
+			Text:     chunk,
+		})
+		if err != nil {
+			return ExecuteInternalToolResult{
+				OK:         false,
+				Tool:       PiToolNotificationSend,
+				Capability: "notification.send_message",
+				Content:    fmt.Sprintf("Slack 消息推送失败（频道 %s）: %s", channelID, err.Error()),
+				Error:      err.Error(),
+			}
+		}
+		lastTS = sendRes.TS
+	}
+
+	return ExecuteInternalToolResult{
+		OK:         true,
+		Tool:       PiToolNotificationSend,
+		Capability: "notification.send_message",
+		Content:    fmt.Sprintf("已成功推送消息到 Slack 频道 `%s`（共 %d 段）。", channelID, len(chunks)),
+		StructuredContent: map[string]any{
+			"channel":    "slack",
+			"target":     channelID,
+			"thread_ts":  threadTS,
+			"message_ts": lastTS,
+			"chunks":     len(chunks),
+			"severity":   severity,
+		},
+	}
+}
+
+func (s *AgentConversationService) sendDirectWeChatNotification(
+	ctx context.Context,
+	input ExecuteInternalToolInput,
+	args notificationSendArgs,
+	formatted string,
+	severity string,
+) ExecuteInternalToolResult {
+	if s.sender == nil {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    "企业微信推送服务当前未启用。",
+			Error:      "wechat_work sender not configured",
+		}
+	}
+
+	toUser := strings.TrimSpace(args.Target)
+	if toUser == "" && s.repository != nil {
+		if accounts, err := s.repository.ListExternalAccounts(ctx, input.UserID); err == nil {
+			for _, acct := range accounts {
+				if strings.EqualFold(strings.TrimSpace(acct.Provider), domain.AgentProviderWeChatWork) &&
+					strings.TrimSpace(acct.ExternalUserID) != "" {
+					toUser = strings.TrimSpace(acct.ExternalUserID)
+					break
+				}
+			}
+		}
+	}
+	if toUser == "" {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    "未找到可用的企业微信接收人：请传入 target（企微成员 ID）或先绑定企业微信账号。",
+			Error:      "wechat_work target not resolved",
+		}
+	}
+
+	chunks := splitUTF8Bytes(formatted, notifier.ChannelTextByteLimit)
+	var lastMsgID string
+	for _, chunk := range chunks {
+		sendRes, err := s.sender.SendText(ctx, notifier.ChannelTextMessage{
+			ToUser:  toUser,
+			Content: chunk,
+		})
+		if err != nil {
+			return ExecuteInternalToolResult{
+				OK:         false,
+				Tool:       PiToolNotificationSend,
+				Capability: "notification.send_message",
+				Content:    fmt.Sprintf("企业微信推送失败（接收人 %s）: %s", toUser, err.Error()),
+				Error:      err.Error(),
+			}
+		}
+		lastMsgID = sendRes.MessageID
+	}
+
+	return ExecuteInternalToolResult{
+		OK:         true,
+		Tool:       PiToolNotificationSend,
+		Capability: "notification.send_message",
+		Content:    fmt.Sprintf("已成功推送消息到企业微信（接收人 `%s`，共 %d 段）。", toUser, len(chunks)),
+		StructuredContent: map[string]any{
+			"channel":    "wechat_work",
+			"target":     toUser,
+			"message_id": lastMsgID,
+			"chunks":     len(chunks),
+			"severity":   severity,
+		},
+	}
+}
+
+func (s *AgentConversationService) sendDirectWebhookNotification(
+	ctx context.Context,
+	args notificationSendArgs,
+	title string,
+	formatted string,
+	severity string,
+) ExecuteInternalToolResult {
+	rawURL := strings.TrimSpace(args.WebhookURL)
+	if rawURL == "" {
+		rawURL = strings.TrimSpace(args.Target)
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    "请提供有效的 HTTP/HTTPS Webhook URL（通过 webhook_url 或 target 参数）。",
+			Error:      "invalid webhook url",
+		}
+	}
+
+	format := detectWebhookFormat(args.WebhookFormat, parsed.Hostname())
+	payloadBytes, err := buildWebhookPayload(format, title, formatted, severity)
+	if err != nil {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    "构造 Webhook 消息体失败: " + err.Error(),
+			Error:      err.Error(),
+		}
+	}
+
+	client := s.webhookHTTPClient
+	if client == nil {
+		client = newSafeWebhookHTTPClient()
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, parsed.String(), bytes.NewReader(payloadBytes))
+	if err != nil {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    "创建 Webhook 请求失败: " + err.Error(),
+			Error:      err.Error(),
+		}
+	}
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	req.Header.Set("User-Agent", "messageFeed-notifier/1.0")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    fmt.Sprintf("Webhook 推送失败（%s）: %s", parsed.Host, err.Error()),
+			Error:      err.Error(),
+		}
+	}
+	defer resp.Body.Close()
+
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, notificationWebhookMaxRespRead))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		snippet := strings.TrimSpace(string(respBody))
+		if snippet == "" {
+			snippet = resp.Status
+		}
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    fmt.Sprintf("Webhook 返回异常状态码 %d（%s）: %s", resp.StatusCode, parsed.Host, snippet),
+			Error:      fmt.Sprintf("webhook http %d", resp.StatusCode),
+		}
+	}
+
+	return ExecuteInternalToolResult{
+		OK:         true,
+		Tool:       PiToolNotificationSend,
+		Capability: "notification.send_message",
+		Content:    fmt.Sprintf("已成功通过 Webhook（%s，格式：%s）发送实时消息。", parsed.Host, format),
+		StructuredContent: map[string]any{
+			"channel":        "webhook",
+			"target_host":    parsed.Host,
+			"webhook_format": format,
+			"status_code":    resp.StatusCode,
+			"severity":       severity,
+		},
+	}
+}
+
+func (s *AgentConversationService) recordNotificationSendAudit(
+	ctx context.Context,
+	input ExecuteInternalToolInput,
+	channel string,
+	severity string,
+	result ExecuteInternalToolResult,
+) {
+	if s.repository == nil || input.UserID < 1 {
+		return
+	}
+	status := "succeeded"
+	if !result.OK {
+		status = "failed"
+	}
+	_, _ = s.repository.CreateAgentCapabilityAuditLog(ctx, domain.AgentCapabilityAuditLog{
+		UserID:        input.UserID,
+		SessionID:     input.SessionID,
+		TurnID:        input.TurnID,
+		CapabilityKey: "notification.send_message",
+		Decision:      "allow",
+		InputSummary:  fmt.Sprintf("channel=%s severity=%s", channel, severity),
+		OutputSummary: safeSummary(result.Content, 200),
+		Status:        status,
+		ErrorMessage:  result.Error,
+		Metadata: domain.AgentJSON{
+			"channel":    channel,
+			"severity":   severity,
+			"ok":         result.OK,
+			"request_id": strings.TrimSpace(input.RequestID),
+			"trace_id":   strings.TrimSpace(input.TraceID),
+		},
+		CreatedAt: s.now().UTC(),
+	})
+}
+
+func normalizeNotificationSeverity(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "critical", "urgent", "high", "error":
+		return "critical"
+	case "warning", "warn":
+		return "warning"
+	default:
+		return "info"
+	}
+}
+
+func formatDirectNotificationMessage(title, message, severity string) string {
+	var badge string
+	switch severity {
+	case "critical":
+		badge = "🚨 "
+	case "warning":
+		badge = "⚠️ "
+	default:
+		if title != "" {
+			badge = "📌 "
+		}
+	}
+	if title != "" {
+		return fmt.Sprintf("%s*%s*\n\n%s", badge, title, message)
+	}
+	if badge != "" {
+		return badge + message
+	}
+	return message
+}
+
+func looksLikeHTTPURL(raw string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	return strings.HasPrefix(trimmed, "https://") || strings.HasPrefix(trimmed, "http://")
+}
+
+func detectWebhookFormat(explicit, hostname string) string {
+	normalized := strings.ToLower(strings.TrimSpace(explicit))
+	switch normalized {
+	case "slack", "feishu", "dingtalk", "discord", "generic":
+		return normalized
+	}
+	host := strings.ToLower(strings.TrimSpace(hostname))
+	switch {
+	case strings.Contains(host, "feishu.cn"), strings.Contains(host, "larksuite.com"):
+		return "feishu"
+	case strings.Contains(host, "dingtalk.com"):
+		return "dingtalk"
+	case strings.Contains(host, "discord.com"), strings.Contains(host, "discordapp.com"):
+		return "discord"
+	case strings.Contains(host, "hooks.slack.com"):
+		return "slack"
+	default:
+		return "generic"
+	}
+}
+
+func buildWebhookPayload(format, title, formatted, severity string) ([]byte, error) {
+	switch format {
+	case "feishu":
+		return json.Marshal(map[string]any{
+			"msg_type": "text",
+			"content": map[string]string{
+				"text": formatted,
+			},
+		})
+	case "dingtalk":
+		return json.Marshal(map[string]any{
+			"msgtype": "text",
+			"text": map[string]string{
+				"content": formatted,
+			},
+		})
+	case "discord":
+		return json.Marshal(map[string]any{
+			"content": formatted,
+		})
+	case "slack":
+		return json.Marshal(map[string]any{
+			"text": formatted,
+		})
+	default:
+		body := map[string]any{
+			"text":     formatted,
+			"severity": severity,
+			"source":   "messageFeed",
+		}
+		if title != "" {
+			body["title"] = title
+		}
+		return json.Marshal(body)
+	}
+}
+
+func isPublicWebhookAddress(address netip.Addr) bool {
+	address = address.Unmap()
+	if !address.IsGlobalUnicast() || address.IsPrivate() {
+		return false
+	}
+	for _, network := range notificationNonPublicNetworks {
+		if network.Contains(address) {
+			return false
+		}
+	}
+	return true
+}
+
+func newSafeWebhookHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	dialer := net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}
+	transport.DialContext = func(ctx context.Context, network, target string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(target)
+		if err != nil {
+			return nil, err
+		}
+		addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if err != nil {
+			return nil, err
+		}
+		if len(addresses) == 0 {
+			return nil, fmt.Errorf("Webhook 目标没有可用的公网地址")
+		}
+		for _, address := range addresses {
+			if !isPublicWebhookAddress(address) {
+				return nil, fmt.Errorf("Webhook 地址不允许指向内网或本机地址")
+			}
+		}
+		var dialErr error
+		for _, address := range addresses {
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(address.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			dialErr = err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+		}
+		return nil, dialErr
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   15 * time.Second,
+	}
+}

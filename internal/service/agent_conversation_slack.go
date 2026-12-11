@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -23,6 +24,24 @@ type AgentSlackSender interface {
 func WithAgentConversationSlackSender(sender AgentSlackSender) AgentConversationServiceOption {
 	return func(service *AgentConversationService) {
 		service.slackSender = sender
+	}
+}
+
+func WithAgentConversationSlackDefaultChannel(channelID string) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.slackDefaultChannel = strings.TrimSpace(channelID)
+	}
+}
+
+func WithAgentConversationSlackChannelResolver(resolver func(ctx context.Context, userID int64) (string, error)) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.slackChannelResolver = resolver
+	}
+}
+
+func WithAgentConversationWebhookHTTPClient(client *http.Client) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.webhookHTTPClient = client
 	}
 }
 

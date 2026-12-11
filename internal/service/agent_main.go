@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"net/http"
 	"messagefeed/internal/agent"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/llm"
@@ -37,7 +38,10 @@ type AgentConversationService struct {
 	embeddingModel         string
 	sender                 AgentConversationSender
 	slackSender            AgentSlackSender
+	slackDefaultChannel    string
+	slackChannelResolver   func(ctx context.Context, userID int64) (string, error)
 	slackAllowedUsers      map[string]struct{}
+	webhookHTTPClient      *http.Client
 	resolver               AgentExternalAccountResolver
 	userCtx                AgentUserContextProvider
 	recentItems            AgentRecentItemsProvider

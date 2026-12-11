@@ -20,7 +20,8 @@ const (
 	PiToolProactiveRules = "proactive_rules_manage"
 	PiToolSourceManage   = "source_manage"
 	PiToolItemFavorite   = "item_favorite"
-	PiToolNoteExport     = "note_export_markdown"
+	PiToolNoteExport       = "note_export_markdown"
+	PiToolNotificationSend = "notification_send"
 )
 
 type AgentProactiveRuleManager interface {
@@ -43,6 +44,7 @@ var phase1PiToolMappings = []piToolMapping{
 	{PiName: PiToolSourceManage, CapabilityKey: "source.manage_subscription"},
 	{PiName: PiToolItemFavorite, CapabilityKey: "item.set_favorite"},
 	{PiName: PiToolNoteExport, CapabilityKey: "note.export_markdown"},
+	{PiName: PiToolNotificationSend, CapabilityKey: "notification.send_message"},
 }
 
 type ExecuteInternalToolInput struct {
@@ -99,7 +101,7 @@ func piInteractiveToolsForWebSearchMode(webSearchMode string, includeProactive b
 	if includeProactive {
 		tools = append(tools, PiToolProactiveRules)
 	}
-	tools = append(tools, PiToolSourceManage, PiToolItemFavorite, PiToolNoteExport)
+	tools = append(tools, PiToolSourceManage, PiToolItemFavorite, PiToolNoteExport, PiToolNotificationSend)
 	return tools
 }
 
@@ -172,6 +174,8 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 		return s.executeItemFavoriteApproval(ctx, input, rawArgs)
 	case PiToolNoteExport:
 		return s.executeNoteExportMarkdown(ctx, input, rawArgs)
+	case PiToolNotificationSend:
+		return s.executeNotificationSend(ctx, input, rawArgs)
 	}
 
 	provider := strings.TrimSpace(input.Provider)

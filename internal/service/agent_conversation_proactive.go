@@ -104,6 +104,7 @@ func (s *AgentConversationService) RunProactivePrimaryTurn(ctx context.Context, 
 						PiToolMemoryRecall,
 						PiToolWebSearch,
 						PiToolWebExtract,
+						PiToolNotificationSend,
 					},
 					ActiveSkill: strings.TrimSpace(input.SkillName),
 					Proactive: &AgentPiProactiveContext{
