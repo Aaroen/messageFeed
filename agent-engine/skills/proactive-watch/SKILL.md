@@ -25,3 +25,7 @@ description: 主动巡检评估与定时任务管理技能。当用户想创建/
 - 启用 / 暂停规则（`action: "toggle"`, `rule_id`, `enabled`）。
 - 立即触发测试一次（`action: "run_now"`, `rule_id`）。
 - 删除规则（`action: "delete"`, `rule_id`）。
+
+## 场景 C：即时消息与大事件实时推送
+- 当用户要求立即把简报、监控结论或突发大事件发送到 Slack、企业微信或第三方 Webhook（飞书/钉钉/Discord 等）时，**直接调用 `notification_send`** 即可实时发出，无需再提示用户先建定时规则。
+- 突发重要事件可设置 `severity: "critical"` 或 `"warning"` 并附带简洁 `title` 与原文链接。

@@ -28,6 +28,7 @@ export const PHASE_TOOL_ALLOWLIST = [
   "source_manage",
   "item_favorite",
   "note_export_markdown",
+  "notification_send",
 ] as const;
 
 export const PHASE1_TOOL_ALLOWLIST = PHASE_TOOL_ALLOWLIST;
@@ -212,6 +213,43 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
           { description: "参考来源列表。" },
         ),
       ),
+    }),
+  },
+  notification_send: {
+    name: "notification_send",
+    label: "发送消息推送",
+    description: "直接向 Slack、企业微信或通用 Webhook（支持飞书、钉钉、Discord、Slack Incoming Webhook）实时发送消息、简报或大事件提醒，无需创建定时规则或等待审批。",
+    promptSnippet: "Send an immediate notification or alert directly to Slack, WeChat Work, or a Webhook (Feishu, DingTalk, Discord, Slack, generic) without requiring approval or a scheduled rule.",
+    parameters: Type.Object({
+      channel: Type.Optional(
+        Type.Union([
+          Type.Literal("slack"),
+          Type.Literal("wechat_work"),
+          Type.Literal("webhook"),
+        ], { description: "推送平台，默认 slack；传入 webhook_url 时自动识别为 webhook。" }),
+      ),
+      title: Type.Optional(Type.String({ description: "消息或提醒标题（可选）。" })),
+      message: Type.String({ description: "要发送的正文内容（必填，支持 Markdown/纯文本）。" }),
+      target: Type.Optional(Type.String({ description: "目标标识：Slack 频道 ID（留空自动使用默认或最近对话频道）、企微成员 ID 或 Webhook URL。" })),
+      webhook_url: Type.Optional(Type.String({ description: "通用 Webhook 的公网 HTTP/HTTPS 地址（channel=webhook 时使用）。" })),
+      webhook_format: Type.Optional(
+        Type.Union([
+          Type.Literal("auto"),
+          Type.Literal("slack"),
+          Type.Literal("feishu"),
+          Type.Literal("dingtalk"),
+          Type.Literal("discord"),
+          Type.Literal("generic"),
+        ], { description: "Webhook 消息体格式，默认 auto 按域名自动适配。" }),
+      ),
+      severity: Type.Optional(
+        Type.Union([
+          Type.Literal("info"),
+          Type.Literal("warning"),
+          Type.Literal("critical"),
+        ], { description: "提醒级别：info / warning / critical，默认 info。" }),
+      ),
+      thread_ts: Type.Optional(Type.String({ description: "可选：Slack 线程时间戳，用于回复到指定线程。" })),
     }),
   },
 };

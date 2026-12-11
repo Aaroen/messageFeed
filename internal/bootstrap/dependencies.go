@@ -196,6 +196,8 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	}
 	conversationOpts = append(conversationOpts,
 		service.WithAgentConversationSlackSender(slackSettings),
+		service.WithAgentConversationSlackDefaultChannel(cfg.Slack.DefaultChannelID),
+		service.WithAgentConversationSlackChannelResolver(agentRepository.ResolveUserSlackChannel),
 		service.WithAgentConversationSlackAllowedUsers(cfg.Slack.AllowedUserIDs),
 	)
 	if plan.API {
