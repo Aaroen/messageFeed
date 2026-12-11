@@ -132,3 +132,22 @@ export function formatCompactDuration(start: string, end?: string, nowMs = Date.
   const rem = sec % 60
   return rem > 0 ? `${min}m ${rem}s` : `${min}m`
 }
+
+export function isReasoningStreamItem(item: Pick<AgentStreamItem, 'kind'>): boolean {
+  return item.kind === 'reasoning' || item.kind === 'thinking'
+}
+
+const approvalMarkdownLinkPattern = /\[[^\]]*\]\((?:https?:\/\/[^\s)]+)?\/agent\/approvals\/[A-Za-z0-9_-]{8,}[^)]*\)/g
+const approvalRawURLPattern = /(?:https?:\/\/[^\s<>()]+)?\/agent\/approvals\/[A-Za-z0-9_-]{8,}/g
+
+export function stripApprovalURLs(text: string): string {
+  if (!text) return ''
+  return text
+    .replace(approvalMarkdownLinkPattern, '')
+    .replace(approvalRawURLPattern, '')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/g, '').replace(/^(?:[-*]\s*)?[:：]\s*$/, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}

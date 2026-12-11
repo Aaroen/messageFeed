@@ -4,7 +4,7 @@ import type { AgentActivity, AgentStreamItem } from '@/api/assistant'
 import AgentComposer from '@/components/agent/AgentComposer.vue'
 import AgentReasoningStream from '@/components/agent/AgentReasoningStream.vue'
 import AgentTurnActivity from '@/components/agent/AgentTurnActivity.vue'
-import { applyStreamEvent, assistantErrorMessage, flattenRuns, liveTurnText, readableActivityText, runLabel, runRoleLabel, subagentRuns , extractApprovalTokens, formatCompactDuration } from './assistant'
+import { applyStreamEvent, assistantErrorMessage, flattenRuns, liveTurnText, readableActivityText, runLabel, runRoleLabel, subagentRuns , extractApprovalTokens, formatCompactDuration, isReasoningStreamItem, stripApprovalURLs } from './assistant'
 
 describe('助理事件与执行树', () => {
   it('以用户可读提示展示模型繁忙和核验失败', () => {
@@ -89,7 +89,7 @@ describe('助理事件与执行树', () => {
       id: index + 1, parent_run_id: 0, turn_id: 1, kind: 'model', status: 'succeeded', stage: 'planning',
       started_at: '2026-11-17T00:00:00Z', completed_at: '2026-11-17T00:00:04Z', updated_at: '2026-11-17T00:00:04Z',
     }))
-    const items = [{ run_id: 7, turn_id: 1, item_id: 'thinking', kind: 'reasoning', content: '正在制定检索计划。', stage: 'planning', name: '', phase: '', model_key: '' }] as AgentStreamItem[]
+    const items = [{ run_id: 7, turn_id: 1, item_id: 'turn-1-thinking', kind: 'thinking', content: '正在制定检索计划。', stage: 'generation', name: 'reasoning', phase: '', model_key: '' }] as AgentStreamItem[]
     const element = document.createElement('div')
     const app = createApp({ render: () => h(AgentTurnActivity, { runs, items, status: 'completed', replying: false }) })
     app.mount(element)
@@ -105,22 +105,26 @@ describe('助理事件与执行树', () => {
       trigger.click()
       await nextTick()
       expect(element.querySelector('.agy-trace-body')).toBeTruthy()
+      expect(element.textContent).toContain('正在制定检索计划。')
       const durations = element.querySelectorAll('.agy-dur')
       expect(durations.length).toBe(7)
       expect(durations[0]?.textContent).toBe('4s')
-      expect(element.textContent).not.toContain('正在制定检索计划。')
 
       const thoughtBtn = Array.from(element.querySelectorAll('.agy-step-head')).find((el) => el.textContent?.includes('模型推理过程')) as HTMLButtonElement
       expect(thoughtBtn).toBeTruthy()
       thoughtBtn.click()
       await nextTick()
-      expect(element.textContent).toContain('正在制定检索计划。')
+      expect(element.textContent).not.toContain('正在制定检索计划。')
     } finally { app.unmount() }
   })
 
-  it('从对话文本中提取去重后的审批令牌并格式化紧凑耗时', () => {
-    const text = '请确认：https://aroen.eu.cc/agent/approvals/-2EDHnoBF5KQOjcM5vb9ZbDJVLOZ8Vqhqu7oAw66xQM，重复链接 /agent/approvals/-2EDHnoBF5KQOjcM5vb9ZbDJVLOZ8Vqhqu7oAw66xQM。'
+  it('从对话文本中提取去重后的审批令牌、移除裸审批链接并识别 thinking 事件', () => {
+    const text = '请确认：\nhttps://aroen.eu.cc/agent/approvals/-2EDHnoBF5KQOjcM5vb9ZbDJVLOZ8Vqhqu7oAw66xQM\n或点击[审批链接](/agent/approvals/-2EDHnoBF5KQOjcM5vb9ZbDJVLOZ8Vqhqu7oAw66xQM)'
     expect(extractApprovalTokens(text)).toEqual(['-2EDHnoBF5KQOjcM5vb9ZbDJVLOZ8Vqhqu7oAw66xQM'])
+    expect(stripApprovalURLs(text)).not.toContain('/agent/approvals/')
+    expect(isReasoningStreamItem({ kind: 'thinking' })).toBe(true)
+    expect(isReasoningStreamItem({ kind: 'reasoning' })).toBe(true)
+    expect(isReasoningStreamItem({ kind: 'text' })).toBe(false)
     expect(formatCompactDuration('2026-12-11T10:00:00Z', '2026-12-11T10:00:47Z')).toBe('47s')
     expect(formatCompactDuration('2026-12-11T10:00:00Z', '2026-12-11T10:06:00Z')).toBe('6m')
     expect(formatCompactDuration('2026-12-11T10:00:00Z', '2026-12-11T10:02:15Z')).toBe('2m 15s')

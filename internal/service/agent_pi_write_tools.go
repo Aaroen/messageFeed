@@ -117,6 +117,9 @@ func (s *AgentConversationService) executeSourceManageApproval(ctx context.Conte
 	}
 	approvalURL := s.agentApprovalURL(token)
 	msg := fmt.Sprintf("已为「%s」生成确认链接（15 分钟内有效，审批通过后才会写入订阅）：%s", label, approvalURL)
+	if channel == domain.AgentProviderWeb || channel == "assistant" {
+		msg += "（Web 端会自动在对话中渲染可点击的确认卡片，请勿在回复正文中粘贴审批链接，只需提示用户在下方卡片直接点击批准或拒绝即可）"
+	}
 	return ExecuteInternalToolResult{
 		OK:         true,
 		Tool:       PiToolSourceManage,
@@ -186,6 +189,9 @@ func (s *AgentConversationService) executeItemFavoriteApproval(ctx context.Conte
 	}
 	approvalURL := s.agentApprovalURL(token)
 	msg := fmt.Sprintf("已为「%s」生成确认链接（15 分钟内有效，审批通过后生效）：%s", label, approvalURL)
+	if channel == domain.AgentProviderWeb || channel == "assistant" {
+		msg += "（Web 端会自动在对话中渲染可点击的确认卡片，请勿在回复正文中粘贴审批链接，只需提示用户在下方卡片直接点击批准或拒绝即可）"
+	}
 	return ExecuteInternalToolResult{
 		OK:         true,
 		Tool:       PiToolItemFavorite,

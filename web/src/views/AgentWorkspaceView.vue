@@ -20,7 +20,7 @@ import AgentContextInspector from '@/components/agent/AgentContextInspector.vue'
 import AgentInlineApprovalCard from '@/components/agent/AgentInlineApprovalCard.vue'
 import { useAssistantStore } from '@/stores/assistant'
 import { useAgentScroll } from '@/composables/useAgentScroll'
-import { assistantErrorMessage, extractApprovalTokens, flattenRuns, formatDuration, groupByTurn, isActiveStatus, liveTurnText, readableActivityText, runLabel, subagentRuns, statusLabel } from '@/utils/assistant'
+import { assistantErrorMessage, extractApprovalTokens, flattenRuns, isReasoningStreamItem, stripApprovalURLs, formatDuration, groupByTurn, isActiveStatus, liveTurnText, readableActivityText, runLabel, subagentRuns, statusLabel } from '@/utils/assistant'
 
 const store = useAssistantStore()
 const fullscreen = defineModel<boolean>('fullscreen', { default: false })
@@ -135,12 +135,21 @@ function turnText(turn: AgentTurn) {
 function turnApprovalTokens(turn: AgentTurn) {
   const seen = new Set<string>()
   const tokens: string[] = []
+  const addToken = (token: string) => {
+    const clean = token.trim()
+    if (clean && !seen.has(clean)) {
+      seen.add(clean)
+      tokens.push(clean)
+    }
+  }
   const collect = (text: string) => {
     for (const token of extractApprovalTokens(text)) {
-      if (!seen.has(token)) {
-        seen.add(token)
-        tokens.push(token)
-      }
+      addToken(token)
+    }
+  }
+  for (const item of turnItems(turn.id)) {
+    if (item.kind === 'approval') {
+      addToken(item.content || item.item_id)
     }
   }
   collect(turnText(turn))
@@ -150,6 +159,10 @@ function turnApprovalTokens(turn: AgentTurn) {
     }
   }
   return tokens
+}
+
+function turnDisplayText(turn: AgentTurn) {
+  return stripApprovalURLs(turnText(turn))
 }
 function missingAnswer(turn: AgentTurn) { return (turn.status === 'succeeded' || turn.status === 'completed') && !turn.output_text.trim() }
 function modelName(turn: AgentTurn) {
@@ -597,9 +610,9 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
           <article v-for="turn in turns" :key="turn.id" class="assistant-turn">
             <div class="assistant-user-message"><p>{{ turn.input_text }}</p></div>
             <div class="assistant-answer"><div class="assistant-answer-heading"><span class="assistant-avatar"><LayoutGrid aria-hidden="true" /></span><strong>助理</strong><small v-if="turn.model">{{ modelName(turn) }}</small></div>
-              <AgentTurnActivity v-if="turnRuns(turn.id).length || turnItems(turn.id).some((item) => item.kind === 'reasoning')" :runs="turnRuns(turn.id)" :items="turnItems(turn.id)" :status="turn.status" :replying="Boolean(turnText(turn))" :started-at="turn.started_at || turn.created_at" :completed-at="turn.finished_at" />
-              <AgentMarkdown v-if="turnText(turn)" :content="turnText(turn)" :streaming="isActiveStatus(turn.status)" />
-              <p v-else-if="missingAnswer(turn)" class="assistant-turn-error" role="alert">没有收到回答正文，请重试。</p>
+              <AgentTurnActivity v-if="turnRuns(turn.id).length || turnItems(turn.id).some(isReasoningStreamItem)" :runs="turnRuns(turn.id)" :items="turnItems(turn.id)" :status="turn.status" :replying="Boolean(turnText(turn))" :started-at="turn.started_at || turn.created_at" :completed-at="turn.finished_at" />
+              <AgentMarkdown v-if="turnDisplayText(turn)" :content="turnDisplayText(turn)" :streaming="isActiveStatus(turn.status)" />
+              <p v-else-if="missingAnswer(turn) && !turnApprovalTokens(turn).length" class="assistant-turn-error" role="alert">没有收到回答正文，请重试。</p>
               <div v-else-if="isActiveStatus(turn.status)" class="assistant-state-note" role="status"><span class="assistant-thinking-dot" />{{ turnState(turn) }}…</div>
               <AgentInlineApprovalCard v-for="token in turnApprovalTokens(turn)" :key="token" :token="token" />
               <p v-if="turn.error_message" class="assistant-turn-error" role="alert">{{ assistantErrorMessage(turn.error_message) }}</p>
