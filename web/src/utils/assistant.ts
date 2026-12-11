@@ -103,3 +103,32 @@ export function formatDuration(start: string, end?: string) {
   if (!Number.isFinite(duration)) return '—'
   return duration < 60 ? `${duration} 秒` : `${Math.floor(duration / 60)} 分 ${duration % 60} 秒`
 }
+
+const approvalURLPattern = /\/agent\/approvals\/([A-Za-z0-9_-]{8,})/g
+
+export function extractApprovalTokens(text: string): string[] {
+  if (!text) return []
+  const seen = new Set<string>()
+  const tokens: string[] = []
+  let match: RegExpExecArray | null
+  approvalURLPattern.lastIndex = 0
+  while ((match = approvalURLPattern.exec(text)) !== null) {
+    const token = match[1]?.trim()
+    if (token && !seen.has(token)) {
+      seen.add(token)
+      tokens.push(token)
+    }
+  }
+  return tokens
+}
+
+export function formatCompactDuration(start: string, end?: string, nowMs = Date.now()) {
+  const startMs = new Date(start).getTime()
+  const endMs = end ? new Date(end).getTime() : nowMs
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return ''
+  const sec = Math.max(0, Math.floor((endMs - startMs) / 1000))
+  if (sec < 60) return `${sec}s`
+  const min = Math.floor(sec / 60)
+  const rem = sec % 60
+  return rem > 0 ? `${min}m ${rem}s` : `${min}m`
+}

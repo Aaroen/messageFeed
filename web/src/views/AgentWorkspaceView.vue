@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Activity, LayoutGrid, ArrowUp, GitBranch, Globe, X, Code2, Copy, History, Square, RotateCcw, Eraser, Sparkles } from '@lucide/vue'
+import { Activity, LayoutGrid, ArrowUp, GitBranch, Globe, X, Code2, Copy, History, Square, RotateCcw, Eraser, Sparkles, MoreHorizontal } from '@lucide/vue'
 import { getAgentTurnUsage, type AgentContextItemInput, type AgentTurn, type AgentTurnUsageDetail } from '@/api/agent'
 import { cancelAgentTurn, getAgentActivity, type AgentActivity } from '@/api/assistant'
 import { formatAPIError } from '@/api/client'
@@ -17,9 +17,10 @@ import AgentSubagentList from '@/components/agent/AgentSubagentList.vue'
 import AgentTurnActivity from '@/components/agent/AgentTurnActivity.vue'
 import AgentTurnTelemetryWhisper from '@/components/agent/AgentTurnTelemetryWhisper.vue'
 import AgentContextInspector from '@/components/agent/AgentContextInspector.vue'
+import AgentInlineApprovalCard from '@/components/agent/AgentInlineApprovalCard.vue'
 import { useAssistantStore } from '@/stores/assistant'
 import { useAgentScroll } from '@/composables/useAgentScroll'
-import { assistantErrorMessage, flattenRuns, formatDuration, groupByTurn, isActiveStatus, liveTurnText, readableActivityText, runLabel, subagentRuns, statusLabel } from '@/utils/assistant'
+import { assistantErrorMessage, extractApprovalTokens, flattenRuns, formatDuration, groupByTurn, isActiveStatus, liveTurnText, readableActivityText, runLabel, subagentRuns, statusLabel } from '@/utils/assistant'
 
 const store = useAssistantStore()
 const fullscreen = defineModel<boolean>('fullscreen', { default: false })
@@ -50,6 +51,35 @@ const detailWidth = ref(340)
 const copiedTurnID = ref(0)
 const clearingContext = ref(false)
 const confirmClearContext = ref(false)
+const composerMenuOpen = ref(false)
+const composerMenuRef = ref<HTMLElement | null>(null)
+
+function closeComposerMenu() {
+  composerMenuOpen.value = false
+  confirmClearContext.value = false
+}
+
+function toggleComposerMenu() {
+  if (composerMenuOpen.value) {
+    closeComposerMenu()
+  } else {
+    composerMenuOpen.value = true
+    confirmClearContext.value = false
+  }
+}
+
+function handleDocumentPointerDown(event: PointerEvent) {
+  if (!composerMenuOpen.value) return
+  const target = event.target as Node | null
+  if (composerMenuRef.value && target && composerMenuRef.value.contains(target)) return
+  closeComposerMenu()
+}
+
+function handleDocumentKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && composerMenuOpen.value) {
+    closeComposerMenu()
+  }
+}
 const statusNotice = ref('')
 const attachedItem = ref<FeedItem | null>(null)
 const loadingAttachedItem = ref(false)
@@ -100,6 +130,26 @@ function turnRuns(turnID: number) { return runsByTurn.value.get(turnID) || [] }
 function turnText(turn: AgentTurn) {
   if (turn.output_text.trim()) return turn.output_text
   return isActiveStatus(turn.status) ? liveTurnText(turnItems(turn.id), turn.id) : ''
+}
+
+function turnApprovalTokens(turn: AgentTurn) {
+  const seen = new Set<string>()
+  const tokens: string[] = []
+  const collect = (text: string) => {
+    for (const token of extractApprovalTokens(text)) {
+      if (!seen.has(token)) {
+        seen.add(token)
+        tokens.push(token)
+      }
+    }
+  }
+  collect(turnText(turn))
+  for (const run of turnRuns(turn.id)) {
+    for (const res of run.results || []) {
+      collect(res)
+    }
+  }
+  return tokens
 }
 function missingAnswer(turn: AgentTurn) { return (turn.status === 'succeeded' || turn.status === 'completed') && !turn.output_text.trim() }
 function modelName(turn: AgentTurn) {
@@ -207,7 +257,7 @@ async function handleClearContext() {
     confirmClearContext.value = true
     return
   }
-  confirmClearContext.value = false
+  closeComposerMenu()
   clearingContext.value = true
   try {
     await store.clearContext(store.sessionID)
@@ -442,6 +492,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', handleDocumentPointerDown)
+  document.removeEventListener('keydown', handleDocumentKeydown)
   store.reset()
   ++detailVersion
   resizeCleanup?.()
@@ -469,25 +521,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
     @rename-session="handleRenameSession"
     @delete-session="handleDeleteSession"
   >
-    <template #toolbar-actions>
-      <div v-if="store.sessionID && turns.length" class="assistant-toolbar-ops">
-        <template v-if="confirmClearContext">
-          <button type="button" class="assistant-context-confirm" :disabled="clearingContext || store.active" @click="handleClearContext">{{ clearingContext ? '清空中…' : '确认清空上下文' }}</button>
-          <button type="button" class="assistant-shell-button" aria-label="取消清空上下文" @click="confirmClearContext = false"><X aria-hidden="true" /></button>
-        </template>
-        <button
-          v-else
-          type="button"
-          class="assistant-shell-button assistant-context-clear"
-          :disabled="clearingContext || store.active"
-          aria-label="清空会话上下文"
-          title="清空会话上下文"
-          @click="handleClearContext"
-        >
-          <Eraser aria-hidden="true" />
-        </button>
-      </div>
-    </template>
+
     <template #sessions-footer><router-link :to="{ name: 'agent-plans' }"><History aria-hidden="true" />任务与执行记录</router-link></template>
     <template #details>
       <div class="assistant-details-pane">
@@ -561,10 +595,11 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
           <article v-for="turn in turns" :key="turn.id" class="assistant-turn">
             <div class="assistant-user-message"><p>{{ turn.input_text }}</p></div>
             <div class="assistant-answer"><div class="assistant-answer-heading"><span class="assistant-avatar"><LayoutGrid aria-hidden="true" /></span><strong>助理</strong><small v-if="turn.model">{{ modelName(turn) }}</small></div>
-              <AgentTurnActivity v-if="turnRuns(turn.id).length || turnItems(turn.id).some((item) => item.kind === 'reasoning')" :runs="turnRuns(turn.id)" :items="turnItems(turn.id)" :status="turn.status" :replying="Boolean(turnText(turn))" />
+              <AgentTurnActivity v-if="turnRuns(turn.id).length || turnItems(turn.id).some((item) => item.kind === 'reasoning')" :runs="turnRuns(turn.id)" :items="turnItems(turn.id)" :status="turn.status" :replying="Boolean(turnText(turn))" :started-at="turn.started_at || turn.created_at" :completed-at="turn.finished_at" />
               <AgentMarkdown v-if="turnText(turn)" :content="turnText(turn)" :streaming="isActiveStatus(turn.status)" />
               <p v-else-if="missingAnswer(turn)" class="assistant-turn-error" role="alert">没有收到回答正文，请重试。</p>
               <div v-else-if="isActiveStatus(turn.status)" class="assistant-state-note" role="status"><span class="assistant-thinking-dot" />{{ turnState(turn) }}…</div>
+              <AgentInlineApprovalCard v-for="token in turnApprovalTokens(turn)" :key="token" :token="token" />
               <p v-if="turn.error_message" class="assistant-turn-error" role="alert">{{ assistantErrorMessage(turn.error_message) }}</p>
               <p v-if="turn.delivery_status === 'failed'" class="assistant-delivery-error" role="alert">回复已保存，渠道发送失败。{{ turn.delivery_error }}</p>
               <p v-else-if="turn.delivery_status === 'pending'" class="assistant-state-note">回复已保存，等待渠道发送。</p>
@@ -613,6 +648,38 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
               <Globe aria-hidden="true" />
               <span>{{ webSearchLabel }}</span>
             </button>
+            <div v-if="store.sessionID && turns.length" ref="composerMenuRef" class="assistant-composer-menu">
+              <button
+                type="button"
+                class="assistant-composer-more"
+                :class="{ 'is-open': composerMenuOpen }"
+                :disabled="clearingContext || store.active"
+                :aria-expanded="composerMenuOpen"
+                aria-haspopup="menu"
+                aria-label="更多会话操作"
+                title="更多会话操作"
+                @click="toggleComposerMenu"
+              >
+                <MoreHorizontal aria-hidden="true" />
+              </button>
+              <div v-if="composerMenuOpen" class="assistant-composer-popover" role="menu">
+                <div class="assistant-popover-label">会话上下文</div>
+                <div v-if="confirmClearContext" class="assistant-popover-confirm">
+                  <p>确认清空当前上下文？模型将不再携带以上历史，但聊天记录会保留。</p>
+                  <div class="assistant-popover-confirm-actions">
+                    <button type="button" class="assistant-popover-cancel" @click="confirmClearContext = false">取消</button>
+                    <button type="button" class="assistant-popover-danger" :disabled="clearingContext || store.active" @click="handleClearContext">{{ clearingContext ? '清空中…' : '确认清空' }}</button>
+                  </div>
+                </div>
+                <button v-else type="button" class="assistant-popover-item is-danger" role="menuitem" :disabled="clearingContext || store.active" @click="handleClearContext">
+                  <Eraser aria-hidden="true" />
+                  <span>
+                    <strong>清空会话上下文</strong>
+                    <small>保留消息记录，后续从新上下文开始</small>
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
           <button v-if="store.active" type="button" class="assistant-send-button stop" :disabled="stopping || latestTurn?.cancel_requested" aria-label="停止当前任务" @click="stopTurn"><Square /></button>
           <button v-else type="submit" class="assistant-send-button" :disabled="!draft.trim() || store.sending || !store.selectedModel" aria-label="发送消息"><ArrowUp /></button>
@@ -624,8 +691,26 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 
 <style scoped>
 .assistant-auth-loading { padding: 24px; color: var(--mf-text-muted); font-size: 14px; }
-.assistant-toolbar-ops { display: inline-flex; align-items: center; gap: 4px; flex: none; }
-.assistant-context-confirm { border: 1px solid var(--mf-warning-border); background: var(--mf-warning-bg); color: var(--mf-warning); border-radius: 6px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.assistant-composer-menu { position: relative; display: inline-flex; align-items: center; }
+.assistant-composer-more { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--mf-text-muted); cursor: pointer; transition: background 0.14s, color 0.14s, border-color 0.14s; }
+.assistant-composer-more:hover:not(:disabled), .assistant-composer-more.is-open { background: color-mix(in oklab, var(--mf-surface-muted) 75%, transparent); color: var(--mf-text); border-color: var(--mf-border); }
+.assistant-composer-more:disabled { opacity: 0.4; cursor: not-allowed; }
+.assistant-composer-more svg { width: 15px; height: 15px; }
+.assistant-composer-popover { position: absolute; bottom: calc(100% + 8px); left: 0; width: 244px; padding: 6px; border-radius: 10px; border: 1px solid var(--mf-border); background: var(--mf-surface); box-shadow: 0 10px 28px rgb(0 0 0 / 32%); z-index: 30; display: grid; gap: 4px; }
+.assistant-popover-label { padding: 3px 8px; font-size: 11px; color: var(--mf-text-muted); }
+.assistant-popover-item { display: flex; align-items: flex-start; gap: 8px; width: 100%; border: 0; border-radius: 7px; padding: 8px; background: transparent; color: var(--mf-text); text-align: left; cursor: pointer; }
+.assistant-popover-item:hover:not(:disabled) { background: color-mix(in oklab, var(--mf-surface-muted) 70%, transparent); }
+.assistant-popover-item svg { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+.assistant-popover-item strong { display: block; font-size: 12.5px; font-weight: 550; line-height: 1.3; }
+.assistant-popover-item small { display: block; margin-top: 2px; font-size: 11px; color: var(--mf-text-muted); line-height: 1.35; }
+.assistant-popover-item.is-danger svg, .assistant-popover-item.is-danger strong { color: #f85149; }
+.assistant-popover-confirm { padding: 8px; border-radius: 7px; background: rgba(248, 81, 73, 0.1); border: 1px solid rgba(248, 81, 73, 0.25); display: grid; gap: 8px; }
+.assistant-popover-confirm p { margin: 0; font-size: 12px; color: #f85149; line-height: 1.45; }
+.assistant-popover-confirm-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.assistant-popover-cancel { border: 1px solid var(--mf-border); border-radius: 6px; background: transparent; color: var(--mf-text-muted); padding: 3px 9px; font-size: 11.5px; cursor: pointer; }
+.assistant-popover-cancel:hover { color: var(--mf-text); }
+.assistant-popover-danger { border: 0; border-radius: 6px; background: #f85149; color: #fff; padding: 3px 10px; font-size: 11.5px; font-weight: 550; cursor: pointer; }
+.assistant-popover-danger:disabled { opacity: 0.5; cursor: not-allowed; }
 .assistant-icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; background: transparent; padding: 6px 8px; border-radius: 6px; color: var(--mf-text-muted); cursor: pointer; font-size: 14px; }
 .assistant-icon-button:hover:not(:disabled) { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); }
 .assistant-icon-button:disabled { opacity: .45; cursor: default; }

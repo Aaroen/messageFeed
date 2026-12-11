@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"messagefeed/internal/domain"
+	"strings"
 	"testing"
 	"time"
 )
@@ -159,4 +160,145 @@ func (s *fakeAgentApprovalStore) CreateAuditLog(_ context.Context, log domain.Ag
 func (s *fakeAgentApprovalStore) SaveXApprovalOutcome(_ context.Context, approval domain.AgentApproval) error {
 	s.approval.Metadata = cloneApprovalMetadata(approval.Metadata)
 	return nil
+}
+
+type fakeConflictApprovalSourceWriter struct {
+	sources      []domain.Source
+	createErr    error
+	updatedInput UpdateSourceInput
+	updateCalls  int
+}
+
+func (f *fakeConflictApprovalSourceWriter) CreateSource(_ context.Context, input CreateSourceInput) (domain.Source, error) {
+	if f.createErr != nil {
+		return domain.Source{}, f.createErr
+	}
+	return domain.Source{ID: 99, UserID: input.UserID, Name: input.Name, URL: input.URL, Tags: input.Tags, Status: domain.SourceStatusActive}, nil
+}
+
+func (f *fakeConflictApprovalSourceWriter) ListSources(_ context.Context, _ int64) ([]domain.Source, error) {
+	return f.sources, nil
+}
+
+func (f *fakeConflictApprovalSourceWriter) UpdateSource(_ context.Context, input UpdateSourceInput) (domain.Source, error) {
+	f.updateCalls++
+	f.updatedInput = input
+	for i := range f.sources {
+		if f.sources[i].ID == input.ID {
+			if input.Status != nil {
+				f.sources[i].Status = *input.Status
+			}
+			if input.Tags != nil {
+				f.sources[i].Tags = append([]string(nil), (*input.Tags)...)
+			}
+			return f.sources[i], nil
+		}
+	}
+	return domain.Source{}, domain.ErrNotFound
+}
+
+func TestAgentApprovalServiceAddSourceConflictReactivatesAndMergesCategory(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	normURL, _, err := NormalizeSourceURL("https://sspai.com/feed")
+	if err != nil {
+		t.Fatalf("NormalizeSourceURL() error = %v", err)
+	}
+	store := &fakeAgentApprovalStore{
+		approval: domain.AgentApproval{
+			ID:                42,
+			UserID:            7,
+			ApprovalTokenHash: hashSecret("tok-conflict"),
+			Channel:           "web",
+			Status:            domain.AgentApprovalStatusPending,
+			ExpiresAt:         now.Add(15 * time.Minute),
+			Metadata: domain.AgentJSON{
+				"write_action": "source.manage_subscription",
+				"action":       "add",
+				"name":         "少数派",
+				"url":          "https://sspai.com/feed",
+				"category":     "数字生活",
+			},
+		},
+	}
+	writer := &fakeConflictApprovalSourceWriter{
+		createErr: domain.ErrConflict,
+		sources: []domain.Source{
+			{
+				ID:            14,
+				UserID:        7,
+				Name:          "少数派",
+				URL:           "https://sspai.com/feed",
+				NormalizedURL: normURL,
+				Status:        domain.SourceStatusInactive,
+				Tags:          []string{"科技"},
+			},
+		},
+	}
+	svc := NewAgentApprovalService(store, WithAgentApprovalNow(func() time.Time { return now }), WithAgentApprovalSourceWriter(writer))
+
+	detail, err := svc.Decide(context.Background(), 7, "tok-conflict", AgentApprovalDecisionInput{Decision: "approve"})
+	if err != nil {
+		t.Fatalf("Decide() error = %v", err)
+	}
+	if detail.Metadata["write_execution"] != "succeeded" {
+		t.Fatalf("write_execution = %v, want succeeded (msg=%v)", detail.Metadata["write_execution"], detail.Metadata["write_message"])
+	}
+	if writer.updateCalls != 1 {
+		t.Fatalf("updateCalls = %d, want 1", writer.updateCalls)
+	}
+	if writer.sources[0].Status != domain.SourceStatusActive {
+		t.Fatalf("source status = %q, want active", writer.sources[0].Status)
+	}
+	msg, _ := detail.Metadata["write_message"].(string)
+	if !strings.Contains(msg, "重新启用") || !strings.Contains(msg, "数字生活") {
+		t.Fatalf("write_message = %q, want reactivation + category merge message", msg)
+	}
+}
+
+func TestAgentApprovalServiceAddSourceConflictAlreadyActiveIsIdempotent(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	normURL, _, _ := NormalizeSourceURL("https://sspai.com/feed")
+	store := &fakeAgentApprovalStore{
+		approval: domain.AgentApproval{
+			ID:                43,
+			UserID:            7,
+			ApprovalTokenHash: hashSecret("tok-active"),
+			Channel:           "web",
+			Status:            domain.AgentApprovalStatusPending,
+			ExpiresAt:         now.Add(15 * time.Minute),
+			Metadata: domain.AgentJSON{
+				"write_action": "source.manage_subscription",
+				"action":       "add",
+				"name":         "少数派",
+				"url":          "https://sspai.com/feed",
+				"category":     "数字生活",
+			},
+		},
+	}
+	writer := &fakeConflictApprovalSourceWriter{
+		createErr: domain.ErrConflict,
+		sources: []domain.Source{
+			{
+				ID:            14,
+				UserID:        7,
+				Name:          "少数派",
+				URL:           "https://sspai.com/feed",
+				NormalizedURL: normURL,
+				Status:        domain.SourceStatusActive,
+				Tags:          []string{"数字生活"},
+			},
+		},
+	}
+	svc := NewAgentApprovalService(store, WithAgentApprovalNow(func() time.Time { return now }), WithAgentApprovalSourceWriter(writer))
+
+	detail, err := svc.Decide(context.Background(), 7, "tok-active", AgentApprovalDecisionInput{Decision: "approve"})
+	if err != nil {
+		t.Fatalf("Decide() error = %v", err)
+	}
+	if detail.Metadata["write_execution"] != "succeeded" {
+		t.Fatalf("write_execution = %v, want succeeded", detail.Metadata["write_execution"])
+	}
+	if writer.updateCalls != 0 {
+		t.Fatalf("updateCalls = %d, want 0", writer.updateCalls)
+	}
 }
