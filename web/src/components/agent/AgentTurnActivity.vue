@@ -8,6 +8,7 @@ import {
   flattenRuns,
   formatCompactDuration,
   isActiveStatus,
+  isReasoningStreamItem,
   readableActivityText,
   runLabel,
   runRoleLabel,
@@ -25,7 +26,7 @@ const props = defineProps<{
 }>()
 
 const traceOpen = ref(false)
-const thoughtOpen = ref(false)
+const thoughtOpen = ref(true)
 const groupOpen = ref(true)
 const expandedRunIDs = ref<Record<number, boolean>>({})
 const detailCache = ref<Record<number, AgentActivity>>({})
@@ -44,7 +45,7 @@ const activityTree = computed(() => flattenRuns(activities.value))
 
 const reasoning = computed(() =>
   props.items
-    .filter((item) => item.kind === 'reasoning' && item.content && !privateStages.includes(item.stage))
+    .filter((item) => isReasoningStreamItem(item) && item.content && !privateStages.includes(item.stage))
     .map((item) => readableActivityText(item.content))
     .filter(Boolean)
     .join('\n\n'),

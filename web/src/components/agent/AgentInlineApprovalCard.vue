@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { Check, ExternalLink, RefreshCw, ShieldAlert, ShieldCheck, X } from '@lucide/vue'
+import { Check, RefreshCw, ShieldAlert, ShieldCheck, X } from '@lucide/vue'
 import {
   approveAgentApproval,
   getAgentApproval,
@@ -221,10 +221,7 @@ onMounted(() => {
     </div>
 
     <footer class="inline-approval-foot">
-      <router-link :to="`/agent/approvals/${token}`" class="inline-approval-link" target="_blank" rel="noopener">
-        <span>详情页</span>
-        <ExternalLink aria-hidden="true" />
-      </router-link>
+      <span class="inline-approval-note">{{ canDecide ? '对话内直接确认' : '已同步至当前会话' }}</span>
       <div class="inline-approval-actions">
         <button
           type="button"
@@ -433,20 +430,9 @@ onMounted(() => {
   border-top: 1px solid color-mix(in oklab, var(--mf-border) 75%, transparent);
   background: color-mix(in oklab, var(--mf-surface-muted) 24%, transparent);
 }
-.inline-approval-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.inline-approval-note {
   font-size: 11.5px;
   color: var(--mf-text-muted);
-  text-decoration: none;
-}
-.inline-approval-link:hover {
-  color: var(--mf-text);
-}
-.inline-approval-link svg {
-  width: 12px;
-  height: 12px;
 }
 
 .inline-approval-actions {

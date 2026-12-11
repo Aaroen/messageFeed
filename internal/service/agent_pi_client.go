@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -23,6 +24,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
+
+var approvalTokenPattern = regexp.MustCompile(`/agent/approvals/([A-Za-z0-9_-]{8,})`)
 
 var errPiEngineFallback = errors.New("agent pi engine fallback")
 
@@ -593,7 +596,7 @@ func (s *AgentConversationService) processPiEngineTurn(
 			now := s.now().UTC()
 			seq++
 			sVal := seq
-			appendEvents([]domain.AgentStreamEvent{{
+			toolEvents := []domain.AgentStreamEvent{{
 				UserID:    account.UserID,
 				SessionID: session.ID,
 				TurnID:    turn.ID,
@@ -609,7 +612,40 @@ func (s *AgentConversationService) processPiEngineTurn(
 					"duration_ms": ev.DurationMs,
 				},
 				CreatedAt: now,
-			}})
+			}}
+			seenApproval := map[string]struct{}{}
+			for _, match := range approvalTokenPattern.FindAllStringSubmatch(ev.Result, -1) {
+				if len(match) < 2 {
+					continue
+				}
+				tok := strings.TrimSpace(match[1])
+				if tok == "" {
+					continue
+				}
+				if _, dup := seenApproval[tok]; dup {
+					continue
+				}
+				seenApproval[tok] = struct{}{}
+				seq++
+				aSeq := seq
+				toolEvents = append(toolEvents, domain.AgentStreamEvent{
+					UserID:    account.UserID,
+					SessionID: session.ID,
+					TurnID:    turn.ID,
+					RunID:     controllerRun.ID,
+					Sequence:  &aSeq,
+					Kind:      "approval",
+					ItemID:    tok,
+					Name:      capKey,
+					Delta:     tok,
+					Metadata: domain.AgentJSON{
+						"stage":   "approval",
+						"pi_tool": ev.ToolName,
+					},
+					CreatedAt: now,
+				})
+			}
+			appendEvents(toolEvents)
 		}
 		return nil
 	})
