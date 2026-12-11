@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/observability"
@@ -24,6 +25,10 @@ type AgentApprovalStore interface {
 type approvalSourceWriter interface {
 	CreateSource(ctx context.Context, input CreateSourceInput) (domain.Source, error)
 	UpdateSource(ctx context.Context, input UpdateSourceInput) (domain.Source, error)
+}
+
+type approvalSourceLister interface {
+	ListSources(ctx context.Context, userID int64) ([]domain.Source, error)
 }
 
 type approvalItemWriter interface {
@@ -255,10 +260,10 @@ func (s *AgentApprovalService) applyWriteApproval(ctx context.Context, approval 
 		case "add":
 			rawURL, _ := approval.Metadata["url"].(string)
 			name, _ := approval.Metadata["name"].(string)
-			cat, _ := approval.Metadata["category"].(string)
+			cat := strings.TrimSpace(stringMetadata(approval.Metadata, "category"))
 			var tags []string
-			if strings.TrimSpace(cat) != "" {
-				tags = []string{strings.TrimSpace(cat)}
+			if cat != "" {
+				tags = []string{cat}
 			}
 			src, err := s.sourceWriter.CreateSource(ctx, CreateSourceInput{
 				UserID: approval.UserID,
@@ -268,6 +273,14 @@ func (s *AgentApprovalService) applyWriteApproval(ctx context.Context, approval 
 				Tags:   tags,
 			})
 			if err != nil {
+				if errors.Is(err, domain.ErrConflict) {
+					resolvedStatus, resolvedMsg, handled := s.resolveExistingSourceAdd(ctx, approval.UserID, rawURL, name, cat)
+					if handled {
+						execStatus = resolvedStatus
+						execMessage = resolvedMsg
+						break
+					}
+				}
 				execStatus = "failed"
 				execMessage = err.Error()
 			} else {
@@ -410,4 +423,89 @@ func cloneApprovalMetadata(input domain.AgentJSON) domain.AgentJSON {
 		output[key] = value
 	}
 	return output
+}
+
+func (s *AgentApprovalService) resolveExistingSourceAdd(ctx context.Context, userID int64, rawURL, name, category string) (string, string, bool) {
+	lister, ok := s.sourceWriter.(approvalSourceLister)
+	if !ok {
+		return "", "", false
+	}
+	sources, err := lister.ListSources(ctx, userID)
+	if err != nil {
+		return "", "", false
+	}
+	normalizedURL, _, normErr := NormalizeSourceURL(rawURL)
+	trimmedURL := strings.TrimSpace(rawURL)
+	var existing *domain.Source
+	for i := range sources {
+		cand := sources[i]
+		if (normErr == nil && normalizedURL != "" && cand.NormalizedURL == normalizedURL) ||
+			strings.EqualFold(strings.TrimSpace(cand.URL), trimmedURL) {
+			existing = &cand
+			break
+		}
+	}
+	if existing == nil {
+		return "", "", false
+	}
+
+	needsReactivate := existing.Status != domain.SourceStatusActive
+	mergedTags := append([]string(nil), existing.Tags...)
+	categoryAdded := false
+	if category != "" {
+		found := false
+		for _, tag := range mergedTags {
+			if strings.EqualFold(strings.TrimSpace(tag), category) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			mergedTags = append(mergedTags, category)
+			categoryAdded = true
+		}
+	}
+
+	displayName := strings.TrimSpace(existing.Name)
+	if displayName == "" {
+		displayName = strings.TrimSpace(name)
+	}
+
+	if needsReactivate || categoryAdded {
+		updateInput := UpdateSourceInput{
+			UserID: userID,
+			ID:     existing.ID,
+		}
+		if needsReactivate {
+			active := domain.SourceStatusActive
+			updateInput.Status = &active
+		}
+		if categoryAdded {
+			updateInput.Tags = &mergedTags
+		}
+		updated, err := s.sourceWriter.UpdateSource(ctx, updateInput)
+		if err != nil {
+			return "failed", err.Error(), true
+		}
+		if strings.TrimSpace(updated.Name) != "" {
+			displayName = updated.Name
+		}
+		if needsReactivate && categoryAdded {
+			return "succeeded", fmt.Sprintf("订阅源 #%d「%s」已存在，已重新启用并补充分类「%s」", updated.ID, displayName, category), true
+		}
+		if needsReactivate {
+			return "succeeded", fmt.Sprintf("订阅源 #%d「%s」已存在，已重新启用", updated.ID, displayName), true
+		}
+		return "succeeded", fmt.Sprintf("订阅源 #%d「%s」已存在，已补充分类「%s」", updated.ID, displayName, category), true
+	}
+
+	return "succeeded", fmt.Sprintf("订阅源 #%d「%s」已在订阅列表中", existing.ID, displayName), true
+}
+
+func stringMetadata(meta domain.AgentJSON, key string) string {
+	if meta == nil {
+		return ""
+	}
+	v, _ := meta[key].(string)
+	return v
 }
