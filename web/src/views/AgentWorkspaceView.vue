@@ -597,9 +597,9 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
             <div class="assistant-answer"><div class="assistant-answer-heading"><span class="assistant-avatar"><LayoutGrid aria-hidden="true" /></span><strong>助理</strong><small v-if="turn.model">{{ modelName(turn) }}</small></div>
               <AgentTurnActivity v-if="turnRuns(turn.id).length || turnItems(turn.id).some((item) => item.kind === 'reasoning')" :runs="turnRuns(turn.id)" :items="turnItems(turn.id)" :status="turn.status" :replying="Boolean(turnText(turn))" :started-at="turn.started_at || turn.created_at" :completed-at="turn.finished_at" />
               <AgentMarkdown v-if="turnText(turn)" :content="turnText(turn)" :streaming="isActiveStatus(turn.status)" />
-              <AgentInlineApprovalCard v-for="token in turnApprovalTokens(turn)" :key="token" :token="token" />
               <p v-else-if="missingAnswer(turn)" class="assistant-turn-error" role="alert">没有收到回答正文，请重试。</p>
               <div v-else-if="isActiveStatus(turn.status)" class="assistant-state-note" role="status"><span class="assistant-thinking-dot" />{{ turnState(turn) }}…</div>
+              <AgentInlineApprovalCard v-for="token in turnApprovalTokens(turn)" :key="token" :token="token" />
               <p v-if="turn.error_message" class="assistant-turn-error" role="alert">{{ assistantErrorMessage(turn.error_message) }}</p>
               <p v-if="turn.delivery_status === 'failed'" class="assistant-delivery-error" role="alert">回复已保存，渠道发送失败。{{ turn.delivery_error }}</p>
               <p v-else-if="turn.delivery_status === 'pending'" class="assistant-state-note">回复已保存，等待渠道发送。</p>
