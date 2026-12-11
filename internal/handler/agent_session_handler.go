@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"messagefeed/internal/domain"
 	"messagefeed/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -102,6 +103,8 @@ func registerAgentSessionRoutes(router *gin.RouterGroup, sessionService agentSes
 	agent.GET("/sessions/:id/workspace", handler.workspace)
 	agent.GET("/sessions/:id/events", handler.workspaceStream)
 	agent.GET("/turns/:turn_id/runs", handler.turnRuns)
+	agent.GET("/turns/:turn_id/usage", handler.turnUsage)
+	agent.GET("/usage/stats", handler.usageStats)
 	agent.POST("/turns/:turn_id/cancel", handler.cancelTurn)
 	agent.GET("/runs/:run_id", handler.runDetail)
 	agent.GET("/tasks", handler.tasks)
@@ -807,4 +810,49 @@ func parseAgentMemoryCandidateID(c *gin.Context) (int64, bool) {
 		return 0, false
 	}
 	return candidateID, true
+}
+
+func (h agentSessionHandler) turnUsage(c *gin.Context) {
+	if h.service == nil {
+		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "agent session service unavailable")
+		return
+	}
+	turnID, err := strconv.ParseInt(c.Param("turn_id"), 10, 64)
+	if err != nil || turnID < 1 {
+		Error(c, http.StatusBadRequest, http.StatusBadRequest, "invalid agent turn id")
+		return
+	}
+	reader, ok := h.service.(interface {
+		GetTurnUsage(context.Context, service.CurrentAuth, int64) (domain.AgentTurnUsageDetail, error)
+	})
+	if !ok {
+		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "agent usage service unavailable")
+		return
+	}
+	result, err := reader.GetTurnUsage(c.Request.Context(), currentAuth(c), turnID)
+	if err != nil {
+		RenderError(c, err, "load agent turn usage failed")
+		return
+	}
+	Success(c, result)
+}
+
+func (h agentSessionHandler) usageStats(c *gin.Context) {
+	if h.service == nil {
+		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "agent session service unavailable")
+		return
+	}
+	reader, ok := h.service.(interface {
+		GetUsageStats(context.Context, service.CurrentAuth, string, string) (domain.AgentUsageStats, error)
+	})
+	if !ok {
+		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "agent usage stats unavailable")
+		return
+	}
+	result, err := reader.GetUsageStats(c.Request.Context(), currentAuth(c), c.DefaultQuery("range", "7d"), c.Query("model"))
+	if err != nil {
+		RenderError(c, err, "load agent usage stats failed")
+		return
+	}
+	Success(c, result)
 }

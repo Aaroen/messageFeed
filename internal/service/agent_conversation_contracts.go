@@ -204,8 +204,9 @@ type AgentTurnResponse struct {
 	ErrorMessage     string `json:"error_message"`
 	ErrorCode        string `json:"error_code,omitempty"`
 	DeliveryStatus   string `json:"delivery_status"`
-	DeliveryError    string `json:"delivery_error"`
-	StartedAt        string `json:"started_at"`
+	DeliveryError    string                        `json:"delivery_error"`
+	UsageSummary     *domain.AgentTurnUsageSummary `json:"usage_summary,omitempty"`
+	StartedAt        string                        `json:"started_at"`
 	FinishedAt       string `json:"finished_at,omitempty"`
 	CreatedAt        string `json:"created_at"`
 	UpdatedAt        string `json:"updated_at"`

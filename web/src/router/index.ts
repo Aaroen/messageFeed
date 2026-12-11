@@ -62,6 +62,7 @@ const settingsRoutes = [
   { path: 'preferences', name: 'settings-preferences', title: '阅读与通知', section: 'preferences' },
   { path: 'model', name: 'settings-model', title: '模型与 Agent', section: 'model' },
   { path: 'agent-policy', name: 'settings-agent-policy', title: '模型与 Agent', section: 'agent-policy' },
+  { path: 'usage', name: 'settings-usage', title: '用量与上下文', section: 'usage' },
   { path: 'overview', name: 'settings-overview', title: '系统管理', section: 'overview', ownerOnly: true },
   { path: 'invites', name: 'settings-invites', title: '系统管理', section: 'invites', ownerOnly: true },
   { path: 'users', name: 'settings-users', title: '系统管理', section: 'users', ownerOnly: true },

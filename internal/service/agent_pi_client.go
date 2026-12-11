@@ -83,6 +83,8 @@ type AgentPiLLMConfig struct {
 	Model           string `json:"model"`
 	ModelKey        string `json:"model_key"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	ContextWindow   int    `json:"context_window,omitempty"`
+	MaxTokens       int    `json:"max_tokens,omitempty"`
 }
 
 type AgentPiHistoryItem struct {
@@ -136,7 +138,10 @@ type AgentPiStreamEvent struct {
 	PiSessionFile string         `json:"pi_session_file,omitempty"`
 	Error         string         `json:"error,omitempty"`
 	Recoverable   bool           `json:"recoverable,omitempty"`
-	Usage         map[string]any `json:"usage,omitempty"`
+	Usage         map[string]any                `json:"usage,omitempty"`
+	UsageStep     *domain.AgentTurnUsageStep    `json:"usage_step,omitempty"`
+	UsageSteps    []domain.AgentTurnUsageStep   `json:"usage_steps,omitempty"`
+	UsageSummary  *domain.AgentTurnUsageSummary `json:"usage_summary,omitempty"`
 }
 
 type AgentPiStreamResult struct {
@@ -144,6 +149,8 @@ type AgentPiStreamResult struct {
 	ModelKey      string
 	PiSessionFile string
 	Usage         map[string]any
+	UsageSteps    []domain.AgentTurnUsageStep
+	UsageSummary  *domain.AgentTurnUsageSummary
 }
 
 func (c *AgentPiClient) StreamTurn(ctx context.Context, req AgentPiTurnRequest, onEvent func(AgentPiStreamEvent) error) (AgentPiStreamResult, error) {
@@ -213,6 +220,10 @@ func (c *AgentPiClient) StreamTurn(ctx context.Context, req AgentPiTurnRequest, 
 			textBuf.WriteString(ev.Delta)
 		case "thinking_delta", "tool_start", "tool_end":
 			streamedAny = true
+		case "usage_step":
+			if ev.UsageStep != nil {
+				result.UsageSteps = append(result.UsageSteps, *ev.UsageStep)
+			}
 		case "done":
 			if ev.Reply != "" {
 				result.Reply = ev.Reply
@@ -222,6 +233,12 @@ func (c *AgentPiClient) StreamTurn(ctx context.Context, req AgentPiTurnRequest, 
 			result.ModelKey = ev.ModelKey
 			result.PiSessionFile = ev.PiSessionFile
 			result.Usage = ev.Usage
+			if len(ev.UsageSteps) > 0 {
+				result.UsageSteps = ev.UsageSteps
+			}
+			if ev.UsageSummary != nil {
+				result.UsageSummary = ev.UsageSummary
+			}
 		case "error":
 			msg := strings.TrimSpace(ev.Error)
 			if msg == "" {
@@ -637,6 +654,11 @@ func (s *AgentConversationService) processPiEngineTurn(
 		if completedPlan, completeErr := s.repository.UpdateAgentPlanStatus(ctx, account.UserID, plan.ID, domain.AgentPlanStatusCompleted, s.now().UTC(), ""); completeErr == nil {
 			plan = completedPlan
 		}
+	}
+
+	if usageStore, ok := s.repository.(agentTurnUsageStore); ok && (result.UsageSummary != nil || len(result.UsageSteps) > 0) {
+		_ = usageStore.SaveAgentTurnUsage(context.WithoutCancel(ctx), account.UserID, session.ID, turn.ID, controllerRun.ID, result.UsageSummary, result.UsageSteps)
+		turn.UsageSummary = result.UsageSummary
 	}
 
 	if s.runManager != nil && controllerRun.ID > 0 {

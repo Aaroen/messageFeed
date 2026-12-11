@@ -34,21 +34,23 @@ type ProactivePrimaryTurnRunner interface {
 }
 
 type AgentProactiveServiceOptions struct {
-	Store               AgentProactiveStore
-	Conversation        ProactivePrimaryTurnRunner
-	ItemLister          ProactiveFeedItemLister
-	SlackSender         AgentSlackSender
-	SlackDefaultChannel string
-	Now                 func() time.Time
+	Store                AgentProactiveStore
+	Conversation         ProactivePrimaryTurnRunner
+	ItemLister           ProactiveFeedItemLister
+	SlackSender          AgentSlackSender
+	SlackDefaultChannel  string
+	SlackChannelResolver func(ctx context.Context, userID int64) (string, error)
+	Now                  func() time.Time
 }
 
 type AgentProactiveService struct {
-	store               AgentProactiveStore
-	conversation        ProactivePrimaryTurnRunner
-	itemLister          ProactiveFeedItemLister
-	slackSender         AgentSlackSender
-	slackDefaultChannel string
-	now                 func() time.Time
+	store                AgentProactiveStore
+	conversation         ProactivePrimaryTurnRunner
+	itemLister           ProactiveFeedItemLister
+	slackSender          AgentSlackSender
+	slackDefaultChannel  string
+	slackChannelResolver func(ctx context.Context, userID int64) (string, error)
+	now                  func() time.Time
 }
 
 func NewAgentProactiveService(options AgentProactiveServiceOptions) *AgentProactiveService {
@@ -60,9 +62,10 @@ func NewAgentProactiveService(options AgentProactiveServiceOptions) *AgentProact
 		store:               options.Store,
 		conversation:        options.Conversation,
 		itemLister:          options.ItemLister,
-		slackSender:         options.SlackSender,
-		slackDefaultChannel: strings.TrimSpace(options.SlackDefaultChannel),
-		now:                 nowFn,
+		slackSender:          options.SlackSender,
+		slackDefaultChannel:  strings.TrimSpace(options.SlackDefaultChannel),
+		slackChannelResolver: options.SlackChannelResolver,
+		now:                  nowFn,
 	}
 }
 
@@ -416,8 +419,11 @@ func (s *AgentProactiveService) executeRule(
 		}
 		if rule.TriggerKind == domain.AgentProactiveTriggerSchedule && rule.Enabled {
 			if status != domain.AgentProactiveRunStatusDeferredQuietHours {
-				if nextAt, nextErr := NextProactiveRunTime(rule.ScheduleCron, rule.Timezone, doneAt); nextErr == nil {
-					rule.NextRunAt = &nextAt
+				shouldAdvance := triggerKind != "manual" || rule.NextRunAt == nil || !rule.NextRunAt.After(doneAt)
+				if shouldAdvance {
+					if nextAt, nextErr := NextProactiveRunTime(rule.ScheduleCron, rule.Timezone, doneAt); nextErr == nil {
+						rule.NextRunAt = &nextAt
+					}
 				}
 			}
 		}
@@ -477,8 +483,16 @@ func (s *AgentProactiveService) executeRule(
 	if channelID == "" {
 		channelID = s.slackDefaultChannel
 	}
-	if channelID == "" || s.slackSender == nil {
-		return finishRun(domain.AgentProactiveRunStatusFailed, channelID, "", turnRes.Reply, "slack sender or default channel not configured", turnRes.TurnID, false)
+	if channelID == "" && s.slackChannelResolver != nil {
+		if resolved, resolveErr := s.slackChannelResolver(ctx, rule.UserID); resolveErr == nil {
+			channelID = strings.TrimSpace(resolved)
+		}
+	}
+	if s.slackSender == nil {
+		return finishRun(domain.AgentProactiveRunStatusFailed, channelID, "", turnRes.Reply, "slack sender not configured", turnRes.TurnID, false)
+	}
+	if channelID == "" {
+		return finishRun(domain.AgentProactiveRunStatusFailed, "", "", turnRes.Reply, "未找到可用的 Slack 推送频道：请在规则中指定 target_channel、配置 SLACK_DEFAULT_CHANNEL_ID，或先在 Slack 中向机器人发送一条消息以绑定默认频道", turnRes.TurnID, false)
 	}
 
 	formatted := formatProactiveSlackBrief(rule, turnRes.Reply)
@@ -509,6 +523,7 @@ func (s *AgentProactiveService) HandleToolCall(ctx context.Context, userID int64
 		Timezone        string   `json:"timezone"`
 		PromptTemplate  string   `json:"prompt_template"`
 		Keywords        []string `json:"keywords"`
+		TargetChannel   string   `json:"target_channel"`
 		CooldownMinutes int      `json:"cooldown_minutes"`
 		Enabled         *bool    `json:"enabled"`
 	}
@@ -549,6 +564,7 @@ func (s *AgentProactiveService) HandleToolCall(ctx context.Context, userID int64
 			Timezone:        args.Timezone,
 			PromptTemplate:  args.PromptTemplate,
 			Keywords:        args.Keywords,
+			TargetChannel:   args.TargetChannel,
 			CooldownMinutes: args.CooldownMinutes,
 			Enabled:         args.Enabled,
 		})
@@ -584,6 +600,45 @@ func (s *AgentProactiveService) HandleToolCall(ctx context.Context, userID int64
 		}
 		return fmt.Sprintf("已删除主动规则 #%d。", args.RuleID), map[string]any{"deleted_rule_id": args.RuleID}, nil
 
+	case "update":
+		if args.RuleID < 1 {
+			return "", nil, fmt.Errorf("%w: rule_id is required for update", domain.ErrInvalidInput)
+		}
+		upInput := UpdateAgentProactiveRuleInput{Enabled: args.Enabled}
+		if strings.TrimSpace(args.Name) != "" {
+			v := args.Name
+			upInput.Name = &v
+		}
+		if strings.TrimSpace(args.ScheduleCron) != "" {
+			v := args.ScheduleCron
+			upInput.ScheduleCron = &v
+		}
+		if strings.TrimSpace(args.Timezone) != "" {
+			v := args.Timezone
+			upInput.Timezone = &v
+		}
+		if strings.TrimSpace(args.PromptTemplate) != "" {
+			v := args.PromptTemplate
+			upInput.PromptTemplate = &v
+		}
+		if strings.TrimSpace(args.TargetChannel) != "" {
+			v := args.TargetChannel
+			upInput.TargetChannel = &v
+		}
+		if len(args.Keywords) > 0 {
+			upInput.Keywords = args.Keywords
+			upInput.KeywordsSet = true
+		}
+		if args.CooldownMinutes > 0 {
+			v := args.CooldownMinutes
+			upInput.CooldownMinutes = &v
+		}
+		updated, err := s.UpdateRule(ctx, auth, args.RuleID, upInput)
+		if err != nil {
+			return "", nil, err
+		}
+		return fmt.Sprintf("已更新主动规则 #%d 「%s」（cron=%s，target_channel=%s，下次触发=%s）。", updated.ID, updated.Name, updated.ScheduleCron, defaultString(updated.TargetChannel, "自动解析"), updated.NextRunAt), map[string]any{"rule": updated}, nil
+
 	case "run_now":
 		if args.RuleID < 1 {
 			return "", nil, fmt.Errorf("%w: rule_id is required for run_now", domain.ErrInvalidInput)
@@ -592,7 +647,17 @@ func (s *AgentProactiveService) HandleToolCall(ctx context.Context, userID int64
 		if err != nil {
 			return "", nil, err
 		}
-		return fmt.Sprintf("已触发主动规则 #%d：状态=%s，摘要=%s", args.RuleID, run.Status, safeSummary(run.Summary, 200)), map[string]any{"run": run}, nil
+		msg := fmt.Sprintf("已触发主动规则 #%d：状态=%s", args.RuleID, run.Status)
+		if run.SlackChannel != "" {
+			msg += fmt.Sprintf("，频道=%s", run.SlackChannel)
+		}
+		if run.ErrorMessage != "" {
+			msg += fmt.Sprintf("，失败原因=%s", safeSummary(run.ErrorMessage, 240))
+		}
+		if run.Summary != "" {
+			msg += fmt.Sprintf("，摘要=%s", safeSummary(run.Summary, 200))
+		}
+		return msg, map[string]any{"run": run}, nil
 
 	default:
 		return "", nil, fmt.Errorf("%w: unsupported action %q", domain.ErrInvalidInput, args.Action)

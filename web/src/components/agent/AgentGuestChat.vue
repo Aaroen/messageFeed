@@ -2,20 +2,22 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { LayoutGrid, ArrowUp, Square, User, Copy, RotateCcw } from '@lucide/vue'
 import { getGuestHistory, listAssistantModels, modelSelectionKey, streamGuestChat, type AgentModel, type GuestChatMessage, type GuestHistory } from '@/api/agentModels'
+import type { AgentTurnUsageStep, AgentTurnUsageSummary } from '@/api/agent'
 import { formatAPIError } from '@/api/client'
 import AgentMarkdown from '@/components/agent/AgentMarkdown.vue'
 import AgentModelSelect from '@/components/agent/AgentModelSelect.vue'
 import AgentReasoningStream from '@/components/agent/AgentReasoningStream.vue'
 import AgentComposer from '@/components/agent/AgentComposer.vue'
 import AgentWorkspaceShell from '@/components/agent/AgentWorkspaceShell.vue'
-import AgentSubagentList from '@/components/agent/AgentSubagentList.vue'
+import AgentTurnTelemetryWhisper from '@/components/agent/AgentTurnTelemetryWhisper.vue'
+import AgentContextInspector from '@/components/agent/AgentContextInspector.vue'
 import { useAgentScroll } from '@/composables/useAgentScroll'
 
 const models = ref<AgentModel[]>([])
 const fullscreen = defineModel<boolean>('fullscreen', { default: false })
 const selectedKey = ref('')
 const reasoningEffort = ref('')
-type Message = GuestChatMessage & { id: string; model?: string; reasoning?: string; statusText?: string; failed?: boolean }
+type Message = GuestChatMessage & { id: string; model?: string; reasoning?: string; statusText?: string; failed?: boolean; usageSummary?: AgentTurnUsageSummary; usageSteps?: AgentTurnUsageStep[] }
 const messages = ref<Message[]>([])
 const history = ref<GuestHistory | null>(null)
 const conversationID = ref(0)
@@ -25,6 +27,15 @@ const error = ref('')
 const loading = ref(true)
 const sending = ref(false)
 const scrollArea = ref<HTMLElement | null>(null)
+const shell = ref<InstanceType<typeof AgentWorkspaceShell> | null>(null)
+const inspectedMessageID = ref('')
+const inspectedMessage = computed(() => {
+  if (inspectedMessageID.value) {
+    const matched = messages.value.find((m) => m.id === inspectedMessageID.value)
+    if (matched) return matched
+  }
+  return [...messages.value].reverse().find((m) => m.role === 'assistant' && m.usageSummary) || null
+})
 const { followBottom, handleScroll, scrollBottom } = useAgentScroll(scrollArea)
 const selectedModel = computed(() => models.value.find((model) => modelSelectionKey(model) === selectedKey.value))
 const conversations = computed(() => {
@@ -79,6 +90,9 @@ async function send() {
       if (kind === 'completed') {
         reply.content = event.content || ''
         reply.statusText = ''
+        if (event.usage_summary) reply.usageSummary = event.usage_summary
+        if (event.usage_steps) reply.usageSteps = event.usage_steps
+        inspectedMessageID.value = reply.id
         conversationID.value = event.conversation_id || conversationID.value
         if (!reply.content.trim()) throw new Error('没有收到回答正文，请重试。')
       }
@@ -111,11 +125,17 @@ async function send() {
   }
 }
 
+function inspectMessageContext(message: Message) {
+  inspectedMessageID.value = message.id
+  shell.value?.openDetails()
+}
+
 function selectConversation(id: number) {
   if (sending.value || loading.value || id === conversationID.value) return
   drafts.set(conversationID.value, draft.value)
   conversationID.value = id
   draft.value = drafts.get(id) || ''
+  inspectedMessageID.value = ''
   restoreConversation()
 }
 
@@ -143,9 +163,19 @@ onBeforeUnmount(() => { controller?.abort(); if (copyTimer) clearTimeout(copyTim
 </script>
 
 <template>
-  <AgentWorkspaceShell v-model:fullscreen="fullscreen" :title="title" :sessions="conversations" :active-i-d="conversationID" :session-busy="sending || loading" @select-session="selectConversation">
+  <AgentWorkspaceShell ref="shell" v-model:fullscreen="fullscreen" :title="title" :sessions="conversations" :active-i-d="conversationID" :session-busy="sending || loading" details-label="上下文" :style="{ '--assistant-panel-width': '330px' }" @select-session="selectConversation">
     <template #sessions-footer><router-link :to="{ name: 'login', query: { redirect: '/agent' } }"><User aria-hidden="true" />登录</router-link></template>
-    <template #details><AgentSubagentList :entries="[]" /></template>
+    <template #details>
+      <div class="guest-details-body">
+        <p class="guest-details-note">游客模式仅展示本次会话单轮上下文与耗时（不保存历史统计）。</p>
+        <AgentContextInspector
+          compact
+          :summary="inspectedMessage?.usageSummary || null"
+          :steps="inspectedMessage?.usageSteps || []"
+          :model-label="inspectedMessage?.model"
+        />
+      </div>
+    </template>
     <div ref="scrollArea" class="guest-messages" aria-label="对话消息" @scroll.passive="handleScroll">
       <div class="guest-reading-column">
       <div v-if="!messages.length" class="guest-welcome">
@@ -155,7 +185,7 @@ onBeforeUnmount(() => { controller?.abort(); if (copyTimer) clearTimeout(copyTim
       </div>
       <article v-for="(message, index) in messages" :key="message.id" :class="['guest-message', message.role]">
         <p v-if="message.role === 'user'">{{ message.content }}</p>
-        <template v-else><div class="guest-answer-heading"><span class="guest-answer-mark"><LayoutGrid aria-hidden="true" /></span><strong>助理</strong><small>{{ message.model }}</small></div><AgentReasoningStream v-if="message.reasoning" :content="message.reasoning" :active="sending && index === messages.length - 1 && !message.content" /><p v-if="sending && index === messages.length - 1 && message.statusText && message.content" class="guest-status-note">{{ message.statusText }}</p><AgentMarkdown v-if="message.content" :content="message.content" :streaming="sending && index === messages.length - 1" /><p v-else>{{ sending && index === messages.length - 1 ? (message.statusText || '正在生成…') : '本次未完成回答' }}</p><small v-if="message.failed" class="guest-error">回答未完成</small><div v-if="!sending || index < messages.length - 1" class="guest-answer-footer"><button v-if="message.content" type="button" class="guest-footer-btn" @click="copyMessage(message)"><Copy aria-hidden="true" /><span>{{ copiedID === message.id ? '已复制' : '复制' }}</span></button><button type="button" class="guest-footer-btn" @click="regenerateAt(index)"><RotateCcw aria-hidden="true" /><span>重新生成</span></button></div></template>
+        <template v-else><div class="guest-answer-heading"><span class="guest-answer-mark"><LayoutGrid aria-hidden="true" /></span><strong>助理</strong><small>{{ message.model }}</small></div><AgentReasoningStream v-if="message.reasoning" :content="message.reasoning" :active="sending && index === messages.length - 1 && !message.content" /><p v-if="sending && index === messages.length - 1 && message.statusText && message.content" class="guest-status-note">{{ message.statusText }}</p><AgentMarkdown v-if="message.content" :content="message.content" :streaming="sending && index === messages.length - 1" /><p v-else>{{ sending && index === messages.length - 1 ? (message.statusText || '正在生成…') : '本次未完成回答' }}</p><small v-if="message.failed" class="guest-error">回答未完成</small><AgentTurnTelemetryWhisper v-if="(!sending || index < messages.length - 1) && message.usageSummary" :summary="message.usageSummary" :active="inspectedMessage?.id === message.id" @inspect="inspectMessageContext(message)" /><div v-if="!sending || index < messages.length - 1" class="guest-answer-footer"><button v-if="message.content" type="button" class="guest-footer-btn" @click="copyMessage(message)"><Copy aria-hidden="true" /><span>{{ copiedID === message.id ? '已复制' : '复制' }}</span></button><button type="button" class="guest-footer-btn" @click="regenerateAt(index)"><RotateCcw aria-hidden="true" /><span>重新生成</span></button></div></template>
       </article>
       </div>
     </div>
@@ -198,4 +228,6 @@ onBeforeUnmount(() => { controller?.abort(); if (copyTimer) clearTimeout(copyTim
 .guest-footer-btn:hover { background: var(--mf-surface-muted); color: var(--mf-text); }
 .guest-error { color: #bf4343; font-size: 12px; }
 .guest-status-note { color: var(--mf-text-muted); font-size: 12px; margin: 0 0 8px; }
+.guest-details-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.guest-details-note { margin: 0; font-size: 11px; color: var(--mf-text-muted); line-height: 1.5; }
 </style>

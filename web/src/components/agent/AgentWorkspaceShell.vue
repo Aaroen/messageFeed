@@ -8,6 +8,7 @@ defineProps<{
   activeID: number
   sessionBusy?: boolean
   canManageSessions?: boolean
+  detailsLabel?: string
 }>()
 const emit = defineEmits<{
   selectSession: [id: number]
@@ -137,7 +138,7 @@ defineExpose({ openDetails, closePanels })
         <div class="assistant-shell-title"><h1>{{ title }}</h1><slot name="title-meta" /></div>
         <slot name="toolbar-actions" />
         <button type="button" class="assistant-shell-button" :aria-label="fullscreen ? '退出全屏' : '全屏打开助理'" :title="fullscreen ? '退出全屏' : '全屏打开助理'" @click="fullscreen = !fullscreen"><Minimize2 v-if="fullscreen" aria-hidden="true" /><Maximize2 v-else aria-hidden="true" /></button>
-        <button ref="detailsToggle" type="button" class="assistant-shell-button assistant-shell-details-toggle" :aria-label="rightDocked && detailsOpen ? '收起子代理侧栏' : '打开子代理面板'" :title="rightDocked && detailsOpen ? '收起子代理侧栏' : '打开子代理面板'" :aria-expanded="rightDocked ? detailsOpen : drawer === 'details'" :aria-controls="detailsID" @click="toggleDetails"><GitBranch aria-hidden="true" /><span>子代理</span></button>
+        <button ref="detailsToggle" type="button" class="assistant-shell-button assistant-shell-details-toggle" :aria-label="rightDocked && detailsOpen ? '收起右侧检视面板' : '打开右侧检视面板'" :title="rightDocked && detailsOpen ? '收起右侧检视面板' : '打开右侧检视面板'" :aria-expanded="rightDocked ? detailsOpen : drawer === 'details'" :aria-controls="detailsID" @click="toggleDetails"><GitBranch aria-hidden="true" /><span>{{ detailsLabel || '检视' }}</span></button>
       </header>
       <slot />
     </section>
@@ -179,7 +180,7 @@ defineExpose({ openDetails, closePanels })
 
     <Teleport :to="detailsDialog ?? 'body'" :disabled="rightDocked || !detailsDialog">
       <aside :id="detailsID" class="assistant-shell-sidebar assistant-shell-details" :inert="rightDocked && !detailsOpen" aria-label="子代理详情">
-        <header class="assistant-shell-sidebar-header assistant-shell-details-header"><h2><GitBranch aria-hidden="true" />子代理</h2><button type="button" class="assistant-shell-button" aria-label="关闭子代理面板" title="关闭子代理面板" :autofocus="!rightDocked" @click="closeDetails"><X aria-hidden="true" /></button></header>
+        <header class="assistant-shell-sidebar-header assistant-shell-details-header"><h2><GitBranch aria-hidden="true" />{{ detailsLabel || '检视' }}</h2><button type="button" class="assistant-shell-button" aria-label="关闭右侧检视面板" title="关闭右侧检视面板" :autofocus="!rightDocked" @click="closeDetails"><X aria-hidden="true" /></button></header>
         <slot name="details" />
       </aside>
     </Teleport>

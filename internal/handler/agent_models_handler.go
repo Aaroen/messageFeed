@@ -148,6 +148,6 @@ func registerAgentModelsRoutes(private, public *gin.RouterGroup, configService a
 			}
 			return
 		}
-		_ = write("completed", gin.H{"content": response.Content, "model": response.Model, "usage": response.Usage, "conversation_id": response.ConversationID, "turn_id": response.TurnID})
+		_ = write("completed", gin.H{"content": response.Content, "model": response.Model, "usage": response.Usage, "usage_summary": response.UsageSummary, "usage_steps": response.UsageSteps, "conversation_id": response.ConversationID, "turn_id": response.TurnID})
 	})
 }
