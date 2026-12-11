@@ -479,6 +479,8 @@ watch(() => store.workspace?.runs, (runs) => {
 })
 
 onMounted(async () => {
+  document.addEventListener('pointerdown', handleDocumentPointerDown)
+  document.addEventListener('keydown', handleDocumentKeydown)
   store.reset()
   try {
     authenticated.value = (await getCurrentAuth()).authenticated
