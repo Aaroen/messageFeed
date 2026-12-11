@@ -162,25 +162,25 @@ func (s *fakeAgentApprovalStore) SaveXApprovalOutcome(_ context.Context, approva
 	return nil
 }
 
-type fakeApprovalSourceWriter struct {
+type fakeConflictApprovalSourceWriter struct {
 	sources      []domain.Source
 	createErr    error
 	updatedInput UpdateSourceInput
 	updateCalls  int
 }
 
-func (f *fakeApprovalSourceWriter) CreateSource(_ context.Context, input CreateSourceInput) (domain.Source, error) {
+func (f *fakeConflictApprovalSourceWriter) CreateSource(_ context.Context, input CreateSourceInput) (domain.Source, error) {
 	if f.createErr != nil {
 		return domain.Source{}, f.createErr
 	}
 	return domain.Source{ID: 99, UserID: input.UserID, Name: input.Name, URL: input.URL, Tags: input.Tags, Status: domain.SourceStatusActive}, nil
 }
 
-func (f *fakeApprovalSourceWriter) ListSources(_ context.Context, _ int64) ([]domain.Source, error) {
+func (f *fakeConflictApprovalSourceWriter) ListSources(_ context.Context, _ int64) ([]domain.Source, error) {
 	return f.sources, nil
 }
 
-func (f *fakeApprovalSourceWriter) UpdateSource(_ context.Context, input UpdateSourceInput) (domain.Source, error) {
+func (f *fakeConflictApprovalSourceWriter) UpdateSource(_ context.Context, input UpdateSourceInput) (domain.Source, error) {
 	f.updateCalls++
 	f.updatedInput = input
 	for i := range f.sources {
@@ -220,7 +220,7 @@ func TestAgentApprovalServiceAddSourceConflictReactivatesAndMergesCategory(t *te
 			},
 		},
 	}
-	writer := &fakeApprovalSourceWriter{
+	writer := &fakeConflictApprovalSourceWriter{
 		createErr: domain.ErrConflict,
 		sources: []domain.Source{
 			{
@@ -275,7 +275,7 @@ func TestAgentApprovalServiceAddSourceConflictAlreadyActiveIsIdempotent(t *testi
 			},
 		},
 	}
-	writer := &fakeApprovalSourceWriter{
+	writer := &fakeConflictApprovalSourceWriter{
 		createErr: domain.ErrConflict,
 		sources: []domain.Source{
 			{

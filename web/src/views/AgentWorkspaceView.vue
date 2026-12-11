@@ -635,6 +635,19 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
         </div>
         <AgentComposer ref="composer" v-model="draft" class="assistant-composer" label="发送给助理的消息" :disabled="store.sending" @submit="sendMessage">
           <div class="assistant-composer-controls">
+            <AgentModelSelect v-model="store.selectedModelKey" v-model:effort="reasoningEffort" :models="store.models" :disabled="store.sending || store.active" />
+            <button
+              type="button"
+              class="assistant-search-toggle"
+              :class="`is-${store.webSearchMode}`"
+              :disabled="store.sending || store.active"
+              :aria-label="`切换联网检索模式，当前：${webSearchLabel}`"
+              :title="`点击切换联网模式（自动 / 强制开启 / 仅站内）：${webSearchLabel}`"
+              @click="store.cycleWebSearchMode()"
+            >
+              <Globe aria-hidden="true" />
+              <span>{{ webSearchLabel }}</span>
+            </button>
             <div v-if="store.sessionID && turns.length" ref="composerMenuRef" class="assistant-composer-menu">
               <button
                 type="button"
@@ -667,19 +680,6 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
                 </button>
               </div>
             </div>
-            <AgentModelSelect v-model="store.selectedModelKey" v-model:effort="reasoningEffort" :models="store.models" :disabled="store.sending || store.active" />
-            <button
-              type="button"
-              class="assistant-search-toggle"
-              :class="`is-${store.webSearchMode}`"
-              :disabled="store.sending || store.active"
-              :aria-label="`切换联网检索模式，当前：${webSearchLabel}`"
-              :title="`点击切换联网模式（自动 / 强制开启 / 仅站内）：${webSearchLabel}`"
-              @click="store.cycleWebSearchMode()"
-            >
-              <Globe aria-hidden="true" />
-              <span>{{ webSearchLabel }}</span>
-            </button>
           </div>
           <button v-if="store.active" type="button" class="assistant-send-button stop" :disabled="stopping || latestTurn?.cancel_requested" aria-label="停止当前任务" @click="stopTurn"><Square /></button>
           <button v-else type="submit" class="assistant-send-button" :disabled="!draft.trim() || store.sending || !store.selectedModel" aria-label="发送消息"><ArrowUp /></button>
