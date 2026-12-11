@@ -41,8 +41,9 @@ type SlackClient struct {
 }
 
 type SlackMessage struct {
-	Channel string
-	Text    string
+	Channel  string
+	ThreadTS string
+	Text     string
 }
 
 type SlackSendResult struct {
@@ -63,8 +64,9 @@ type SlackAuthInfo struct {
 }
 
 type slackPostMessageRequest struct {
-	Channel string `json:"channel"`
-	Text    string `json:"text"`
+	Channel  string `json:"channel"`
+	ThreadTS string `json:"thread_ts,omitempty"`
+	Text     string `json:"text"`
 }
 
 type slackPostMessageResponse struct {
@@ -151,8 +153,9 @@ func (c *SlackClient) PostMessage(ctx context.Context, message SlackMessage) (Sl
 	}
 
 	payload, err := json.Marshal(slackPostMessageRequest{
-		Channel: channel,
-		Text:    truncateUTF8Bytes(text, SlackTextByteLimit),
+		Channel:  channel,
+		ThreadTS: strings.TrimSpace(message.ThreadTS),
+		Text:     truncateUTF8Bytes(text, SlackTextByteLimit),
 	})
 	if err != nil {
 		sendErr = err

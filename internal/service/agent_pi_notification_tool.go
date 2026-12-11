@@ -213,7 +213,8 @@ func (s *AgentConversationService) sendDirectWeChatNotification(
 	if toUser == "" && s.repository != nil {
 		if accounts, err := s.repository.ListExternalAccounts(ctx, input.UserID); err == nil {
 			for _, acct := range accounts {
-				if strings.EqualFold(strings.TrimSpace(acct.Provider), domain.AgentProviderWeChatWork) &&
+				provider := strings.TrimSpace(acct.Provider)
+				if (strings.EqualFold(provider, domain.AgentProviderWeChatWorkApp) || strings.EqualFold(provider, string(domain.NotificationChannelWeChatWork))) &&
 					strings.TrimSpace(acct.ExternalUserID) != "" {
 					toUser = strings.TrimSpace(acct.ExternalUserID)
 					break
