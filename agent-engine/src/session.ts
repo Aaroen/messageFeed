@@ -266,7 +266,7 @@ export async function runPiTurn(
     }
 
     const sessionManager = SessionManager.continueRecent(sessionDir, sessionDir);
-    const isFreshPiSession = sessionManager.buildSessionProjection
+    const isFreshPiSession = typeof sessionManager.buildSessionProjection === "function"
       ? (sessionManager.getEntries?.().length ?? 0) === 0
       : true;
 

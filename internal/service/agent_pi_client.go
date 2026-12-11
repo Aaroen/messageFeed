@@ -525,6 +525,7 @@ func (s *AgentConversationService) processPiEngineTurn(
 			Model:           directLLM.Model,
 			ModelKey:        directLLM.ModelKey,
 			ReasoningEffort: directLLM.ReasoningEffort,
+			ContextWindow:   directLLM.ContextWindow,
 		},
 		History: history,
 	}, func(ev AgentPiStreamEvent) error {
