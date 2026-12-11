@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -105,6 +106,48 @@ func piInteractiveToolsForWebSearchMode(webSearchMode string, includeProactive b
 	return tools
 }
 
+// recordDirectPiToolRun 为直连 Pi 工具补齐与 agentRunRecordingExecutor 一致的工具调用记录。
+func (s *AgentConversationService) recordDirectPiToolRun(
+	ctx context.Context,
+	input ExecuteInternalToolInput,
+	capability agent.Capability,
+	rawArgs string,
+	execute func() (ExecuteInternalToolResult, error),
+) (ExecuteInternalToolResult, error) {
+	if s.runManager == nil || input.SessionID < 1 || input.TurnID < 1 {
+		return execute()
+	}
+	executor := s.agentCapabilityExecutor()
+	run, runErr := executor.createExecutorRun(ctx, input.ControllerRunID, input.SessionID, input.TurnID, capability, domain.AgentJSON{
+		"message":        safeSummary(input.Message, 500),
+		"capability_key": capability.Key,
+		"tool_call_id":   strings.TrimSpace(input.CallID),
+		"tool_arguments": safeSummary(rawArgs, 1000),
+	})
+	if runErr != nil {
+		return ExecuteInternalToolResult{}, runErr
+	}
+	result, toolErr := execute()
+	if toolErr != nil {
+		return ExecuteInternalToolResult{}, executor.failExecutorRun(ctx, run, toolErr)
+	}
+	status := "succeeded"
+	var executionErr error
+	if !result.OK {
+		status = "failed"
+		executionErr = errors.New(result.Error)
+	}
+	observation := agent.CapabilityObservation{
+		Capability: capability.Key,
+		Status:     status,
+		Summary:    result.Content,
+	}
+	if _, recordErr := executor.recordExecutorResult(ctx, run, capability.Key, rawArgs, observation, result.Content, executionErr); recordErr != nil {
+		return ExecuteInternalToolResult{}, executor.failExecutorRun(ctx, run, recordErr)
+	}
+	return result, nil
+}
+
 func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, input ExecuteInternalToolInput) (ExecuteInternalToolResult, error) {
 	if s == nil {
 		return ExecuteInternalToolResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_service_unavailable", "agent service is unavailable", "service.agent_pi_tools.execute", true, nil)
@@ -142,40 +185,50 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 
 	switch mapping.PiName {
 	case PiToolProactiveRules:
-		if s.proactiveService == nil {
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			if s.proactiveService == nil {
+				return ExecuteInternalToolResult{
+					OK:         false,
+					Tool:       mapping.PiName,
+					Capability: capability.Key,
+					Content:    "主动引擎服务当前未启用。",
+					Error:      "proactive service unavailable",
+				}, nil
+			}
+			text, structured, toolErr := s.proactiveService.HandleToolCall(ctx, input.UserID, rawArgs)
+			if toolErr != nil {
+				return ExecuteInternalToolResult{
+					OK:         false,
+					Tool:       mapping.PiName,
+					Capability: capability.Key,
+					Content:    "规则操作失败: " + toolErr.Error(),
+					Error:      toolErr.Error(),
+				}, nil
+			}
 			return ExecuteInternalToolResult{
-				OK:         false,
-				Tool:       mapping.PiName,
-				Capability: capability.Key,
-				Content:    "主动引擎服务当前未启用。",
-				Error:      "proactive service unavailable",
+				OK:                true,
+				Tool:              mapping.PiName,
+				Capability:        capability.Key,
+				Content:           text,
+				StructuredContent: structured,
 			}, nil
-		}
-		text, structured, toolErr := s.proactiveService.HandleToolCall(ctx, input.UserID, rawArgs)
-		if toolErr != nil {
-			return ExecuteInternalToolResult{
-				OK:         false,
-				Tool:       mapping.PiName,
-				Capability: capability.Key,
-				Content:    "规则操作失败: " + toolErr.Error(),
-				Error:      toolErr.Error(),
-			}, nil
-		}
-		return ExecuteInternalToolResult{
-			OK:                true,
-			Tool:              mapping.PiName,
-			Capability:        capability.Key,
-			Content:           text,
-			StructuredContent: structured,
-		}, nil
+		})
 	case PiToolSourceManage:
-		return s.executeSourceManageApproval(ctx, input, rawArgs)
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeSourceManageApproval(ctx, input, rawArgs)
+		})
 	case PiToolItemFavorite:
-		return s.executeItemFavoriteApproval(ctx, input, rawArgs)
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeItemFavoriteApproval(ctx, input, rawArgs)
+		})
 	case PiToolNoteExport:
-		return s.executeNoteExportMarkdown(ctx, input, rawArgs)
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeNoteExportMarkdown(ctx, input, rawArgs)
+		})
 	case PiToolNotificationSend:
-		return s.executeNotificationSend(ctx, input, rawArgs)
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeNotificationSend(ctx, input, rawArgs)
+		})
 	}
 
 	provider := strings.TrimSpace(input.Provider)

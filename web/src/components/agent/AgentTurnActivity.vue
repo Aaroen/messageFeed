@@ -118,7 +118,6 @@ const triggerLabel = computed(() => {
 
 const stepSummary = computed(() => {
   const total = activities.value.length
-  if (!total && reasoning.value) return '含思考过程'
   if (!total) return ''
   const done = activities.value.filter((run) => !isActiveStatus(run.status)).length
   return isRunning.value ? `${done}/${total} 步骤` : `${total} 步骤`
@@ -202,7 +201,6 @@ watch(
           @click="thoughtOpen = !thoughtOpen"
         >
           <span class="agy-tag is-think">思考</span>
-          <span class="agy-verb">模型推理过程</span>
           <ChevronRight class="agy-chevron" :class="{ 'is-open': thoughtOpen }" aria-hidden="true" />
         </button>
         <div v-if="thoughtOpen" class="agy-detail-box is-thought">

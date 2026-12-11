@@ -110,8 +110,8 @@ describe('助理事件与执行树', () => {
       expect(durations.length).toBe(7)
       expect(durations[0]?.textContent).toBe('4s')
 
-      const thoughtBtn = Array.from(element.querySelectorAll('.agy-step-head')).find((el) => el.textContent?.includes('模型推理过程')) as HTMLButtonElement
-      expect(thoughtBtn).toBeTruthy()
+      const thoughtBtn = element.querySelector('.agy-trace-body .agy-step-row .agy-step-head') as HTMLButtonElement
+      expect(thoughtBtn.textContent).toContain('思考')
       thoughtBtn.click()
       await nextTick()
       expect(element.textContent).not.toContain('正在制定检索计划。')
