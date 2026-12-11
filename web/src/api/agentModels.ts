@@ -1,4 +1,5 @@
 import { apiClient, apiUrl, isBackendUnavailableError, isMaintenanceStatusCode, markBackendMaintenance, markBackendOnline } from '@/api/client'
+import type { AgentTurnUsageStep, AgentTurnUsageSummary } from '@/api/agent'
 
 export type AgentModelIcon = '' | 'lightning' | 'brain'
 
@@ -61,6 +62,8 @@ export interface GuestChatEvent {
   message?: string
   conversation_id?: number
   turn_id?: number
+  usage_summary?: AgentTurnUsageSummary
+  usage_steps?: AgentTurnUsageStep[]
 }
 
 export interface GuestHistoryTurn {

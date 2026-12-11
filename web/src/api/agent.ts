@@ -57,6 +57,120 @@ export interface AgentTranscriptEntry {
   created_at: string
 }
 
+export interface AgentContextBreakdownItem {
+  id: string
+  name: string
+  category: 'system' | 'tools' | 'skills' | 'results' | 'history' | string
+  tokens: number
+  count: number
+  tag?: string
+  snippet?: string
+}
+
+export interface AgentCompactionInfo {
+  tokens_before: number
+  tokens_after: number
+}
+
+export interface AgentTurnUsageStep {
+  id?: number
+  user_id?: number
+  session_id?: number
+  turn_id?: number
+  run_id?: number
+  step_index: number
+  label: string
+  model_provider: string
+  model: string
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  reasoning_tokens: number
+  total_tokens: number
+  cost_total: number
+  cost_total_from_provider?: boolean
+  context_tokens: number
+  context_window: number
+  context_percent: number
+  cache_hit_ratio: number
+  ttft_ms: number
+  ttct_ms: number
+  thinking_ms: number
+  tool_ms: number
+  total_ms: number
+  tokens_per_sec: number
+  context_breakdown?: AgentContextBreakdownItem[]
+  cache_miss_reason?: string
+  message_entry_id?: string
+  response_id?: string
+  created_at?: string
+}
+
+export interface AgentTurnUsageSummary {
+  step_count: number
+  total_input_tokens: number
+  total_output_tokens: number
+  total_cache_read_tokens: number
+  total_cache_write_tokens: number
+  total_reasoning_tokens: number
+  total_tokens: number
+  total_cost: number
+  peak_context_tokens: number
+  context_window: number
+  context_percent: number
+  cache_hit_ratio: number
+  ttft_ms: number
+  ttct_ms: number
+  thinking_ms: number
+  tool_ms: number
+  total_ms: number
+  tokens_per_sec: number
+  compaction?: AgentCompactionInfo
+}
+
+export interface AgentTurnUsageDetail {
+  turn_id: number
+  session_id: number
+  session_title?: string
+  model_provider?: string
+  model?: string
+  input_text?: string
+  created_at?: string
+  summary?: AgentTurnUsageSummary
+  steps: AgentTurnUsageStep[]
+}
+
+export interface AgentUsageStatsTurnItem {
+  turn_id: number
+  session_id: number
+  session_title: string
+  model_provider: string
+  model: string
+  input_text: string
+  created_at: string
+  summary: AgentTurnUsageSummary
+}
+
+export interface AgentUsageStats {
+  range: string
+  model_filter: string
+  turn_count: number
+  step_count: number
+  avg_ttft_ms: number
+  avg_ttct_ms: number
+  avg_tokens_per_sec: number
+  overall_cache_hit_ratio: number
+  total_input_tokens: number
+  total_output_tokens: number
+  total_cache_read_tokens: number
+  total_cache_write_tokens: number
+  total_tokens: number
+  compaction_count: number
+  available_models: string[]
+  recent_turns: AgentUsageStatsTurnItem[]
+}
+
 export interface AgentTurn {
   id: number
   session_id: number
@@ -72,6 +186,7 @@ export interface AgentTurn {
   error_message: string
   delivery_status?: string
   delivery_error?: string
+  usage_summary?: AgentTurnUsageSummary
   started_at: string
   finished_at?: string
   created_at: string
@@ -788,6 +903,21 @@ export async function stopAgentPlan(planID: number, input: { reason?: string } =
   const response = await apiClient.post<APIEnvelope<AgentPlanStopResult>>(
     `/api/v1/agent/plans/${planID}/stop`,
     input,
+  )
+  return response.data.data
+}
+
+export async function getAgentTurnUsage(turnID: number) {
+  const response = await apiClient.get<APIEnvelope<AgentTurnUsageDetail>>(
+    `/api/v1/agent/turns/${turnID}/usage`,
+  )
+  return response.data.data
+}
+
+export async function getAgentUsageStats(input: { range?: '24h' | '7d' | '30d'; model?: string } = {}) {
+  const response = await apiClient.get<APIEnvelope<AgentUsageStats>>(
+    '/api/v1/agent/usage/stats',
+    { params: input },
   )
   return response.data.data
 }

@@ -386,3 +386,60 @@ func agentProactiveRunModelToDomain(model agentProactiveRunModel) domain.AgentPr
 		CompletedAt:  model.CompletedAt,
 	}
 }
+
+// ResolveUserSlackChannel resolves the user's most recent Slack channel ID (DM or channel)
+// from inbound Slack messages or Slack sessions when no explicit target_channel or env default is set.
+func (r *AgentRepository) ResolveUserSlackChannel(ctx context.Context, userID int64) (string, error) {
+	if r == nil || r.db == nil {
+		return "", nil
+	}
+	var chatID string
+	if userID > 0 {
+		err := r.db.WithContext(ctx).
+			Table("agent_inbound_messages").
+			Select("chat_id").
+			Where("user_id = ? AND provider = ? AND COALESCE(chat_id, '') <> ''", userID, domain.AgentProviderSlack).
+			Order("created_at DESC, id DESC").
+			Limit(1).
+			Scan(&chatID).Error
+		if err == nil && strings.TrimSpace(chatID) != "" {
+			return strings.TrimSpace(chatID), nil
+		}
+		var sessionKey string
+		err = r.db.WithContext(ctx).
+			Table("agent_sessions").
+			Select("channel_session_key").
+			Where("user_id = ? AND provider = ? AND COALESCE(channel_session_key, '') <> ''", userID, domain.AgentProviderSlack).
+			Order("last_active_at DESC, id DESC").
+			Limit(1).
+			Scan(&sessionKey).Error
+		if err == nil {
+			if ch := extractSlackChannelFromSessionKey(sessionKey); ch != "" {
+				return ch, nil
+			}
+		}
+	}
+	// Final fallback: most recent Slack inbound channel in the workspace (single-owner deployments).
+	chatID = ""
+	err := r.db.WithContext(ctx).
+		Table("agent_inbound_messages").
+		Select("chat_id").
+		Where("provider = ? AND COALESCE(chat_id, '') <> ''", domain.AgentProviderSlack).
+		Order("created_at DESC, id DESC").
+		Limit(1).
+		Scan(&chatID).Error
+	if err != nil {
+		return "", mapRepositoryError(err)
+	}
+	return strings.TrimSpace(chatID), nil
+}
+
+func extractSlackChannelFromSessionKey(sessionKey string) string {
+	for _, part := range strings.Split(strings.TrimSpace(sessionKey), ":") {
+		p := strings.TrimSpace(part)
+		if len(p) >= 8 && (strings.HasPrefix(p, "C") || strings.HasPrefix(p, "D") || strings.HasPrefix(p, "G")) {
+			return p
+		}
+	}
+	return ""
+}

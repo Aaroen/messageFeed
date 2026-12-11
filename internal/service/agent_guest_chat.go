@@ -32,6 +32,8 @@ type AgentGuestChatResult struct {
 	llm.ChatResponse
 	ConversationID int64
 	TurnID         int64
+	UsageSummary   *domain.AgentTurnUsageSummary
+	UsageSteps     []domain.AgentTurnUsageStep
 }
 
 type AgentGuestHistory struct {
@@ -140,9 +142,14 @@ func (s *AgentLLMConfigService) GuestChat(ctx context.Context, clientAddress str
 	budget := newGuestToolBudget()
 	emittedAnyOutput := false
 	needsTextReplace := false
+	contextWindow := 128000
+	var guestSteps []domain.AgentTurnUsageStep
 
 	var response llm.ChatResponse
 	for round := 0; round <= guestMaxToolRounds; round++ {
+		stepStartedAt := time.Now()
+		var firstTokenAt, firstTextAt, thinkingStartAt time.Time
+		var thinkingMs, toolMs int
 		roundTools := guestTools
 		if round >= guestMaxToolRounds {
 			roundTools = nil
@@ -153,8 +160,22 @@ func (s *AgentLLMConfigService) GuestChat(ctx context.Context, clientAddress str
 				return nil
 			}
 			if (event.Kind == "text" || event.Kind == "reasoning") && event.Delta != "" {
+				nowEvt := time.Now()
+				if firstTokenAt.IsZero() {
+					firstTokenAt = nowEvt
+				}
 				emittedAnyOutput = true
+				if event.Kind == "reasoning" && thinkingStartAt.IsZero() {
+					thinkingStartAt = nowEvt
+				}
 				if event.Kind == "text" {
+					if firstTextAt.IsZero() {
+						firstTextAt = nowEvt
+						if !thinkingStartAt.IsZero() {
+							thinkingMs += int(nowEvt.Sub(thinkingStartAt).Milliseconds())
+							thinkingStartAt = time.Time{}
+						}
+					}
 					roundEmittedText = true
 					if needsTextReplace {
 						event.Replace = true
@@ -190,6 +211,78 @@ func (s *AgentLLMConfigService) GuestChat(ctx context.Context, clientAddress str
 		if err != nil {
 			break
 		}
+		{
+			endStep := time.Now()
+			if !thinkingStartAt.IsZero() {
+				thinkingMs += int(endStep.Sub(thinkingStartAt).Milliseconds())
+			}
+			totalMs := int(endStep.Sub(stepStartedAt).Milliseconds())
+			if totalMs < 1 {
+				totalMs = 1
+			}
+			ttftMs := totalMs
+			if !firstTokenAt.IsZero() {
+				ttftMs = int(firstTokenAt.Sub(stepStartedAt).Milliseconds())
+			}
+			ttctMs := ttftMs
+			if !firstTextAt.IsZero() {
+				ttctMs = int(firstTextAt.Sub(stepStartedAt).Milliseconds())
+			}
+			inTok, outTok, cacheReadTok, cacheWriteTok, reasonTok, totTok := 0, 0, 0, 0, 0, 0
+			if response.Usage != nil {
+				inTok = response.Usage.InputTokens
+				outTok = response.Usage.OutputTokens
+				cacheReadTok = response.Usage.CacheReadTokens
+				cacheWriteTok = response.Usage.CacheWriteTokens
+				reasonTok = response.Usage.ReasoningTokens
+				totTok = response.Usage.TotalTokens
+			}
+			promptTotal := inTok + cacheReadTok + cacheWriteTok
+			if promptTotal == 0 {
+				promptTotal = inTok
+			}
+			genStart := stepStartedAt
+			if !firstTokenAt.IsZero() {
+				genStart = firstTokenAt
+			}
+			genSec := endStep.Sub(genStart).Seconds()
+			tps := 0.0
+			if outTok > 0 && genSec > 0.01 {
+				tps = float64(int((float64(outTok)/genSec)*10)) / 10
+			}
+			cacheRatio := 0.0
+			if promptTotal > 0 {
+				cacheRatio = float64(cacheReadTok) / float64(promptTotal)
+			}
+			ctxPct := 0.0
+			if contextWindow > 0 {
+				ctxPct = float64(int((float64(promptTotal)/float64(contextWindow))*10000)) / 100
+			}
+			breakdown := buildGuestContextBreakdown(messages, roundTools, promptTotal)
+			guestSteps = append(guestSteps, domain.AgentTurnUsageStep{
+				StepIndex:        round + 1,
+				Label:            fmt.Sprintf("Step %d · 游客对话", round+1),
+				ModelProvider:    configuration.Provider,
+				Model:            input.Model,
+				InputTokens:      inTok,
+				OutputTokens:     outTok,
+				CacheReadTokens:  cacheReadTok,
+				CacheWriteTokens: cacheWriteTok,
+				ReasoningTokens:  reasonTok,
+				TotalTokens:      totTok,
+				ContextTokens:    promptTotal,
+				ContextWindow:    contextWindow,
+				ContextPercent:   ctxPct,
+				CacheHitRatio:    cacheRatio,
+				TTFTMs:           ttftMs,
+				TTCTMs:           ttctMs,
+				ThinkingMs:       thinkingMs,
+				ToolMs:           toolMs,
+				TotalMs:          totalMs,
+				TokensPerSec:     tps,
+				ContextBreakdown: breakdown,
+			})
+		}
 		if len(response.ToolCalls) > 0 && round < guestMaxToolRounds {
 			messages = append(messages, llm.ChatMessage{
 				Role:             "assistant",
@@ -202,7 +295,9 @@ func (s *AgentLLMConfigService) GuestChat(ctx context.Context, clientAddress str
 				if emit != nil {
 					_ = emit(llm.StreamEvent{Kind: "status", Delta: guestToolStatusLabel(call.Name)})
 				}
+				toolStart := time.Now()
 				output := s.executeGuestToolCall(ctx, lastUserContent, budget, call)
+				toolMs += int(time.Since(toolStart).Milliseconds())
 				messages = append(messages, llm.ChatMessage{
 					Role:       "tool",
 					ToolCallID: call.ID,
@@ -221,5 +316,144 @@ func (s *AgentLLMConfigService) GuestChat(ctx context.Context, clientAddress str
 		err = fmt.Errorf("供应商未返回回答正文")
 	}
 	result.ChatResponse = response
+	if len(guestSteps) > 0 {
+		result.UsageSteps = guestSteps
+		sum := summarizeGuestUsageSteps(guestSteps, contextWindow)
+		result.UsageSummary = &sum
+	}
 	return result, err
+}
+
+func estimateGuestTokens(text string) int {
+	if text == "" {
+		return 0
+	}
+	n := len([]rune(text))
+	est := int(float64(n) * 0.55)
+	if est < 1 {
+		return 1
+	}
+	return est
+}
+
+func truncateGuestSnippet(text string, limit int) string {
+	cleaned := strings.Join(strings.Fields(text), " ")
+	runes := []rune(cleaned)
+	if len(runes) <= limit {
+		return cleaned
+	}
+	return string(runes[:limit]) + "…"
+}
+
+func buildGuestContextBreakdown(messages []llm.ChatMessage, tools []llm.ToolDefinition, targetPromptTokens int) []domain.AgentContextBreakdownItem {
+	var items []domain.AgentContextBreakdownItem
+	turnNo := 0
+	for i, msg := range messages {
+		tok := estimateGuestTokens(msg.Content)
+		if tok == 0 {
+			continue
+		}
+		switch msg.Role {
+		case "system":
+			items = append(items, domain.AgentContextBreakdownItem{
+				ID:       "guest-system",
+				Name:     "游客助手提示词",
+				Category: "system",
+				Tokens:   tok,
+				Count:    1,
+				Snippet:  truncateGuestSnippet(msg.Content, 200),
+			})
+		case "tool":
+			name := strings.TrimSpace(msg.Name)
+			if name == "" {
+				name = "tool"
+			}
+			items = append(items, domain.AgentContextBreakdownItem{
+				ID:       fmt.Sprintf("guest-tool-result-%d", i),
+				Name:     name,
+				Category: "results",
+				Tokens:   tok,
+				Count:    1,
+				Tag:      "result",
+				Snippet:  truncateGuestSnippet(msg.Content, 200),
+			})
+		case "user":
+			turnNo++
+			items = append(items, domain.AgentContextBreakdownItem{
+				ID:       fmt.Sprintf("guest-history-%d", turnNo),
+				Name:     fmt.Sprintf("第 %d 轮", turnNo),
+				Category: "history",
+				Tokens:   tok,
+				Count:    1,
+				Snippet:  truncateGuestSnippet("用户："+msg.Content, 200),
+			})
+		case "assistant":
+			if len(items) > 0 && items[len(items)-1].Category == "history" {
+				items[len(items)-1].Tokens += tok
+			}
+		}
+	}
+	if len(tools) > 0 {
+		toolTok := 0
+		names := make([]string, 0, len(tools))
+		for _, t := range tools {
+			toolTok += estimateGuestTokens(t.Name + " " + t.Description) + 45
+			names = append(names, t.Name)
+		}
+		items = append(items, domain.AgentContextBreakdownItem{
+			ID:       "guest-tools",
+			Name:     fmt.Sprintf("只读工具 (%d 个)", len(tools)),
+			Category: "tools",
+			Tokens:   toolTok,
+			Count:    len(tools),
+			Tag:      "schema",
+			Snippet:  truncateGuestSnippet(strings.Join(names, ", "), 200),
+		})
+	}
+	rawSum := 0
+	for _, it := range items {
+		rawSum += it.Tokens
+	}
+	if targetPromptTokens > 0 && rawSum > 0 {
+		scale := float64(targetPromptTokens) / float64(rawSum)
+		for i := range items {
+			scaled := int(float64(items[i].Tokens) * scale)
+			if scaled < 1 {
+				scaled = 1
+			}
+			items[i].Tokens = scaled
+		}
+	}
+	return items
+}
+
+func summarizeGuestUsageSteps(steps []domain.AgentTurnUsageStep, contextWindow int) domain.AgentTurnUsageSummary {
+	var sum domain.AgentTurnUsageSummary
+	sum.StepCount = len(steps)
+	sum.ContextWindow = contextWindow
+	for _, s := range steps {
+		sum.TotalInputTokens += s.InputTokens
+		sum.TotalOutputTokens += s.OutputTokens
+		sum.TotalCacheReadTokens += s.CacheReadTokens
+		sum.TotalCacheWriteTokens += s.CacheWriteTokens
+		sum.TotalReasoningTokens += s.ReasoningTokens
+		sum.TotalTokens += s.TotalTokens
+		sum.ThinkingMs += s.ThinkingMs
+		sum.ToolMs += s.ToolMs
+		sum.TotalMs += s.TotalMs
+		if s.ContextTokens > sum.PeakContextTokens {
+			sum.PeakContextTokens = s.ContextTokens
+		}
+	}
+	sum.TTFTMs = steps[0].TTFTMs
+	sum.TTCTMs = steps[len(steps)-1].TTCTMs
+	sum.TokensPerSec = steps[len(steps)-1].TokensPerSec
+	if contextWindow > 0 {
+		sum.ContextPercent = float64(int((float64(sum.PeakContextTokens)/float64(contextWindow))*10000)) / 100
+	}
+	denom := sum.TotalInputTokens + sum.TotalCacheReadTokens + sum.TotalCacheWriteTokens
+	if denom > 0 {
+		sum.CacheHitRatio = float64(sum.TotalCacheReadTokens) / float64(denom)
+	}
+	return sum
 }

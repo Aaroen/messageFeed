@@ -118,6 +118,7 @@ func (s *AgentConversationService) RunProactivePrimaryTurn(ctx context.Context, 
 						Model:           directLLM.Model,
 						ModelKey:        directLLM.ModelKey,
 						ReasoningEffort: directLLM.ReasoningEffort,
+						ContextWindow:   directLLM.ContextWindow,
 					},
 				}, nil)
 				if piErr == nil {

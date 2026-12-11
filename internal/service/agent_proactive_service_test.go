@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -289,6 +290,95 @@ func TestAgentProactiveServiceQuietHoursNoPushAndSlackDelivery(t *testing.T) {
 		}
 		if len(store.rules) != 0 {
 			t.Fatal("expected rule deleted")
+		}
+	})
+}
+
+func TestAgentProactiveSlackChannelFallbackAndManualRunPreservesNextRunAt(t *testing.T) {
+	shanghai, _ := time.LoadLocation("Asia/Shanghai")
+	now := time.Date(2026, 12, 11, 14, 0, 0, 0, shanghai).UTC()
+	futureScheduled := time.Date(2026, 12, 12, 8, 0, 0, 0, shanghai).UTC()
+
+	t.Run("falls back to SlackChannelResolver and preserves future NextRunAt on manual run_now", func(t *testing.T) {
+		store := newFakeProactiveStore(domain.AgentNotificationPreference{UserID: 1})
+		_, _ = store.CreateAgentProactiveRule(context.Background(), domain.AgentProactiveRule{
+			UserID:       1,
+			Name:         "每日新闻日报",
+			RuleType:     domain.AgentProactiveRuleTypeDailyDigest,
+			TriggerKind:  domain.AgentProactiveTriggerSchedule,
+			SkillName:    "daily-digest",
+			ScheduleCron: "daily:08:00",
+			Timezone:     "Asia/Shanghai",
+			Enabled:      true,
+			NextRunAt:    &futureScheduled,
+		})
+		runner := &fakeProactiveTurnRunner{
+			result: ProactivePrimaryTurnResult{TurnID: 99, Reply: "今日订阅精选..."},
+		}
+		slack := &fakeSlackSender{}
+		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			Store:        store,
+			Conversation: runner,
+			SlackSender:  slack,
+			SlackChannelResolver: func(_ context.Context, userID int64) (string, error) {
+				if userID == 1 {
+					return "D_USER_FALLBACK", nil
+				}
+				return "", nil
+			},
+			Now: func() time.Time { return now },
+		})
+
+		run, err := svc.RunRuleNow(context.Background(), CurrentAuth{Authenticated: true, User: domain.User{ID: 1}}, 1)
+		if err != nil {
+			t.Fatalf("RunRuleNow error: %v", err)
+		}
+		if run.Status != domain.AgentProactiveRunStatusPushed {
+			t.Fatalf("expected pushed status, got %q (err=%q)", run.Status, run.ErrorMessage)
+		}
+		if run.SlackChannel != "D_USER_FALLBACK" {
+			t.Fatalf("expected fallback channel D_USER_FALLBACK, got %q", run.SlackChannel)
+		}
+		updated := store.rules[1]
+		if updated.NextRunAt == nil || !updated.NextRunAt.Equal(futureScheduled) {
+			t.Fatalf("expected manual run_now to preserve future NextRunAt %v, got %v", futureScheduled, updated.NextRunAt)
+		}
+	})
+
+	t.Run("HandleToolCall run_now surfaces error_message when Slack channel cannot be resolved", func(t *testing.T) {
+		store := newFakeProactiveStore(domain.AgentNotificationPreference{UserID: 1})
+		_, _ = store.CreateAgentProactiveRule(context.Background(), domain.AgentProactiveRule{
+			UserID:       1,
+			Name:         "每日新闻日报",
+			RuleType:     domain.AgentProactiveRuleTypeDailyDigest,
+			TriggerKind:  domain.AgentProactiveTriggerSchedule,
+			SkillName:    "daily-digest",
+			ScheduleCron: "daily:08:00",
+			Timezone:     "Asia/Shanghai",
+			Enabled:      true,
+			NextRunAt:    &futureScheduled,
+		})
+		runner := &fakeProactiveTurnRunner{
+			result: ProactivePrimaryTurnResult{TurnID: 100, Reply: "今日订阅精选..."},
+		}
+		slack := &fakeSlackSender{}
+		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			Store:        store,
+			Conversation: runner,
+			SlackSender:  slack,
+			Now:          func() time.Time { return now },
+		})
+
+		msg, out, err := svc.HandleToolCall(context.Background(), 1, `{"action":"run_now","rule_id":1}`)
+		if err != nil {
+			t.Fatalf("HandleToolCall error: %v", err)
+		}
+		runResp, ok := out["run"].(AgentProactiveRunResponse)
+		if !ok || runResp.Status != domain.AgentProactiveRunStatusFailed {
+			t.Fatalf("expected failed AgentProactiveRunResponse, got %#v", out["run"])
+		}
+		if runResp.ErrorMessage == "" || !strings.Contains(msg, "失败原因=") {
+			t.Fatalf("expected non-empty ErrorMessage and tool msg containing 失败原因, got msg=%q err=%q", msg, runResp.ErrorMessage)
 		}
 	})
 }

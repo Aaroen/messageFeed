@@ -88,7 +88,9 @@ type TokenUsage struct {
 	InputTokens     int `json:"input_tokens"`
 	OutputTokens    int `json:"output_tokens"`
 	TotalTokens     int `json:"total_tokens"`
-	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`
+	CacheReadTokens  int `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
 }
 
 type Client interface {
@@ -193,7 +195,12 @@ type chatCompletionResponse struct {
 		PromptTokens            int `json:"prompt_tokens"`
 		CompletionTokens        int `json:"completion_tokens"`
 		TotalTokens             int `json:"total_tokens"`
-		CompletionTokensDetails *struct {
+		PromptTokensDetails *struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details,omitempty"`
+		CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
+		CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+		CompletionTokensDetails  *struct {
 			ReasoningTokens int `json:"reasoning_tokens"`
 		} `json:"completion_tokens_details,omitempty"`
 	} `json:"usage,omitempty"`

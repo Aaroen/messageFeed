@@ -13,6 +13,14 @@ import {
 import { loadMcpConfigSummary } from "./mcp.ts";
 import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
 import { createAllowedTools, createSkillReadTool, type ToolCallbackContext } from "./tools.ts";
+import {
+  buildContextBreakdown,
+  extractNumber,
+  summarizeUsageSteps,
+  type PiCompactionInfo,
+  type PiUsageStep,
+  type PiUsageSummary,
+} from "./telemetry.ts";
 
 export interface PiTurnLLMConfig {
   provider: string;
@@ -21,6 +29,8 @@ export interface PiTurnLLMConfig {
   model: string;
   model_key?: string;
   reasoning_effort?: string;
+  context_window?: number;
+  max_tokens?: number;
 }
 
 export interface PiTurnHistoryItem {
@@ -56,7 +66,7 @@ export interface PiTurnRequest {
 }
 
 export interface PiStreamFrame {
-  type: "thinking_delta" | "text_delta" | "tool_start" | "tool_end" | "done" | "error";
+  type: "thinking_delta" | "text_delta" | "tool_start" | "tool_end" | "usage_step" | "done" | "error";
   delta?: string;
   tool_name?: string;
   tool_call_id?: string;
@@ -68,6 +78,9 @@ export interface PiStreamFrame {
   model_key?: string;
   pi_session_file?: string;
   usage?: Record<string, unknown>;
+  usage_step?: PiUsageStep;
+  usage_steps?: PiUsageStep[];
+  usage_summary?: PiUsageSummary;
   error?: string;
   recoverable?: boolean;
 }
@@ -241,8 +254,8 @@ export async function runPiTurn(
           reasoning: thinkingLevel !== "off",
           input: ["text"],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: 128000,
-          maxTokens: 8192,
+          contextWindow: req.llm.context_window && req.llm.context_window > 0 ? req.llm.context_window : 128000,
+          maxTokens: req.llm.max_tokens && req.llm.max_tokens > 0 ? req.llm.max_tokens : 8192,
         },
       ],
     });
@@ -253,7 +266,7 @@ export async function runPiTurn(
     }
 
     const sessionManager = SessionManager.continueRecent(sessionDir, sessionDir);
-    const isFreshPiSession = sessionManager.buildSessionProjection
+    const isFreshPiSession = typeof sessionManager.buildSessionProjection === "function"
       ? (sessionManager.getEntries?.().length ?? 0) === 0
       : true;
 
@@ -289,6 +302,8 @@ export async function runPiTurn(
         ? [...allowedTools, createSkillReadTool(resources.skills)]
         : allowedTools;
 
+    const resolvedSystemPrompt = buildSystemPrompt(req, isFreshPiSession, resources.skills);
+    const configuredContextWindow = req.llm.context_window && req.llm.context_window > 0 ? req.llm.context_window : 128000;
     const settingsManager = SettingsManager.inMemory();
     const resourceLoader = new DefaultResourceLoader({
       cwd: sessionDir,
@@ -307,7 +322,7 @@ export async function runPiTurn(
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: true,
-      systemPrompt: buildSystemPrompt(req, isFreshPiSession, resources.skills),
+      systemPrompt: resolvedSystemPrompt,
     });
     await resourceLoader.reload();
 
@@ -339,13 +354,48 @@ export async function runPiTurn(
     let lastAssistantText = "";
     let lastUsage: Record<string, unknown> | undefined;
     let streamError = "";
+    const usageSteps: PiUsageStep[] = [];
+    let compactionInfo: PiCompactionInfo | undefined;
+
+    let stepIndex = 0;
+    let stepStartedAt = Date.now();
+    let stepFirstTokenAt = 0;
+    let stepFirstTextAt = 0;
+    let stepThinkingStartAt = 0;
+    let stepThinkingMs = 0;
+    let stepToolMs = 0;
+    let stepToolsUsed: string[] = [];
+
+    const resetStepTimers = () => {
+      stepStartedAt = Date.now();
+      stepFirstTokenAt = 0;
+      stepFirstTextAt = 0;
+      stepThinkingStartAt = 0;
+      stepThinkingMs = 0;
+    };
 
     const unsubscribe = session.subscribe((event: AgentSessionEvent) => {
-      if (event.type === "message_update") {
+      if (event.type === "message_start") {
+        const msg = (event as { message?: { role?: string } }).message;
+        if (!msg || msg.role === "assistant") {
+          resetStepTimers();
+        }
+      } else if (event.type === "message_update") {
         const sub = event.assistantMessageEvent;
+        const nowMs = Date.now();
         if (sub.type === "thinking_delta" && sub.delta) {
+          if (!stepFirstTokenAt) stepFirstTokenAt = nowMs;
+          if (!stepThinkingStartAt) stepThinkingStartAt = nowMs;
           void emit({ type: "thinking_delta", delta: sub.delta });
         } else if (sub.type === "text_delta" && sub.delta) {
+          if (!stepFirstTokenAt) stepFirstTokenAt = nowMs;
+          if (!stepFirstTextAt) {
+            stepFirstTextAt = nowMs;
+            if (stepThinkingStartAt > 0) {
+              stepThinkingMs += Math.max(0, nowMs - stepThinkingStartAt);
+              stepThinkingStartAt = 0;
+            }
+          }
           textStreamed += sub.delta;
           void emit({ type: "text_delta", delta: sub.delta });
         } else if (sub.type === "error") {
@@ -353,6 +403,7 @@ export async function runPiTurn(
           streamError = msgObj?.errorMessage || "model stream failed";
         }
       } else if (event.type === "tool_execution_start") {
+        if (event.toolName) stepToolsUsed.push(event.toolName);
         void emit({
           type: "tool_start",
           tool_name: event.toolName,
@@ -360,6 +411,8 @@ export async function runPiTurn(
           arguments: (event.args ?? {}) as Record<string, unknown>,
         });
       } else if (event.type === "tool_execution_end") {
+        const durMs = typeof event.durationMs === "number" ? Math.round(event.durationMs) : 0;
+        if (durMs > 0) stepToolMs += durMs;
         void emit({
           type: "tool_end",
           tool_name: event.toolName,
@@ -368,9 +421,33 @@ export async function runPiTurn(
           is_error: Boolean(event.isError),
           duration_ms: typeof event.durationMs === "number" ? Math.round(event.durationMs) : undefined,
         });
+      } else if (event.type === "compaction_end") {
+        const ce = event as { result?: { tokensBefore?: number }; tokensBefore?: number };
+        const before = ce.result?.tokensBefore ?? ce.tokensBefore ?? 0;
+        const afterUsage = typeof session.getContextUsage === "function" ? session.getContextUsage() : undefined;
+        if (before > 0) {
+          compactionInfo = {
+            tokens_before: before,
+            tokens_after: afterUsage?.tokens ?? 0,
+          };
+        }
       } else if (event.type === "message_end") {
-        const msg = event.message as { role?: string; usage?: Record<string, unknown>; errorMessage?: string; stopReason?: string };
+        const msg = event.message as {
+          role?: string;
+          usage?: Record<string, unknown>;
+          errorMessage?: string;
+          stopReason?: string;
+          model?: string;
+          provider?: string;
+          responseId?: string;
+          durationMs?: number;
+        };
         if (msg?.role === "assistant") {
+          const endMs = Date.now();
+          if (stepThinkingStartAt > 0) {
+            stepThinkingMs += Math.max(0, endMs - stepThinkingStartAt);
+            stepThinkingStartAt = 0;
+          }
           if (msg.usage) lastUsage = msg.usage;
           const extracted = extractTextFromAssistantMessage(msg);
           if (extracted) {
@@ -379,6 +456,83 @@ export async function runPiTurn(
           if (msg.stopReason === "error" && msg.errorMessage) {
             streamError = msg.errorMessage;
           }
+
+          stepIndex += 1;
+          const usage = msg.usage ?? {};
+          const inputTokens = extractNumber(usage, "input", "input_tokens", "prompt_tokens");
+          const outputTokens = extractNumber(usage, "output", "output_tokens", "completion_tokens");
+          const cacheReadTokens = extractNumber(usage, "cacheRead", "cache_read", "cached_tokens");
+          const cacheWriteTokens = extractNumber(usage, "cacheWrite", "cache_write");
+          const reasoningTokens = extractNumber(usage, "reasoning", "reasoning_tokens");
+          const totalTokens = extractNumber(usage, "totalTokens", "total_tokens") || (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens);
+          const costObj = (usage.cost && typeof usage.cost === "object" ? usage.cost : {}) as Record<string, unknown>;
+          const costTotal = extractNumber(costObj, "total");
+          const costFromProvider = Boolean(costObj.totalFromProvider);
+
+          const ctxUsage = typeof session.getContextUsage === "function" ? session.getContextUsage() : undefined;
+          const promptTotal = inputTokens + cacheReadTokens + cacheWriteTokens;
+          const contextTokens = ctxUsage?.tokens && ctxUsage.tokens > 0 ? ctxUsage.tokens : promptTotal;
+          const contextWindow = ctxUsage?.contextWindow && ctxUsage.contextWindow > 0 ? ctxUsage.contextWindow : configuredContextWindow;
+          const contextPercent = contextWindow > 0 ? Number(((contextTokens / contextWindow) * 100).toFixed(2)) : 0;
+          const cacheHitRatio = promptTotal > 0 ? Number((cacheReadTokens / promptTotal).toFixed(4)) : 0;
+
+          const totalMs = typeof msg.durationMs === "number" && msg.durationMs > 0
+            ? Math.round(msg.durationMs)
+            : Math.max(1, endMs - stepStartedAt);
+          const ttftMs = stepFirstTokenAt > 0 ? Math.max(0, stepFirstTokenAt - stepStartedAt) : totalMs;
+          const ttctMs = stepFirstTextAt > 0 ? Math.max(0, stepFirstTextAt - stepStartedAt) : ttftMs;
+          const genMs = Math.max(1, endMs - (stepFirstTokenAt || stepStartedAt));
+          const tokensPerSec = outputTokens > 0 ? Number((outputTokens / (genMs / 1000)).toFixed(1)) : 0;
+
+          const entries = typeof sessionManager.getEntries === "function" ? sessionManager.getEntries() : [];
+          const breakdown = buildContextBreakdown({
+            systemPrompt: resolvedSystemPrompt,
+            tools: customTools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })),
+            sessionEntries: entries,
+            currentMessage: req.message,
+            targetInputTokens: contextTokens > 0 ? contextTokens : undefined,
+          });
+
+          const stepLabel = stepToolsUsed.length > 0
+            ? `Step ${stepIndex} · ${Array.from(new Set(stepToolsUsed)).slice(0, 2).join(" + ")}`
+            : `Step ${stepIndex} · 模型回答`;
+
+          let cacheMissReason: string | undefined;
+          if (promptTotal > 500 && cacheReadTokens === 0) {
+            cacheMissReason = isFreshPiSession ? "首轮对话：正在建立提示词前缀缓存" : "本步未命中提示词缓存（可能因空闲超 TTL 或前缀变化）";
+          }
+
+          const stepPayload: PiUsageStep = {
+            step_index: stepIndex,
+            label: stepLabel,
+            model_provider: msg.provider || req.llm.provider,
+            model: msg.model || req.llm.model,
+            input_tokens: inputTokens,
+            output_tokens: outputTokens,
+            cache_read_tokens: cacheReadTokens,
+            cache_write_tokens: cacheWriteTokens,
+            reasoning_tokens: reasoningTokens,
+            total_tokens: totalTokens,
+            cost_total: costTotal,
+            cost_total_from_provider: costFromProvider,
+            context_tokens: contextTokens,
+            context_window: contextWindow,
+            context_percent: contextPercent,
+            cache_hit_ratio: cacheHitRatio,
+            ttft_ms: ttftMs,
+            ttct_ms: ttctMs,
+            thinking_ms: stepThinkingMs,
+            tool_ms: stepToolMs,
+            total_ms: totalMs,
+            tokens_per_sec: tokensPerSec,
+            context_breakdown: breakdown,
+            cache_miss_reason: cacheMissReason,
+            response_id: msg.responseId,
+          };
+          usageSteps.push(stepPayload);
+          stepToolMs = 0;
+          stepToolsUsed = [];
+          void emit({ type: "usage_step", usage_step: stepPayload });
         }
       }
     });
@@ -399,12 +553,15 @@ export async function runPiTurn(
         });
         return;
       }
+      const usageSummary = summarizeUsageSteps(usageSteps, configuredContextWindow, compactionInfo);
       await emit({
         type: "done",
         reply: finalReply,
         model_key: req.llm.model_key || `${req.llm.provider}/${req.llm.model}`,
         pi_session_file: sessionManager.getSessionFile() || sessionDir,
         usage: lastUsage,
+        usage_steps: usageSteps,
+        usage_summary: usageSummary,
       });
     } finally {
       abortSignal?.removeEventListener("abort", onAbort);

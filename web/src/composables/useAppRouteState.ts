@@ -10,6 +10,7 @@ const settingsSelectedKeyMap: Record<string, string> = {
   'settings-model': 'settings-model',
   'settings-agent-policy': 'settings-model',
   'settings-context': 'settings-model',
+  'settings-usage': 'settings-usage',
   'settings-overview': 'settings-overview',
   'settings-invites': 'settings-overview',
   'settings-users': 'settings-overview',

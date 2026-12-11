@@ -14,6 +14,7 @@ const SettingsPreferencesSection = defineAsyncComponent(() => import('@/componen
 const SettingsModelSection = defineAsyncComponent(() => import('@/components/settings/SettingsModelSection.vue'))
 const SettingsAdminSection = defineAsyncComponent(() => import('@/components/settings/SettingsAdminSection.vue'))
 const SettingsContextSection = defineAsyncComponent(() => import('@/components/settings/SettingsContextSection.vue'))
+const SettingsUsageSection = defineAsyncComponent(() => import('@/components/settings/SettingsUsageSection.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -37,7 +38,7 @@ type SettingsTabItem = {
 }
 
 const allowedSections = computed(() => {
-  const base = ['account', 'profile', 'security', 'preferences', 'notifications', 'model', 'agent-policy']
+  const base = ['account', 'profile', 'security', 'preferences', 'notifications', 'model', 'agent-policy', 'usage']
   if (!isOwner.value) return base
   return [...base, 'overview', 'invites', 'users', 'runtime', 'tests', 'context']
 })
@@ -56,10 +57,11 @@ const groupTabs = computed<SettingsTabItem[]>(() => {
       { id: 'notifications', title: 'Slack 通知', path: '/settings/notifications/slack' },
     ]
   }
-  if (['model', 'agent-policy', 'context'].includes(section)) {
+  if (['model', 'agent-policy', 'usage', 'context'].includes(section)) {
     const tabs: SettingsTabItem[] = [
       { id: 'model', title: '模型配置', path: '/settings/model' },
       { id: 'agent-policy', title: 'Agent 策略', path: '/settings/agent-policy' },
+      { id: 'usage', title: '用量与上下文', path: '/settings/usage' },
     ]
     if (isOwner.value) {
       tabs.push({ id: 'context', title: '上下文边界', path: '/settings/context' })
@@ -199,6 +201,11 @@ defineExpose({ refreshPage })
         :config-loading="configLoading"
         :config-error="configError"
         @refresh-config="loadAdminConfig"
+        @error="authError = $event"
+      />
+      <SettingsUsageSection
+        v-else-if="activeSettingsPanel === 'usage'"
+        ref="activeSectionRef"
         @error="authError = $event"
       />
       <SettingsContextSection

@@ -203,11 +203,12 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	}
 	agentConversationService := service.NewAgentConversationService(agentRepository, conversationOpts...)
 	agentProactiveService := service.NewAgentProactiveService(service.AgentProactiveServiceOptions{
-		Store:               agentRepository,
-		Conversation:        agentConversationService,
-		ItemLister:          itemRepository,
-		SlackSender:         slackSettings,
-		SlackDefaultChannel: cfg.Slack.DefaultChannelID,
+		Store:                agentRepository,
+		Conversation:         agentConversationService,
+		ItemLister:           itemRepository,
+		SlackSender:          slackSettings,
+		SlackDefaultChannel:  cfg.Slack.DefaultChannelID,
+		SlackChannelResolver: agentRepository.ResolveUserSlackChannel,
 	})
 	agentConversationService.SetProactiveService(agentProactiveService)
 	if plan.AgentWorker {

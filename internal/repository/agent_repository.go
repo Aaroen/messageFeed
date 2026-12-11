@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"database/sql"
 	"fmt"
 	"messagefeed/internal/domain"
@@ -105,6 +106,7 @@ type agentTurnModel struct {
 	LeaseUntil       *time.Time
 	CancelRequested  bool
 	CancelReason     string
+	UsageSummaryJSON *string `gorm:"column:usage_summary_json;type:jsonb"`
 	StartedAt        time.Time
 	FinishedAt       *time.Time
 	CreatedAt        time.Time
@@ -1427,6 +1429,7 @@ func agentTurnModelToDomain(model agentTurnModel) domain.AgentTurn {
 		LeaseUntil:       model.LeaseUntil,
 		CancelRequested:  model.CancelRequested,
 		CancelReason:     model.CancelReason,
+		UsageSummary:     decodeAgentTurnUsageSummary(model.UsageSummaryJSON),
 		StartedAt:        model.StartedAt,
 		FinishedAt:       model.FinishedAt,
 		CreatedAt:        model.CreatedAt,
@@ -1790,4 +1793,15 @@ func int64Value(value *int64) int64 {
 		return 0
 	}
 	return *value
+}
+
+func decodeAgentTurnUsageSummary(raw *string) *domain.AgentTurnUsageSummary {
+	if raw == nil || strings.TrimSpace(*raw) == "" {
+		return nil
+	}
+	var out domain.AgentTurnUsageSummary
+	if err := json.Unmarshal([]byte(*raw), &out); err != nil {
+		return nil
+	}
+	return &out
 }

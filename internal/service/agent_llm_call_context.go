@@ -115,6 +115,7 @@ type AgentLLMDirectConfig struct {
 	Model           string
 	ModelKey        string
 	ReasoningEffort string
+	ContextWindow   int
 }
 
 func (r *AgentLLMRuntime) ResolveDirectConfig(ctx context.Context, userID int64) (AgentLLMDirectConfig, error) {
@@ -149,6 +150,12 @@ func (r *AgentLLMRuntime) ResolveDirectConfig(ctx context.Context, userID int64)
 			if baseURL == "" && strings.EqualFold(configuration.Provider, "openai") {
 				baseURL = "https://api.openai.com/v1"
 			}
+			contextWindow := selection.ContextWindow
+			if contextWindow <= 0 && r.modelCatalog != nil {
+				cfgForCatalog := configuration
+				cfgForCatalog.Model = model
+				contextWindow = r.modelCatalog.modelContextWindow(ctx, cfgForCatalog)
+			}
 			return AgentLLMDirectConfig{
 				ConfigID:        configuration.ID,
 				Provider:        configuration.Provider,
@@ -157,6 +164,7 @@ func (r *AgentLLMRuntime) ResolveDirectConfig(ctx context.Context, userID int64)
 				Model:           model,
 				ModelKey:        configuration.Provider + "/" + model,
 				ReasoningEffort: selection.ReasoningEffort,
+				ContextWindow:   contextWindow,
 			}, nil
 		}
 		if selected || !errors.Is(err, domain.ErrNotFound) {

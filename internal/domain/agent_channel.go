@@ -182,6 +182,7 @@ type AgentTurn struct {
 	LeaseUntil       *time.Time
 	CancelRequested  bool
 	CancelReason     string
+	UsageSummary     *AgentTurnUsageSummary
 	StartedAt        time.Time
 	FinishedAt       *time.Time
 	CreatedAt        time.Time

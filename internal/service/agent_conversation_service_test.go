@@ -3707,6 +3707,7 @@ func TestAgentConversationServiceCreatesPlanWhenMainPlanningFails(t *testing.T) 
 }
 
 type fakeAgentConversationRepository struct {
+	mu                sync.Mutex
 	nextID            int64
 	forceDuplicate    bool
 	createPlanErr     error
@@ -3766,6 +3767,8 @@ func (r *fakeAgentConversationRepository) id() int64 {
 }
 
 func (r *fakeAgentConversationRepository) EnsureExternalAccount(_ context.Context, account domain.ExternalAccount) (domain.ExternalAccount, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.account.ID == 0 {
 		account.ID = r.id()
 		r.account = account
@@ -3774,6 +3777,8 @@ func (r *fakeAgentConversationRepository) EnsureExternalAccount(_ context.Contex
 }
 
 func (r *fakeAgentConversationRepository) ListExternalAccounts(_ context.Context, userID int64) ([]domain.ExternalAccount, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	accounts := make([]domain.ExternalAccount, 0, len(r.externalAccounts))
 	for _, account := range r.externalAccounts {
 		if account.UserID == userID {
@@ -3784,6 +3789,8 @@ func (r *fakeAgentConversationRepository) ListExternalAccounts(_ context.Context
 }
 
 func (r *fakeAgentConversationRepository) CreateInboundMessage(_ context.Context, message domain.AgentInboundMessage) (domain.AgentInboundMessage, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.inbound.ID == 0 {
 		message.ID = r.id()
 		r.inbound = message
@@ -3795,6 +3802,8 @@ func (r *fakeAgentConversationRepository) CreateInboundMessage(_ context.Context
 }
 
 func (r *fakeAgentConversationRepository) UpdateInboundMessageStatus(_ context.Context, userID int64, id int64, status domain.AgentInboundMessageStatus, now time.Time) (domain.AgentInboundMessage, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.inbound.ID == id && r.inbound.UserID == userID {
 		r.inbound.Status = status
 		r.inbound.UpdatedAt = now
@@ -3804,6 +3813,8 @@ func (r *fakeAgentConversationRepository) UpdateInboundMessageStatus(_ context.C
 }
 
 func (r *fakeAgentConversationRepository) GetOrCreateSession(_ context.Context, session domain.AgentSession) (domain.AgentSession, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.session.ID == 0 {
 		session.ID = r.id()
 		r.session = session
@@ -3812,6 +3823,8 @@ func (r *fakeAgentConversationRepository) GetOrCreateSession(_ context.Context, 
 }
 
 func (r *fakeAgentConversationRepository) GetAgentSession(_ context.Context, userID int64, sessionID int64) (domain.AgentSession, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.session.ID == sessionID && r.session.UserID == userID {
 		return r.session, nil
 	}
@@ -3819,6 +3832,8 @@ func (r *fakeAgentConversationRepository) GetAgentSession(_ context.Context, use
 }
 
 func (r *fakeAgentConversationRepository) TouchAgentSession(_ context.Context, userID int64, sessionID int64, now time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.session.ID == sessionID && r.session.UserID == userID {
 		r.session.LastActiveAt = now
 		return nil
@@ -3827,12 +3842,16 @@ func (r *fakeAgentConversationRepository) TouchAgentSession(_ context.Context, u
 }
 
 func (r *fakeAgentConversationRepository) CreateTurn(_ context.Context, turn domain.AgentTurn) (domain.AgentTurn, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	turn.ID = r.id()
 	r.turns = append(r.turns, turn)
 	return turn, nil
 }
 
 func (r *fakeAgentConversationRepository) UpdateTurn(_ context.Context, turn domain.AgentTurn) (domain.AgentTurn, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for i := range r.turns {
 		if r.turns[i].ID == turn.ID {
 			r.turns[i] = turn
@@ -3915,6 +3934,8 @@ func (r *fakeAgentConversationRepository) UpdateAgentTurnDelivery(ctx context.Co
 }
 
 func (r *fakeAgentConversationRepository) GetInboundMessage(_ context.Context, userID int64, id int64) (domain.AgentInboundMessage, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.inbound.ID == id && r.inbound.UserID == userID {
 		return r.inbound, nil
 	}
@@ -3922,6 +3943,8 @@ func (r *fakeAgentConversationRepository) GetInboundMessage(_ context.Context, u
 }
 
 func (r *fakeAgentConversationRepository) GetAgentTurn(_ context.Context, userID int64, turnID int64) (domain.AgentTurn, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for _, turn := range r.turns {
 		if turn.ID == turnID && turn.UserID == userID {
 			return turn, nil
@@ -3931,6 +3954,8 @@ func (r *fakeAgentConversationRepository) GetAgentTurn(_ context.Context, userID
 }
 
 func (r *fakeAgentConversationRepository) ClaimQueuedAgentTurns(_ context.Context, input domain.AgentTurnClaimInput) ([]domain.AgentTurn, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if input.WorkerID == "" {
 		input.WorkerID = "agent-worker"
 	}
@@ -3966,6 +3991,8 @@ func (r *fakeAgentConversationRepository) ClaimQueuedAgentTurns(_ context.Contex
 }
 
 func (r *fakeAgentConversationRepository) UpdateTurnIfOwned(_ context.Context, turn domain.AgentTurn, workerID string) (domain.AgentTurn, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for index := range r.turns {
 		if r.turns[index].ID != turn.ID || r.turns[index].UserID != turn.UserID || r.turns[index].LockedBy != workerID {
 			continue
@@ -3977,6 +4004,8 @@ func (r *fakeAgentConversationRepository) UpdateTurnIfOwned(_ context.Context, t
 }
 
 func (r *fakeAgentConversationRepository) RenewAgentTurnLease(_ context.Context, userID int64, turnID int64, workerID string, attempt int, leaseUntil time.Time, now time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for index := range r.turns {
 		if r.turns[index].ID == turnID && r.turns[index].UserID == userID && r.turns[index].LockedBy == workerID && r.turns[index].AttemptCount == attempt && r.turns[index].Status == domain.AgentTurnStatusRunning {
 			r.turns[index].LeaseUntil = &leaseUntil
@@ -3988,6 +4017,8 @@ func (r *fakeAgentConversationRepository) RenewAgentTurnLease(_ context.Context,
 }
 
 func (r *fakeAgentConversationRepository) RequestAgentTurnCancel(_ context.Context, userID int64, turnID int64, reason string, now time.Time) (domain.AgentTurn, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for index := range r.turns {
 		turn := &r.turns[index]
 		if turn.ID != turnID || turn.UserID != userID {
@@ -4004,12 +4035,16 @@ func (r *fakeAgentConversationRepository) RequestAgentTurnCancel(_ context.Conte
 }
 
 func (r *fakeAgentConversationRepository) AppendTranscriptEntry(_ context.Context, entry domain.AgentTranscriptEntry) (domain.AgentTranscriptEntry, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	entry.ID = r.id()
 	r.transcripts = append(r.transcripts, entry)
 	return entry, nil
 }
 
 func (r *fakeAgentConversationRepository) ListRecentTranscriptEntries(_ context.Context, options domain.AgentTranscriptListOptions) ([]domain.AgentTranscriptEntry, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	entries := make([]domain.AgentTranscriptEntry, 0, len(r.transcripts))
 	for _, entry := range r.transcripts {
 		if entry.SessionID != options.SessionID || entry.UserID != options.UserID {
@@ -4030,6 +4065,8 @@ func (r *fakeAgentConversationRepository) ListRecentTranscriptEntries(_ context.
 }
 
 func (r *fakeAgentConversationRepository) QueryTranscriptEntries(_ context.Context, options domain.AgentTranscriptQueryOptions) ([]domain.AgentTranscriptEntry, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	entries := make([]domain.AgentTranscriptEntry, 0, len(r.transcripts))
 	keyword := strings.ToLower(strings.TrimSpace(options.Keyword))
 	for _, entry := range r.transcripts {
@@ -4124,24 +4161,32 @@ func (s *fakeAgentNotificationJobStore) CreateJob(_ context.Context, job domain.
 }
 
 func (r *fakeAgentConversationRepository) CreateRecallEvent(_ context.Context, event domain.AgentRecallEvent) (domain.AgentRecallEvent, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	event.ID = r.id()
 	r.recalls = append(r.recalls, event)
 	return event, nil
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentRecallTrace(_ context.Context, trace domain.AgentRecallTrace) (domain.AgentRecallTrace, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	trace.ID = r.id()
 	r.recallTraces = append(r.recallTraces, trace)
 	return trace, nil
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentEmbeddingTrace(_ context.Context, trace domain.AgentEmbeddingTrace) (domain.AgentEmbeddingTrace, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	trace.ID = r.id()
 	r.embeddingTraces = append(r.embeddingTraces, trace)
 	return trace, nil
 }
 
 func (r *fakeAgentConversationRepository) UpsertAgentFactArchiveIndex(_ context.Context, fact domain.AgentFactArchiveIndex) (domain.AgentFactArchiveIndex, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for index := range r.factIndexes {
 		if r.factIndexes[index].CanonicalRef == fact.CanonicalRef {
 			fact.ID = r.factIndexes[index].ID
@@ -4155,6 +4200,8 @@ func (r *fakeAgentConversationRepository) UpsertAgentFactArchiveIndex(_ context.
 }
 
 func (r *fakeAgentConversationRepository) UpsertAgentFactEmbedding(_ context.Context, embedding domain.AgentFactEmbedding) (domain.AgentFactEmbedding, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for index := range r.factEmbeddings {
 		if r.factEmbeddings[index].UserID == embedding.UserID && r.factEmbeddings[index].CanonicalRef == embedding.CanonicalRef {
 			embedding.ID = r.factEmbeddings[index].ID
@@ -4168,6 +4215,8 @@ func (r *fakeAgentConversationRepository) UpsertAgentFactEmbedding(_ context.Con
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentFactIndexJob(_ context.Context, job domain.AgentFactIndexJob) (domain.AgentFactIndexJob, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	job.ID = r.id()
 	if job.CreatedAt.IsZero() {
 		job.CreatedAt = time.Now().UTC()
@@ -4183,6 +4232,8 @@ func (r *fakeAgentConversationRepository) CreateAgentFactIndexJob(_ context.Cont
 }
 
 func (r *fakeAgentConversationRepository) ClaimPendingAgentFactIndexJobs(_ context.Context, input domain.AgentFactIndexJobClaimInput) ([]domain.AgentFactIndexJob, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	limit := input.Limit
 	if limit <= 0 {
 		limit = 10
@@ -4217,6 +4268,8 @@ func (r *fakeAgentConversationRepository) ClaimPendingAgentFactIndexJobs(_ conte
 }
 
 func (r *fakeAgentConversationRepository) UpdateAgentFactIndexJob(_ context.Context, job domain.AgentFactIndexJob) (domain.AgentFactIndexJob, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for index := range r.factIndexJobs {
 		if r.factIndexJobs[index].ID == job.ID {
 			r.factIndexJobs[index] = job
@@ -4227,6 +4280,8 @@ func (r *fakeAgentConversationRepository) UpdateAgentFactIndexJob(_ context.Cont
 }
 
 func (r *fakeAgentConversationRepository) QueryAgentFactArchiveIndex(_ context.Context, options domain.AgentFactArchiveQueryOptions) ([]domain.AgentFactArchiveIndex, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	query := strings.ToLower(strings.TrimSpace(options.Query))
 	canonicalRefs := map[string]struct{}{}
 	for _, ref := range options.CanonicalRefs {
@@ -4307,6 +4362,8 @@ func (r *fakeAgentConversationRepository) SearchAgentFactEmbeddings(_ context.Co
 }
 
 func (r *fakeAgentConversationRepository) ResolveAgentFactSources(_ context.Context, userID int64, facts []domain.AgentFactArchiveIndex) ([]domain.AgentFactSource, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	sources := make([]domain.AgentFactSource, 0, len(facts))
 	for _, fact := range facts {
 		if fact.UserID != userID {
@@ -4331,12 +4388,16 @@ func (r *fakeAgentConversationRepository) ResolveAgentFactSources(_ context.Cont
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentMemoryCandidate(_ context.Context, candidate domain.AgentMemoryCandidate) (domain.AgentMemoryCandidate, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	candidate.ID = r.id()
 	r.memoryCandidates = append(r.memoryCandidates, candidate)
 	return candidate, nil
 }
 
 func (r *fakeAgentConversationRepository) ListAgentMemoryCandidates(_ context.Context, userID int64, status domain.AgentMemoryCandidateStatus, limit int) ([]domain.AgentMemoryCandidate, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	candidates := make([]domain.AgentMemoryCandidate, 0, len(r.memoryCandidates))
 	for _, candidate := range r.memoryCandidates {
 		if candidate.UserID != userID {
@@ -4354,6 +4415,8 @@ func (r *fakeAgentConversationRepository) ListAgentMemoryCandidates(_ context.Co
 }
 
 func (r *fakeAgentConversationRepository) UpdateAgentMemoryCandidateStatus(_ context.Context, userID int64, candidateID int64, status domain.AgentMemoryCandidateStatus, reason string, now time.Time) (domain.AgentMemoryCandidate, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for index := range r.memoryCandidates {
 		if r.memoryCandidates[index].ID == candidateID && r.memoryCandidates[index].UserID == userID {
 			r.memoryCandidates[index].Status = status
@@ -4374,6 +4437,8 @@ func (r *fakeAgentConversationRepository) UpdateAgentMemoryCandidateStatus(_ con
 }
 
 func (r *fakeAgentConversationRepository) ApplyAgentMemoryCandidate(_ context.Context, userID int64, candidateID int64, now time.Time) (domain.AgentMemoryBlock, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for index := range r.memoryCandidates {
 		candidate := r.memoryCandidates[index]
 		if candidate.ID != candidateID || candidate.UserID != userID {
@@ -4413,6 +4478,8 @@ func (r *fakeAgentConversationRepository) ApplyAgentMemoryCandidate(_ context.Co
 }
 
 func (r *fakeAgentConversationRepository) ListAgentMemoryBlocks(_ context.Context, options domain.AgentMemoryBlockQueryOptions) ([]domain.AgentMemoryBlock, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	blocks := make([]domain.AgentMemoryBlock, 0, len(r.memoryBlocks))
 	query := strings.ToLower(strings.TrimSpace(options.Query))
 	for _, block := range r.memoryBlocks {
@@ -4437,12 +4504,16 @@ func (r *fakeAgentConversationRepository) ListAgentMemoryBlocks(_ context.Contex
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentMemoryEvent(_ context.Context, event domain.AgentMemoryEvent) (domain.AgentMemoryEvent, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	event.ID = r.id()
 	r.memoryEvents = append(r.memoryEvents, event)
 	return event, nil
 }
 
 func (r *fakeAgentConversationRepository) ListAgentMemoryTopics(_ context.Context, options domain.AgentMemoryTopicListOptions) ([]domain.AgentMemoryTopic, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	topics := make([]domain.AgentMemoryTopic, 0, len(r.memoryTopics))
 	for _, topic := range r.memoryTopics {
 		if options.UserID > 0 && topic.UserID != options.UserID {
@@ -4478,6 +4549,8 @@ func fakeMemoryTopicStatusAllowed(status domain.AgentMemoryTopicStatus, allowed 
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentMemoryTopic(_ context.Context, topic domain.AgentMemoryTopic) (domain.AgentMemoryTopic, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	topic.ID = r.id()
 	if topic.CreatedAt.IsZero() {
 		topic.CreatedAt = time.Now().UTC()
@@ -4490,6 +4563,8 @@ func (r *fakeAgentConversationRepository) CreateAgentMemoryTopic(_ context.Conte
 }
 
 func (r *fakeAgentConversationRepository) UpdateAgentMemoryTopic(_ context.Context, topic domain.AgentMemoryTopic) (domain.AgentMemoryTopic, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for index := range r.memoryTopics {
 		if r.memoryTopics[index].ID == topic.ID && r.memoryTopics[index].UserID == topic.UserID {
 			r.memoryTopics[index] = topic
@@ -4553,6 +4628,8 @@ func (r *fakeAgentConversationRepository) CreateAgentMemoryChunk(_ context.Conte
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentTraceEvent(_ context.Context, event domain.AgentTraceEvent) (domain.AgentTraceEvent, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	event.ID = r.id()
 	r.traceEvents = append(r.traceEvents, event)
 	return event, nil
@@ -4577,18 +4654,24 @@ func fakeTraceEventByName(events []domain.AgentTraceEvent, name string, status d
 }
 
 func (r *fakeAgentConversationRepository) CreateAuditLog(_ context.Context, log domain.AgentAuditLog) (domain.AgentAuditLog, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	log.ID = r.id()
 	r.audits = append(r.audits, log)
 	return log, nil
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentRun(_ context.Context, run domain.AgentRun) (domain.AgentRun, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	run.ID = r.id()
 	r.runs = append(r.runs, run)
 	return run, nil
 }
 
 func (r *fakeAgentConversationRepository) UpdateAgentRun(_ context.Context, run domain.AgentRun) (domain.AgentRun, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for i := range r.runs {
 		if r.runs[i].ID == run.ID {
 			r.runs[i] = run
@@ -4600,24 +4683,32 @@ func (r *fakeAgentConversationRepository) UpdateAgentRun(_ context.Context, run 
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentRunContextTrace(_ context.Context, trace domain.AgentRunContextTrace) (domain.AgentRunContextTrace, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	trace.ID = r.id()
 	r.contextTraces = append(r.contextTraces, trace)
 	return trace, nil
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentObservation(_ context.Context, observation domain.AgentObservation) (domain.AgentObservation, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	observation.ID = r.id()
 	r.observations = append(r.observations, observation)
 	return observation, nil
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentArtifact(_ context.Context, artifact domain.AgentArtifact) (domain.AgentArtifact, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	artifact.ID = r.id()
 	r.artifacts = append(r.artifacts, artifact)
 	return artifact, nil
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentPlan(_ context.Context, plan domain.AgentPlan, steps []domain.AgentPlanStep) (domain.AgentPlan, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.createPlanErr != nil {
 		return domain.AgentPlan{}, r.createPlanErr
 	}
@@ -4641,6 +4732,8 @@ func (r *fakeAgentConversationRepository) CreateAgentPlan(_ context.Context, pla
 }
 
 func (r *fakeAgentConversationRepository) ListAgentPlans(_ context.Context, userID int64, sessionID int64, turnID int64, limit int) ([]domain.AgentPlan, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	plans := make([]domain.AgentPlan, 0, len(r.plans))
 	for _, plan := range r.plans {
 		if userID > 0 && plan.UserID != userID {
@@ -4667,6 +4760,8 @@ func (r *fakeAgentConversationRepository) ListAgentPlans(_ context.Context, user
 }
 
 func (r *fakeAgentConversationRepository) GetAgentPlan(_ context.Context, userID int64, planID int64) (domain.AgentPlan, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for _, plan := range r.plans {
 		if plan.ID == planID && plan.UserID == userID {
 			return plan, nil
@@ -4676,6 +4771,8 @@ func (r *fakeAgentConversationRepository) GetAgentPlan(_ context.Context, userID
 }
 
 func (r *fakeAgentConversationRepository) ListAgentScheduledTasks(_ context.Context, options domain.AgentScheduledTaskListOptions) ([]domain.AgentScheduledTask, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	tasks := make([]domain.AgentScheduledTask, 0, len(r.scheduledTasks))
 	for _, task := range r.scheduledTasks {
 		if options.UserID > 0 && task.UserID != options.UserID {
@@ -4690,6 +4787,8 @@ func (r *fakeAgentConversationRepository) ListAgentScheduledTasks(_ context.Cont
 }
 
 func (r *fakeAgentConversationRepository) UpdateAgentScheduledTask(_ context.Context, task domain.AgentScheduledTask) (domain.AgentScheduledTask, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for index := range r.scheduledTasks {
 		if r.scheduledTasks[index].ID == task.ID && r.scheduledTasks[index].UserID == task.UserID {
 			r.scheduledTasks[index] = task
@@ -4700,6 +4799,8 @@ func (r *fakeAgentConversationRepository) UpdateAgentScheduledTask(_ context.Con
 }
 
 func (r *fakeAgentConversationRepository) UpdateAgentPlanStatus(_ context.Context, userID int64, planID int64, status domain.AgentPlanStatus, now time.Time, errorMessage string) (domain.AgentPlan, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for i := range r.plans {
 		if r.plans[i].ID == planID && r.plans[i].UserID == userID {
 			r.plans[i].Status = status
@@ -4718,6 +4819,8 @@ func (r *fakeAgentConversationRepository) UpdateAgentPlanStatus(_ context.Contex
 }
 
 func (r *fakeAgentConversationRepository) UpdateAgentPlanMetadata(_ context.Context, userID int64, planID int64, metadata domain.AgentJSON, now time.Time) (domain.AgentPlan, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for i := range r.plans {
 		if r.plans[i].ID == planID && r.plans[i].UserID == userID {
 			r.plans[i].Metadata = cloneApprovalMetadata(metadata)
@@ -4729,6 +4832,8 @@ func (r *fakeAgentConversationRepository) UpdateAgentPlanMetadata(_ context.Cont
 }
 
 func (r *fakeAgentConversationRepository) UpdateAgentPlanStepStatus(_ context.Context, userID int64, step domain.AgentPlanStep) (domain.AgentPlanStep, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.updatePlanStepErr != nil {
 		return domain.AgentPlanStep{}, r.updatePlanStepErr
 	}
@@ -4747,6 +4852,8 @@ func (r *fakeAgentConversationRepository) UpdateAgentPlanStepStatus(_ context.Co
 }
 
 func (r *fakeAgentConversationRepository) ListAgentRunsByTurn(_ context.Context, userID int64, turnID int64) ([]domain.AgentRun, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	runs := make([]domain.AgentRun, 0, len(r.runs))
 	for _, run := range r.runs {
 		if run.TurnID == turnID {
@@ -4757,18 +4864,24 @@ func (r *fakeAgentConversationRepository) ListAgentRunsByTurn(_ context.Context,
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentApproval(_ context.Context, approval domain.AgentApproval) (domain.AgentApproval, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	approval.ID = r.id()
 	r.approvals = append(r.approvals, approval)
 	return approval, nil
 }
 
 func (r *fakeAgentConversationRepository) CreateAgentCapabilityAuditLog(_ context.Context, log domain.AgentCapabilityAuditLog) (domain.AgentCapabilityAuditLog, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	log.ID = r.id()
 	r.capabilityLogs = append(r.capabilityLogs, log)
 	return log, nil
 }
 
 func (r *fakeAgentConversationRepository) GetAgentNotificationPreference(_ context.Context, userID int64) (domain.AgentNotificationPreference, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.preference.UserID == userID && userID > 0 {
 		return r.preference, nil
 	}
