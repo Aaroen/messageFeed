@@ -196,12 +196,6 @@ export const useAssistantStore = defineStore('assistant', () => {
     localStorage.setItem(WEB_SEARCH_MODE_KEY, mode)
   }
 
-  function cycleWebSearchMode() {
-    const order: WebSearchMode[] = ['auto', 'on', 'off']
-    const next = order[(order.indexOf(webSearchMode.value) + 1) % order.length] || 'auto'
-    setWebSearchMode(next)
-  }
-
   async function send(message: string, reasoningEffort: string, contextItem?: AgentContextItemInput, searchMode?: WebSearchMode, images?: AgentImagePayload[]) {
     if (sending.value || (!message.trim() && !(images && images.length))) return false
     const model = selectedModel.value
@@ -320,5 +314,5 @@ export const useAssistantStore = defineStore('assistant', () => {
     await refreshWorkspace(id, selectionVersion)
   }
 
-  return { sessions, sessionID, workspace, loading, sending, reconnecting, error, active, pendingMessage, pendingImages, models, selectedModelKey, selectedModel, webSearchMode, setWebSearchMode, cycleWebSearchMode, loadModels, loadSessions, selectSession, send, reconnectStream, renameSession, deleteSession, clearContext, loadOlder, reset }
+  return { sessions, sessionID, workspace, loading, sending, reconnecting, error, active, pendingMessage, pendingImages, models, selectedModelKey, selectedModel, webSearchMode, setWebSearchMode, loadModels, loadSessions, selectSession, send, reconnectStream, renameSession, deleteSession, clearContext, loadOlder, reset }
 })

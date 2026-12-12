@@ -119,4 +119,12 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
 .feed-stage--assistant .feed-pane { height: 100%; min-height: 0; overflow: hidden; }
 .feed-stage--assistant .feed-pane--agent { padding-inline: 0; }
 .app-main--feed:has(.feed-stage--assistant) > .app-header { box-shadow: none; }
+
+@media (max-width: 799px) {
+  .app-main--agent-mobile .feed-stage,
+  .app-main--agent-mobile .feed-stage--assistant { height: auto !important; width: 100% !important; margin: 0 !important; overflow: visible !important; transform: none !important; will-change: auto !important; }
+  .app-main--agent-mobile .feed-stage--assistant .feed-track { display: block !important; height: auto !important; transform: none !important; will-change: auto !important; }
+  .app-main--agent-mobile .feed-stage--assistant .feed-pane:not(.feed-pane--agent) { display: none !important; }
+  .app-main--agent-mobile .feed-stage--assistant .feed-pane--agent { height: auto !important; min-height: 0; overflow: visible !important; padding: 0 !important; }
+}
 </style>

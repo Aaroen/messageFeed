@@ -6,7 +6,6 @@ import type { AgentTurnUsageStep, AgentTurnUsageSummary } from '@/api/agent'
 import { formatAPIError } from '@/api/client'
 import AgentMarkdown from '@/components/agent/AgentMarkdown.vue'
 import AgentModelSelect from '@/components/agent/AgentModelSelect.vue'
-import AgentEffortSlider from '@/components/agent/AgentEffortSlider.vue'
 import AgentReasoningStream from '@/components/agent/AgentReasoningStream.vue'
 import AgentComposer from '@/components/agent/AgentComposer.vue'
 import AgentWorkspaceShell from '@/components/agent/AgentWorkspaceShell.vue'
@@ -17,7 +16,6 @@ import { useAgentScroll } from '@/composables/useAgentScroll'
 const models = ref<AgentModel[]>([])
 const selectedKey = ref('')
 const reasoningEffort = ref('')
-const reasoningLevels = ref<string[]>([])
 const modelPickerOpen = ref(false)
 type Message = GuestChatMessage & { id: string; model?: string; reasoning?: string; statusText?: string; failed?: boolean; usageSummary?: AgentTurnUsageSummary; usageSteps?: AgentTurnUsageStep[] }
 const messages = ref<Message[]>([])
@@ -40,7 +38,6 @@ const inspectedMessage = computed(() => {
 })
 const { followBottom, handleScroll, scrollBottom } = useAgentScroll(scrollArea)
 const selectedModel = computed(() => models.value.find((model) => modelSelectionKey(model) === selectedKey.value))
-const selectedModelLabel = computed(() => selectedModel.value ? selectedModel.value.display_name || selectedModel.value.model : '')
 const conversations = computed(() => {
   const entries = new Map<number, string>()
   for (const turn of history.value?.turns || []) {
@@ -195,8 +192,7 @@ onBeforeUnmount(() => { controller?.abort(); if (copyTimer) clearTimeout(copyTim
       <p v-if="error" class="guest-error" role="alert">{{ error }}</p>
       <button v-if="!followBottom" class="guest-jump" type="button" @click="scrollBottom(true)">查看最新消息</button>
       <AgentComposer v-if="models.length" v-model="draft" label="发送给游客助理的消息" :expand="modelPickerOpen" :disabled="sending" @submit="send">
-        <AgentModelSelect v-model="selectedKey" v-model:open="modelPickerOpen" v-model:levels="reasoningLevels" v-model:effort="reasoningEffort" :models="models" :disabled="sending" guest />
-        <AgentEffortSlider v-if="reasoningLevels.length" v-model="reasoningEffort" :levels="reasoningLevels" :model="selectedModelLabel" :disabled="sending" />
+        <AgentModelSelect v-model="selectedKey" v-model:open="modelPickerOpen" v-model:effort="reasoningEffort" :models="models" :disabled="sending" guest />
         <template #send>
           <button v-if="sending" type="button" aria-label="停止游客回答" @click="controller?.abort()"><Square /></button>
           <button v-else type="submit" aria-label="发送游客消息" :disabled="!draft.trim() || !selectedModel"><ArrowUp /></button>

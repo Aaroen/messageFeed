@@ -160,8 +160,8 @@ body[data-theme='dark'] .app-header {
   box-sizing: border-box;
   inline-size: var(--feed-tabs-width);
   padding: 3px;
-  border: 0;
-  border-radius: 12px;
+  border: 1px solid var(--mf-border);
+  border-radius: 999px;
   background: var(--mf-surface);
   box-shadow: var(--mf-header-shadow);
 }
@@ -177,7 +177,7 @@ body[data-theme='dark'] .app-header {
   padding: 0 4px;
   overflow: hidden;
   border: 0;
-  border-radius: 9px;
+  border-radius: 999px;
   background: transparent;
   color: var(--mf-text-muted);
   cursor: pointer;
