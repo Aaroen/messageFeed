@@ -236,6 +236,17 @@ body[data-theme='dark'] .nav-item--active:hover {
   will-change: transform, opacity;
 }
 
+@media (max-width: 799px) {
+  .app-main--agent-mobile .app-header {
+    position: static;
+  }
+
+  .app-shell:has(> .app-main--agent-mobile) .nav-open-button {
+    position: absolute;
+    top: 6px;
+  }
+}
+
 .app-header-slot {
   display: flex;
   align-items: center;

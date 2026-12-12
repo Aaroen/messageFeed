@@ -503,6 +503,7 @@ const chromeRuntime = useAppChromeRuntime({
   },
   mainClass: {
     isFeedRoute,
+    isAgentRoute: computed(() => route.name === 'agent'),
   },
   topChromeActions: {
     sourceReaderOpen,

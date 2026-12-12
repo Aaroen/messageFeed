@@ -132,6 +132,12 @@ defineExpose({ dismiss: close })
   .model-button, .model-option { min-height: 44px; }
   .model-icon { width: 44px; height: 44px; }
 }
+@media (max-width: 799px) {
+  .model-button { min-height: 32px; padding-inline: 4px; }
+}
+@media (max-width: 520px) {
+  .model-button > span { max-width: 118px; }
+}
 @media (forced-colors: active) {
   .model-dialog { outline: 1px solid CanvasText; }
 }

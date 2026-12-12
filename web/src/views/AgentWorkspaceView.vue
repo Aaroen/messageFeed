@@ -47,7 +47,7 @@ const usageError = ref('')
 let usageVersion = 0
 const stopping = ref(false)
 const loadingOlder = ref(false)
-const { followBottom, handleScroll, scrollBottom } = useAgentScroll(messageList)
+const { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollTop } = useAgentScroll(messageList)
 const detailWidth = ref(340)
 const copiedTurnID = ref(0)
 const clearingContext = ref(false)
@@ -500,15 +500,14 @@ async function regenerateTurn(turn: AgentTurn) {
 }
 
 async function loadOlder() {
-  const element = messageList.value
   const sessionID = store.sessionID
-  const previousHeight = element?.scrollHeight || 0
+  const previousHeight = readScrollHeight()
   loadingOlder.value = true
   followBottom.value = false
   try {
     await store.loadOlder()
     await nextTick()
-    if (element && sessionID === store.sessionID) element.scrollTop += element.scrollHeight - previousHeight
+    if (sessionID === store.sessionID) shiftScrollTop(readScrollHeight() - previousHeight)
   } catch (cause) { store.error = formatAPIError(cause) }
   finally { loadingOlder.value = false }
 }
@@ -779,37 +778,37 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
               <Globe aria-hidden="true" />
               <span>{{ webSearchLabel }}</span>
             </button>
-            <div v-if="store.sessionID && turns.length" ref="composerMenuRef" class="assistant-composer-menu">
-              <button
-                type="button"
-                class="assistant-composer-more"
-                :class="{ 'is-open': composerMenuOpen }"
-                :disabled="clearingContext || store.active"
-                :aria-expanded="composerMenuOpen"
-                aria-haspopup="menu"
-                aria-label="更多会话操作"
-                title="更多会话操作"
-                @click="toggleComposerMenu"
-              >
-                <MoreHorizontal aria-hidden="true" />
-              </button>
-              <div v-if="composerMenuOpen" class="assistant-composer-popover" role="menu">
-                <div class="assistant-popover-label">会话上下文</div>
-                <div v-if="confirmClearContext" class="assistant-popover-confirm">
-                  <p>确认清空当前上下文？模型将不再携带以上历史，但聊天记录会保留。</p>
-                  <div class="assistant-popover-confirm-actions">
-                    <button type="button" class="assistant-popover-cancel" @click="confirmClearContext = false">取消</button>
-                    <button type="button" class="assistant-popover-danger" :disabled="clearingContext || store.active" @click="handleClearContext">{{ clearingContext ? '清空中…' : '确认清空' }}</button>
-                  </div>
+          </div>
+          <div v-if="store.sessionID && turns.length" ref="composerMenuRef" class="assistant-composer-menu">
+            <button
+              type="button"
+              class="assistant-composer-more"
+              :class="{ 'is-open': composerMenuOpen }"
+              :disabled="clearingContext || store.active"
+              :aria-expanded="composerMenuOpen"
+              aria-haspopup="menu"
+              aria-label="更多会话操作"
+              title="更多会话操作"
+              @click="toggleComposerMenu"
+            >
+              <MoreHorizontal aria-hidden="true" />
+            </button>
+            <div v-if="composerMenuOpen" class="assistant-composer-popover" role="menu">
+              <div class="assistant-popover-label">会话上下文</div>
+              <div v-if="confirmClearContext" class="assistant-popover-confirm">
+                <p>确认清空当前上下文？模型将不再携带以上历史，但聊天记录会保留。</p>
+                <div class="assistant-popover-confirm-actions">
+                  <button type="button" class="assistant-popover-cancel" @click="confirmClearContext = false">取消</button>
+                  <button type="button" class="assistant-popover-danger" :disabled="clearingContext || store.active" @click="handleClearContext">{{ clearingContext ? '清空中…' : '确认清空' }}</button>
                 </div>
-                <button v-else type="button" class="assistant-popover-item is-danger" role="menuitem" :disabled="clearingContext || store.active" @click="handleClearContext">
-                  <Eraser aria-hidden="true" />
-                  <span>
-                    <strong>清空会话上下文</strong>
-                    <small>保留消息记录，后续从新上下文开始</small>
-                  </span>
-                </button>
               </div>
+              <button v-else type="button" class="assistant-popover-item is-danger" role="menuitem" :disabled="clearingContext || store.active" @click="handleClearContext">
+                <Eraser aria-hidden="true" />
+                <span>
+                  <strong>清空会话上下文</strong>
+                  <small>保留消息记录，后续从新上下文开始</small>
+                </span>
+              </button>
             </div>
           </div>
           <button v-if="store.active" type="button" class="assistant-send-button stop" :disabled="stopping || latestTurn?.cancel_requested" aria-label="停止当前任务" @click="stopTurn"><Square /></button>
@@ -921,7 +920,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-send-button:disabled { opacity: .28; cursor: default; }
 .assistant-send-button.stop { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); border: 1px solid var(--mf-border); }
 .assistant-composer-hint { text-align: center; color: var(--mf-text-muted); font-size: 12px; margin: 9px 0 0; line-height: 1.6; }
-.assistant-jump-button { position: absolute; top: -38px; left: 50%; transform: translateX(-50%); border: 1px solid var(--mf-border); background: var(--mf-surface, #fff); padding: 6px 14px; border-radius: 20px; font-size: 12px; color: var(--mf-text-muted); cursor: pointer; }
+.assistant-jump-button { position: absolute; top: -42px; left: 50%; transform: translateX(-50%); border: 1px solid var(--mf-border-strong, var(--mf-border)); background: var(--mf-surface); box-shadow: 0 4px 14px rgb(0 0 0 / 18%); padding: 6px 14px; border-radius: 20px; font-size: 12px; color: var(--mf-text); cursor: pointer; }
 .assistant-load-older { text-align: center; margin-bottom: 24px; }
 .assistant-load-older button { border: 0; background: transparent; color: var(--mf-text-muted); font-size: 13px; cursor: pointer; padding: 8px; }
 .assistant-resizer { position: absolute; z-index: 3; inset-block: 0; inset-inline-end: calc(var(--assistant-panel-width) - 2px); width: 5px; background: transparent; cursor: col-resize; touch-action: none; }
@@ -940,6 +939,20 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 @keyframes assistant-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .assistant-thinking-dot { animation: none; } }
 @container (max-width: 630px) { .assistant-message-list { padding-inline: 17px; } .assistant-composer-area { padding-inline: 14px; } }
-@media (max-width: 799px) { .assistant-message-list { padding-top: 24px; } .assistant-composer-area { padding-top: 3px; } .assistant-user-message p { max-width: 94%; } }
 @media (max-width: 799px), (pointer: coarse) { .assistant-icon-button, .assistant-detail-toggle, .assistant-send-button { min-width: 44px; min-height: 44px; } }
+@media (max-width: 799px) {
+  .assistant-message-list { flex: 1 0 auto; overflow: visible; padding: 12px 12px 8px; }
+  .assistant-turn { margin-bottom: 18px; }
+  .assistant-user-message { margin-bottom: 14px; }
+  .assistant-user-message p { max-width: 94%; padding: 9px 13px; }
+  .assistant-composer-area { position: sticky; bottom: 0; z-index: 20; width: auto; margin: 4px 8px max(6px, env(safe-area-inset-bottom)); padding: 6px 0 max(6px, env(safe-area-inset-bottom)); background: color-mix(in oklab, var(--mf-page) 94%, transparent); }
+  .assistant-composer-controls { flex: 0 1 auto; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+  .assistant-send-button { width: 34px; height: 34px; min-width: 34px; min-height: 34px; }
+}
+@media (max-width: 520px) {
+  .assistant-composer-controls { gap: 2px; }
+  .assistant-search-toggle { width: 28px; padding: 0; justify-content: center; }
+  .assistant-search-toggle > span { display: none; }
+  .assistant-image-button, .assistant-composer-more { width: 32px; height: 32px; }
+}
 </style>

@@ -231,6 +231,7 @@ function handleKey(event: KeyboardEvent) {
 .effort-labels span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .effort-labels .selected { color: var(--mf-text); font-weight: 700; }
 @media (max-width: 767px), (pointer: coarse) { .effort-trigger, .effort-heading button { min-width: 44px; min-height: 44px; } }
+@media (max-width: 799px) { .effort-trigger { min-width: 0; min-height: 32px; padding-inline: 4px; } }
 @media (forced-colors: active) { .effort-track, .effort-markers { display: none; } .effort-input { appearance: auto; opacity: 1; } }
 @media (prefers-reduced-motion: no-preference) {
   .effort-panel[open] .lit .effort-particle { animation: effort-particle var(--particle-duration) cubic-bezier(.16, .55, .58, 1) var(--particle-delay) infinite; }

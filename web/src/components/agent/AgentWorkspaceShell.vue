@@ -245,7 +245,9 @@ defineExpose({ openDetails, closePanels })
 .assistant-shell-dialog .assistant-shell-sidebar-header { padding-top: max(12px, env(safe-area-inset-top)); }
 @container (max-width: 630px) { .assistant-shell-toolbar { gap: 8px; padding-inline: 12px; } }
 @media (max-width: 799px) {
-  .assistant-shell-toolbar { min-height: 54px; padding-inline: 9px; }
+  .app-main--agent-mobile .assistant-shell { height: auto; min-height: calc(100svh - var(--feed-header-height, 56px)); overflow: visible; }
+  .app-main--agent-mobile .assistant-shell-conversation { min-height: calc(100svh - var(--feed-header-height, 56px)); }
+  .assistant-shell-toolbar { position: sticky; top: 0; z-index: 20; min-height: 42px; padding-inline: 9px; background: var(--mf-surface); }
   .assistant-shell-details-toggle > span { display: none; }
 }
 @media (max-width: 799px), (pointer: coarse) {

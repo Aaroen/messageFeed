@@ -82,13 +82,14 @@ defineExpose({ focus: () => input.value?.focus() })
 .agent-composer textarea:focus { outline: none; }
 .agent-composer textarea::placeholder { color: var(--mf-text-muted); }
 .agent-composer-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.agent-composer-toolbar > :last-child { margin-inline-start: auto; }
 @media (max-width: 799px), (pointer: coarse) {
-  .agent-composer { border-radius: 22px; padding: 10px 11px 7px; gap: 2px; }
+  .agent-composer { border-radius: 18px; padding: 8px 10px 6px; gap: 2px; }
   .agent-composer-handle { display: none; }
-  .agent-composer textarea { field-sizing: content; height: auto; min-height: 48px; max-height: min(180px, 30dvh); font-size: 16px; }
+  .agent-composer textarea { field-sizing: content; height: auto; min-height: 32px; max-height: min(130px, 24dvh); font-size: 16px; }
   @supports not (field-sizing: content) {
     .agent-composer-field { display: grid; }
-    .agent-composer-field::after, .agent-composer textarea { grid-area: 1 / 1; padding: 4px; min-height: 48px; max-height: min(180px, 30dvh); font: inherit; font-size: 16px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .agent-composer-field::after, .agent-composer textarea { grid-area: 1 / 1; padding: 4px; min-height: 32px; max-height: min(130px, 24dvh); font: inherit; font-size: 16px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
     .agent-composer-field::after { content: attr(data-draft) ' '; visibility: hidden; overflow: hidden; }
   }
 }

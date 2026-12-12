@@ -128,4 +128,7 @@ body[data-theme='dark'] .assistant-markdown .hl-attr, body[data-theme='dark'] .a
 .assistant-markdown th, .assistant-markdown td { border: 1px solid var(--mf-border); padding: 8px 12px; text-align: left; }
 .assistant-markdown a { color: var(--mf-accent, var(--mf-primary)); text-decoration: underline; text-underline-offset: 3px; }
 .assistant-markdown img { max-width: 100%; height: auto; border-radius: 8px; }
+@media (max-width: 799px) {
+  .assistant-markdown ul, .assistant-markdown ol { padding-inline-start: 20px; }
+}
 </style>
