@@ -12,15 +12,17 @@ import (
 )
 
 const (
-	PiToolFeedRecent     = "feed_recent"
-	PiToolSourceLatest   = "source_latest"
-	PiToolHistoryQuery   = "history_query"
-	PiToolMemoryRecall   = "memory_recall"
-	PiToolWebSearch      = "web_search"
-	PiToolWebExtract     = "web_extract"
-	PiToolProactiveRules = "proactive_rules_manage"
-	PiToolSourceManage   = "source_manage"
-	PiToolItemFavorite   = "item_favorite"
+	PiToolFeedRecent       = "feed_recent"
+	PiToolSourceLatest     = "source_latest"
+	PiToolSourceRefresh    = "source_refresh"
+	PiToolHistoryQuery     = "history_query"
+	PiToolMemoryRecall     = "memory_recall"
+	PiToolWebSearch        = "web_search"
+	PiToolWebExtract       = "web_extract"
+	PiToolProactiveRules   = "proactive_rules_manage"
+	PiToolSourceManage     = "source_manage"
+	PiToolMCPManage        = "mcp_manage"
+	PiToolItemFavorite     = "item_favorite"
 	PiToolNoteExport       = "note_export_markdown"
 	PiToolNotificationSend = "notification_send"
 )
@@ -37,12 +39,14 @@ type piToolMapping struct {
 var phase1PiToolMappings = []piToolMapping{
 	{PiName: PiToolFeedRecent, CapabilityKey: "feed.query_recent_items"},
 	{PiName: PiToolSourceLatest, CapabilityKey: "source.query_latest_items"},
+	{PiName: PiToolSourceRefresh, CapabilityKey: "source.refresh"},
 	{PiName: PiToolHistoryQuery, CapabilityKey: "conversation.query_history"},
 	{PiName: PiToolMemoryRecall, CapabilityKey: "memory.fact_recall"},
 	{PiName: PiToolWebSearch, CapabilityKey: "web.search"},
 	{PiName: PiToolWebExtract, CapabilityKey: "web.extract_page"},
 	{PiName: PiToolProactiveRules, CapabilityKey: "agent.proactive_rules"},
 	{PiName: PiToolSourceManage, CapabilityKey: "source.manage_subscription"},
+	{PiName: PiToolMCPManage, CapabilityKey: "mcp.manage"},
 	{PiName: PiToolItemFavorite, CapabilityKey: "item.set_favorite"},
 	{PiName: PiToolNoteExport, CapabilityKey: "note.export_markdown"},
 	{PiName: PiToolNotificationSend, CapabilityKey: "notification.send_message"},
@@ -88,6 +92,7 @@ func piPhase1ToolsForWebSearchMode(webSearchMode string) []string {
 	tools := []string{
 		PiToolFeedRecent,
 		PiToolSourceLatest,
+		PiToolSourceRefresh,
 		PiToolHistoryQuery,
 		PiToolMemoryRecall,
 	}
@@ -102,7 +107,7 @@ func piInteractiveToolsForWebSearchMode(webSearchMode string, includeProactive b
 	if includeProactive {
 		tools = append(tools, PiToolProactiveRules)
 	}
-	tools = append(tools, PiToolSourceManage, PiToolItemFavorite, PiToolNoteExport, PiToolNotificationSend)
+	tools = append(tools, PiToolSourceManage, PiToolMCPManage, PiToolItemFavorite, PiToolNoteExport, PiToolNotificationSend)
 	return tools
 }
 
@@ -213,9 +218,17 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 				StructuredContent: structured,
 			}, nil
 		})
+	case PiToolSourceRefresh:
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeSourceRefresh(ctx, input, rawArgs)
+		})
 	case PiToolSourceManage:
 		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
 			return s.executeSourceManageApproval(ctx, input, rawArgs)
+		})
+	case PiToolMCPManage:
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeMCPManage(ctx, input, rawArgs)
 		})
 	case PiToolItemFavorite:
 		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {

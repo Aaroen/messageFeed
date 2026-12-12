@@ -168,6 +168,21 @@ type FetchSourceInput struct {
 	ID     int64
 }
 
+type SourceURLTestInput struct {
+	UserID int64
+	URL    string
+}
+
+type SourceURLTestResult struct {
+	URL            string
+	Status         int
+	ContentType    string
+	FeedDetected   bool
+	HealthStatus   domain.SourceCatalogHealthStatus
+	HealthMessage  string
+	NormalizedURL  string
+}
+
 type FetchActiveSourcesInput struct {
 	UserID int64
 }
@@ -1231,6 +1246,58 @@ func (s *SourceService) createOrReactivateSource(ctx context.Context, input Crea
 		})
 	}
 	return domain.Source{}, err
+}
+
+func (s *SourceService) TestSourceURL(ctx context.Context, input SourceURLTestInput) (SourceURLTestResult, error) {
+	ctx, span := observability.StartSpan(ctx, "service.source.test_url",
+		attribute.Int64("user.id", input.UserID),
+	)
+	var opErr error
+	defer func() { observability.EndSpan(span, opErr) }()
+
+	if s == nil {
+		opErr = fmt.Errorf("source service is not configured")
+		return SourceURLTestResult{}, opErr
+	}
+	if input.UserID < 1 {
+		opErr = fmt.Errorf("%w: user id must be positive", domain.ErrInvalidInput)
+		return SourceURLTestResult{}, opErr
+	}
+	rawURL := strings.TrimSpace(input.URL)
+	if rawURL == "" {
+		opErr = fmt.Errorf("%w: url must not be empty", domain.ErrInvalidInput)
+		return SourceURLTestResult{}, opErr
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		opErr = fmt.Errorf("%w: url must be an absolute http(s) url", domain.ErrInvalidInput)
+		return SourceURLTestResult{}, opErr
+	}
+	normalizedURL, _, normErr := NormalizeSourceURL(rawURL)
+	if normErr != nil {
+		opErr = normErr
+		return SourceURLTestResult{}, opErr
+	}
+
+	statusCode, contentType, bodyPrefix, probeErr := s.probeSourceCatalogURL(ctx, rawURL)
+	result := SourceURLTestResult{
+		URL:           parsed.String(),
+		Status:        statusCode,
+		ContentType:   contentType,
+		NormalizedURL: normalizedURL,
+	}
+	if probeErr != nil {
+		opErr = probeErr
+		return SourceURLTestResult{}, opErr
+	}
+	result.HealthStatus, result.HealthMessage = sourceCatalogHealthFromProbe(statusCode, contentType, bodyPrefix)
+	result.FeedDetected = feedContentType(contentType) || feedBodyPrefix(bodyPrefix)
+	span.SetAttributes(
+		attribute.Int("http.status_code", statusCode),
+		attribute.String("http.content_type", contentType),
+		attribute.Bool("feed.detected", result.FeedDetected),
+	)
+	return result, nil
 }
 
 func (s *SourceService) TriggerFetch(ctx context.Context, input FetchSourceInput) (FetchSourceResult, error) {

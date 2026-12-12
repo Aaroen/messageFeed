@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { loadMcpConfigSummary } from "./mcp.ts";
+import { applyMcpChange, describeMcpConfig, resolveMcpConfigPath, type McpApplyInput } from "./mcp_admin.ts";
 import { discoverAgentResources } from "./resources.ts";
 import { runPiTurn, type PiStreamFrame, type PiTurnRequest } from "./session.ts";
 
@@ -73,6 +74,47 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
   const extensionsEnabled = options.extensionsEnabled ?? process.env.AGENT_PI_EXTENSIONS_ENABLED !== "false";
   const mcpConfigPath = options.mcpConfigPath ?? (process.env.AGENT_PI_MCP_CONFIG_PATH || "").trim();
   const mcpEnabled = options.mcpEnabled ?? process.env.AGENT_PI_MCP_ENABLED !== "false";
+  const mcpConfigFile = resolveMcpConfigPath(mcpConfigPath, options.agentDir);
+  const skillsWriteDir = resolve((process.env.AGENT_PI_SKILLS_DIR || "").trim() || join(packageRoot, "skills"));
+
+  const buildManifest = async () => {
+    const discovered = discoverAgentResources({ skillsDirs, extensionsDirs, extensionsEnabled });
+    const loader = new DefaultResourceLoader({
+      cwd: options.sessionsDir,
+      agentDir: options.agentDir,
+      settingsManager: SettingsManager.inMemory(),
+      noExtensions: !extensionsEnabled,
+      disabledBuiltinExtensions: ["mcp"],
+      additionalExtensionPaths: discovered.extensionPaths,
+      noSkills: false,
+      additionalSkillPaths: discovered.skillDirs,
+      skillsOverride: () => ({
+        skills: discovered.skills,
+        diagnostics: discovered.diagnostics,
+      }),
+      noPromptTemplates: true,
+      noThemes: true,
+      noContextFiles: true,
+    });
+    await loader.reload();
+    const extResult = loader.getExtensions();
+    return {
+      reloaded_at: new Date().toISOString(),
+      skills_write_dir: skillsWriteDir,
+      skills: discovered.skills.map((s) => ({
+        name: s.name,
+        description: s.description,
+        file_path: s.filePath,
+      })),
+      extensions_enabled: extensionsEnabled,
+      extensions: extResult.extensions.map((ext) => ({
+        path: ext.path,
+        tools: Array.from(ext.tools.keys()),
+      })),
+      mcp: describeMcpConfig(mcpConfigFile, mcpEnabled),
+      diagnostics: discovered.diagnostics,
+    };
+  };
 
   const turnHandler =
     options.onTurn ??
@@ -87,6 +129,7 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
           extensionsEnabled,
           mcpConfigPath,
           mcpEnabled,
+          skillsWriteDir,
           defaultToolExecuteUrl: options.defaultToolExecuteUrl,
           defaultInternalToken: options.internalToken,
         },
@@ -114,48 +157,60 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
           return Response.json({ error: "unauthorized" }, { status: 401 });
         }
         scheduleIdleExit();
-        const discovered = discoverAgentResources({
-          skillsDirs,
-          extensionsDirs,
-          extensionsEnabled,
-        });
-        const loader = new DefaultResourceLoader({
-          cwd: options.sessionsDir,
-          agentDir: options.agentDir,
-          settingsManager: SettingsManager.inMemory(),
-          noExtensions: !extensionsEnabled,
-          disabledBuiltinExtensions: ["mcp"],
-          additionalExtensionPaths: discovered.extensionPaths,
-          noSkills: false,
-          additionalSkillPaths: discovered.skillDirs,
-          skillsOverride: () => ({
-            skills: discovered.skills,
-            diagnostics: discovered.diagnostics,
-          }),
-          noPromptTemplates: true,
-          noThemes: true,
-          noContextFiles: true,
-        });
-        await loader.reload();
-        const mcp = loadMcpConfigSummary({
-          configPath: mcpConfigPath,
-          agentDir: options.agentDir,
-          enabled: mcpEnabled,
-        });
-        const extResult = loader.getExtensions();
+        const manifest = await buildManifest();
         return Response.json({
-          skills: discovered.skills.map((s) => ({
-            name: s.name,
-            description: s.description,
-            file_path: s.filePath,
-          })),
-          extensions_enabled: extensionsEnabled,
-          extensions: extResult.extensions.map((ext) => ({
-            path: ext.path,
-            tools: Array.from(ext.tools.keys()),
-          })),
-          mcp,
-          diagnostics: discovered.diagnostics,
+          skills: manifest.skills,
+          extensions_enabled: manifest.extensions_enabled,
+          extensions: manifest.extensions,
+          mcp: loadMcpConfigSummary({
+            configPath: mcpConfigPath,
+            agentDir: options.agentDir,
+            enabled: mcpEnabled,
+          }),
+          diagnostics: manifest.diagnostics,
+        });
+      }
+
+      if (req.method === "POST" && url.pathname === "/v1/reload") {
+        if (!tokenMatches(req.headers.get("X-Internal-Agent-Token"), options.internalToken)) {
+          return Response.json({ error: "unauthorized" }, { status: 401 });
+        }
+        scheduleIdleExit();
+        return Response.json(await buildManifest());
+      }
+
+      if (url.pathname === "/v1/admin/mcp" && req.method === "GET") {
+        if (!tokenMatches(req.headers.get("X-Internal-Agent-Token"), options.internalToken)) {
+          return Response.json({ error: "unauthorized" }, { status: 401 });
+        }
+        scheduleIdleExit();
+        return Response.json(describeMcpConfig(mcpConfigFile, mcpEnabled));
+      }
+
+      if (url.pathname === "/v1/admin/mcp/apply" && req.method === "POST") {
+        if (!tokenMatches(req.headers.get("X-Internal-Agent-Token"), options.internalToken)) {
+          return Response.json({ error: "unauthorized" }, { status: 401 });
+        }
+        let payload: McpApplyInput;
+        try {
+          payload = (await req.json()) as McpApplyInput;
+        } catch {
+          return Response.json({ error: "invalid json payload" }, { status: 400 });
+        }
+        scheduleIdleExit();
+        let applied;
+        try {
+          applied = applyMcpChange(mcpConfigFile, payload);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          return Response.json({ error: message }, { status: 400 });
+        }
+        const manifest = await buildManifest();
+        return Response.json({
+          applied,
+          mcp: manifest.mcp,
+          skills: manifest.skills.map((s) => s.name),
+          reloaded_at: manifest.reloaded_at,
         });
       }
 

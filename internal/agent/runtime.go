@@ -324,12 +324,12 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 		},
 	})
 	registry.Register(Capability{
-		Key:        "source.manage_subscription",
-		Name:       "管理订阅源",
+		Key:         "source.manage_subscription",
+		Name:        "管理订阅源",
 		Description: "新增 RSS 订阅源或启用/停用现有订阅源（需用户在审批页面确认后才实际执行）。",
-		Mode:       CapabilityModeCore,
-		Risk:       CapabilityRiskMedium,
-		DataDomain: "local_feed",
+		Mode:        CapabilityModeCore,
+		Risk:        CapabilityRiskMedium,
+		DataDomain:  "local_feed",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -343,12 +343,74 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 		},
 	})
 	registry.Register(Capability{
-		Key:        "item.set_favorite",
-		Name:       "标记文章收藏",
+		Key:         "source.refresh",
+		Name:        "触发订阅源抓取",
+		Description: "立即拉取指定订阅源、某个分类或全部启用订阅源的最新条目，写入本地库后可直接用 source_latest 读取。",
+		Mode:        CapabilityModeCore,
+		Risk:        CapabilityRiskLow,
+		DataDomain:  "local_feed",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"scope":       map[string]any{"type": "string", "enum": []string{"source", "category", "all"}},
+				"source_id":   map[string]any{"type": "integer"},
+				"source_name": map[string]any{"type": "string"},
+				"category":    map[string]any{"type": "string"},
+			},
+		},
+	})
+	registry.Register(Capability{
+		Key:         "source.manage_subscription",
+		Name:        "管理订阅源",
+		Description: "试抓、新增、修改、启用、停用或删除 RSS 订阅源；除 test 外均需用户在审批页面确认后才实际执行。",
+		Mode:        CapabilityModeCore,
+		Risk:        CapabilityRiskMedium,
+		DataDomain:  "local_feed",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"action":                 map[string]any{"type": "string", "enum": []string{"test", "add", "enable", "disable", "update", "delete"}},
+				"url":                    map[string]any{"type": "string"},
+				"source_id":              map[string]any{"type": "integer"},
+				"name":                   map[string]any{"type": "string"},
+				"category":               map[string]any{"type": "string"},
+				"fetch_interval_seconds": map[string]any{"type": "integer"},
+				"enabled":                map[string]any{"type": "boolean"},
+			},
+			"required": []string{"action"},
+		},
+	})
+	registry.Register(Capability{
+		Key:         "mcp.manage",
+		Name:        "管理 MCP 服务器",
+		Description: "查看或修改 Pi 引擎的 MCP 服务器配置；list/status 直接返回，add/update/toggle/delete 需用户在审批页面确认后才写入 mcp.json 并热加载。",
+		Mode:        CapabilityModeCore,
+		Risk:        CapabilityRiskHigh,
+		DataDomain:  "agent_runtime",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"action":      map[string]any{"type": "string", "enum": []string{"list", "status", "add", "update", "toggle", "delete"}},
+				"name":        map[string]any{"type": "string"},
+				"url":         map[string]any{"type": "string"},
+				"command":     map[string]any{"type": "string"},
+				"args":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"env":         map[string]any{"type": "object"},
+				"headers":     map[string]any{"type": "object"},
+				"exposure":    map[string]any{"type": "string"},
+				"description": map[string]any{"type": "string"},
+				"enabled":     map[string]any{"type": "boolean"},
+			},
+			"required": []string{"action"},
+		},
+	})
+	registry.Register(Capability{
+		Key:         "item.set_favorite",
+		Name:        "标记文章收藏",
 		Description: "收藏或取消收藏指定的资讯条目（需用户在审批页面确认后才实际执行）。",
-		Mode:       CapabilityModeCore,
-		Risk:       CapabilityRiskLow,
-		DataDomain: "local_feed",
+		Mode:        CapabilityModeCore,
+		Risk:        CapabilityRiskLow,
+		DataDomain:  "local_feed",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -360,12 +422,12 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 		},
 	})
 	registry.Register(Capability{
-		Key:        "note.export_markdown",
-		Name:       "导出 Obsidian Markdown 笔记",
+		Key:         "note.export_markdown",
+		Name:        "导出 Obsidian Markdown 笔记",
 		Description: "生成带 YAML frontmatter 与引用来源的标准化 Obsidian Markdown 笔记并持久化为会话产物。",
-		Mode:       CapabilityModeCore,
-		Risk:       CapabilityRiskLow,
-		DataDomain: "local_note",
+		Mode:        CapabilityModeCore,
+		Risk:        CapabilityRiskLow,
+		DataDomain:  "local_note",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

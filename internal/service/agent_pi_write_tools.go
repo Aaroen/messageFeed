@@ -14,11 +14,13 @@ import (
 )
 
 type sourceManageArgs struct {
-	Action   string `json:"action"`
-	URL      string `json:"url"`
-	SourceID int64  `json:"source_id"`
-	Name     string `json:"name"`
-	Category string `json:"category"`
+	Action               string `json:"action"`
+	URL                  string `json:"url"`
+	SourceID             int64  `json:"source_id"`
+	Name                 string `json:"name"`
+	Category             string `json:"category"`
+	FetchIntervalSeconds int    `json:"fetch_interval_seconds"`
+	Enabled              *bool  `json:"enabled"`
 }
 
 type itemFavoriteArgs struct {
@@ -48,6 +50,9 @@ func (s *AgentConversationService) executeSourceManageApproval(ctx context.Conte
 		return ExecuteInternalToolResult{OK: false, Tool: PiToolSourceManage, Capability: "source.manage_subscription", Content: "参数解析失败: " + err.Error(), Error: err.Error()}, nil
 	}
 	action := strings.ToLower(strings.TrimSpace(args.Action))
+	if action == "test" {
+		return s.executeSourceURLTest(ctx, input, args)
+	}
 	var label string
 	metadata := domain.AgentJSON{
 		"write_action": "source.manage_subscription",
@@ -83,8 +88,47 @@ func (s *AgentConversationService) executeSourceManageApproval(ctx context.Conte
 			verb = "停用"
 		}
 		label = fmt.Sprintf("%s订阅源 #%d", verb, args.SourceID)
+	case "update":
+		if args.SourceID < 1 {
+			return ExecuteInternalToolResult{OK: false, Tool: PiToolSourceManage, Capability: "source.manage_subscription", Content: "update 操作必须提供有效的 source_id。", Error: "source_id is required"}, nil
+		}
+		metadata["source_id"] = args.SourceID
+		changes := make([]string, 0, 4)
+		if name := strings.TrimSpace(args.Name); name != "" {
+			metadata["name"] = name
+			changes = append(changes, "名称="+name)
+		}
+		if cat := strings.TrimSpace(args.Category); cat != "" {
+			metadata["category"] = cat
+			changes = append(changes, "分类="+cat)
+		}
+		if args.FetchIntervalSeconds > 0 {
+			metadata["fetch_interval_seconds"] = args.FetchIntervalSeconds
+			changes = append(changes, fmt.Sprintf("抓取间隔=%d 秒", args.FetchIntervalSeconds))
+		}
+		if args.Enabled != nil {
+			metadata["enabled"] = *args.Enabled
+			verb := "停用"
+			if *args.Enabled {
+				verb = "启用"
+			}
+			changes = append(changes, "状态="+verb)
+		}
+		if len(changes) == 0 {
+			return ExecuteInternalToolResult{OK: false, Tool: PiToolSourceManage, Capability: "source.manage_subscription", Content: "update 操作至少需要提供 name、category、fetch_interval_seconds 或 enabled 之一。", Error: "no update fields"}, nil
+		}
+		label = fmt.Sprintf("更新订阅源 #%d（%s）", args.SourceID, strings.Join(changes, "，"))
+	case "delete":
+		if args.SourceID < 1 {
+			return ExecuteInternalToolResult{OK: false, Tool: PiToolSourceManage, Capability: "source.manage_subscription", Content: "delete 操作必须提供有效的 source_id。", Error: "source_id is required"}, nil
+		}
+		metadata["source_id"] = args.SourceID
+		if name := strings.TrimSpace(args.Name); name != "" {
+			metadata["name"] = name
+		}
+		label = fmt.Sprintf("删除订阅源 #%d", args.SourceID)
 	default:
-		return ExecuteInternalToolResult{OK: false, Tool: PiToolSourceManage, Capability: "source.manage_subscription", Content: "action 必须为 add、enable 或 disable。", Error: "unsupported action"}, nil
+		return ExecuteInternalToolResult{OK: false, Tool: PiToolSourceManage, Capability: "source.manage_subscription", Content: "action 必须为 test、add、enable、disable、update 或 delete。", Error: "unsupported action"}, nil
 	}
 	metadata["操作"] = label
 
@@ -130,6 +174,50 @@ func (s *AgentConversationService) executeSourceManageApproval(ctx context.Conte
 			"approval_url": approvalURL,
 			"status":       string(created.Status),
 			"operation":    label,
+		},
+	}, nil
+}
+
+func (s *AgentConversationService) executeSourceURLTest(ctx context.Context, input ExecuteInternalToolInput, args sourceManageArgs) (ExecuteInternalToolResult, error) {
+	fail := func(message string, errText string) (ExecuteInternalToolResult, error) {
+		return ExecuteInternalToolResult{OK: false, Tool: PiToolSourceManage, Capability: "source.manage_subscription", Content: message, Error: errText}, nil
+	}
+	if s.sourceManager == nil {
+		return fail("订阅源试抓服务当前未启用。", "source manager unavailable")
+	}
+	result, err := s.sourceManager.TestSourceURL(ctx, SourceURLTestInput{
+		UserID: input.UserID,
+		URL:    strings.TrimSpace(args.URL),
+	})
+	if err != nil {
+		return fail("试抓失败: "+err.Error(), err.Error())
+	}
+	verdict := "未识别为 RSS/Atom/JSON Feed"
+	if result.FeedDetected {
+		verdict = "已识别为可解析订阅源"
+	}
+	content := fmt.Sprintf("试抓结果：%s\n最终 URL：%s\nHTTP 状态：%d\nContent-Type：%s\n健康判定：%s（%s）\n订阅源识别：%s\n说明：该操作只做只读探测，未写入数据库；确认可用后再用 source_manage 的 add 发起审批。",
+		verdict,
+		result.URL,
+		result.Status,
+		result.ContentType,
+		result.HealthStatus,
+		result.HealthMessage,
+		map[bool]string{true: "是", false: "否"}[result.FeedDetected],
+	)
+	return ExecuteInternalToolResult{
+		OK:         true,
+		Tool:       PiToolSourceManage,
+		Capability: "source.manage_subscription",
+		Content:    content,
+		StructuredContent: map[string]any{
+			"url":            result.URL,
+			"status":         result.Status,
+			"content_type":   result.ContentType,
+			"feed_detected":  result.FeedDetected,
+			"health_status":  string(result.HealthStatus),
+			"health_message": result.HealthMessage,
+			"normalized_url": result.NormalizedURL,
 		},
 	}, nil
 }

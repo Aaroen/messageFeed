@@ -100,6 +100,7 @@ func (s *AgentConversationService) RunProactivePrimaryTurn(ctx context.Context, 
 					EnabledTools: []string{
 						PiToolFeedRecent,
 						PiToolSourceLatest,
+						PiToolSourceRefresh,
 						PiToolHistoryQuery,
 						PiToolMemoryRecall,
 						PiToolWebSearch,

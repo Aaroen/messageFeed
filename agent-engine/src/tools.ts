@@ -1,6 +1,7 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Skill } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { createMcpManageTool } from "./mcp_manage.ts";
 import { readRegisteredSkillContent } from "./resources.ts";
 
 export interface ToolCallbackContext {
@@ -20,12 +21,14 @@ export interface ToolCallbackContext {
 export const PHASE_TOOL_ALLOWLIST = [
   "feed_recent",
   "source_latest",
+  "source_refresh",
   "history_query",
   "memory_recall",
   "web_search",
   "web_extract",
   "proactive_rules_manage",
   "source_manage",
+  "mcp_manage",
   "item_favorite",
   "note_export_markdown",
   "notification_send",
@@ -166,19 +169,78 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
       enabled: Type.Optional(Type.Boolean({ description: "是否启用规则。" })),
     }),
   },
+  source_refresh: {
+    name: "source_refresh",
+    label: "主动拉取最新条目",
+    description: "立即抓取指定订阅源、指定分类或全部订阅源的最新条目并写入本地库，随后可用 feed_recent / source_latest 读取。内置冷却去抖，冷却期内不会重复请求上游。",
+    promptSnippet:
+      "Refresh upstream feeds now (scope: source/category/all) so the newest items become queryable. Built-in cooldown: 2 minutes per source, 5 minutes for full refresh.",
+    parameters: Type.Object({
+      scope: Type.Optional(
+        Type.Union([Type.Literal("source"), Type.Literal("category"), Type.Literal("all")], {
+          description: "抓取范围，默认 all。",
+        }),
+      ),
+      source_id: Type.Optional(Type.Integer({ description: "scope=source 时的订阅源 ID。" })),
+      source_name: Type.Optional(Type.String({ description: "scope=source 时的订阅源名称（可模糊匹配）。" })),
+      category: Type.Optional(Type.String({ description: "scope=category 时的分类标签。" })),
+    }),
+  },
   source_manage: {
     name: "source_manage",
-    label: "管理订阅源（需审批）",
-    description: "发起新增 RSS 订阅源或启用/停用现有订阅源的请求；将生成 15 分钟审批链接，用户确认后才会写入数据库。",
-    promptSnippet: "Request adding, enabling, or disabling a feed source (requires user approval link confirmation).",
+    label: "管理订阅源",
+    description:
+      "test 动作无需审批，可对给定 URL 做一次只读试抓取与解析；add / enable / disable / update / delete 会生成 15 分钟审批链接，用户确认后才会写入数据库。",
+    promptSnippet:
+      "Test a feed URL without approval, or request add/enable/disable/update/delete of a feed source (requires user approval link confirmation).",
     parameters: Type.Object({
-      action: Type.Union([Type.Literal("add"), Type.Literal("enable"), Type.Literal("disable")], {
-        description: "操作类型：add / enable / disable。",
-      }),
-      url: Type.Optional(Type.String({ description: "订阅源 RSS/Atom HTTP(S) URL（add 时必填）。" })),
-      source_id: Type.Optional(Type.Integer({ description: "已有订阅源 ID（enable/disable 时必填）。" })),
-      name: Type.Optional(Type.String({ description: "订阅源名称（可选）。" })),
+      action: Type.Union(
+        [
+          Type.Literal("add"),
+          Type.Literal("enable"),
+          Type.Literal("disable"),
+          Type.Literal("update"),
+          Type.Literal("delete"),
+          Type.Literal("test"),
+        ],
+        { description: "操作类型：test / add / enable / disable / update / delete。" },
+      ),
+      url: Type.Optional(Type.String({ description: "订阅源 RSS/Atom HTTP(S) URL（add / test 时必填）。" })),
+      source_id: Type.Optional(Type.Integer({ description: "已有订阅源 ID（enable/disable/update/delete 时必填）。" })),
+      name: Type.Optional(Type.String({ description: "订阅源名称（add/update 时可选）。" })),
       category: Type.Optional(Type.String({ description: "订阅分类标签（可选）。" })),
+      fetch_interval_seconds: Type.Optional(Type.Integer({ description: "抓取间隔秒数（update 时可选）。" })),
+      enabled: Type.Optional(Type.Boolean({ description: "是否启用（update 时可选）。" })),
+    }),
+  },
+  mcp_manage: {
+    name: "mcp_manage",
+    label: "管理 MCP 服务器",
+    description:
+      "查看当前 MCP 配置与状态无需审批；add / update / toggle / delete 会生成 15 分钟审批链接（展示脱敏后的配置差异），用户确认后由宿主写入 mcp.json 并热加载。",
+    promptSnippet:
+      "Inspect MCP servers without approval, or request add/update/toggle/delete of an MCP server (requires user approval; secrets are masked).",
+    parameters: Type.Object({
+      action: Type.Union(
+        [
+          Type.Literal("list"),
+          Type.Literal("status"),
+          Type.Literal("add"),
+          Type.Literal("update"),
+          Type.Literal("toggle"),
+          Type.Literal("delete"),
+        ],
+        { description: "操作类型：list / status 无需审批；add / update / toggle / delete 需要审批。" },
+      ),
+      name: Type.Optional(Type.String({ description: "MCP 服务器名称（add/update/toggle/delete 时必填）。" })),
+      url: Type.Optional(Type.String({ description: "HTTP 传输的服务器地址（http/https）。" })),
+      command: Type.Optional(Type.String({ description: "stdio 传输的启动命令。" })),
+      args: Type.Optional(Type.Array(Type.String(), { description: "stdio 启动命令参数。" })),
+      env: Type.Optional(Type.Record(Type.String(), Type.String(), { description: "stdio 环境变量。" })),
+      headers: Type.Optional(Type.Record(Type.String(), Type.String(), { description: "HTTP 请求头。" })),
+      exposure: Type.Optional(Type.String({ description: "暴露方式，默认 codemode。" })),
+      description: Type.Optional(Type.String({ description: "服务器用途说明。" })),
+      enabled: Type.Optional(Type.Boolean({ description: "是否启用（toggle 时必填）。" })),
     }),
   },
   item_favorite: {
@@ -324,9 +386,17 @@ export async function invokeGoInternalTool(
   return { text: content, ok, capability, error };
 }
 
+export interface LocalToolOptions {
+  skillsDir?: string;
+  mcpConfigPath?: string;
+  mcpEnabled?: boolean;
+  reload?: () => void | Promise<void>;
+}
+
 export function createAllowedTools(
   ctx: ToolCallbackContext,
   enabledTools?: readonly string[],
+  local?: LocalToolOptions,
 ): ToolDefinition[] {
   const requested = enabledTools && enabledTools.length > 0
     ? enabledTools
@@ -342,6 +412,17 @@ export function createAllowedTools(
     }
     seen.add(name);
     const spec = TOOL_SPECS[name];
+    if (name === "mcp_manage") {
+      definitions.push(
+        createMcpManageTool({
+          configPath: local?.mcpConfigPath ?? "",
+          enabled: local?.mcpEnabled !== false,
+          callback: ctx,
+          onChanged: local?.reload,
+        }),
+      );
+      continue;
+    }
     definitions.push({
       name: spec.name,
       label: spec.label,

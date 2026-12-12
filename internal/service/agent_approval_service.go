@@ -39,12 +39,17 @@ type approvalOutcomeSaver interface {
 	SaveApprovalOutcome(ctx context.Context, approval domain.AgentApproval) error
 }
 
+type approvalMCPApplier interface {
+	ApplyMCPChange(ctx context.Context, input McpApplyInput) (McpApplyResult, error)
+}
+
 type AgentApprovalService struct {
 	store        AgentApprovalStore
 	now          func() time.Time
 	xConnector   *XConnector
 	sourceWriter approvalSourceWriter
 	itemWriter   approvalItemWriter
+	mcpApplier   approvalMCPApplier
 }
 
 type AgentApprovalServiceOption func(*AgentApprovalService)
@@ -59,6 +64,10 @@ func WithAgentApprovalSourceWriter(writer approvalSourceWriter) AgentApprovalSer
 
 func WithAgentApprovalItemWriter(writer approvalItemWriter) AgentApprovalServiceOption {
 	return func(service *AgentApprovalService) { service.itemWriter = writer }
+}
+
+func WithAgentApprovalMCPApplier(applier approvalMCPApplier) AgentApprovalServiceOption {
+	return func(service *AgentApprovalService) { service.mcpApplier = applier }
 }
 
 func WithAgentApprovalNow(now func() time.Time) AgentApprovalServiceOption {
@@ -303,9 +312,79 @@ func (s *AgentApprovalService) applyWriteApproval(ctx context.Context, approval 
 			} else {
 				execMessage = fmt.Sprintf("已更新订阅源 #%d 状态为 %s", src.ID, src.Status)
 			}
+		case "update":
+			sourceID := metadataInt64(approval.Metadata, "source_id")
+			updateInput := UpdateSourceInput{UserID: approval.UserID, ID: sourceID}
+			if name := strings.TrimSpace(stringMetadata(approval.Metadata, "name")); name != "" {
+				updateInput.Name = &name
+			}
+			if cat := strings.TrimSpace(stringMetadata(approval.Metadata, "category")); cat != "" {
+				tags := []string{cat}
+				updateInput.Tags = &tags
+			}
+			if interval := metadataInt64(approval.Metadata, "fetch_interval_seconds"); interval > 0 {
+				seconds := int(interval)
+				updateInput.FetchIntervalSeconds = &seconds
+			}
+			if enabled, ok := approval.Metadata["enabled"].(bool); ok {
+				targetStatus := domain.SourceStatusInactive
+				if enabled {
+					targetStatus = domain.SourceStatusActive
+				}
+				updateInput.Status = &targetStatus
+			}
+			src, err := s.sourceWriter.UpdateSource(ctx, updateInput)
+			if err != nil {
+				execStatus = "failed"
+				execMessage = err.Error()
+			} else {
+				execMessage = fmt.Sprintf("已更新订阅源 #%d「%s」", src.ID, src.Name)
+			}
+		case "delete":
+			sourceID := metadataInt64(approval.Metadata, "source_id")
+			inactive := domain.SourceStatusInactive
+			src, err := s.sourceWriter.UpdateSource(ctx, UpdateSourceInput{
+				UserID: approval.UserID,
+				ID:     sourceID,
+				Status: &inactive,
+			})
+			if err != nil {
+				execStatus = "failed"
+				execMessage = err.Error()
+			} else {
+				execMessage = fmt.Sprintf("已停用订阅源 #%d「%s」，历史条目保留", src.ID, src.Name)
+			}
 		default:
 			execStatus = "failed"
 			execMessage = "不支持的订阅操作"
+		}
+	case "mcp.manage":
+		if s.mcpApplier == nil {
+			execStatus = "failed"
+			execMessage = "Pi 引擎 MCP 写入通道不可用"
+			break
+		}
+		action, _ := approval.Metadata["action"].(string)
+		name, _ := approval.Metadata["name"].(string)
+		input := McpApplyInput{Action: action, Name: name}
+		if action == "add" || action == "update" {
+			server, err := mcpServerPayloadFromMetadata(approval.Metadata["server"])
+			if err != nil {
+				execStatus = "failed"
+				execMessage = err.Error()
+				break
+			}
+			input.Server = server
+		}
+		if enabled, ok := approval.Metadata["enabled"].(bool); ok {
+			input.Enabled = &enabled
+		}
+		result, err := s.mcpApplier.ApplyMCPChange(ctx, input)
+		if err != nil {
+			execStatus = "failed"
+			execMessage = err.Error()
+		} else {
+			execMessage = fmt.Sprintf("已写入 mcp.json 并热加载，当前服务器：%s", strings.Join(result.Servers, ", "))
 		}
 	case "item.set_favorite":
 		if s.itemWriter == nil {

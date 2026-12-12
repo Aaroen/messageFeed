@@ -170,6 +170,13 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithAgentLLMRuntimeModelCatalog(agentLLMConfigService),
 		service.WithAgentLLMRuntimeRunManager(agent.NewRunManager(agent.RunManagerOptions{Store: agentRepository})),
 	)
+	agentPiClient := service.NewAgentPiClient(service.AgentPiClientOptions{
+		BaseURL:         cfg.AgentPiBaseURL,
+		CallbackBaseURL: service.LoopbackCallbackBaseURL(cfg.HTTP.BindAddr),
+		InternalToken:   cfg.AgentInternalToolToken,
+		WakeCmd:         cfg.AgentPiWakeCmd,
+		Timeout:         cfg.AgentPiTimeout,
+	})
 	conversationOpts := []service.AgentConversationServiceOption{
 		service.WithAgentConversationLLM(agentLLMRuntime),
 		service.WithAgentConversationFirecrawl(cfg.FirecrawlAPIKey),
@@ -177,18 +184,13 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithAgentConversationTavily(cfg.TavilyAPIKey),
 		service.WithAgentConversationJinaReader(cfg.JinaReaderEnabled),
 		service.WithAgentConversationDirectReAct(cfg.AgentDirectReAct),
-		service.WithAgentConversationPiEngine(cfg.AgentEngine, service.NewAgentPiClient(service.AgentPiClientOptions{
-			BaseURL:         cfg.AgentPiBaseURL,
-			CallbackBaseURL: service.LoopbackCallbackBaseURL(cfg.HTTP.BindAddr),
-			InternalToken:   cfg.AgentInternalToolToken,
-			WakeCmd:         cfg.AgentPiWakeCmd,
-			Timeout:         cfg.AgentPiTimeout,
-		}), agentLLMRuntime),
+		service.WithAgentConversationPiEngine(cfg.AgentEngine, agentPiClient, agentLLMRuntime),
 		service.WithAgentConversationXConnector(xConnector),
 		service.WithAgentConversationExternalAccountResolver(authService),
 		service.WithAgentConversationUserContextProvider(authService),
 		service.WithAgentConversationRecentItemsProvider(timelineService),
 		service.WithAgentConversationSourceProvider(sourceService),
+		service.WithAgentConversationSourceManager(sourceService),
 		service.WithAgentConversationNotificationJobStore(notificationRepository),
 		service.WithAgentConversationSessionTaskLocker(taskLockRepository),
 		service.WithAgentConversationPublicBaseURL(cfg.Runtime.PublicBaseURL),
@@ -238,6 +240,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 			service.WithAgentApprovalXConnector(xConnector),
 			service.WithAgentApprovalSourceWriter(sourceService),
 			service.WithAgentApprovalItemWriter(itemService),
+			service.WithAgentApprovalMCPApplier(agentPiClient),
 		),
 		agentSession:   service.NewAgentSessionService(agentRepository, service.WithAgentSessionEmbeddingClient(embeddingClient, cfg.Embedding.Model)),
 		agentSchedule:  service.NewAgentScheduleEvalService(agentRepository),

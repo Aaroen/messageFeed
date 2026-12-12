@@ -46,6 +46,9 @@ type AgentConversationService struct {
 	userCtx                AgentUserContextProvider
 	recentItems            AgentRecentItemsProvider
 	sourceProvider         AgentSourceProvider
+	sourceManager          AgentSourceManager
+	sourceRefreshMu        sync.Mutex
+	sourceRefreshAt        map[string]time.Time
 	notificationJobs       AgentNotificationJobStore
 	scheduledTasks         AgentScheduleEvalRepository
 	sessionTaskLocker      AgentSessionTaskLocker
@@ -167,6 +170,12 @@ func WithAgentConversationRecentItemsProvider(provider AgentRecentItemsProvider)
 func WithAgentConversationSourceProvider(provider AgentSourceProvider) AgentConversationServiceOption {
 	return func(service *AgentConversationService) {
 		service.sourceProvider = provider
+	}
+}
+
+func WithAgentConversationSourceManager(manager AgentSourceManager) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.sourceManager = manager
 	}
 }
 

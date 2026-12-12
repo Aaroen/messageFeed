@@ -11,7 +11,9 @@ import {
   type Skill,
 } from "@earendil-works/pi-coding-agent";
 import { loadMcpConfigSummary } from "./mcp.ts";
+import { resolveMcpConfigPath } from "./mcp_admin.ts";
 import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
+import { createSkillManageTool } from "./skill_manage.ts";
 import { createAllowedTools, createSkillReadTool, type ToolCallbackContext } from "./tools.ts";
 import {
   buildContextBreakdown,
@@ -89,6 +91,7 @@ export interface PiSessionRuntimeOptions {
   sessionsDir: string;
   agentDir: string;
   skillsDirs: string[];
+  skillsWriteDir?: string;
   extensionsDirs: string[];
   extensionsEnabled?: boolean;
   mcpConfigPath?: string;
@@ -296,10 +299,17 @@ export async function runPiTurn(
     });
     const useMcpExtension = mcpSummary.enabled && mcpSummary.servers.length > 0;
 
-    const allowedTools = createAllowedTools(callbackCtx, req.enabled_tools);
+    const allowedTools = createAllowedTools(callbackCtx, req.enabled_tools, {
+      skillsDir: runtimeOpts.skillsWriteDir,
+      mcpConfigPath: resolveMcpConfigPath(runtimeOpts.mcpConfigPath, runtimeOpts.agentDir),
+      mcpEnabled: runtimeOpts.mcpEnabled,
+    });
+    const skillTools = runtimeOpts.skillsWriteDir
+      ? [createSkillManageTool({ skillsDir: runtimeOpts.skillsWriteDir })]
+      : [];
     const customTools =
-      resources.skills.length > 0
-        ? [...allowedTools, createSkillReadTool(resources.skills)]
+      resources.skills.length > 0 || skillTools.length > 0
+        ? [...allowedTools, ...skillTools, createSkillReadTool(resources.skills)]
         : allowedTools;
 
     const resolvedSystemPrompt = buildSystemPrompt(req, isFreshPiSession, resources.skills);

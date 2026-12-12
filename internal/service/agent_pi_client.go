@@ -127,20 +127,20 @@ type AgentPiTurnRequest struct {
 }
 
 type AgentPiStreamEvent struct {
-	Type          string         `json:"type"`
-	ItemID        string         `json:"item_id,omitempty"`
-	Delta         string         `json:"delta,omitempty"`
-	ToolName      string         `json:"tool_name,omitempty"`
-	ToolCallID    string         `json:"tool_call_id,omitempty"`
-	Arguments     map[string]any `json:"arguments,omitempty"`
-	Result        string         `json:"result,omitempty"`
-	IsError       bool           `json:"is_error,omitempty"`
-	DurationMs    int64          `json:"duration_ms,omitempty"`
-	Reply         string         `json:"reply,omitempty"`
-	ModelKey      string         `json:"model_key,omitempty"`
-	PiSessionFile string         `json:"pi_session_file,omitempty"`
-	Error         string         `json:"error,omitempty"`
-	Recoverable   bool           `json:"recoverable,omitempty"`
+	Type          string                        `json:"type"`
+	ItemID        string                        `json:"item_id,omitempty"`
+	Delta         string                        `json:"delta,omitempty"`
+	ToolName      string                        `json:"tool_name,omitempty"`
+	ToolCallID    string                        `json:"tool_call_id,omitempty"`
+	Arguments     map[string]any                `json:"arguments,omitempty"`
+	Result        string                        `json:"result,omitempty"`
+	IsError       bool                          `json:"is_error,omitempty"`
+	DurationMs    int64                         `json:"duration_ms,omitempty"`
+	Reply         string                        `json:"reply,omitempty"`
+	ModelKey      string                        `json:"model_key,omitempty"`
+	PiSessionFile string                        `json:"pi_session_file,omitempty"`
+	Error         string                        `json:"error,omitempty"`
+	Recoverable   bool                          `json:"recoverable,omitempty"`
 	Usage         map[string]any                `json:"usage,omitempty"`
 	UsageStep     *domain.AgentTurnUsageStep    `json:"usage_step,omitempty"`
 	UsageSteps    []domain.AgentTurnUsageStep   `json:"usage_steps,omitempty"`
@@ -283,6 +283,73 @@ func (c *AgentPiClient) postTurnRequest(ctx context.Context, payload []byte) (*h
 		req.Header.Set("X-Internal-Agent-Token", c.internalToken)
 	}
 	return c.httpClient.Do(req)
+}
+
+func (c *AgentPiClient) DescribeMCP(ctx context.Context) (McpConfigSummary, error) {
+	if c == nil {
+		return McpConfigSummary{}, fmt.Errorf("pi client is not configured")
+	}
+	if err := c.ensureAwake(ctx); err != nil {
+		return McpConfigSummary{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/admin/mcp", nil)
+	if err != nil {
+		return McpConfigSummary{}, err
+	}
+	req.Header.Set("X-Internal-Agent-Token", c.internalToken)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return McpConfigSummary{}, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return McpConfigSummary{}, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return McpConfigSummary{}, fmt.Errorf("pi mcp describe failed: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var summary McpConfigSummary
+	if err := json.Unmarshal(body, &summary); err != nil {
+		return McpConfigSummary{}, fmt.Errorf("pi mcp describe decode failed: %w", err)
+	}
+	return summary, nil
+}
+
+func (c *AgentPiClient) ApplyMCPChange(ctx context.Context, input McpApplyInput) (McpApplyResult, error) {
+	if c == nil {
+		return McpApplyResult{}, fmt.Errorf("pi client is not configured")
+	}
+	if err := c.ensureAwake(ctx); err != nil {
+		return McpApplyResult{}, err
+	}
+	payload, err := json.Marshal(input)
+	if err != nil {
+		return McpApplyResult{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/admin/mcp/apply", bytes.NewReader(payload))
+	if err != nil {
+		return McpApplyResult{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Internal-Agent-Token", c.internalToken)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return McpApplyResult{}, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return McpApplyResult{}, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return McpApplyResult{}, fmt.Errorf("pi mcp apply failed: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var result McpApplyResult
+	if err := json.Unmarshal(body, &result); err != nil {
+		return McpApplyResult{}, fmt.Errorf("pi mcp apply decode failed: %w", err)
+	}
+	return result, nil
 }
 
 func (c *AgentPiClient) ensureAwake(ctx context.Context) error {
