@@ -80,14 +80,14 @@ describe("phase1/2 tool allowlist and proxy", () => {
 });
 
 describe("skills and extension loader", () => {
-  test("discovers only daily-digest and proactive-watch bundled skills and validates skill_read", async () => {
+  test("discovers bundled intel skills and validates skill_read", async () => {
     const skillsDir = resolve(dirname(import.meta.dir), "skills");
     const discovered = discoverAgentResources({
       skillsDirs: [skillsDir],
       extensionsDirs: [],
       extensionsEnabled: true,
     });
-    expect(discovered.skills.map((s) => s.name).sort()).toEqual(["daily-digest", "proactive-watch"]);
+    expect(discovered.skills.map((s) => s.name).sort()).toEqual(["daily-digest", "intel-triage", "proactive-watch"]);
 
     const digestBody = readRegisteredSkillContent(discovered.skills, "daily-digest");
     expect(digestBody).toContain("feed_recent");
@@ -224,7 +224,7 @@ describe("agent-engine HTTP server", () => {
       expect(capJson.extensions_enabled).toBe(true);
       expect(capJson.mcp.enabled).toBe(true);
       expect(Array.isArray(capJson.mcp.servers)).toBe(true);
-      expect(capJson.skills.map((s) => s.name).sort()).toEqual(["daily-digest", "proactive-watch"]);
+      expect(capJson.skills.map((s) => s.name).sort()).toEqual(["daily-digest", "intel-triage", "proactive-watch"]);
 
       const unauthRes = await fetch(`${baseUrl}/v1/turns`, {
         method: "POST",
