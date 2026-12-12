@@ -183,6 +183,7 @@ type AgentTurn struct {
 	CancelRequested  bool
 	CancelReason     string
 	UsageSummary     *AgentTurnUsageSummary
+	Images           []AgentImageRef
 	StartedAt        time.Time
 	FinishedAt       *time.Time
 	CreatedAt        time.Time

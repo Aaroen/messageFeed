@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { createAgentSession, createAgentTask, listAgentSessions, type AgentContextItemInput, type AgentSession, type WebSearchMode } from '@/api/agent'
+import { createAgentSession, createAgentTask, listAgentSessions, type AgentContextItemInput, type AgentImagePayload, type AgentImageRef, type AgentSession, type WebSearchMode } from '@/api/agent'
 import { clearAgentSessionContext, deleteAgentSessionWorkspace, getAgentWorkspace, renameAgentSession, type AgentStreamEvent, type AgentWorkspace } from '@/api/assistant'
 import { apiUrl, formatAPIError } from '@/api/client'
 import { applyStreamEvent, isActiveStatus } from '@/utils/assistant'
@@ -23,8 +23,9 @@ export const useAssistantStore = defineStore('assistant', () => {
   const sending = ref(false)
   const reconnecting = ref(false)
   const error = ref('')
-  const pending = ref<{ sessionID: number; message: string } | null>(null)
+  const pending = ref<{ sessionID: number; message: string; images: AgentImageRef[] } | null>(null)
   const pendingMessage = computed(() => pending.value?.sessionID === sessionID.value ? pending.value.message : '')
+  const pendingImages = computed(() => pending.value?.sessionID === sessionID.value ? pending.value.images : [])
   const models = ref<AgentModel[]>([])
   const selectedModelKey = ref(localStorage.getItem('mf-assistant-selected-model') || '')
   const selectedModel = computed(() => models.value.find((model) => modelSelectionKey(model) === selectedModelKey.value))
@@ -201,8 +202,8 @@ export const useAssistantStore = defineStore('assistant', () => {
     setWebSearchMode(next)
   }
 
-  async function send(message: string, reasoningEffort: string, contextItem?: AgentContextItemInput, searchMode?: WebSearchMode) {
-    if (sending.value || !message.trim()) return false
+  async function send(message: string, reasoningEffort: string, contextItem?: AgentContextItemInput, searchMode?: WebSearchMode, images?: AgentImagePayload[]) {
+    if (sending.value || (!message.trim() && !(images && images.length))) return false
     const model = selectedModel.value
     if (!model) { error.value = '请先在设置中启用并选择模型'; return false }
     localStorage.setItem('mf-assistant-selected-model', selectedModelKey.value)
@@ -232,8 +233,12 @@ export const useAssistantStore = defineStore('assistant', () => {
           sessions.value.unshift(session)
         }
       }
-      pending.value = { sessionID: targetID, message }
-      const result = await createAgentTask({ message, session_id: targetID, channel: 'assistant', model_config_id: model.config_id, model: model.model, reasoning_effort: reasoningEffort || undefined, context_item: contextItem, web_search_mode: searchMode || webSearchMode.value })
+      pending.value = {
+        sessionID: targetID,
+        message,
+        images: (images ?? []).map((image) => ({ name: image.name || 'image', mime_type: image.mime_type, size_bytes: 0, url: `data:${image.mime_type};base64,${image.data}` })),
+      }
+      const result = await createAgentTask({ message, session_id: targetID, channel: 'assistant', model_config_id: model.config_id, model: model.model, reasoning_effort: reasoningEffort || undefined, context_item: contextItem, web_search_mode: searchMode || webSearchMode.value, images })
       accepted = true
       if (version !== selectionVersion) return true
       const current = workspaces.value[targetID]
@@ -315,5 +320,5 @@ export const useAssistantStore = defineStore('assistant', () => {
     await refreshWorkspace(id, selectionVersion)
   }
 
-  return { sessions, sessionID, workspace, loading, sending, reconnecting, error, active, pendingMessage, models, selectedModelKey, selectedModel, webSearchMode, setWebSearchMode, cycleWebSearchMode, loadModels, loadSessions, selectSession, send, reconnectStream, renameSession, deleteSession, clearContext, loadOlder, reset }
+  return { sessions, sessionID, workspace, loading, sending, reconnecting, error, active, pendingMessage, pendingImages, models, selectedModelKey, selectedModel, webSearchMode, setWebSearchMode, cycleWebSearchMode, loadModels, loadSessions, selectSession, send, reconnectStream, renameSession, deleteSession, clearContext, loadOlder, reset }
 })

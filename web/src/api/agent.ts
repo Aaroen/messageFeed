@@ -179,6 +179,7 @@ export interface AgentTurn {
   status: string
   input_text: string
   output_text: string
+  images?: AgentImageRef[]
   model_provider?: string
   model?: string
   model_config_id?: number
@@ -699,6 +700,19 @@ export async function selectAgentSession(id: number) {
 
 export type WebSearchMode = 'auto' | 'on' | 'off'
 
+export interface AgentImageRef {
+  name: string
+  mime_type: string
+  size_bytes: number
+  url: string
+}
+
+export interface AgentImagePayload {
+  data: string
+  mime_type: string
+  name?: string
+}
+
 export interface AgentContextItemInput {
   id?: number
   title?: string
@@ -707,7 +721,7 @@ export interface AgentContextItemInput {
   summary?: string
 }
 
-export async function createAgentTask(input: { message: string; session_id?: number; channel?: string; model_config_id?: number; model?: string; reasoning_effort?: string; context_item?: AgentContextItemInput; web_search_mode?: WebSearchMode }) {
+export async function createAgentTask(input: { message: string; session_id?: number; channel?: string; model_config_id?: number; model?: string; reasoning_effort?: string; context_item?: AgentContextItemInput; web_search_mode?: WebSearchMode; images?: AgentImagePayload[] }) {
   const response = await apiClient.post<APIEnvelope<AgentTaskResult>>('/api/v1/agent/tasks', input, { timeout: 180000 })
   return response.data.data
 }

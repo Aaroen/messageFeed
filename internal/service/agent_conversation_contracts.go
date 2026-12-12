@@ -187,29 +187,31 @@ type ReceiveWebAgentTaskInput struct {
 	ReasoningEffort string
 	ContextItem     *AgentContextItemInput
 	WebSearchMode   string
+	Images          []domain.AgentImageInput
 }
 
 type AgentTurnResponse struct {
-	ID               int64  `json:"id"`
-	SessionID        int64  `json:"session_id"`
-	InboundMessageID int64  `json:"inbound_message_id"`
-	Status           string `json:"status"`
-	InputText        string `json:"input_text"`
-	OutputText       string `json:"output_text"`
-	ModelProvider    string `json:"model_provider"`
-	Model            string `json:"model"`
-	ModelConfigID    int64  `json:"model_config_id,omitempty"`
-	CancelRequested  bool   `json:"cancel_requested"`
-	CancelReason     string `json:"cancel_reason"`
-	ErrorMessage     string `json:"error_message"`
-	ErrorCode        string `json:"error_code,omitempty"`
-	DeliveryStatus   string `json:"delivery_status"`
+	ID               int64                         `json:"id"`
+	SessionID        int64                         `json:"session_id"`
+	InboundMessageID int64                         `json:"inbound_message_id"`
+	Status           string                        `json:"status"`
+	InputText        string                        `json:"input_text"`
+	OutputText       string                        `json:"output_text"`
+	ModelProvider    string                        `json:"model_provider"`
+	Model            string                        `json:"model"`
+	ModelConfigID    int64                         `json:"model_config_id,omitempty"`
+	CancelRequested  bool                          `json:"cancel_requested"`
+	CancelReason     string                        `json:"cancel_reason"`
+	ErrorMessage     string                        `json:"error_message"`
+	ErrorCode        string                        `json:"error_code,omitempty"`
+	DeliveryStatus   string                        `json:"delivery_status"`
 	DeliveryError    string                        `json:"delivery_error"`
 	UsageSummary     *domain.AgentTurnUsageSummary `json:"usage_summary,omitempty"`
+	Images           []domain.AgentImageRef        `json:"images,omitempty"`
 	StartedAt        string                        `json:"started_at"`
-	FinishedAt       string `json:"finished_at,omitempty"`
-	CreatedAt        string `json:"created_at"`
-	UpdatedAt        string `json:"updated_at"`
+	FinishedAt       string                        `json:"finished_at,omitempty"`
+	CreatedAt        string                        `json:"created_at"`
+	UpdatedAt        string                        `json:"updated_at"`
 }
 
 type ReceiveWebAgentTaskResult struct {

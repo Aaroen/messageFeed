@@ -141,6 +141,8 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
     hostname: host,
     port,
     idleTimeout: 255,
+    // 图片以 base64 随 JSON 上传，请求体上限放宽到 25MB。
+    maxRequestBodySize: 25 * 1024 * 1024,
     async fetch(req) {
       const url = new URL(req.url);
       if (req.method === "GET" && url.pathname === "/healthz") {
@@ -226,8 +228,13 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
           return Response.json({ error: "invalid json payload" }, { status: 400 });
         }
 
-        if (!turnReq?.message || !turnReq?.llm?.model || !turnReq?.llm?.api_key) {
-          return Response.json({ error: "missing message or llm configuration" }, { status: 400 });
+        if (!turnReq?.llm?.model || !turnReq?.llm?.api_key) {
+          return Response.json({ error: "missing llm configuration" }, { status: 400 });
+        }
+        const hasText = typeof turnReq.message === "string" && turnReq.message.trim() !== "";
+        const hasImages = Array.isArray(turnReq.images) && turnReq.images.length > 0;
+        if (!hasText && !hasImages) {
+          return Response.json({ error: "missing message or images" }, { status: 400 });
         }
 
         scheduleIdleExit();

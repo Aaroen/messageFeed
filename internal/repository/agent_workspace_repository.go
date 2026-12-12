@@ -64,7 +64,7 @@ func (r *AgentRepository) getAgentWorkspace(ctx context.Context, userID, session
 		}
 		result.Session = agentSessionModelToDomain(session)
 		var turns []agentTurnModel
-		query := transaction.Select("agent_turns.*, (inbound.payload_json #>> '{model_selection,config_id}')::bigint AS model_config_id").
+		query := transaction.Select("agent_turns.*, (inbound.payload_json #>> '{model_selection,config_id}')::bigint AS model_config_id, (inbound.payload_json -> 'images')::text AS images_json").
 			Joins("LEFT JOIN agent_inbound_messages AS inbound ON inbound.id = agent_turns.inbound_message_id AND inbound.user_id = agent_turns.user_id AND inbound.provider = 'web'").
 			Where("agent_turns.session_id = ? AND agent_turns.user_id = ?", sessionID, userID)
 		if beforeTurnID > 0 {

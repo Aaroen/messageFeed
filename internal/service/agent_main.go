@@ -47,6 +47,7 @@ type AgentConversationService struct {
 	recentItems            AgentRecentItemsProvider
 	sourceProvider         AgentSourceProvider
 	sourceManager          AgentSourceManager
+	uploadDir              string
 	sourceRefreshMu        sync.Mutex
 	sourceRefreshAt        map[string]time.Time
 	notificationJobs       AgentNotificationJobStore
@@ -179,6 +180,12 @@ func WithAgentConversationSourceProvider(provider AgentSourceProvider) AgentConv
 func WithAgentConversationSourceManager(manager AgentSourceManager) AgentConversationServiceOption {
 	return func(service *AgentConversationService) {
 		service.sourceManager = manager
+	}
+}
+
+func WithAgentConversationUploadDir(dir string) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.uploadDir = strings.TrimSpace(dir)
 	}
 }
 

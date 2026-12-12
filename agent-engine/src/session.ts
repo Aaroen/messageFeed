@@ -48,6 +48,7 @@ export interface PiTurnRequest {
   controller_run_id: number;
   channel: string;
   message: string;
+  images?: PiTurnImageInput[];
   user_context?: string;
   web_search_mode?: string;
   enabled_tools: string[];
@@ -65,6 +66,12 @@ export interface PiTurnRequest {
     tool_execute_url?: string;
     internal_token?: string;
   };
+}
+
+export interface PiTurnImageInput {
+  data: string;
+  mime_type: string;
+  name?: string;
 }
 
 export interface PiStreamFrame {
@@ -125,6 +132,34 @@ function mapThinkingLevel(raw?: string): "off" | "minimal" | "low" | "medium" | 
     default:
       return "off";
   }
+}
+
+export interface PiImageContent {
+  type: "image";
+  data: string;
+  mimeType: string;
+}
+
+export const EMPTY_MESSAGE_WITH_IMAGES_PROMPT = "请结合我上传的图片回答。";
+
+export function toPiImages(images?: PiTurnImageInput[]): PiImageContent[] {
+  if (!Array.isArray(images) || images.length === 0) {
+    return [];
+  }
+  const output: PiImageContent[] = [];
+  for (const image of images) {
+    const data = typeof image?.data === "string" ? image.data.trim() : "";
+    if (!data) continue;
+    const mimeType = (typeof image?.mime_type === "string" ? image.mime_type.trim() : "") || "image/png";
+    output.push({ type: "image", data, mimeType });
+  }
+  return output;
+}
+
+export function resolvePromptText(req: { message?: string; images?: PiTurnImageInput[] }): string {
+  const text = (req.message || "").trim();
+  if (text) return text;
+  return toPiImages(req.images).length > 0 ? EMPTY_MESSAGE_WITH_IMAGES_PROMPT : "";
 }
 
 function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolean, skills: readonly Skill[]): string {
@@ -257,7 +292,7 @@ export async function runPiTurn(
           name: req.llm.model,
           api: "openai-completions",
           reasoning: thinkingLevel !== "off",
-          input: ["text"],
+          input: ["text", "image"],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: req.llm.context_window && req.llm.context_window > 0 ? req.llm.context_window : 128000,
           maxTokens: req.llm.max_tokens && req.llm.max_tokens > 0 ? req.llm.max_tokens : 8192,
@@ -501,7 +536,7 @@ export async function runPiTurn(
             systemPrompt: resolvedSystemPrompt,
             tools: customTools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })),
             sessionEntries: entries,
-            currentMessage: req.message,
+            currentMessage: resolvePromptText(req),
             targetInputTokens: contextTokens > 0 ? contextTokens : undefined,
           });
 
@@ -555,7 +590,7 @@ export async function runPiTurn(
     abortSignal?.addEventListener("abort", onAbort, { once: true });
 
     try {
-      await session.prompt(req.message, { expandPromptTemplates: true });
+      await session.prompt(resolvePromptText(req), { expandPromptTemplates: true, images: toPiImages(req.images) });
       const finalReply = (textStreamed || lastAssistantText).trim();
       if (!finalReply) {
         await emit({

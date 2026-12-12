@@ -29,6 +29,22 @@ var approvalTokenPattern = regexp.MustCompile(`/agent/approvals/([A-Za-z0-9_-]{8
 
 var errPiEngineFallback = errors.New("agent pi engine fallback")
 
+// friendlyAgentImageError 在携带图片的轮次失败时补充切换视觉模型的提示。
+func friendlyAgentImageError(err error) error {
+	if err == nil {
+		return nil
+	}
+	message := err.Error()
+	lower := strings.ToLower(message)
+	mentionsImage := strings.Contains(lower, "image") || strings.Contains(lower, "vision") || strings.Contains(lower, "multimodal")
+	unsupported := strings.Contains(lower, "not supported") || strings.Contains(lower, "unsupported") ||
+		strings.Contains(lower, "400") || strings.Contains(lower, "422") || strings.Contains(lower, "invalid")
+	if !mentionsImage || !unsupported {
+		return err
+	}
+	return fmt.Errorf("%s（当前模型可能不支持图片输入，请在设置中切换到支持视觉的模型后重试）", message)
+}
+
 type AgentPiClientOptions struct {
 	BaseURL         string
 	CallbackBaseURL string
@@ -106,6 +122,12 @@ type AgentPiProactiveContext struct {
 	RuleID      int64  `json:"rule_id,omitempty"`
 }
 
+type AgentPiImageInput struct {
+	Data     string `json:"data"`
+	MimeType string `json:"mime_type"`
+	Name     string `json:"name,omitempty"`
+}
+
 type AgentPiTurnRequest struct {
 	SessionKey      string                   `json:"session_key"`
 	SessionID       int64                    `json:"session_id"`
@@ -114,6 +136,7 @@ type AgentPiTurnRequest struct {
 	ControllerRunID int64                    `json:"controller_run_id"`
 	Channel         string                   `json:"channel"`
 	Message         string                   `json:"message"`
+	Images          []AgentPiImageInput      `json:"images,omitempty"`
 	UserContext     string                   `json:"user_context,omitempty"`
 	WebSearchMode   string                   `json:"web_search_mode,omitempty"`
 	EnabledTools    []string                 `json:"enabled_tools"`
@@ -575,6 +598,8 @@ func (s *AgentConversationService) processPiEngineTurn(
 	}
 
 	_ = activeProcess
+	// 主动轮次与普通对话都可能携带图片，从消息元数据里的轻量引用重新读取文件。
+	piImages := s.loadAgentImagesForPi(ctx, account.UserID, inbound.Payload)
 	result, streamErr := s.piClient.StreamTurn(ctx, AgentPiTurnRequest{
 		SessionKey:      session.ChannelSessionKey,
 		SessionID:       session.ID,
@@ -583,6 +608,7 @@ func (s *AgentConversationService) processPiEngineTurn(
 		ControllerRunID: controllerRun.ID,
 		Channel:         inbound.Provider,
 		Message:         input.TextContent,
+		Images:          piImages,
 		UserContext:     userContextText,
 		WebSearchMode:   webSearchMode,
 		EnabledTools:    enabledTools,
@@ -719,6 +745,9 @@ func (s *AgentConversationService) processPiEngineTurn(
 	flushBuffers(true)
 
 	if streamErr != nil {
+		if len(piImages) > 0 {
+			streamErr = friendlyAgentImageError(streamErr)
+		}
 		if planCreated && plan.ID > 0 {
 			_, _ = s.repository.UpdateAgentPlanStatus(context.WithoutCancel(ctx), account.UserID, plan.ID, domain.AgentPlanStatusFailed, s.now().UTC(), streamErr.Error())
 		}

@@ -75,15 +75,17 @@ const kindCounts = computed(() => {
 
 const kindChips = computed(() => {
   const chips = [{ key: 'all', label: '全部', count: memories.value.length }]
-  const used = new Set(MEMORY_KIND_TONES)
+  const rendered = new Set(['all'])
   for (const kind of MEMORY_KIND_TONES) {
     const count = kindCounts.value.get(kind) ?? 0
-    if (count > 0) chips.push({ key: kind, label: MEMORY_KIND_LABELS[kind] ?? kind, count })
-    used.delete(kind)
+    if (count <= 0) continue
+    chips.push({ key: kind, label: MEMORY_KIND_LABELS[kind] ?? kind, count })
+    rendered.add(kind)
   }
   for (const [kind, count] of kindCounts.value) {
-    if (used.has(kind) || kind === 'other') continue
+    if (rendered.has(kind) || kind === 'other') continue
     chips.push({ key: kind, label: MEMORY_KIND_LABELS[kind] ?? kind, count })
+    rendered.add(kind)
   }
   return chips
 })

@@ -107,10 +107,12 @@ type agentTurnModel struct {
 	CancelRequested  bool
 	CancelReason     string
 	UsageSummaryJSON *string `gorm:"column:usage_summary_json;type:jsonb"`
-	StartedAt        time.Time
-	FinishedAt       *time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// ImagesJSON 由工作区查询从 inbound.payload_json 派生，只读不回写。
+	ImagesJSON *string `gorm:"column:images_json;->;-:migration"`
+	StartedAt  time.Time
+	FinishedAt *time.Time
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 type agentTranscriptEntryModel struct {
@@ -1430,6 +1432,7 @@ func agentTurnModelToDomain(model agentTurnModel) domain.AgentTurn {
 		CancelRequested:  model.CancelRequested,
 		CancelReason:     model.CancelReason,
 		UsageSummary:     decodeAgentTurnUsageSummary(model.UsageSummaryJSON),
+		Images:           decodeAgentImageRefsFromJSON(model.ImagesJSON),
 		StartedAt:        model.StartedAt,
 		FinishedAt:       model.FinishedAt,
 		CreatedAt:        model.CreatedAt,
@@ -1793,6 +1796,18 @@ func int64Value(value *int64) int64 {
 		return 0
 	}
 	return *value
+}
+
+// decodeAgentImageRefsFromJSON 解析工作区查询从入站消息载荷中派生的图片引用。
+func decodeAgentImageRefsFromJSON(raw *string) []domain.AgentImageRef {
+	if raw == nil || strings.TrimSpace(*raw) == "" || strings.TrimSpace(*raw) == "null" {
+		return nil
+	}
+	var refs []domain.AgentImageRef
+	if err := json.Unmarshal([]byte(*raw), &refs); err != nil {
+		return nil
+	}
+	return refs
 }
 
 func decodeAgentTurnUsageSummary(raw *string) *domain.AgentTurnUsageSummary {

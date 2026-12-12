@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Activity, LayoutGrid, ArrowUp, GitBranch, Globe, X, Code2, Copy, History, Square, RotateCcw, Eraser, Sparkles, MoreHorizontal } from '@lucide/vue'
-import { getAgentTurnUsage, type AgentContextItemInput, type AgentTurn, type AgentTurnUsageDetail } from '@/api/agent'
+import { Activity, LayoutGrid, ArrowUp, GitBranch, Globe, X, Code2, Copy, History, Square, RotateCcw, Eraser, Sparkles, MoreHorizontal, ImagePlus } from '@lucide/vue'
+import { getAgentTurnUsage, type AgentContextItemInput, type AgentImagePayload, type AgentTurn, type AgentTurnUsageDetail } from '@/api/agent'
 import { cancelAgentTurn, getAgentActivity, type AgentActivity } from '@/api/assistant'
 import { formatAPIError } from '@/api/client'
 import { getCurrentAuth } from '@/api/auth'
@@ -20,6 +20,7 @@ import AgentContextInspector from '@/components/agent/AgentContextInspector.vue'
 import AgentInlineApprovalCard from '@/components/agent/AgentInlineApprovalCard.vue'
 import { useAssistantStore } from '@/stores/assistant'
 import { useAgentScroll } from '@/composables/useAgentScroll'
+import { AGENT_IMAGE_ACCEPT, MAX_AGENT_IMAGES, collectImageFiles, prepareAgentImage, type AgentImageDraft } from '@/utils/imageAttach'
 import { assistantErrorMessage, extractApprovalTokens, flattenRuns, isReasoningStreamItem, stripApprovalURLs, formatDuration, groupByTurn, isActiveStatus, liveTurnText, readableActivityText, runLabel, subagentRuns, statusLabel } from '@/utils/assistant'
 
 const store = useAssistantStore()
@@ -54,6 +55,12 @@ const confirmClearContext = ref(false)
 const composerMenuOpen = ref(false)
 const composerMenuRef = ref<HTMLElement | null>(null)
 
+const attachedImages = ref<AgentImageDraft[]>([])
+const imageInput = ref<HTMLInputElement | null>(null)
+const draggingImages = ref(false)
+const lightboxImage = ref('')
+const imageNotice = ref('')
+
 function closeComposerMenu() {
   composerMenuOpen.value = false
   confirmClearContext.value = false
@@ -76,6 +83,10 @@ function handleDocumentPointerDown(event: PointerEvent) {
 }
 
 function handleDocumentKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && lightboxImage.value) {
+    lightboxImage.value = ''
+    return
+  }
   if (event.key === 'Escape' && composerMenuOpen.value) {
     closeComposerMenu()
   }
@@ -111,7 +122,7 @@ const selectedRun = computed(() => runDetail.value ?? detailRuns.value.find((run
 const detailResults = computed(() => (runDetail.value?.results || []).map(readableActivityText).filter(Boolean))
 const sessions = computed(() => store.sessions.map((session) => ({ id: session.id, title: session.title || '未命名对话', isPrimary: session.is_primary })))
 const title = computed(() => store.workspace?.session.title || '新建对话')
-const pendingVisible = computed(() => store.pendingMessage && !turns.value.some((turn) => turn.input_text === store.pendingMessage && isActiveStatus(turn.status)))
+const pendingVisible = computed(() => (!!store.pendingMessage || store.pendingImages.length > 0) && !turns.value.some((turn) => turn.input_text === store.pendingMessage && isActiveStatus(turn.status)))
 
 const welcomeSuggestions = [
   { label: '总结今日重要订阅', prompt: '请总结今日订阅源中最重要的更新与要点。' },
@@ -175,6 +186,77 @@ function showTransientNotice(text: string) {
   statusNotice.value = text
   if (noticeTimer) clearTimeout(noticeTimer)
   noticeTimer = setTimeout(() => { statusNotice.value = '' }, 2500)
+}
+
+let imageNoticeTimer: ReturnType<typeof setTimeout> | null = null
+function showImageNotice(text: string) {
+  imageNotice.value = text
+  if (imageNoticeTimer) clearTimeout(imageNoticeTimer)
+  imageNoticeTimer = setTimeout(() => { imageNotice.value = '' }, 3200)
+}
+
+async function addImageFiles(files: File[]) {
+  if (!files.length) return
+  const remaining = MAX_AGENT_IMAGES - attachedImages.value.length
+  if (remaining <= 0) {
+    showImageNotice(`最多添加 ${MAX_AGENT_IMAGES} 张图片`)
+    return
+  }
+  if (files.length > remaining) {
+    showImageNotice(`最多 ${MAX_AGENT_IMAGES} 张图片，已保留前 ${remaining} 张`)
+  }
+  for (const file of files.slice(0, remaining)) {
+    try {
+      const image = await prepareAgentImage(file)
+      attachedImages.value = [...attachedImages.value, image]
+    } catch (cause) {
+      showImageNotice(cause instanceof Error ? cause.message : '图片处理失败')
+    }
+  }
+}
+
+function pickImages() {
+  imageInput.value?.click()
+}
+
+function onImageInputChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  void addImageFiles(Array.from(input.files ?? []))
+  input.value = ''
+}
+
+function removeAttachedImage(id: string) {
+  attachedImages.value = attachedImages.value.filter((image) => image.id !== id)
+}
+
+function handleComposerPaste(event: ClipboardEvent) {
+  const files = collectImageFiles(event.clipboardData?.items ?? null)
+  if (!files.length) return
+  event.preventDefault()
+  void addImageFiles(files)
+}
+
+function handleComposerDragOver(event: DragEvent) {
+  if (!Array.from(event.dataTransfer?.types ?? []).includes('Files')) return
+  event.preventDefault()
+  draggingImages.value = true
+}
+
+function handleComposerDragLeave(event: DragEvent) {
+  const current = event.currentTarget as HTMLElement | null
+  const related = event.relatedTarget
+  if (current && related instanceof Node && current.contains(related)) return
+  draggingImages.value = false
+}
+
+function handleComposerDrop(event: DragEvent) {
+  event.preventDefault()
+  draggingImages.value = false
+  void addImageFiles(collectImageFiles(event.dataTransfer?.files ?? null))
+}
+
+function openLightbox(url: string) {
+  lightboxImage.value = url
 }
 
 function buildContextItemPayload(): AgentContextItemInput | undefined {
@@ -355,9 +437,9 @@ const webSearchLabel = computed(() => {
   return '联网: 自动'
 })
 
-async function sendText(rawMessage: string, contextItem?: AgentContextItemInput) {
+async function sendText(rawMessage: string, contextItem?: AgentContextItemInput, images?: AgentImagePayload[]) {
   const message = rawMessage.trim()
-  if (!message || store.sending || store.active) return false
+  if ((!message && !(images && images.length)) || store.sending || store.active) return false
   const startSession = store.sessionID
   const startRouteSession = route.query.session
   selectedRunID.value = 0
@@ -366,7 +448,7 @@ async function sendText(rawMessage: string, contextItem?: AgentContextItemInput)
   confirmClearContext.value = false
   ++detailVersion
   followBottom.value = true
-  const succeeded = await store.send(message, reasoningEffort.value, contextItem)
+  const succeeded = await store.send(message, reasoningEffort.value, contextItem, undefined, images)
   if (route.name !== 'agent' || route.query.session !== startRouteSession) {
     if (!succeeded) drafts.set(startSession, message)
     return succeeded
@@ -382,16 +464,24 @@ async function sendText(rawMessage: string, contextItem?: AgentContextItemInput)
 
 async function sendMessage() {
   const message = draft.value.trim()
-  if (!message || store.sending || store.active) return
+  const imagePayloads: AgentImagePayload[] = attachedImages.value.map((image) => ({
+    data: image.base64,
+    mime_type: image.mimeType,
+    name: image.name,
+  }))
+  if ((!message && !imagePayloads.length) || store.sending || store.active) return
   const contextPayload = buildContextItemPayload()
   const savedAttached = attachedItem.value
+  const savedImages = attachedImages.value
   draft.value = ''
   drafts.delete(store.sessionID)
   attachedItem.value = null
-  const succeeded = await sendText(message, contextPayload)
+  attachedImages.value = []
+  const succeeded = await sendText(message, contextPayload, imagePayloads)
   if (!succeeded) {
     draft.value = message
     attachedItem.value = savedAttached
+    attachedImages.value = savedImages
   } else if (route.query.feed_item) {
     const nextQuery: Record<string, string> = store.sessionID ? { session: String(store.sessionID) } : {}
     await router.replace({ name: 'agent', query: nextQuery })
@@ -514,6 +604,7 @@ onBeforeUnmount(() => {
   resizeCleanup?.()
   if (copyTimer) clearTimeout(copyTimer)
   if (noticeTimer) clearTimeout(noticeTimer)
+  if (imageNoticeTimer) clearTimeout(imageNoticeTimer)
 })
 defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.sessionID) : store.loadSessions() })
 </script>
@@ -608,7 +699,14 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
         <div v-if="store.workspace?.has_more" class="assistant-load-older"><button type="button" :disabled="loadingOlder" @click="loadOlder">{{ loadingOlder ? '正在读取…' : '读取更早的对话' }}</button></div>
         <div class="assistant-message-column">
           <article v-for="turn in turns" :key="turn.id" class="assistant-turn">
-            <div class="assistant-user-message"><p>{{ turn.input_text }}</p></div>
+            <div class="assistant-user-message">
+              <p v-if="turn.input_text.trim()">{{ turn.input_text }}</p>
+              <div v-if="turn.images?.length" class="assistant-message-images">
+                <button v-for="image in turn.images" :key="image.url" type="button" class="assistant-message-image" :aria-label="`查看图片 ${image.name}`" @click="openLightbox(image.url)">
+                  <img :src="image.url" :alt="image.name" loading="lazy" />
+                </button>
+              </div>
+            </div>
             <div class="assistant-answer"><div class="assistant-answer-heading"><span class="assistant-avatar"><LayoutGrid aria-hidden="true" /></span><strong>助理</strong><small v-if="turn.model">{{ modelName(turn) }}</small></div>
               <AgentTurnActivity v-if="turnRuns(turn.id).length || turnItems(turn.id).some(isReasoningStreamItem)" :runs="turnRuns(turn.id)" :items="turnItems(turn.id)" :status="turn.status" :replying="Boolean(turnText(turn))" :started-at="turn.started_at || turn.created_at" :completed-at="turn.finished_at" />
               <AgentMarkdown v-if="turnDisplayText(turn)" :content="turnDisplayText(turn)" :streaming="isActiveStatus(turn.status)" />
@@ -632,10 +730,26 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
               </div>
             </div>
           </article>
-          <div v-if="pendingVisible" class="assistant-user-message assistant-pending-message"><p>{{ store.pendingMessage }}</p><small>正在提交…</small></div>
+          <div v-if="pendingVisible" class="assistant-user-message assistant-pending-message">
+            <p v-if="store.pendingMessage">{{ store.pendingMessage }}</p>
+            <div v-if="store.pendingImages.length" class="assistant-message-images">
+              <span v-for="(image, index) in store.pendingImages" :key="`${image.url}-${index}`" class="assistant-message-image is-pending">
+                <img :src="image.url" :alt="image.name" />
+              </span>
+            </div>
+            <small>正在提交…</small>
+          </div>
         </div>
       </div>
-      <div class="assistant-composer-area">
+      <div class="assistant-composer-area" :class="{ 'is-dragging': draggingImages }" @paste="handleComposerPaste" @dragenter.prevent="handleComposerDragOver" @dragover="handleComposerDragOver" @dragleave="handleComposerDragLeave" @drop="handleComposerDrop">
+        <div v-if="draggingImages" class="assistant-drop-hint" aria-hidden="true">松开鼠标添加图片</div>
+        <p v-if="imageNotice" class="assistant-image-notice" role="status">{{ imageNotice }}</p>
+        <div v-if="attachedImages.length" class="assistant-image-strip" aria-label="已添加的图片">
+          <div v-for="image in attachedImages" :key="image.id" class="assistant-image-thumb">
+            <img :src="image.dataUrl" :alt="image.name" />
+            <button type="button" :aria-label="`移除图片 ${image.name}`" title="移除图片" @click="removeAttachedImage(image.id)"><X aria-hidden="true" /></button>
+          </div>
+        </div>
         <button v-if="!followBottom" class="assistant-jump-button" type="button" @click="scrollBottom(true)">查看最新消息</button>
         <div v-if="loadingAttachedItem" class="assistant-attached-card" role="status">正在读取附带文章…</div>
         <div v-else-if="attachedItem" class="assistant-attached-card" aria-label="已附带订阅文章">
@@ -650,6 +764,8 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
         </div>
         <AgentComposer ref="composer" v-model="draft" class="assistant-composer" label="发送给助理的消息" :disabled="store.sending" @submit="sendMessage">
           <div class="assistant-composer-controls">
+            <input ref="imageInput" class="assistant-image-input" type="file" :accept="AGENT_IMAGE_ACCEPT" multiple @change="onImageInputChange" />
+            <button type="button" class="assistant-image-button" :disabled="store.sending || attachedImages.length >= MAX_AGENT_IMAGES" aria-label="上传图片" title="上传图片（也可粘贴或拖拽）" @click="pickImages"><ImagePlus aria-hidden="true" /></button>
             <AgentModelSelect v-model="store.selectedModelKey" v-model:effort="reasoningEffort" :models="store.models" :disabled="store.sending || store.active" />
             <button
               type="button"
@@ -697,15 +813,42 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
             </div>
           </div>
           <button v-if="store.active" type="button" class="assistant-send-button stop" :disabled="stopping || latestTurn?.cancel_requested" aria-label="停止当前任务" @click="stopTurn"><Square /></button>
-          <button v-else type="submit" class="assistant-send-button" :disabled="!draft.trim() || store.sending || !store.selectedModel" aria-label="发送消息"><ArrowUp /></button>
+          <button v-else type="submit" class="assistant-send-button" :disabled="(!draft.trim() && !attachedImages.length) || store.sending || !store.selectedModel" aria-label="发送消息"><ArrowUp /></button>
         </AgentComposer>
         <p v-if="!store.models.length" class="assistant-composer-hint"><router-link :to="{ name: 'settings-model' }">前往设置启用模型</router-link></p>
       </div>
   </AgentWorkspaceShell>
+
+  <div v-if="lightboxImage" class="assistant-lightbox" role="dialog" aria-label="图片预览" @click.self="lightboxImage = ''">
+    <button type="button" class="assistant-lightbox-close" aria-label="关闭预览" title="关闭预览" @click="lightboxImage = ''"><X aria-hidden="true" /></button>
+    <img :src="lightboxImage" alt="图片预览" />
+  </div>
 </template>
 
 <style scoped>
 .assistant-auth-loading { padding: 24px; color: var(--mf-text-muted); font-size: 14px; }
+.assistant-image-input { display: none; }
+.assistant-image-button { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--mf-border); border-radius: 999px; background: var(--mf-surface-muted, #f4f5f7); color: var(--mf-text-muted); cursor: pointer; transition: color 140ms ease, border-color 140ms ease, background 140ms ease; }
+.assistant-image-button:hover:not(:disabled) { color: var(--mf-text); border-color: var(--mf-border-strong, var(--mf-border)); }
+.assistant-image-button:disabled { opacity: .45; cursor: default; }
+.assistant-image-button svg { width: 14px; height: 14px; }
+.assistant-image-notice { margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; background: var(--mf-warning-bg, #fef3c7); color: var(--mf-warning, #92400e); font-size: 12px; }
+.assistant-image-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 9px; }
+.assistant-image-thumb { position: relative; width: 66px; height: 66px; border-radius: 10px; overflow: hidden; border: 1px solid var(--mf-border); background: var(--mf-surface-muted); }
+.assistant-image-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.assistant-image-thumb button { position: absolute; top: 3px; right: 3px; display: grid; place-items: center; width: 19px; height: 19px; padding: 0; border: 0; border-radius: 50%; background: rgb(0 0 0 / 62%); color: #fff; cursor: pointer; }
+.assistant-image-thumb button svg { width: 11px; height: 11px; }
+.assistant-composer-area.is-dragging { outline: 2px dashed color-mix(in oklab, var(--mf-primary) 55%, transparent); outline-offset: 4px; border-radius: 14px; }
+.assistant-drop-hint { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; border-radius: 14px; background: color-mix(in oklab, var(--mf-primary) 12%, var(--mf-surface)); color: var(--mf-primary-strong, var(--mf-primary)); font-size: 13px; font-weight: 600; pointer-events: none; }
+.assistant-message-images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; justify-content: flex-end; }
+.assistant-message-image { width: 132px; height: 132px; padding: 0; border: 1px solid var(--mf-border); border-radius: 12px; overflow: hidden; background: var(--mf-surface-muted); cursor: zoom-in; }
+.assistant-message-image img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.assistant-message-image.is-pending { cursor: default; opacity: .9; }
+.assistant-lightbox { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 32px; background: rgb(8 11 18 / 88%); backdrop-filter: blur(3px); }
+.assistant-lightbox img { max-width: min(96vw, 1280px); max-height: 88vh; border-radius: 12px; box-shadow: 0 24px 60px rgb(0 0 0 / 55%); }
+.assistant-lightbox-close { position: absolute; top: 18px; right: 18px; display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid rgb(255 255 255 / 22%); border-radius: 50%; background: rgb(0 0 0 / 35%); color: #fff; cursor: pointer; }
+.assistant-lightbox-close svg { width: 18px; height: 18px; }
+.assistant-lightbox-close:hover { background: rgb(255 255 255 / 18%); }
 .assistant-composer-menu { position: relative; display: inline-flex; align-items: center; }
 .assistant-composer-more { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--mf-text-muted); cursor: pointer; transition: background 0.14s, color 0.14s, border-color 0.14s; }
 .assistant-composer-more:hover:not(:disabled), .assistant-composer-more.is-open { background: color-mix(in oklab, var(--mf-surface-muted) 75%, transparent); color: var(--mf-text); border-color: var(--mf-border); }

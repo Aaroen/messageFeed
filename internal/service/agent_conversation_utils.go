@@ -299,6 +299,7 @@ func agentTurnResponse(turn domain.AgentTurn) AgentTurnResponse {
 		DeliveryStatus:   turn.DeliveryStatus,
 		DeliveryError:    deliveryError,
 		UsageSummary:     turn.UsageSummary,
+		Images:           turn.Images,
 		StartedAt:        formatOptionalTime(&turn.StartedAt),
 		FinishedAt:       formatOptionalTime(turn.FinishedAt),
 		CreatedAt:        formatOptionalTime(&turn.CreatedAt),

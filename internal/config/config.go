@@ -45,9 +45,11 @@ const (
 	DefaultDeploymentMode = "single_node"
 	DefaultAppRole        = AppRoleAll
 
-	DefaultWorkerMetricsAddr    = "127.0.0.1:9090"
-	DefaultAgentEngine          = "legacy"
-	DefaultAgentPiBaseURL       = "http://127.0.0.1:60010"
+	DefaultWorkerMetricsAddr = "127.0.0.1:9090"
+	DefaultAgentEngine       = "legacy"
+	DefaultAgentPiBaseURL    = "http://127.0.0.1:60010"
+	// defaultAgentUploadDir 是上传图片的默认落盘目录，生产环境应用 AGENT_UPLOAD_DIR 指向持久卷。
+	defaultAgentUploadDir       = "./data/agent-uploads"
 	DefaultAgentPiTimeout       = 180 * time.Second
 	DefaultSourcePollInterval   = 2 * time.Second
 	DefaultBackgroundPoll       = 5 * time.Second
@@ -84,17 +86,17 @@ const (
 // Config 汇总应用启动所需的基础配置。
 // 第一阶段只从环境变量读取配置，后续可以在该结构上扩展配置文件加载与合并逻辑。
 type Config struct {
-	HTTP               HTTPConfig
-	Worker             WorkerConfig
-	Runtime            RuntimeConfig
-	Migrations         MigrationConfig
-	Log                LogConfig
-	Database           DatabaseConfig
-	Observability      ObservabilityConfig
-	Auth               AuthConfig
-	Slack              SlackConfig
-	LLM                LLMConfig
-	Embedding          EmbeddingConfig
+	HTTP                   HTTPConfig
+	Worker                 WorkerConfig
+	Runtime                RuntimeConfig
+	Migrations             MigrationConfig
+	Log                    LogConfig
+	Database               DatabaseConfig
+	Observability          ObservabilityConfig
+	Auth                   AuthConfig
+	Slack                  SlackConfig
+	LLM                    LLMConfig
+	Embedding              EmbeddingConfig
 	FirecrawlAPIKey        string
 	SearXNGURL             string
 	TavilyAPIKey           string
@@ -105,14 +107,15 @@ type Config struct {
 	AgentPiTimeout         time.Duration
 	AgentPiWakeCmd         string
 	AgentInternalToolToken string
-	EdgeSnapshotURL      string
-	EdgeSnapshotToken    string
-	EdgeSnapshotInterval time.Duration
-	EdgeSnapshotLimit    int
-	WeChatRSSBindings    string
-	XBrowserBindings   string
-	XBridgeBindings    string
-	XBridgeWriteTokens string
+	AgentUploadDir         string
+	EdgeSnapshotURL        string
+	EdgeSnapshotToken      string
+	EdgeSnapshotInterval   time.Duration
+	EdgeSnapshotLimit      int
+	WeChatRSSBindings      string
+	XBrowserBindings       string
+	XBridgeBindings        string
+	XBridgeWriteTokens     string
 }
 
 // HTTPConfig 保存 HTTP 服务相关配置。
@@ -384,6 +387,7 @@ func Load() (Config, error) {
 	cfg.AgentPiTimeout = envDuration("AGENT_PI_TIMEOUT", cfg.AgentPiTimeout)
 	cfg.AgentPiWakeCmd = envString("AGENT_PI_WAKE_CMD", cfg.AgentPiWakeCmd)
 	cfg.AgentInternalToolToken = envString("AGENT_INTERNAL_TOOL_TOKEN", cfg.AgentInternalToolToken)
+	cfg.AgentUploadDir = envString("AGENT_UPLOAD_DIR", defaultAgentUploadDir)
 	cfg.EdgeSnapshotURL = strings.TrimRight(envString("EDGE_SNAPSHOT_URL", ""), "/")
 	cfg.EdgeSnapshotToken = envString("EDGE_SNAPSHOT_TOKEN", "")
 	cfg.EdgeSnapshotInterval = envDuration("EDGE_SNAPSHOT_INTERVAL", 15*time.Minute)
@@ -457,12 +461,12 @@ func Defaults() Config {
 			OAuthStateTTL:    DefaultAuthOAuthStateTTL,
 			ApprovalTokenTTL: DefaultAuthApprovalTokenTTL,
 		},
-		Slack:     SlackConfig{},
-		LLM:                    LLMConfig{},
-		Embedding:              EmbeddingConfig{Dimension: 1536},
-		AgentEngine:            DefaultAgentEngine,
-		AgentPiBaseURL:         DefaultAgentPiBaseURL,
-		AgentPiTimeout:         DefaultAgentPiTimeout,
+		Slack:          SlackConfig{},
+		LLM:            LLMConfig{},
+		Embedding:      EmbeddingConfig{Dimension: 1536},
+		AgentEngine:    DefaultAgentEngine,
+		AgentPiBaseURL: DefaultAgentPiBaseURL,
+		AgentPiTimeout: DefaultAgentPiTimeout,
 	}
 }
 

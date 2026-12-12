@@ -7,7 +7,7 @@ import { loadMcpConfigSummary } from "./mcp.ts";
 import { WebDAVNoteAdapter } from "./notes.ts";
 import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
 import { createAgentPiServer } from "./server.ts";
-import { DEFAULT_PI_USER_AGENT, runPiTurn } from "./session.ts";
+import { DEFAULT_PI_USER_AGENT, EMPTY_MESSAGE_WITH_IMAGES_PROMPT, resolvePromptText, runPiTurn, toPiImages } from "./session.ts";
 import { createAllowedTools, createSkillReadTool, invokeGoInternalTool } from "./tools.ts";
 
 describe("phase1/2 tool allowlist and proxy", () => {

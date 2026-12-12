@@ -266,10 +266,18 @@ func (s *AgentConversationService) ReceiveWebAgentTask(ctx context.Context, auth
 		return ReceiveWebAgentTaskResult{}, fmt.Errorf("%w: authenticated user is required", domain.ErrInvalidInput)
 	}
 	input.Message = strings.TrimSpace(input.Message)
-	if input.Message == "" {
+	if input.Message == "" && len(input.Images) == 0 {
 		return ReceiveWebAgentTaskResult{}, fmt.Errorf("%w: message is required", domain.ErrInvalidInput)
 	}
 	channel := normalizeWebAgentChannel(input.Channel)
+	storedImages, err := s.persistAgentImages(ctx, auth.User.ID, input.Images)
+	if err != nil {
+		return ReceiveWebAgentTaskResult{}, err
+	}
+	imageRefs := agentImageRefs(storedImages)
+	if input.Message == "" && len(imageRefs) == 0 {
+		return ReceiveWebAgentTaskResult{}, fmt.Errorf("%w: 图片上传失败或未携带有效图片", domain.ErrInvalidInput)
+	}
 	var selection *domain.AgentModelSelection
 	if input.Model != "" || input.ModelConfigID != 0 || input.ReasoningEffort != "" {
 		selector, ok := s.llmClient.(interface {
@@ -333,6 +341,9 @@ func (s *AgentConversationService) ReceiveWebAgentTask(ctx context.Context, auth
 	if mode := normalizeWebSearchMode(input.WebSearchMode); mode != "" {
 		payload["web_search_mode"] = mode
 	}
+	if len(imageRefs) > 0 {
+		payload["images"] = imageRefs
+	}
 	inbound, created, err := s.repository.CreateInboundMessage(ctx, domain.AgentInboundMessage{
 		UserID:            account.UserID,
 		ExternalAccountID: account.ID,
@@ -364,7 +375,7 @@ func (s *AgentConversationService) ReceiveWebAgentTask(ctx context.Context, auth
 		return ReceiveWebAgentTaskResult{}, err
 	}
 	turn, userTranscript, err := s.createAgentTurnFromInbound(ctx, inbound, session, domain.AgentJSON{
-		"provider_message_id": providerMessageID, "channel": channel, "admission_policy": admission.Metadata,
+		"provider_message_id": providerMessageID, "channel": channel, "admission_policy": admission.Metadata, "images": imageRefs,
 	}, now)
 	if err != nil {
 		return ReceiveWebAgentTaskResult{}, err

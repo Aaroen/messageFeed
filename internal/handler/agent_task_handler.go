@@ -6,11 +6,15 @@ import (
 	"strconv"
 	"strings"
 
+	"messagefeed/internal/domain"
 	"messagefeed/internal/observability"
 	"messagefeed/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
+
+// agentTaskMaxBodyBytes 允许一次上传最多 4 张图片（base64 膨胀后约 20MB）。
+const agentTaskMaxBodyBytes = 20 << 20
 
 type agentTaskService interface {
 	ReceiveWebAgentTask(ctx context.Context, auth service.CurrentAuth, input service.ReceiveWebAgentTaskInput) (service.ReceiveWebAgentTaskResult, error)
@@ -22,14 +26,15 @@ type agentTaskHandler struct {
 }
 
 type createAgentTaskRequest struct {
-	Message         string `json:"message"`
-	SessionID       int64  `json:"session_id"`
-	Channel         string `json:"channel"`
-	ModelConfigID   int64  `json:"model_config_id"`
-	Model           string `json:"model"`
+	Message         string                         `json:"message"`
+	SessionID       int64                          `json:"session_id"`
+	Channel         string                         `json:"channel"`
+	ModelConfigID   int64                          `json:"model_config_id"`
+	Model           string                         `json:"model"`
 	ReasoningEffort string                         `json:"reasoning_effort"`
 	ContextItem     *service.AgentContextItemInput `json:"context_item,omitempty"`
 	WebSearchMode   string                         `json:"web_search_mode,omitempty"`
+	Images          []domain.AgentImageInput       `json:"images,omitempty"`
 }
 
 type stopAgentPlanRequest struct {
@@ -49,12 +54,13 @@ func (h agentTaskHandler) create(c *gin.Context) {
 		return
 	}
 	var request createAgentTaskRequest
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, agentTaskMaxBodyBytes)
 	if err := c.ShouldBindJSON(&request); err != nil {
 		Error(c, http.StatusBadRequest, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if strings.TrimSpace(request.Message) == "" {
-		Error(c, http.StatusBadRequest, http.StatusBadRequest, "message is required")
+	if strings.TrimSpace(request.Message) == "" && len(request.Images) == 0 {
+		Error(c, http.StatusBadRequest, http.StatusBadRequest, "message or images is required")
 		return
 	}
 	result, err := h.service.ReceiveWebAgentTask(c.Request.Context(), currentAuth(c), service.ReceiveWebAgentTaskInput{
@@ -68,6 +74,7 @@ func (h agentTaskHandler) create(c *gin.Context) {
 		ReasoningEffort: request.ReasoningEffort,
 		ContextItem:     request.ContextItem,
 		WebSearchMode:   request.WebSearchMode,
+		Images:          request.Images,
 	})
 	if err != nil {
 		RenderError(c, err, "create agent task failed")

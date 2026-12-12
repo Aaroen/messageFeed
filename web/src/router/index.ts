@@ -60,16 +60,16 @@ const settingsRoutes = [
   { path: 'security', name: 'settings-security', title: '账户与安全', section: 'security' },
   { path: 'notifications/:channel(slack)?', name: 'settings-notifications', title: '阅读与通知', section: 'notifications' },
   { path: 'preferences', name: 'settings-preferences', title: '阅读与通知', section: 'preferences' },
-  { path: 'model', name: 'settings-model', title: '模型与 Agent', section: 'model' },
-  { path: 'persona', name: 'settings-persona', title: '模型与 Agent', section: 'persona' },
-  { path: 'agent-policy', name: 'settings-agent-policy', title: '模型与 Agent', section: 'agent-policy' },
+  { path: 'model', name: 'settings-model', title: '助理配置', section: 'model' },
+  { path: 'persona', name: 'settings-persona', title: '助理配置', section: 'persona' },
+  { path: 'agent-policy', name: 'settings-agent-policy', title: '助理配置', section: 'agent-policy' },
   { path: 'usage', name: 'settings-usage', title: '用量与上下文', section: 'usage' },
   { path: 'overview', name: 'settings-overview', title: '系统管理', section: 'overview', ownerOnly: true },
   { path: 'invites', name: 'settings-invites', title: '系统管理', section: 'invites', ownerOnly: true },
   { path: 'users', name: 'settings-users', title: '系统管理', section: 'users', ownerOnly: true },
   { path: 'runtime', name: 'settings-runtime', title: '系统管理', section: 'runtime', ownerOnly: true },
   { path: 'tests', name: 'settings-tests', title: '系统管理', section: 'tests', ownerOnly: true },
-  { path: 'context', name: 'settings-context', title: '模型与 Agent', section: 'context', ownerOnly: true },
+  { path: 'context', name: 'settings-context', title: '助理配置', section: 'context', ownerOnly: true },
 ]
 
 const router = createRouter({

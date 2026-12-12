@@ -24,24 +24,25 @@ const serviceName = "messageFeed"
 // RouterOptions 汇总路由层需要的只读依赖。
 // 业务 service 接入后应继续通过该结构注入，不在 handler 内部直接构建依赖。
 type RouterOptions struct {
-	Logger                *slog.Logger
-	Database              *gorm.DB
-	NodeInfo              appRuntime.NodeInfo
-	Now                   func() time.Time
-	AuthService           authEndpointService
-	SourceService         sourceService
-	WeChatRSS             *service.WeChatRSS
-	WeChatSources         *service.SourceService
-	XConnector            *service.XConnector
-	TimelineService       timelineService
-	RecommendationService recommendationService
-	ItemService           itemStateService
-	FeedViewService       feedViewService
-	AdminConfigService    adminConfigService
-	SlackSettingsService  *service.SlackSettingsService
-	AgentApprovalService  agentApprovalService
-	AgentSessionService   agentSessionService
-	AgentTaskService      agentTaskService
+	Logger                    *slog.Logger
+	Database                  *gorm.DB
+	NodeInfo                  appRuntime.NodeInfo
+	Now                       func() time.Time
+	AuthService               authEndpointService
+	SourceService             sourceService
+	WeChatRSS                 *service.WeChatRSS
+	WeChatSources             *service.SourceService
+	XConnector                *service.XConnector
+	TimelineService           timelineService
+	RecommendationService     recommendationService
+	ItemService               itemStateService
+	FeedViewService           feedViewService
+	AdminConfigService        adminConfigService
+	SlackSettingsService      *service.SlackSettingsService
+	AgentApprovalService      agentApprovalService
+	AgentSessionService       agentSessionService
+	AgentTaskService          agentTaskService
+	AgentUploadService        agentUploadService
 	AgentEvalService          agentEvalService
 	AgentLLMConfigService     agentLLMConfigService
 	AgentProactiveService     agentProactiveService
@@ -104,6 +105,7 @@ func NewRouter(options RouterOptions) *gin.Engine {
 	registerAgentApprovalRoutes(protectedAPI, options.AgentApprovalService, corsOrigins...)
 	registerAgentSessionRoutes(protectedAPI, options.AgentSessionService, options.AuthService)
 	registerAgentTaskRoutes(protectedAPI, options.AgentTaskService)
+	registerAgentUploadRoutes(protectedAPI, options.AgentUploadService)
 	registerAgentEvalRoutes(protectedAPI, options.AgentEvalService)
 	registerAgentProactiveRoutes(protectedAPI, options.AgentProactiveService)
 	registerAgentLLMConfigRoutes(protectedAPI, options.AgentLLMConfigService)
