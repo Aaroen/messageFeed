@@ -2,6 +2,8 @@ import { onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
 
 const documentScrollQuery = '(max-width: 799px)'
 
+export type AgentScrollPosition = { scrollTop: number; followBottom: boolean }
+
 function documentScrollMode() {
   return typeof window !== 'undefined' && window.matchMedia(documentScrollQuery).matches
 }
@@ -12,7 +14,9 @@ function scrollingRoot() {
 
 export function useAgentScroll(element: Ref<HTMLElement | null>) {
   const followBottom = ref(true)
+  const positions = new Map<number, AgentScrollPosition>()
   let frame = 0
+  let restoring = false
 
   function metrics() {
     const area = element.value
@@ -23,7 +27,22 @@ export function useAgentScroll(element: Ref<HTMLElement | null>) {
     return { scrollTop: root.scrollTop, scrollHeight: root.scrollHeight, clientHeight: root.clientHeight }
   }
 
+  function maxScrollTop() {
+    const { scrollHeight, clientHeight } = metrics()
+    return Math.max(0, scrollHeight - clientHeight)
+  }
+
+  function applyScrollTop(value: number) {
+    const area = element.value
+    if (area && !documentScrollMode()) {
+      area.scrollTop = value
+      return
+    }
+    window.scrollTo(0, value)
+  }
+
   function handleScroll() {
+    if (restoring) return
     const { scrollTop, scrollHeight, clientHeight } = metrics()
     followBottom.value = scrollHeight - scrollTop - clientHeight < 80
   }
@@ -47,12 +66,38 @@ export function useAgentScroll(element: Ref<HTMLElement | null>) {
     frame = requestAnimationFrame(() => {
       frame = 0
       if (!followBottom.value) return
-      const area = element.value
-      if (area && !documentScrollMode()) {
-        area.scrollTop = area.scrollHeight
-        return
+      applyScrollTop(maxScrollTop())
+    })
+  }
+
+  function saveScrollPosition(id: number) {
+    positions.set(id, { scrollTop: metrics().scrollTop, followBottom: followBottom.value })
+  }
+
+  function savedScrollPosition(id: number) {
+    return positions.get(id)
+  }
+
+  function restoreScrollPosition(id: number) {
+    const saved = positions.get(id)
+    cancelAnimationFrame(frame)
+    frame = 0
+    restoring = true
+    if (saved && !saved.followBottom) {
+      followBottom.value = false
+      applyScrollTop(saved.scrollTop)
+    } else {
+      followBottom.value = true
+      applyScrollTop(maxScrollTop())
+    }
+    requestAnimationFrame(() => {
+      if (saved && !saved.followBottom) {
+        applyScrollTop(Math.min(saved.scrollTop, maxScrollTop()))
+      } else {
+        applyScrollTop(maxScrollTop())
       }
-      window.scrollTo(0, scrollingRoot().scrollHeight)
+      followBottom.value = saved ? saved.followBottom : true
+      restoring = false
     })
   }
 
@@ -62,5 +107,5 @@ export function useAgentScroll(element: Ref<HTMLElement | null>) {
     window.removeEventListener('scroll', handleScroll)
   })
 
-  return { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollTop }
+  return { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollTop, saveScrollPosition, savedScrollPosition, restoreScrollPosition }
 }

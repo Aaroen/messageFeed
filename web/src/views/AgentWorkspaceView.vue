@@ -19,6 +19,7 @@ import AgentTurnTelemetryWhisper from '@/components/agent/AgentTurnTelemetryWhis
 import AgentContextInspector from '@/components/agent/AgentContextInspector.vue'
 import AgentInlineApprovalCard from '@/components/agent/AgentInlineApprovalCard.vue'
 import AgentLoadingState from '@/components/agent/AgentLoadingState.vue'
+import AgentStatusIndicator from '@/components/agent/AgentStatusIndicator.vue'
 import { useAssistantStore } from '@/stores/assistant'
 import { useAgentScroll } from '@/composables/useAgentScroll'
 import { AGENT_IMAGE_ACCEPT, MAX_AGENT_IMAGES, collectImageFiles, prepareAgentImage, type AgentImageDraft } from '@/utils/imageAttach'
@@ -48,7 +49,7 @@ const usageError = ref('')
 let usageVersion = 0
 const stopping = ref(false)
 const loadingOlder = ref(false)
-const { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollTop } = useAgentScroll(messageList)
+const { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollTop, saveScrollPosition, savedScrollPosition, restoreScrollPosition } = useAgentScroll(messageList)
 const mobileViewport = window.matchMedia('(max-width: 799px)')
 const keyboardOpen = ref(false)
 let keyboardFrame = 0
@@ -56,10 +57,12 @@ let headroomLastY = 0
 let headroomUp = 0
 
 function syncKeyboardState() {
+  const focusedInput = document.activeElement instanceof HTMLTextAreaElement || document.activeElement instanceof HTMLInputElement
   const viewport = window.visualViewport
   const offset = viewport ? Math.max(0, window.innerHeight - (viewport.height + viewport.offsetTop)) : 0
-  document.documentElement.style.setProperty('--agent-keyboard-offset', `${offset}px`)
-  keyboardOpen.value = mobileViewport.matches && (offset > 24 || document.activeElement instanceof HTMLTextAreaElement)
+  const active = mobileViewport.matches && focusedInput && offset > 80
+  document.documentElement.style.setProperty('--agent-keyboard-offset', `${active ? offset : 0}px`)
+  keyboardOpen.value = active
 }
 
 function scheduleKeyboardState() {
@@ -327,6 +330,7 @@ async function selectSession(id: number) {
 
 async function loadSession(id: number) {
   if (id === store.sessionID) return
+  saveScrollPosition(store.sessionID)
   drafts.set(store.sessionID, draft.value)
   draft.value = drafts.get(id) || ''
   selectedRunID.value = 0
@@ -335,9 +339,13 @@ async function loadSession(id: number) {
   detailError.value = ''
   detailLoading.value = false
   ++detailVersion
-  followBottom.value = true
+  const saved = savedScrollPosition(id)
+  followBottom.value = saved ? saved.followBottom : true
   await store.selectSession(id)
-  if (store.sessionID === id) scrollBottom()
+  if (store.sessionID === id) {
+    await nextTick()
+    restoreScrollPosition(id)
+  }
 }
 
 async function handleRenameSession(id: number, nextTitle: string) {
@@ -635,10 +643,19 @@ watch(() => props.active, (active) => {
     scheduleKeyboardState()
     store.resumeStream()
     refreshWorkspaceOnReturn()
+    void restoreActiveScroll()
     return
   }
+  saveScrollPosition(store.sessionID)
   releaseInactiveResources()
 })
+
+async function restoreActiveScroll() {
+  await nextTick()
+  restoreScrollPosition(store.sessionID)
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  if (props.active) restoreScrollPosition(store.sessionID)
+}
 
 function releaseInactiveResources() {
   detachWindowListeners()
@@ -762,7 +779,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
               <AgentTurnActivity v-if="turnRuns(turn.id).length || turnItems(turn.id).some(isReasoningStreamItem)" :runs="turnRuns(turn.id)" :items="turnItems(turn.id)" :status="turn.status" :replying="Boolean(turnText(turn))" :started-at="turn.started_at || turn.created_at" :completed-at="turn.finished_at" />
               <AgentMarkdown v-if="turnDisplayText(turn)" :content="turnDisplayText(turn)" :streaming="isActiveStatus(turn.status)" />
               <p v-else-if="missingAnswer(turn) && !turnApprovalTokens(turn).length" class="assistant-turn-error" role="alert">没有收到回答正文，请重试。</p>
-              <div v-else-if="isActiveStatus(turn.status)" class="assistant-state-note" role="status"><span class="assistant-thinking-dot" />{{ turnState(turn) }}…</div>
+              <div v-else-if="isActiveStatus(turn.status)" class="assistant-state-note"><AgentStatusIndicator :variant="turn.cancel_requested ? 'pulse' : 'dots'" :label="turnState(turn)" /></div>
               <AgentInlineApprovalCard v-for="token in turnApprovalTokens(turn)" :key="token" :token="token" />
               <p v-if="turn.error_message" class="assistant-turn-error" role="alert">{{ assistantErrorMessage(turn.error_message) }}</p>
               <p v-if="turn.delivery_status === 'failed'" class="assistant-delivery-error" role="alert">回复已保存，渠道发送失败。{{ turn.delivery_error }}</p>
@@ -774,7 +791,8 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
                 @inspect="inspectTurnContext(turn.id)"
               />
               <div class="assistant-answer-footer">
-                <span v-if="!missingAnswer(turn)">{{ isActiveStatus(turn.status) && turnText(turn) ? '回答生成中' : turnState(turn) }}</span>
+                <AgentStatusIndicator v-if="isActiveStatus(turn.status) && turnText(turn)" :variant="turn.cancel_requested ? 'pulse' : 'dots'" :label="turn.cancel_requested ? '正在停止' : '回答生成中'" />
+                <span v-else-if="!isActiveStatus(turn.status) && !missingAnswer(turn)">{{ turnState(turn) }}</span>
                 <button v-if="turn.output_text?.trim()" class="assistant-icon-button" type="button" :aria-label="copiedTurnID === turn.id ? '已经复制' : '复制回答'" title="复制回答" @click="copyReply(turn)"><Copy /><span v-if="copiedTurnID === turn.id">已复制</span></button>
                 <button v-if="!isActiveStatus(turn.status)" class="assistant-icon-button" type="button" :disabled="store.sending || store.active" aria-label="重新生成" title="重新生成" @click="regenerateTurn(turn)"><RotateCcw /><span>重新生成</span></button>
                 <button v-if="subagentRuns(turnRuns(turn.id)).length" type="button" class="assistant-detail-toggle" @click="showDetails(turn.id, true, 'subagents')"><GitBranch aria-hidden="true" />查看本次子代理</button>
@@ -788,7 +806,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
                 <img :src="image.url" :alt="image.name" />
               </span>
             </div>
-            <small>正在提交…</small>
+            <AgentStatusIndicator class="assistant-pending-status" label="正在提交" variant="dots" />
           </div>
         </div>
       </div>
@@ -863,13 +881,13 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-icon-button:disabled { opacity: .45; cursor: default; }
 .assistant-detail-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: var(--mf-text-muted); font-size: 12px; cursor: pointer; white-space: nowrap; }
 .assistant-detail-toggle:hover { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); }
-.assistant-message-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 28px 16px; }
+.assistant-message-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 28px 124px; }
 .assistant-message-list--loading { display: flex; flex-direction: column; justify-content: center; }
 .assistant-message-column { width: min(100%, 712px); margin: 0 auto; }
 .assistant-turn { margin-bottom: 30px; }
 .assistant-user-message { display: flex; flex-direction: column; align-items: flex-end; margin-bottom: 26px; }
 .assistant-user-message p { max-width: min(560px, 85%); margin: 0; padding: 12px 17px; border-radius: 18px 18px 4px; background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; }
-.assistant-pending-message small { margin-top: 6px; color: var(--mf-text-muted); font-size: 12px; }
+.assistant-pending-status { margin-top: 6px; }
 .assistant-answer-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 14px; }
 .assistant-avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); color: var(--mf-primary-strong); }
 .assistant-answer-heading small { font-size: 12px; font-weight: 400; color: var(--mf-text-muted); }
@@ -877,7 +895,6 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-answer-footer .assistant-icon-button { font-size: 12px; }
 .assistant-answer-footer .assistant-icon-button span { font-size: 12px; }
 .assistant-state-note { color: var(--mf-text-muted); font-size: 13px; line-height: 1.8; }
-.assistant-thinking-dot { display: inline-block; width: 7px; height: 7px; background: #9198a1; border-radius: 50%; margin-right: 8px; animation: assistant-pulse 1.6s ease-in-out infinite; }
 .assistant-turn-error, .assistant-delivery-error { border-left: 2px solid var(--mf-danger-border); background: var(--mf-danger-bg); padding: 10px 12px; color: var(--mf-danger); font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
 .assistant-notice { padding: 7px 16px; color: var(--mf-success); background: var(--mf-success-bg); border-bottom: 1px solid var(--mf-success-border); font-size: 13px; }
 .assistant-reconnect { padding: 7px 16px; color: var(--mf-warning, #92400e); background: var(--mf-warning-bg); border-bottom: 1px solid var(--mf-warning-border); font-size: 13px; }
@@ -891,7 +908,8 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-suggestions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 24px; max-width: 620px; }
 .assistant-suggestions button { border: 1px solid var(--mf-border); background: transparent; color: var(--mf-text-muted); padding: 8px 14px; border-radius: 8px; font-size: 13px; cursor: pointer; transition: background 140ms ease, color 140ms ease, border-color 140ms ease; }
 .assistant-suggestions button:hover { background: var(--mf-surface-muted); color: var(--mf-text); border-color: var(--mf-border-strong); }
-.assistant-composer-area { position: relative; flex-shrink: 0; width: min(100%, 748px); margin: 0 auto; padding: 8px 28px max(9px, env(safe-area-inset-bottom)); }
+.assistant-composer-area { position: absolute; left: 0; right: 0; bottom: 18px; z-index: 25; width: min(100%, 748px); margin: 0 auto; padding: 8px 28px; border: 0; background: transparent; pointer-events: none; }
+.assistant-composer-area > * { pointer-events: auto; }
 .assistant-attached-card { display: grid; gap: 8px; margin-bottom: 10px; padding: 11px 14px; border: 1px solid var(--mf-accent-border, var(--mf-border)); border-radius: 14px; background: color-mix(in oklab, var(--mf-accent-soft) 55%, var(--mf-surface)); font-size: 13px; }
 .assistant-attached-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .assistant-attached-badge { display: inline-flex; align-items: center; gap: 5px; color: var(--mf-accent, var(--mf-primary-strong)); font-size: 12px; font-weight: 600; }
@@ -922,19 +940,16 @@ body[data-theme='dark'] .assistant-jump-button { border-color: color-mix(in okla
 .assistant-details-meta { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--mf-text-muted); }
 .assistant-usage-link { color: var(--mf-primary-strong); text-decoration: none; font-size: 11.5px; font-weight: 500; }
 .assistant-usage-link:hover { text-decoration: underline; }
-@keyframes assistant-pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .assistant-thinking-dot { animation: none; } }
 @container (max-width: 630px) { .assistant-message-list { padding-inline: 17px; } .assistant-composer-area { padding-inline: 14px; } }
 @media (max-width: 799px), (pointer: coarse) { .assistant-icon-button, .assistant-detail-toggle, .assistant-send-button { min-width: 44px; min-height: 44px; } }
 @media (max-width: 799px) {
-  .assistant-message-list { flex: 1 0 auto; overflow: visible !important; padding: calc(var(--feed-header-height, 56px) + 12px) 12px calc(76px + env(safe-area-inset-bottom)); }
+  .assistant-message-list { flex: 1 0 auto; overflow: visible !important; padding: calc(var(--feed-header-height, 56px) + 42px) 12px calc(124px + env(safe-area-inset-bottom)); }
   .assistant-turn { margin-bottom: 18px; }
   .assistant-user-message { margin-bottom: 14px; }
   .assistant-user-message p { max-width: 94%; padding: 9px 13px; }
   .assistant-welcome { min-height: 0; justify-content: flex-start; padding: 12px 0; }
-  .assistant-composer-area { position: fixed; left: 0; right: 0; bottom: var(--agent-keyboard-offset, 0px); z-index: 45; width: auto; margin: 0; padding: 6px 8px max(10px, env(safe-area-inset-bottom)); border: 0; background: transparent !important; }
-  .assistant-composer-area.is-keyboard-open { padding-bottom: 6px; }
-  .assistant-composer-area::before { content: ''; position: absolute; left: 0; right: 0; bottom: 0; top: -28px; z-index: -1; pointer-events: none; -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%); -webkit-mask-image: linear-gradient(to top, #000 0%, #000 48%, transparent 100%); mask-image: linear-gradient(to top, #000 0%, #000 48%, transparent 100%); background: linear-gradient(to top, color-mix(in oklab, var(--mf-page) 86%, transparent) 0%, color-mix(in oklab, var(--mf-page) 46%, transparent) 55%, transparent 100%); }
+  .assistant-composer-area { position: fixed; left: 0; right: 0; bottom: calc(max(16px, env(safe-area-inset-bottom, 0px) + 12px) + var(--agent-keyboard-offset, 0px)); z-index: 45; width: auto; margin: 0; padding: 6px 8px 0; border: 0; background: transparent !important; pointer-events: none; }
+  .assistant-composer-area.is-keyboard-open { bottom: calc(6px + var(--agent-keyboard-offset, 0px)); padding-bottom: 6px; }
   .assistant-composer-controls { gap: 4px; }
   .assistant-image-button { width: 28px; height: 28px; }
   .assistant-send-button { width: 30px; height: 30px; min-width: 30px; min-height: 30px; }

@@ -133,8 +133,11 @@ defineExpose({ openDetails, closePanels })
   <section class="assistant-shell" :class="{ 'has-sessions': leftDocked && sessionsOpen, 'has-details': rightDocked && detailsOpen }" aria-label="助理工作区" @touchstart.stop @touchmove.stop @touchend.stop @pointerdown.stop>
     <section class="assistant-shell-conversation" aria-label="当前对话">
       <div class="assistant-shell-float">
-        <button type="button" class="assistant-shell-float-button" :aria-label="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :title="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :aria-expanded="leftDocked ? sessionsOpen : drawer === 'sessions'" :aria-controls="sessionsID" @click="toggleSessions"><PanelLeftClose aria-hidden="true" /></button>
-        <button ref="detailsToggle" type="button" class="assistant-shell-float-button" :aria-label="rightDocked && detailsOpen ? '收起右侧检视面板' : '打开右侧检视面板'" :title="rightDocked && detailsOpen ? '收起右侧检视面板' : '打开右侧检视面板'" :aria-expanded="rightDocked ? detailsOpen : drawer === 'details'" :aria-controls="detailsID" @click="toggleDetails"><GitBranch aria-hidden="true" /></button>
+        <button type="button" class="assistant-shell-float-button assistant-shell-float-sessions" :aria-label="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :title="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :aria-expanded="leftDocked ? sessionsOpen : drawer === 'sessions'" :aria-controls="sessionsID" @click="toggleSessions"><PanelLeftClose aria-hidden="true" /></button>
+        <div class="assistant-shell-float-end">
+          <button type="button" class="assistant-shell-float-button assistant-shell-float-sessions-compact" :aria-label="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :title="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :aria-expanded="leftDocked ? sessionsOpen : drawer === 'sessions'" :aria-controls="sessionsID" @click="toggleSessions"><MessageSquare aria-hidden="true" /></button>
+          <button ref="detailsToggle" type="button" class="assistant-shell-float-button" :aria-label="rightDocked && detailsOpen ? '收起右侧检视面板' : '打开右侧检视面板'" :title="rightDocked && detailsOpen ? '收起右侧检视面板' : '打开右侧检视面板'" :aria-expanded="rightDocked ? detailsOpen : drawer === 'details'" :aria-controls="detailsID" @click="toggleDetails"><GitBranch aria-hidden="true" /></button>
+        </div>
       </div>
       <slot />
     </section>
@@ -189,9 +192,11 @@ defineExpose({ openDetails, closePanels })
 .assistant-shell { --assistant-left: 0px; --assistant-right: 0px; --assistant-panel-motion: 190ms cubic-bezier(.2, .75, .25, 1); position: relative; isolation: isolate; display: grid; grid-template-columns: var(--assistant-left) minmax(0, 1fr) var(--assistant-right); flex: 1; min-height: 0; height: 100%; overflow: clip; background: var(--mf-surface); color: var(--mf-text); font: 14px/1.5 var(--mf-font-family); }
 .has-sessions { --assistant-left: 248px; }
 .has-details { --assistant-right: var(--assistant-panel-width, 288px); }
-.assistant-shell-conversation { display: flex; flex-direction: column; grid-column: 2; min-width: 0; min-height: 0; container-type: inline-size; }
+.assistant-shell-conversation { position: relative; display: flex; flex-direction: column; grid-column: 2; min-width: 0; min-height: 0; container-type: inline-size; }
 .assistant-shell-float { position: sticky; top: 8px; z-index: 22; display: flex; align-items: flex-start; justify-content: space-between; flex: none; height: 0; padding-inline: 10px; overflow: visible; pointer-events: none; }
-.assistant-shell-float-button { pointer-events: auto; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid color-mix(in oklab, var(--mf-border-strong, var(--mf-border)) 70%, transparent); border-radius: 50%; background: color-mix(in oklab, var(--mf-surface) 72%, transparent); -webkit-backdrop-filter: blur(18px) saturate(175%); backdrop-filter: blur(18px) saturate(175%); color: var(--mf-text-muted); box-shadow: 0 3px 14px rgb(0 0 0 / 12%); cursor: pointer; }
+.assistant-shell-float-end { display: flex; align-items: flex-start; gap: 8px; }
+.assistant-shell-float-sessions-compact { display: none; }
+.assistant-shell-float-button { pointer-events: auto; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid color-mix(in oklab, var(--mf-border-strong, var(--mf-border)) 70%, transparent); border-radius: 50%; background: color-mix(in oklab, var(--mf-surface) 72%, transparent); -webkit-backdrop-filter: blur(18px) saturate(175%); backdrop-filter: blur(18px) saturate(175%); color: var(--mf-text-muted); box-shadow: 0 3px 14px rgb(0 0 0 / 12%); cursor: pointer; transition: opacity 180ms ease, transform 180ms ease, visibility 0s linear 0s, color 140ms ease, background 140ms ease; }
 .assistant-shell-float-button:hover { color: var(--mf-text); background: color-mix(in oklab, var(--mf-surface) 90%, transparent); }
 :global(body[data-theme='dark']) .assistant-shell-float-button { border-color: color-mix(in oklab, #fff 16%, transparent); box-shadow: 0 3px 16px rgb(0 0 0 / 42%); }
 .assistant-shell-float-button svg { width: 17px; height: 17px; }
@@ -244,6 +249,9 @@ defineExpose({ openDetails, closePanels })
   .app-main--agent-mobile .assistant-shell { height: auto !important; min-height: 100svh; overflow: visible !important; }
   .app-main--agent-mobile .assistant-shell-conversation { height: auto !important; min-height: 100svh; overflow: visible !important; container-type: normal; }
   .assistant-shell-float { padding-inline: 8px; top: calc(var(--feed-header-height, 56px) + 6px); transition: top var(--motion-short) var(--ease-emphasized); }
+  html:not(.agent-header-hidden) .app-main--agent-mobile .assistant-shell-float-sessions { opacity: 0; visibility: hidden; pointer-events: none; transform: scale(.85); transition-delay: 0s, 0s, 180ms, 0s, 0s; }
+  html:not(.agent-header-hidden) .app-main--agent-mobile .assistant-shell-float-sessions-compact { display: grid; }
+  html.agent-header-hidden .app-main--agent-mobile .assistant-shell-float-sessions-compact { display: none; }
   .app-main--agent-mobile .assistant-shell-float::before { content: ''; position: fixed; top: 0; right: 0; left: 0; z-index: -1; height: calc(env(safe-area-inset-top, 0px) + 52px); pointer-events: none; -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%); -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 55%, transparent 100%); mask-image: linear-gradient(to bottom, #000 0%, #000 55%, transparent 100%); background: linear-gradient(to bottom, color-mix(in oklab, var(--mf-page) 82%, transparent) 0%, color-mix(in oklab, var(--mf-page) 40%, transparent) 62%, transparent 100%); }
   html.agent-header-hidden .app-main--agent-mobile .assistant-shell-float { top: max(8px, env(safe-area-inset-top)); }
 }
