@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ArrowLeft, Heart, Plus, Search, Trash2 } from '@lucide/vue'
+import { ArrowLeft, Check, ChevronDown, Heart, Plus, Search, Trash2, X } from '@lucide/vue'
 import { getUserProfile, updateUserProfile, type UserProfile } from '@/api/auth'
 import { createAgentMemory, deleteAgentMemory, listAgentMemories, type AgentMemoryBlock } from '@/api/agent'
 import { formatAPIError } from '@/api/client'
@@ -8,6 +8,28 @@ import { formatAPIError } from '@/api/client'
 const emit = defineEmits<{ error: [message: string] }>()
 
 type PersonaView = 'overview' | 'persona' | 'memory'
+
+const MEMORY_KIND_LABELS: Record<string, string> = {
+  preference: '偏好',
+  decision: '决策',
+  fact: '事实',
+  rule: '规则',
+  summary: '总结',
+  identity: '身份',
+  goal: '目标',
+  constraint: '约束',
+  topic: '主题',
+  plan: '计划',
+  insight: '洞察',
+}
+
+const MEMORY_KIND_TONES = ['preference', 'decision', 'fact', 'rule', 'summary']
+
+const REPLY_STYLES = [
+  { value: 'plain_text_short', label: '简洁纯文本', hint: '短句直给，适合快速扫读' },
+  { value: 'plain_text_long', label: '详细纯文本', hint: '保留推理与背景说明' },
+  { value: 'markdown', label: 'Markdown 结构化', hint: '分节、列表与代码块' },
+]
 
 const view = ref<PersonaView>('overview')
 const loading = ref(false)
@@ -21,16 +43,16 @@ const replyStyle = ref('plain_text_short')
 const memories = ref<AgentMemoryBlock[]>([])
 const memoriesLoading = ref(false)
 const memoryQuery = ref('')
+const memoryKeyword = ref('')
+const activeKind = ref('all')
+const confirmingMemoryID = ref(0)
+const expandedMemoryIDs = ref<number[]>([])
+
+const memoryFormOpen = ref(false)
 const newMemoryTitle = ref('')
 const newMemoryContent = ref('')
 const newMemoryImportance = ref(60)
 const creatingMemory = ref(false)
-
-const replyStyles = [
-  { value: 'plain_text_short', label: '简洁纯文本' },
-  { value: 'plain_text_long', label: '详细纯文本' },
-  { value: 'markdown', label: 'Markdown 结构化' },
-]
 
 const personaUpdatedAt = computed(() => formatCardDate(profile.value?.updated_at))
 const latestMemoryAt = computed(() => {
@@ -42,6 +64,34 @@ const latestMemoryAt = computed(() => {
   return formatCardDate(latest)
 })
 
+const kindCounts = computed(() => {
+  const counts = new Map<string, number>()
+  for (const memory of memories.value) {
+    const key = memory.memory_kind || 'other'
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return counts
+})
+
+const kindChips = computed(() => {
+  const chips = [{ key: 'all', label: '全部', count: memories.value.length }]
+  const used = new Set(MEMORY_KIND_TONES)
+  for (const kind of MEMORY_KIND_TONES) {
+    const count = kindCounts.value.get(kind) ?? 0
+    if (count > 0) chips.push({ key: kind, label: MEMORY_KIND_LABELS[kind] ?? kind, count })
+    used.delete(kind)
+  }
+  for (const [kind, count] of kindCounts.value) {
+    if (used.has(kind) || kind === 'other') continue
+    chips.push({ key: kind, label: MEMORY_KIND_LABELS[kind] ?? kind, count })
+  }
+  return chips
+})
+
+const filteredMemories = computed(() =>
+  activeKind.value === 'all' ? memories.value : memories.value.filter((memory) => (memory.memory_kind || 'other') === activeKind.value),
+)
+
 function formatCardDate(value?: string) {
   if (!value) return '暂无记录'
   const date = new Date(value)
@@ -50,6 +100,51 @@ function formatCardDate(value?: string) {
   const day = String(date.getDate()).padStart(2, '0')
   const year = String(date.getFullYear()).slice(-2)
   return `${month}.${day}.${year}`
+}
+
+function kindLabel(kind?: string) {
+  const key = kind || 'other'
+  return MEMORY_KIND_LABELS[key] ?? key
+}
+
+function kindTone(kind?: string) {
+  const key = kind || 'other'
+  return MEMORY_KIND_TONES.includes(key) ? key : 'other'
+}
+
+function trimmedTitle(memory: AgentMemoryBlock) {
+  return (memory.title || '').trim().replace(/[.。…]+$/, '').trim()
+}
+
+function bodyText(memory: AgentMemoryBlock) {
+  return (memory.content || '').trim()
+}
+
+// 标题与正文高度重合时不再重复渲染标题。
+function shouldRenderTitle(memory: AgentMemoryBlock) {
+  const title = trimmedTitle(memory)
+  const body = bodyText(memory)
+  if (!title || !body) return false
+  if (title === body) return false
+  const normalizedTitle = title.replace(/\s+/g, '')
+  const normalizedBody = body.replace(/\s+/g, '')
+  if (normalizedTitle === normalizedBody) return false
+  return !(normalizedTitle.length >= 4 && normalizedBody.startsWith(normalizedTitle))
+}
+
+function isLongMemory(memory: AgentMemoryBlock) {
+  const body = bodyText(memory)
+  return body.length > 160 || body.split('\n').length > 4
+}
+
+function isExpanded(id: number) {
+  return expandedMemoryIDs.value.includes(id)
+}
+
+function toggleExpanded(id: number) {
+  expandedMemoryIDs.value = isExpanded(id)
+    ? expandedMemoryIDs.value.filter((item) => item !== id)
+    : [...expandedMemoryIDs.value, id]
 }
 
 async function loadProfile() {
@@ -71,7 +166,12 @@ async function loadMemories() {
   memoriesLoading.value = true
   emit('error', '')
   try {
-    memories.value = await listAgentMemories({ query: memoryQuery.value.trim() || undefined, limit: 50 })
+    memoryKeyword.value = memoryQuery.value.trim()
+    memories.value = await listAgentMemories({ query: memoryKeyword.value || undefined, limit: 50 })
+    if (activeKind.value !== 'all' && !kindCounts.value.has(activeKind.value)) {
+      activeKind.value = 'all'
+    }
+    confirmingMemoryID.value = 0
   } catch (cause) {
     emit('error', formatAPIError(cause))
   } finally {
@@ -105,6 +205,18 @@ async function savePersona() {
   }
 }
 
+function openMemoryForm() {
+  notice.value = ''
+  memoryFormOpen.value = true
+}
+
+function cancelMemoryForm() {
+  memoryFormOpen.value = false
+  newMemoryTitle.value = ''
+  newMemoryContent.value = ''
+  newMemoryImportance.value = 60
+}
+
 async function addMemory() {
   const content = newMemoryContent.value.trim()
   if (!content) {
@@ -120,8 +232,7 @@ async function addMemory() {
       content,
       importance: newMemoryImportance.value,
     })
-    newMemoryTitle.value = ''
-    newMemoryContent.value = ''
+    cancelMemoryForm()
     await loadMemories()
     notice.value = '长期记忆已写入。'
   } catch (cause) {
@@ -136,6 +247,8 @@ async function removeMemory(id: number) {
   emit('error', '')
   try {
     await deleteAgentMemory(id)
+    confirmingMemoryID.value = 0
+    expandedMemoryIDs.value = expandedMemoryIDs.value.filter((item) => item !== id)
     await loadMemories()
     notice.value = '长期记忆已删除。'
   } catch (cause) {
@@ -143,13 +256,29 @@ async function removeMemory(id: number) {
   }
 }
 
+function requestRemoveMemory(id: number) {
+  if (confirmingMemoryID.value === id) {
+    void removeMemory(id)
+    return
+  }
+  confirmingMemoryID.value = id
+}
+
+function clearSearch() {
+  memoryQuery.value = ''
+  void loadMemories()
+}
+
 function openView(next: PersonaView) {
   notice.value = ''
+  confirmingMemoryID.value = 0
   view.value = next
 }
 
 function backToOverview() {
   notice.value = ''
+  memoryFormOpen.value = false
+  confirmingMemoryID.value = 0
   view.value = 'overview'
   void refresh()
 }
@@ -163,7 +292,7 @@ defineExpose({ refresh })
 
 <template>
   <section class="persona-section">
-    <div v-if="notice" class="persona-notice" role="status">{{ notice }}</div>
+    <p v-if="notice" class="persona-notice" role="status">{{ notice }}</p>
 
     <div v-if="view === 'overview'" class="persona-cards">
       <button type="button" class="persona-card persona-card--persona" @click="openView('persona')">
@@ -194,81 +323,173 @@ defineExpose({ refresh })
     </div>
 
     <div v-else-if="view === 'persona'" class="persona-detail">
-      <button type="button" class="persona-back" @click="backToOverview">
-        <ArrowLeft aria-hidden="true" />
-        <span>返回</span>
-      </button>
-      <header class="persona-detail-head">
-        <h2>人设</h2>
-        <p>这里的内容会作为用户上下文注入助手系统提示词，对后续每一轮对话生效。</p>
+      <header class="persona-topbar">
+        <div class="persona-topbar-main">
+          <button type="button" class="persona-back" @click="backToOverview">
+            <ArrowLeft aria-hidden="true" />
+            <span>返回</span>
+          </button>
+          <h2>人设</h2>
+          <span class="persona-badge">人格与回复风格</span>
+        </div>
       </header>
-      <label class="persona-field">
-        <span>人设与自定义指令</span>
-        <textarea
-          v-model="agentNotes"
-          rows="8"
-          placeholder="例如：你是我的技术情报助理，回答先给结论再给依据，不使用客套话。"
-          :disabled="loading"
-        />
-      </label>
-      <label class="persona-field persona-field--inline">
-        <span>回复风格</span>
-        <select v-model="replyStyle" :disabled="loading">
-          <option v-for="style in replyStyles" :key="style.value" :value="style.value">{{ style.label }}</option>
-        </select>
-      </label>
-      <div class="persona-detail-actions">
-        <button type="button" class="persona-primary" :disabled="saving || loading" @click="savePersona">
-          {{ saving ? '保存中…' : '保存人设' }}
-        </button>
-        <span class="persona-hint">最近更新：{{ personaUpdatedAt }}</span>
+
+      <div class="persona-panel">
+        <label class="persona-field">
+          <span class="persona-field-label">人设与自定义指令</span>
+          <textarea
+            v-model="agentNotes"
+            rows="8"
+            placeholder="例如：你是我的技术情报助理，回答先给结论再给依据，不使用客套话。"
+            :disabled="loading"
+          />
+        </label>
+
+        <div class="persona-field">
+          <span class="persona-field-label">回复风格</span>
+          <div class="persona-styles" role="radiogroup" aria-label="回复风格">
+            <button
+              v-for="style in REPLY_STYLES"
+              :key="style.value"
+              type="button"
+              role="radio"
+              class="persona-style"
+              :class="{ 'is-selected': replyStyle === style.value }"
+              :aria-checked="replyStyle === style.value"
+              :disabled="loading"
+              @click="replyStyle = style.value"
+            >
+              <span class="persona-style-head">
+                <span class="persona-style-dot" aria-hidden="true" />
+                <strong>{{ style.label }}</strong>
+                <Check v-if="replyStyle === style.value" class="persona-style-check" aria-hidden="true" />
+              </span>
+              <span class="persona-style-hint">{{ style.hint }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="persona-panel-footer">
+          <button type="button" class="persona-primary" :disabled="saving || loading" @click="savePersona">
+            {{ saving ? '保存中…' : '保存人设' }}
+          </button>
+          <span class="persona-hint">最近更新：{{ personaUpdatedAt }}</span>
+        </div>
       </div>
     </div>
 
     <div v-else class="persona-detail">
-      <button type="button" class="persona-back" @click="backToOverview">
-        <ArrowLeft aria-hidden="true" />
-        <span>返回</span>
-      </button>
-      <header class="persona-detail-head">
-        <h2>记忆</h2>
-        <p>助手在对话中会自动召回这些条目，也可以在这里手动维护。</p>
+      <header class="persona-topbar">
+        <div class="persona-topbar-main">
+          <button type="button" class="persona-back" @click="backToOverview">
+            <ArrowLeft aria-hidden="true" />
+            <span>返回</span>
+          </button>
+          <h2>记忆</h2>
+          <span class="persona-badge">共 {{ memories.length }} 条</span>
+        </div>
+        <button type="button" class="persona-primary" @click="memoryFormOpen ? cancelMemoryForm() : openMemoryForm()">
+          <Plus v-if="!memoryFormOpen" aria-hidden="true" />
+          <X v-else aria-hidden="true" />
+          {{ memoryFormOpen ? '取消' : '新增记忆' }}
+        </button>
       </header>
 
-      <div class="persona-search">
-        <Search aria-hidden="true" />
-        <input v-model="memoryQuery" type="search" placeholder="按关键词过滤记忆" @keydown.enter.prevent="loadMemories" />
-        <button type="button" :disabled="memoriesLoading" @click="loadMemories">{{ memoriesLoading ? '检索中' : '检索' }}</button>
-      </div>
+      <Transition name="persona-expand">
+        <div v-if="memoryFormOpen" class="persona-form-card">
+          <input v-model="newMemoryTitle" type="text" maxlength="120" placeholder="标题（可选，留空时自动摘要）" />
+          <textarea v-model="newMemoryContent" rows="3" placeholder="需要长期记住的事实、偏好或结论" />
+          <div class="persona-form-footer">
+            <label class="persona-importance">
+              <span>重要度 {{ newMemoryImportance }}</span>
+              <input v-model.number="newMemoryImportance" type="range" min="0" max="100" step="10" />
+            </label>
+            <div class="persona-form-actions">
+              <button type="button" class="persona-ghost" :disabled="creatingMemory" @click="cancelMemoryForm">取消</button>
+              <button type="button" class="persona-primary" :disabled="creatingMemory" @click="addMemory">
+                {{ creatingMemory ? '写入中…' : '保存记忆' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </Transition>
 
-      <div class="persona-memory-form">
-        <input v-model="newMemoryTitle" type="text" maxlength="120" placeholder="标题（可选）" />
-        <textarea v-model="newMemoryContent" rows="3" placeholder="需要长期记住的事实、偏好或结论" />
-        <div class="persona-memory-form-actions">
-          <label class="persona-importance">
-            <span>重要性 {{ newMemoryImportance }}</span>
-            <input v-model.number="newMemoryImportance" type="range" min="0" max="100" step="10" />
-          </label>
-          <button type="button" class="persona-primary" :disabled="creatingMemory" @click="addMemory">
-            <Plus aria-hidden="true" />
-            {{ creatingMemory ? '写入中…' : '新增记忆' }}
+      <div class="persona-filterbar">
+        <div class="persona-kinds" role="tablist" aria-label="记忆类型筛选">
+          <button
+            v-for="chip in kindChips"
+            :key="chip.key"
+            type="button"
+            role="tab"
+            class="persona-kind"
+            :class="[`is-${chip.key === 'all' ? 'all' : kindTone(chip.key)}`, { 'is-active': activeKind === chip.key }]"
+            :aria-selected="activeKind === chip.key"
+            @click="activeKind = chip.key"
+          >
+            {{ chip.label }}
+            <span class="persona-kind-count">{{ chip.count }}</span>
           </button>
+        </div>
+        <div class="persona-search">
+          <Search aria-hidden="true" />
+          <input
+            v-model="memoryQuery"
+            type="search"
+            :placeholder="memoryKeyword ? `检索：${memoryKeyword}` : '搜索记忆'"
+            @keydown.enter.prevent="loadMemories"
+          />
+          <button v-if="memoryQuery" type="button" class="persona-search-clear" aria-label="清空检索" title="清空检索" @click="clearSearch">
+            <X aria-hidden="true" />
+          </button>
+          <button v-else type="button" class="persona-search-submit" :disabled="memoriesLoading" @click="loadMemories">检索</button>
         </div>
       </div>
 
       <div class="persona-memories">
-        <p v-if="memoriesLoading" class="persona-hint">正在读取记忆…</p>
-        <p v-else-if="!memories.length" class="persona-hint">暂无符合条件的长期记忆。</p>
-        <article v-for="memory in memories" :key="memory.id" class="persona-memory">
-          <div class="persona-memory-head">
-            <strong>{{ memory.title }}</strong>
-            <span>{{ memory.memory_kind }} · 重要性 {{ memory.importance }} · {{ formatCardDate(memory.updated_at || memory.created_at) }}</span>
-            <button type="button" :aria-label="`删除记忆 ${memory.title}`" title="删除该记忆" @click="removeMemory(memory.id)">
-              <Trash2 aria-hidden="true" />
-            </button>
+        <div v-if="memoriesLoading" class="persona-placeholder">
+          <span class="persona-skeleton" aria-hidden="true" />
+          <span class="persona-skeleton" aria-hidden="true" />
+          <span class="persona-skeleton" aria-hidden="true" />
+          <span class="persona-hint">正在读取记忆…</span>
+        </div>
+        <div v-else-if="!filteredMemories.length" class="persona-empty">
+          <strong>{{ memories.length ? '当前筛选没有匹配的记忆' : '还没有长期记忆' }}</strong>
+          <span>{{ memories.length ? '换个类型或清空检索试试。' : '点击右上角「新增记忆」写入第一条。' }}</span>
+        </div>
+        <template v-else>
+          <article v-for="memory in filteredMemories" :key="memory.id" class="persona-memory" :class="{ 'is-confirming': confirmingMemoryID === memory.id }">
+          <div class="persona-memory-meta">
+            <div class="persona-memory-tags">
+              <span class="persona-memory-kind" :class="`is-${kindTone(memory.memory_kind)}`">{{ kindLabel(memory.memory_kind) }}</span>
+              <span class="persona-memory-importance" :class="{ 'is-strong': memory.importance >= 80 }">重要度 {{ memory.importance }}</span>
+              <span class="persona-memory-date">{{ formatCardDate(memory.updated_at || memory.created_at) }}</span>
+            </div>
+            <div class="persona-memory-ops" :class="{ 'is-confirming': confirmingMemoryID === memory.id }">
+              <template v-if="confirmingMemoryID === memory.id">
+                <button type="button" class="persona-memory-confirm" @click="requestRemoveMemory(memory.id)">确认删除</button>
+                <button type="button" class="persona-memory-cancel" @click="confirmingMemoryID = 0">取消</button>
+              </template>
+              <button
+                v-else
+                type="button"
+                class="persona-memory-delete"
+                :aria-label="`删除记忆 ${memory.title}`"
+                title="删除该记忆"
+                @click="requestRemoveMemory(memory.id)"
+              >
+                <Trash2 aria-hidden="true" />
+              </button>
+            </div>
           </div>
-          <p>{{ memory.content }}</p>
-        </article>
+
+          <h3 v-if="shouldRenderTitle(memory)" class="persona-memory-title">{{ memory.title }}</h3>
+          <p class="persona-memory-body" :class="{ 'is-clamped': isLongMemory(memory) && !isExpanded(memory.id) }">{{ bodyText(memory) }}</p>
+          <button v-if="isLongMemory(memory)" type="button" class="persona-memory-toggle" @click="toggleExpanded(memory.id)">
+            <ChevronDown :class="{ 'is-open': isExpanded(memory.id) }" aria-hidden="true" />
+            {{ isExpanded(memory.id) ? '收起' : '展开' }}
+          </button>
+          </article>
+        </template>
       </div>
     </div>
   </section>
@@ -290,46 +511,113 @@ defineExpose({ refresh })
 .persona-card-footer { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-top: 26px; }
 .persona-card-date { font-size: 12.5px; font-weight: 550; letter-spacing: .6px; color: rgb(255 255 255 / 72%); }
 .persona-card-footer svg { width: 22px; height: 22px; color: rgb(255 255 255 / 86%); }
+
 .persona-detail { display: grid; gap: 14px; }
-.persona-back { display: inline-flex; align-items: center; gap: 6px; align-self: start; padding: 5px 10px 5px 6px; border: 1px solid var(--mf-border); border-radius: 999px; background: transparent; color: var(--mf-text-muted); font: inherit; font-size: 12.5px; cursor: pointer; }
-.persona-back:hover { color: var(--mf-text); border-color: var(--mf-border-strong, var(--mf-border)); }
+.persona-topbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.persona-topbar-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.persona-topbar-main h2 { margin: 0; font-size: 18px; font-weight: 650; }
+.persona-back { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 5px 11px 5px 7px; border: 1px solid var(--mf-border); border-radius: 999px; background: transparent; color: var(--mf-text-muted); font: inherit; font-size: 12.5px; cursor: pointer; transition: color 140ms ease, border-color 140ms ease, background 140ms ease; }
+.persona-back:hover { color: var(--mf-text); background: var(--mf-surface-muted); border-color: var(--mf-border-strong, var(--mf-border)); }
 .persona-back svg { width: 14px; height: 14px; }
-.persona-detail-head h2 { margin: 0; font-size: 18px; font-weight: 650; }
-.persona-detail-head p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--mf-text-muted); }
-.persona-field { display: grid; gap: 6px; font-size: 12px; color: var(--mf-text-muted); }
-.persona-field--inline { max-width: 320px; }
-.persona-field textarea, .persona-field select, .persona-search input, .persona-memory-form input[type='text'], .persona-memory-form textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--mf-border); border-radius: 10px; background: var(--mf-surface); color: var(--mf-text); font: inherit; font-size: 13px; line-height: 1.65; resize: vertical; }
-.persona-field textarea:focus, .persona-field select:focus, .persona-search input:focus, .persona-memory-form input:focus, .persona-memory-form textarea:focus { outline: none; border-color: var(--mf-accent-border, var(--mf-primary)); }
-.persona-detail-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.persona-primary { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border: 0; border-radius: 10px; background: var(--mf-text); color: var(--mf-surface); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.persona-badge { flex: none; padding: 2px 9px; border-radius: 999px; background: color-mix(in oklab, var(--mf-primary) 12%, transparent); color: var(--mf-primary-strong, var(--mf-primary)); font-size: 11.5px; font-weight: 600; }
+
+.persona-panel { display: grid; gap: 18px; padding: 20px; border: 1px solid var(--mf-border); border-radius: 16px; background: var(--mf-surface); }
+.persona-field { display: grid; gap: 8px; }
+.persona-field-label { font-size: 12px; font-weight: 600; letter-spacing: .2px; color: var(--mf-text-muted); }
+.persona-field textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--mf-border); border-radius: 12px; background: var(--mf-surface-muted); color: var(--mf-text); font: inherit; font-size: 13px; line-height: 1.7; resize: vertical; }
+.persona-field textarea:focus { outline: none; border-color: var(--mf-accent-border, var(--mf-primary)); }
+.persona-styles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.persona-style { display: grid; gap: 6px; padding: 13px 14px; border: 1px solid var(--mf-border); border-radius: 12px; background: var(--mf-surface); color: var(--mf-text); text-align: start; cursor: pointer; transition: border-color 140ms ease, background 140ms ease, transform 140ms ease; }
+.persona-style:hover:not(:disabled) { border-color: var(--mf-border-strong, var(--mf-border)); transform: translateY(-1px); }
+.persona-style.is-selected { border-color: color-mix(in oklab, var(--mf-primary) 55%, var(--mf-border)); background: color-mix(in oklab, var(--mf-primary) 10%, var(--mf-surface)); }
+.persona-style:disabled { opacity: .6; cursor: default; }
+.persona-style-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.persona-style-head strong { font-weight: 600; }
+.persona-style-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; border: 1.5px solid var(--mf-border-strong, var(--mf-border)); }
+.persona-style.is-selected .persona-style-dot { border-color: var(--mf-primary); background: var(--mf-primary); }
+.persona-style-check { width: 14px; height: 14px; margin-inline-start: auto; color: var(--mf-primary-strong, var(--mf-primary)); }
+.persona-style-hint { font-size: 11.5px; line-height: 1.5; color: var(--mf-text-muted); }
+.persona-panel-footer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.persona-primary { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 8px 16px; border: 0; border-radius: 10px; background: var(--mf-text); color: var(--mf-surface); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; transition: opacity 140ms ease; }
 .persona-primary:disabled { opacity: .5; cursor: default; }
 .persona-primary svg { width: 15px; height: 15px; }
+.persona-ghost { padding: 8px 14px; border: 1px solid var(--mf-border); border-radius: 10px; background: transparent; color: var(--mf-text-muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.persona-ghost:hover:not(:disabled) { color: var(--mf-text); border-color: var(--mf-border-strong, var(--mf-border)); }
+.persona-ghost:disabled { opacity: .5; cursor: default; }
 .persona-hint { font-size: 12px; color: var(--mf-text-muted); }
-.persona-search { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border: 1px solid var(--mf-border); border-radius: 12px; background: var(--mf-surface); }
-.persona-search svg { width: 15px; height: 15px; color: var(--mf-text-muted); flex: none; }
-.persona-search input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 4px 0; }
-.persona-search input:focus { outline: none; }
-.persona-search button { flex: none; padding: 5px 12px; border: 1px solid var(--mf-border); border-radius: 8px; background: var(--mf-surface-muted); color: var(--mf-text); font: inherit; font-size: 12px; cursor: pointer; }
-.persona-memory-form { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--mf-border); border-radius: 14px; background: color-mix(in oklab, var(--mf-surface-muted) 60%, transparent); }
-.persona-memory-form-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+.persona-form-card { display: grid; gap: 10px; padding: 16px; border: 1px solid color-mix(in oklab, var(--mf-primary) 28%, var(--mf-border)); border-radius: 14px; background: color-mix(in oklab, var(--mf-surface-muted) 55%, var(--mf-surface)); }
+.persona-form-card input[type='text'], .persona-form-card textarea { width: 100%; padding: 10px 13px; border: 1px solid var(--mf-border); border-radius: 10px; background: var(--mf-surface); color: var(--mf-text); font: inherit; font-size: 13px; line-height: 1.65; resize: vertical; }
+.persona-form-card input:focus, .persona-form-card textarea:focus { outline: none; border-color: var(--mf-accent-border, var(--mf-primary)); }
+.persona-form-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.persona-form-actions { display: flex; align-items: center; gap: 8px; }
 .persona-importance { display: inline-flex; align-items: center; gap: 10px; font-size: 12px; color: var(--mf-text-muted); }
 .persona-importance input { width: 130px; }
+.persona-expand-enter-active, .persona-expand-leave-active { transition: opacity 160ms ease, transform 160ms ease; }
+.persona-expand-enter-from, .persona-expand-leave-to { opacity: 0; transform: translateY(-6px); }
+
+.persona-filterbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.persona-kinds { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.persona-kind { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--mf-border); border-radius: 999px; background: transparent; color: var(--mf-text-muted); font: inherit; font-size: 12px; font-weight: 550; cursor: pointer; transition: color 140ms ease, border-color 140ms ease, background 140ms ease; }
+.persona-kind:hover { color: var(--mf-text); border-color: var(--mf-border-strong, var(--mf-border)); }
+.persona-kind.is-active { color: var(--mf-text); border-color: color-mix(in oklab, var(--mf-primary) 45%, var(--mf-border)); background: color-mix(in oklab, var(--mf-primary) 12%, transparent); }
+.persona-kind-count { padding: 0 5px; border-radius: 999px; background: color-mix(in oklab, var(--mf-text-muted) 16%, transparent); font-size: 10.5px; font-weight: 600; }
+.persona-search { display: flex; align-items: center; gap: 6px; flex: none; padding: 4px 6px 4px 10px; border: 1px solid var(--mf-border); border-radius: 10px; background: var(--mf-surface); min-width: 220px; }
+.persona-search svg { width: 14px; height: 14px; flex: none; color: var(--mf-text-muted); }
+.persona-search input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 4px 0; color: var(--mf-text); font: inherit; font-size: 12.5px; }
+.persona-search input:focus { outline: none; }
+.persona-search input::-webkit-search-cancel-button { display: none; }
+.persona-search-clear, .persona-search-submit { flex: none; display: grid; place-items: center; padding: 3px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--mf-text-muted); font: inherit; font-size: 12px; cursor: pointer; }
+.persona-search-clear:hover, .persona-search-submit:hover:not(:disabled) { background: var(--mf-surface-muted); color: var(--mf-text); }
+.persona-search-clear svg { width: 14px; height: 14px; }
+
 .persona-memories { display: grid; gap: 10px; }
-.persona-memory { padding: 12px 14px; border: 1px solid var(--mf-border); border-radius: 12px; background: var(--mf-surface); }
-.persona-memory-head { display: flex; align-items: center; gap: 10px; }
-.persona-memory-head strong { flex: none; font-size: 13px; font-weight: 600; }
-.persona-memory-head span { flex: 1; min-width: 0; font-size: 11.5px; color: var(--mf-text-muted); }
-.persona-memory-head button { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--mf-danger, #f85149); cursor: pointer; }
-.persona-memory-head button:hover { background: color-mix(in oklab, var(--mf-danger, #f85149) 14%, transparent); }
-.persona-memory-head svg { width: 14px; height: 14px; }
-.persona-memory p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--mf-text); white-space: pre-wrap; overflow-wrap: anywhere; }
-.persona-notice { padding: 9px 12px; border-radius: 10px; background: var(--mf-success-bg); color: var(--mf-success); font-size: 12.5px; }
+.persona-memory { display: grid; gap: 8px; padding: 16px 18px; border: 1px solid var(--mf-border); border-radius: 14px; background: var(--mf-surface); transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease; }
+.persona-memory:hover { border-color: var(--mf-border-strong, var(--mf-border)); box-shadow: 0 8px 20px -16px rgb(15 23 42 / 45%); }
+.persona-memory.is-confirming { border-color: color-mix(in oklab, var(--mf-danger, #f85149) 40%, var(--mf-border)); }
+.persona-memory-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.persona-memory-tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.persona-memory-kind { padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.persona-memory-kind.is-preference { background: rgb(59 130 246 / 16%); color: #3b82f6; }
+.persona-memory-kind.is-decision { background: rgb(168 85 247 / 16%); color: #a855f7; }
+.persona-memory-kind.is-fact { background: rgb(20 184 166 / 16%); color: #0d9488; }
+.persona-memory-kind.is-rule { background: rgb(245 158 11 / 18%); color: #b45309; }
+.persona-memory-kind.is-summary { background: rgb(100 116 139 / 18%); color: #475569; }
+.persona-memory-kind.is-other { background: color-mix(in oklab, var(--mf-text-muted) 16%, transparent); color: var(--mf-text-muted); }
+.persona-memory-importance { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--mf-border); font-size: 11.5px; color: var(--mf-text-muted); font-variant-numeric: tabular-nums; }
+.persona-memory-importance.is-strong { color: var(--mf-primary-strong, var(--mf-primary)); border-color: color-mix(in oklab, var(--mf-primary) 45%, var(--mf-border)); background: color-mix(in oklab, var(--mf-primary) 10%, transparent); font-weight: 600; }
+.persona-memory-date { font-size: 11.5px; color: var(--mf-text-muted); font-variant-numeric: tabular-nums; letter-spacing: .4px; }
+.persona-memory-ops { display: flex; align-items: center; gap: 6px; flex: none; }
+.persona-memory-delete { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: var(--mf-text-muted); opacity: 0; cursor: pointer; transition: opacity 140ms ease, background 140ms ease, color 140ms ease; }
+.persona-memory:hover .persona-memory-delete, .persona-memory:focus-within .persona-memory-delete { opacity: 1; }
+.persona-memory-delete:hover { background: color-mix(in oklab, var(--mf-danger, #f85149) 14%, transparent); color: var(--mf-danger, #f85149); }
+.persona-memory-delete svg { width: 14px; height: 14px; }
+.persona-memory-confirm { padding: 3px 9px; border: 0; border-radius: 7px; background: color-mix(in oklab, var(--mf-danger, #f85149) 16%, transparent); color: var(--mf-danger, #f85149); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.persona-memory-cancel { padding: 3px 8px; border: 1px solid var(--mf-border); border-radius: 7px; background: transparent; color: var(--mf-text-muted); font: inherit; font-size: 11.5px; cursor: pointer; }
+.persona-memory-title { margin: 0; font-size: 13.5px; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
+.persona-memory-body { margin: 0; font-size: 12.5px; line-height: 1.75; color: var(--mf-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.persona-memory-body.is-clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.persona-memory-toggle { display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 2px 0; border: 0; background: transparent; color: var(--mf-primary-strong, var(--mf-primary)); font: inherit; font-size: 11.5px; font-weight: 550; cursor: pointer; }
+.persona-memory-toggle svg { width: 13px; height: 13px; transition: transform 140ms ease; }
+.persona-memory-toggle svg.is-open { transform: rotate(180deg); }
+
+.persona-placeholder { display: grid; gap: 8px; padding: 16px 18px; border: 1px dashed var(--mf-border); border-radius: 14px; }
+.persona-skeleton { display: block; height: 10px; border-radius: 999px; background: color-mix(in oklab, var(--mf-text-muted) 14%, transparent); }
+.persona-skeleton:nth-child(2) { width: 82%; }
+.persona-skeleton:nth-child(3) { width: 64%; }
+.persona-empty { display: grid; gap: 6px; padding: 26px 20px; border: 1px dashed var(--mf-border); border-radius: 14px; text-align: center; background: color-mix(in oklab, var(--mf-surface-muted) 40%, var(--mf-surface)); }
+.persona-empty strong { font-size: 13px; font-weight: 600; }
+.persona-empty span { font-size: 12px; color: var(--mf-text-muted); }
+.persona-notice { margin: 0; padding: 9px 12px; border-radius: 10px; background: var(--mf-success-bg); color: var(--mf-success); font-size: 12.5px; }
+
 @media (max-width: 899px) {
   .persona-cards { grid-template-columns: minmax(0, 1fr); }
   .persona-card { min-height: 190px; }
+  .persona-styles { grid-template-columns: minmax(0, 1fr); }
+  .persona-search { min-width: 0; width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .persona-card { transition: none; }
-  .persona-card:hover { transform: none; }
+  .persona-card, .persona-memory, .persona-style, .persona-expand-enter-active, .persona-expand-leave-active { transition: none; }
+  .persona-card:hover, .persona-style:hover:not(:disabled) { transform: none; }
 }
 </style>
