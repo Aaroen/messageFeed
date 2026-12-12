@@ -241,9 +241,10 @@ defineExpose({ openDetails, closePanels })
 .assistant-shell-dialog > .assistant-shell-details { width: min(350px, calc(100% - 32px)); }
 .assistant-shell-dialog .assistant-shell-sidebar-header { padding-top: max(12px, env(safe-area-inset-top)); }
 @media (max-width: 799px) {
-  .app-main--agent-mobile .assistant-shell { height: auto !important; min-height: calc(100svh - var(--feed-header-height, 56px)); overflow: visible !important; }
-  .app-main--agent-mobile .assistant-shell-conversation { height: auto !important; min-height: calc(100svh - var(--feed-header-height, 56px)); overflow: visible !important; container-type: normal; }
-  .assistant-shell-float { padding-inline: 8px; }
+  .app-main--agent-mobile .assistant-shell { height: auto !important; min-height: 100svh; overflow: visible !important; }
+  .app-main--agent-mobile .assistant-shell-conversation { height: auto !important; min-height: 100svh; overflow: visible !important; container-type: normal; }
+  .assistant-shell-float { padding-inline: 8px; top: calc(var(--feed-header-height, 56px) + 6px); transition: top var(--motion-short) var(--ease-emphasized); }
+  html.agent-header-hidden .app-main--agent-mobile .assistant-shell-float { top: max(8px, env(safe-area-inset-top)); }
 }
 @media (max-width: 799px), (pointer: coarse) {
   .assistant-shell-button { min-width: 44px; min-height: 44px; }

@@ -238,12 +238,19 @@ body[data-theme='dark'] .nav-item--active:hover {
 
 @media (max-width: 799px) {
   .app-main--agent-mobile .app-header {
-    position: static;
+    position: fixed;
+    top: 0;
+    right: 0;
+    left: 0;
+    transform: translateY(0);
+    will-change: transform;
+    transition: transform var(--motion-short) var(--ease-emphasized);
   }
 
-  .app-shell:has(> .app-main--agent-mobile) .nav-open-button {
-    position: absolute;
-    top: 6px;
+  html.agent-header-hidden .app-main--agent-mobile .app-header,
+  html.agent-header-hidden .app-shell:has(> .app-main--agent-mobile) .nav-open-button {
+    transform: translateY(-110%) !important;
+    pointer-events: none;
   }
 }
 

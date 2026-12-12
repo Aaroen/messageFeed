@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 
 const props = defineProps<{ disabled?: boolean; label: string; expand?: boolean }>()
 const draft = defineModel<string>({ required: true })
@@ -12,9 +12,33 @@ const maxHeight = 224
 const height = ref(minHeight)
 const focused = ref(false)
 const interacting = ref(false)
+const drawerInteractive = ref(false)
 const expanded = computed(() => focused.value || interacting.value || draft.value.trim() !== '' || Boolean(props.expand))
+let drawerTimer = 0
 let drag: { id: number; start: number; height: number; nextHeight: number } | null = null
 let frame = 0
+
+watch(expanded, (value) => {
+  clearTimeout(drawerTimer)
+  if (!value) {
+    drawerInteractive.value = false
+    return
+  }
+  drawerTimer = window.setTimeout(() => { drawerInteractive.value = true }, 240)
+}, { flush: 'sync' })
+
+function handlePointerDown(event: PointerEvent) {
+  const alreadyExpanded = expanded.value
+  interacting.value = true
+  const target = event.target as HTMLElement | null
+  if (!target || target.closest('button, a, select, .agent-composer-handle')) return
+  if (target === input.value) {
+    if (!alreadyExpanded) input.value.focus()
+    return
+  }
+  if (!alreadyExpanded) event.preventDefault()
+  input.value?.focus()
+}
 
 function resize(value: number) {
   height.value = Math.max(minHeight, Math.min(maxHeight, value))
@@ -61,13 +85,14 @@ function handleOutsidePointerDown(event: PointerEvent) {
 onMounted(() => document.addEventListener('pointerdown', handleOutsidePointerDown, true))
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', handleOutsidePointerDown, true)
+  clearTimeout(drawerTimer)
   cancelAnimationFrame(frame)
 })
 defineExpose({ focus: () => input.value?.focus() })
 </script>
 
 <template>
-  <form ref="form" class="agent-composer" :class="{ 'is-expanded': expanded }" @submit.prevent="emit('submit')" @pointerdown="interacting = true">
+  <form ref="form" class="agent-composer" :class="{ 'is-expanded': expanded, 'is-drawer-interactive': drawerInteractive }" @submit.prevent="emit('submit')" @pointerdown="handlePointerDown">
     <div class="agent-composer-handle" role="separator" tabindex="0" aria-orientation="horizontal"
       aria-label="调整输入框高度" :aria-controls="id" :aria-valuenow="height" :aria-valuemin="minHeight" :aria-valuemax="maxHeight"
       @pointerdown="startResize" @pointermove="moveResize" @pointerup="stopResize" @pointercancel="stopResize" @lostpointercapture="stopResize"
@@ -113,10 +138,11 @@ defineExpose({ focus: () => input.value?.focus() })
   .agent-composer-field::after, .agent-composer textarea { grid-area: 1 / 1; }
   .agent-composer-field::after { content: attr(data-draft) ' '; visibility: hidden; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 4px; min-height: var(--composer-height); max-height: min(224px, 32dvh); font: inherit; font-size: 15px; line-height: 1.55; }
 }
-.agent-composer-drawer { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 220ms; }
+.agent-composer-drawer { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden; pointer-events: none; transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 220ms; }
 .agent-composer.is-expanded .agent-composer-drawer { grid-template-rows: 1fr; opacity: 1; visibility: visible; transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s; }
+.agent-composer.is-drawer-interactive .agent-composer-drawer { pointer-events: auto; }
 .composer-drawer-inner { min-height: 0; overflow: hidden; }
-.agent-composer.is-expanded .composer-drawer-inner { overflow: visible; }
+.agent-composer.is-drawer-interactive .composer-drawer-inner { overflow: visible; }
 .agent-composer-toolbar { display: flex; align-items: center; gap: 8px; min-width: 0; padding-top: 6px; }
 .agent-composer-toolbar > :last-child { margin-inline-start: auto; }
 @media (max-width: 799px), (pointer: coarse) {

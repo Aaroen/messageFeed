@@ -618,6 +618,20 @@ defineExpose({ refresh })
   .persona-styles { grid-template-columns: minmax(0, 1fr); }
   .persona-search { min-width: 0; width: 100%; }
 }
+@media (max-width: 799px) {
+  .persona-section { gap: 12px; }
+  .persona-card { padding: 20px 18px 18px; border-radius: 18px; }
+  .persona-panel { padding: 14px; gap: 14px; border-radius: 14px; }
+  .persona-form-card { padding: 12px; }
+  .persona-memory { padding: 12px 14px; }
+  .persona-importance { width: 100%; }
+  .persona-importance input { width: 100%; min-width: 0; }
+  .persona-field textarea,
+  .persona-form-card input[type='text'],
+  .persona-form-card textarea,
+  .persona-search input { font-size: 16px; }
+  .persona-memory-ops { flex-wrap: wrap; }
+}
 @media (prefers-reduced-motion: reduce) {
   .persona-card, .persona-memory, .persona-style, .persona-expand-enter-active, .persona-expand-leave-active { transition: none; }
   .persona-card:hover, .persona-style:hover:not(:disabled) { transform: none; }

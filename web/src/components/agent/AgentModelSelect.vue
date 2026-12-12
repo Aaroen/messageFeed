@@ -2,6 +2,7 @@
 import { computed, ref, useId, watch } from 'vue'
 import { Brain, Check, ChevronDown, X, Zap } from '@lucide/vue'
 import { getModelReasoningLevels, modelSelectionKey, type AgentModel, type AgentModelIcon } from '@/api/agentModels'
+import AgentEffortSlider from './AgentEffortSlider.vue'
 
 const props = defineProps<{ models: AgentModel[]; disabled?: boolean; guest?: boolean }>()
 const modelValue = defineModel<string>({ required: true })
@@ -18,8 +19,6 @@ const selected = computed(() => props.models.find((model) => modelSelectionKey(m
 const selectedName = computed(() => selected.value ? selected.value.display_name || selected.value.model : '')
 const effortLabel = computed(() => effort.value ? labels[effort.value] || effort.value : '')
 const effortOptions = computed(() => ['', ...levels.value])
-
-function levelLabel(level: string) { return level ? labels[level] || level : '默认' }
 
 watch(selected, async (model, _previous, onCleanup) => {
   levels.value = []
@@ -58,10 +57,6 @@ function closeBackdrop(event: MouseEvent) {
 function chooseModel(key: string) {
   modelValue.value = key
 }
-
-function chooseLevel(level: string) {
-  effort.value = level
-}
 </script>
 
 <template>
@@ -87,9 +82,7 @@ function chooseLevel(level: string) {
         </section>
         <section v-if="effortOptions.length > 1" class="model-overlay-section">
           <h3>思考强度</h3>
-          <div class="model-overlay-levels" role="group" aria-label="思考强度">
-            <button v-for="level in effortOptions" :key="level || 'default'" type="button" :aria-pressed="level === effort" :disabled="disabled" @click="chooseLevel(level)">{{ levelLabel(level) }}</button>
-          </div>
+          <AgentEffortSlider v-model="effort" :levels="levels" :active="open" :disabled="disabled" />
         </section>
         <p v-else-if="levelsLoading" class="model-overlay-note" role="status">正在读取思考档位…</p>
         <p v-else-if="levelsUnavailable" class="model-overlay-note" role="status">暂时无法读取思考档位</p>
@@ -114,19 +107,15 @@ function chooseLevel(level: string) {
 .model-overlay-head button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--mf-text-muted); cursor: pointer; }
 .model-overlay-head button:hover { background: var(--mf-surface-muted); color: var(--mf-text); }
 .model-overlay-head svg { width: 15px; height: 15px; }
-.model-overlay-section { display: grid; gap: 6px; padding: 6px 16px 10px; min-height: 0; }
+.model-overlay-section { display: flex; flex-direction: column; flex: 1 1 auto; gap: 6px; padding: 6px 16px 10px; min-height: 0; }
+.model-overlay-section + .model-overlay-section { flex: none; }
 .model-overlay-section h3 { margin: 0; color: var(--mf-text-muted); font-size: 11px; font-weight: 550; letter-spacing: .02em; }
-.model-overlay-models { display: grid; gap: 2px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.model-overlay-models { display: grid; flex: 1 1 auto; gap: 2px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .model-overlay-model { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--mf-text); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
 .model-overlay-model > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-overlay-model svg { flex: none; width: 15px; height: 15px; }
 .model-overlay-model:hover { background: var(--mf-surface-muted); }
 .model-overlay-model[aria-pressed='true'] { background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); color: var(--mf-primary-strong); font-weight: 600; }
-.model-overlay-levels { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 999px; background: var(--mf-surface-muted); }
-.model-overlay-levels button { flex: 1 1 auto; min-width: 44px; min-height: 30px; padding: 0 10px; border: 0; border-radius: 999px; background: transparent; color: var(--mf-text-muted); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
-.model-overlay-levels button:hover:not(:disabled) { color: var(--mf-text); }
-.model-overlay-levels button[aria-pressed='true'] { background: var(--mf-surface); color: var(--mf-primary-strong); font-weight: 650; box-shadow: 0 1px 3px rgb(0 0 0 / 16%); }
-.model-overlay-levels button:disabled { opacity: .5; cursor: default; }
 .model-overlay-note { margin: 0; padding: 0 16px 14px; color: var(--mf-text-muted); font-size: 12px; }
 @media (max-width: 799px), (pointer: coarse) {
   .model-trigger { min-height: 28px; padding-inline: 8px; }

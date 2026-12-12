@@ -5,21 +5,28 @@
 
 .settings-page {
   display: grid;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   gap: 12px;
 }
 
 .settings-content {
   display: grid;
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   gap: 12px;
 }
 
 .settings-content__header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
+  max-width: 100%;
   padding: 14px 16px;
   border: 1px solid var(--mf-border);
   border-radius: 8px;
@@ -44,6 +51,9 @@
 
 .settings-section-stack {
   display: grid;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   gap: 12px;
 }
 
@@ -83,6 +93,8 @@
 .settings-panel {
   display: grid;
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   gap: 14px;
   padding: 16px;
   border: 1px solid var(--mf-border);
@@ -97,6 +109,7 @@
 
 .settings-panel__header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -167,13 +180,18 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   flex-wrap: wrap;
 }
 
 .settings-tabs {
   display: inline-flex;
+  flex: 1 1 0;
   align-items: center;
   gap: 4px;
+  min-width: 0;
   max-width: 100%;
   padding: 4px;
   overflow-x: auto;
@@ -215,6 +233,7 @@
 .settings-refresh-button {
   display: inline-flex;
   align-items: center;
+  flex: none;
   gap: 6px;
   min-height: 36px;
   padding: 0 12px;
@@ -739,6 +758,9 @@
 
 .settings-field {
   display: grid;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   gap: 7px;
   color: var(--mf-text-muted);
   font-size: 12px;
@@ -765,9 +787,13 @@
 
 .settings-input,
 .settings-field input:not([type='checkbox']):not([type='radio']),
+.settings-field select,
+.settings-field textarea,
 .settings-textarea {
+  box-sizing: border-box;
   width: 100%;
   min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--mf-border);
   border-radius: 8px;
   background: var(--mf-surface-raised);
@@ -811,6 +837,9 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 16px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 16px;
   border: 1px solid var(--mf-border);
   border-radius: 12px;
@@ -890,3 +919,126 @@
   transform: translateX(20px);
 }
 
+
+.settings-form-grid,
+.settings-bindings,
+.settings-switch-list,
+.settings-switch-item,
+.settings-binding-row,
+.settings-status-card,
+.settings-description-list,
+.settings-copy-alert {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.settings-field__label {
+  max-width: 100%;
+}
+
+@media (max-width: 799px) {
+  .settings-page {
+    gap: 10px;
+  }
+
+  .settings-content {
+    gap: 10px;
+  }
+
+  .settings-toolbar {
+    gap: 8px;
+  }
+
+  .settings-tabs {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .settings-tab {
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+
+  .settings-refresh-button {
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .settings-panel {
+    gap: 12px;
+    padding: 12px;
+    border-radius: 10px;
+  }
+
+  .settings-panel__header {
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .settings-panel__title {
+    font-size: 14px;
+  }
+
+  .settings-action-button {
+    min-width: 0;
+    min-height: 34px;
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
+
+  .settings-form-grid,
+  .settings-form-grid--split,
+  .settings-status-grid,
+  .settings-config-grid,
+  .settings-quota-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .settings-binding-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .settings-binding-row__actions {
+    max-width: none;
+    justify-content: flex-start;
+  }
+
+  .settings-description-list div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .settings-description-list dt {
+    font-size: 11.5px;
+  }
+
+  .settings-switch-item {
+    gap: 10px;
+  }
+
+  .settings-account-hero {
+    gap: 12px;
+  }
+
+  .settings-inline-alert,
+  .settings-copy-alert {
+    overflow-wrap: anywhere;
+  }
+
+  .settings-input,
+  .settings-textarea,
+  .settings-field input:not([type='checkbox']):not([type='radio']),
+  .settings-field select,
+  .settings-field textarea {
+    font-size: 16px;
+  }
+}

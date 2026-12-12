@@ -151,4 +151,14 @@ watch(() => [configuration.value?.id, configuration.value?.updated_at], load, { 
 .model-manager-mobile-label { display: none; }
 input[type=checkbox] { width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--mf-accent, #252b33); }
 @media (max-width: 600px) { .model-manager-list-heading, .model-manager-row { padding: 10px; gap: 10px; } .model-manager-mobile-label { display: inline; font-size: 12px; } }
+@media (max-width: 799px) {
+  .model-manager-controls { gap: 8px; margin: 12px 0; }
+  .model-manager-controls label { flex: 1 1 100%; }
+  .model-manager > .settings-panel__header { flex-direction: column; align-items: stretch; }
+  .model-manager > .settings-panel__header > button { align-self: flex-start; }
+  .model-manager-list { max-height: none; }
+  .model-manager-list-heading, .model-manager-row { flex-wrap: wrap; }
+  .model-manager-display > input { flex: 1 1 100%; max-width: none; }
+  .model-manager-model input, .model-manager-display input, .model-manager-display select { font-size: 16px; }
+}
 </style>

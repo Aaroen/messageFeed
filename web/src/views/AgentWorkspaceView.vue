@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Activity, LayoutGrid, ArrowUp, GitBranch, Globe, X, Code2, Copy, History, Square, RotateCcw, Eraser, Sparkles, ImagePlus } from '@lucide/vue'
+import { Activity, LayoutGrid, ArrowUp, GitBranch, Globe, X, Code2, Copy, History, Square, RotateCcw, Eraser, Sparkles, Plus } from '@lucide/vue'
 import { getAgentTurnUsage, type AgentContextItemInput, type AgentImagePayload, type AgentTurn, type AgentTurnUsageDetail } from '@/api/agent'
 import { cancelAgentTurn, getAgentActivity, type AgentActivity } from '@/api/assistant'
 import { formatAPIError } from '@/api/client'
@@ -47,6 +47,35 @@ let usageVersion = 0
 const stopping = ref(false)
 const loadingOlder = ref(false)
 const { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollTop } = useAgentScroll(messageList)
+const mobileViewport = window.matchMedia('(max-width: 799px)')
+let headroomLastY = 0
+let headroomUp = 0
+
+function setHeaderHidden(hidden: boolean) {
+  document.documentElement.classList.toggle('agent-header-hidden', hidden)
+}
+
+function handleHeadroomScroll() {
+  if (!mobileViewport.matches) {
+    setHeaderHidden(false)
+    return
+  }
+  const y = window.scrollY
+  const delta = y - headroomLastY
+  headroomLastY = y
+  if (y <= 48) {
+    headroomUp = 0
+    setHeaderHidden(false)
+    return
+  }
+  if (delta > 0) {
+    headroomUp = 0
+    setHeaderHidden(true)
+  } else if (delta < 0) {
+    headroomUp -= delta
+    if (headroomUp >= 10) setHeaderHidden(false)
+  }
+}
 const detailWidth = ref(340)
 const copiedTurnID = ref(0)
 const clearingContext = ref(false)
@@ -553,6 +582,8 @@ function currentRouteSession() {
 
 onMounted(async () => {
   document.addEventListener('keydown', handleDocumentKeydown)
+  headroomLastY = window.scrollY
+  window.addEventListener('scroll', handleHeadroomScroll, { passive: true })
   store.reset()
   try {
     authenticated.value = (await getCurrentAuth()).authenticated
@@ -567,6 +598,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', handleDocumentKeydown)
+  window.removeEventListener('scroll', handleHeadroomScroll)
+  setHeaderHidden(false)
   store.reset()
   ++detailVersion
   resizeCleanup?.()
@@ -750,7 +783,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
         <AgentComposer ref="composer" v-model="draft" class="assistant-composer" label="发送给助理的消息" :disabled="store.sending" :expand="composerExpand" @submit="sendMessage">
           <div class="assistant-composer-controls">
             <input ref="imageInput" class="assistant-image-input" type="file" :accept="AGENT_IMAGE_ACCEPT" multiple @change="onImageInputChange" />
-            <button type="button" class="assistant-image-button" :disabled="store.sending || attachedImages.length >= MAX_AGENT_IMAGES" aria-label="上传图片" title="上传图片（也可粘贴或拖拽）" @click="pickImages"><ImagePlus aria-hidden="true" /></button>
+            <button type="button" class="assistant-image-button" :disabled="store.sending || attachedImages.length >= MAX_AGENT_IMAGES" aria-label="上传图片" title="上传图片（也可粘贴或拖拽）" @click="pickImages"><Plus aria-hidden="true" /></button>
             <AgentModelSelect v-model="store.selectedModelKey" v-model:effort="reasoningEffort" v-model:open="modelPickerOpen" :models="store.models" :disabled="store.sending || store.active" />
           </div>
           <template #send>
@@ -875,7 +908,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 @container (max-width: 630px) { .assistant-message-list { padding-inline: 17px; } .assistant-composer-area { padding-inline: 14px; } }
 @media (max-width: 799px), (pointer: coarse) { .assistant-icon-button, .assistant-detail-toggle, .assistant-send-button { min-width: 44px; min-height: 44px; } }
 @media (max-width: 799px) {
-  .assistant-message-list { flex: 1 0 auto; overflow: visible !important; padding: 48px 12px calc(76px + env(safe-area-inset-bottom)); }
+  .assistant-message-list { flex: 1 0 auto; overflow: visible !important; padding: calc(var(--feed-header-height, 56px) + 12px) 12px calc(76px + env(safe-area-inset-bottom)); }
   .assistant-turn { margin-bottom: 18px; }
   .assistant-user-message { margin-bottom: 14px; }
   .assistant-user-message p { max-width: 94%; padding: 9px 13px; }

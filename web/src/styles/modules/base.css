@@ -170,6 +170,7 @@ a:active,
   border-radius: 6px;
   background: transparent;
   transition:
+    transform var(--motion-short) var(--ease-emphasized),
     border-color var(--motion-fast) var(--ease-standard),
     background var(--motion-fast) var(--ease-standard);
 }
