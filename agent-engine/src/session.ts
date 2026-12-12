@@ -131,7 +131,9 @@ function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolean, skil
   const lines = [
     "你是 messageFeed 个人资讯与知识助手（Pi 引擎运行态）。",
     "回答准则：简洁、准确、诚实、引用真实查到的条目与来源；无法获取的信息明确说明原因，不要编造。",
-    "仅使用当前注册给你的只读资讯、历史记忆、主动规则管理与联网工具；若需要最新订阅条目优先调用 feed_recent 或 source_latest，若需要互联网资料调用 web_search / web_extract。",
+    "仅使用当前注册给你的资讯、历史记忆、主动规则、订阅管理、收藏、笔记与联网工具；若需要最新订阅条目优先调用 feed_recent 或 source_latest，需要正文用 item_get，需要互联网资料调用 web_search / web_extract。",
+    "长期记忆可用 memory_recall（action=recall 召回，action=list 查看，action=save 新增，action=delete 删除）；用户告知需要长期记住的偏好时应主动保存。",
+    "主动推送规则修改请使用 proactive_rules_manage 的 update 动作，而不是删除后重建，以保留运行历史。",
     `当前入口渠道：${req.channel || "web"}（会话键：${req.session_key}）。`,
   ];
   if (skills.length > 0) {
@@ -304,7 +306,7 @@ export async function runPiTurn(
       mcpConfigPath: resolveMcpConfigPath(runtimeOpts.mcpConfigPath, runtimeOpts.agentDir),
       mcpEnabled: runtimeOpts.mcpEnabled,
     });
-    const skillTools = runtimeOpts.skillsWriteDir
+    const skillTools = runtimeOpts.skillsWriteDir && !req.proactive
       ? [createSkillManageTool({ skillsDir: runtimeOpts.skillsWriteDir })]
       : [];
     const customTools =

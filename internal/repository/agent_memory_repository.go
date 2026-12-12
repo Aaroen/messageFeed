@@ -509,6 +509,86 @@ func (r *AgentRepository) ListAgentMemoryBlocks(ctx context.Context, options dom
 	return blocks, nil
 }
 
+func (r *AgentRepository) CreateAgentMemoryBlock(ctx context.Context, block domain.AgentMemoryBlock) (domain.AgentMemoryBlock, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.agent_memory.block.create", "insert", "agent_memory_blocks")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	now := time.Now().UTC()
+	block = normalizeAgentMemoryBlock(block)
+	if block.CreatedAt.IsZero() {
+		block.CreatedAt = now
+	}
+	if block.UpdatedAt.IsZero() {
+		block.UpdatedAt = now
+	}
+	model := agentMemoryBlockModelFromDomain(block)
+	if err := r.db.WithContext(ctx).Create(&model).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.AgentMemoryBlock{}, opErr
+	}
+	event := agentMemoryEventModelFromDomain(normalizeAgentMemoryEvent(domain.AgentMemoryEvent{
+		UserID:        block.UserID,
+		MemoryBlockID: model.ID,
+		EventType:     domain.AgentMemoryEventMemoryCreated,
+		ActorType:     domain.AgentMemoryActorUser,
+		ActorUserID:   block.UserID,
+		Reason:        "user created memory block",
+		Payload:       domain.AgentJSON{"memory_kind": string(block.MemoryKind)},
+		CreatedAt:     now,
+	}))
+	if err := r.db.WithContext(ctx).Create(&event).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.AgentMemoryBlock{}, opErr
+	}
+	return agentMemoryBlockModelToDomain(model), nil
+}
+
+func (r *AgentRepository) RevokeAgentMemoryBlock(ctx context.Context, userID int64, blockID int64, now time.Time) (domain.AgentMemoryBlock, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.agent_memory.block.revoke", "update", "agent_memory_blocks")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if userID < 1 || blockID < 1 {
+		opErr = domain.ErrInvalidInput
+		return domain.AgentMemoryBlock{}, opErr
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var model agentMemoryBlockModel
+	if err := r.db.WithContext(ctx).Where("id = ? AND user_id = ?", blockID, userID).First(&model).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.AgentMemoryBlock{}, opErr
+	}
+	if err := r.db.WithContext(ctx).Model(&agentMemoryBlockModel{}).
+		Where("id = ? AND user_id = ?", blockID, userID).
+		Updates(map[string]any{
+			"status":     string(domain.AgentMemoryBlockRevoked),
+			"updated_at": now.UTC(),
+		}).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.AgentMemoryBlock{}, opErr
+	}
+	model.Status = string(domain.AgentMemoryBlockRevoked)
+	model.UpdatedAt = now.UTC()
+	event := agentMemoryEventModelFromDomain(normalizeAgentMemoryEvent(domain.AgentMemoryEvent{
+		UserID:        userID,
+		MemoryBlockID: blockID,
+		EventType:     domain.AgentMemoryEventMemoryRevoked,
+		ActorType:     domain.AgentMemoryActorUser,
+		ActorUserID:   userID,
+		Reason:        "user revoked memory block",
+		Payload:       domain.AgentJSON{"status": string(domain.AgentMemoryBlockRevoked)},
+		CreatedAt:     now.UTC(),
+	}))
+	if err := r.db.WithContext(ctx).Create(&event).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.AgentMemoryBlock{}, opErr
+	}
+	return agentMemoryBlockModelToDomain(model), nil
+}
+
 func (r *AgentRepository) CreateAgentMemoryEvent(ctx context.Context, event domain.AgentMemoryEvent) (domain.AgentMemoryEvent, error) {
 	ctx, finish := traceRepositoryOperation(ctx, "repository.agent_memory.event.create", "insert", "agent_memory_events")
 	var opErr error

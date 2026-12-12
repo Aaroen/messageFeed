@@ -74,6 +74,84 @@ func (agentRunContextTraceModel) TableName() string { return "agent_run_context_
 func (agentObservationModel) TableName() string     { return "agent_observations" }
 func (agentArtifactModel) TableName() string        { return "agent_artifacts" }
 
+// ListAgentArtifactsByUser 列出用户可访问的产物（按创建时间倒序），用于 note_export_markdown 的 list 动作。
+func (r *AgentRepository) ListAgentArtifactsByUser(ctx context.Context, userID int64, artifactType string, limit int, offset int) ([]domain.AgentArtifact, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.agent_artifact.list", "select", "agent_artifacts")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if userID < 1 {
+		opErr = domain.ErrInvalidInput
+		return nil, opErr
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	query := r.db.WithContext(ctx).
+		Table("agent_artifacts").
+		Joins("JOIN agent_runs ON agent_runs.id = agent_artifacts.run_id").
+		Joins("LEFT JOIN agent_turns ON agent_turns.id = agent_runs.turn_id").
+		Joins("LEFT JOIN agent_sessions ON agent_sessions.id = agent_runs.session_id").
+		Where("(agent_turns.user_id = ? OR agent_sessions.user_id = ?)", userID, userID)
+	if artifactType = strings.TrimSpace(artifactType); artifactType != "" {
+		query = query.Where("agent_artifacts.artifact_type = ?", artifactType)
+	}
+	var models []agentArtifactModel
+	if err := query.Select("agent_artifacts.*").Order("agent_artifacts.created_at DESC, agent_artifacts.id DESC").Offset(offset).Limit(limit).Find(&models).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return nil, opErr
+	}
+	artifacts := make([]domain.AgentArtifact, 0, len(models))
+	for _, model := range models {
+		artifact, err := normalizeAgentArtifact(agentArtifactModelToDomain(model))
+		if err != nil {
+			opErr = err
+			return nil, err
+		}
+		// 列表只需元数据，不返回完整正文。
+		artifact.Content = ""
+		artifacts = append(artifacts, artifact)
+	}
+	return artifacts, nil
+}
+
+// GetAgentArtifactForUser 读取用户可访问的单个产物完整内容，用于 note_export_markdown 的 get 动作。
+func (r *AgentRepository) GetAgentArtifactForUser(ctx context.Context, userID int64, artifactID int64) (domain.AgentArtifact, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.agent_artifact.get", "select", "agent_artifacts")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if userID < 1 || artifactID < 1 {
+		opErr = domain.ErrInvalidInput
+		return domain.AgentArtifact{}, opErr
+	}
+	var model agentArtifactModel
+	err := r.db.WithContext(ctx).
+		Table("agent_artifacts").
+		Joins("JOIN agent_runs ON agent_runs.id = agent_artifacts.run_id").
+		Joins("LEFT JOIN agent_turns ON agent_turns.id = agent_runs.turn_id").
+		Joins("LEFT JOIN agent_sessions ON agent_sessions.id = agent_runs.session_id").
+		Where("agent_artifacts.id = ? AND (agent_turns.user_id = ? OR agent_sessions.user_id = ?)", artifactID, userID, userID).
+		Select("agent_artifacts.*").
+		First(&model).Error
+	if err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.AgentArtifact{}, opErr
+	}
+	artifact, err := normalizeAgentArtifact(agentArtifactModelToDomain(model))
+	if err != nil {
+		opErr = err
+		return domain.AgentArtifact{}, err
+	}
+	return artifact, nil
+}
+
 var agentRunUpdateColumns = []string{
 	"Status",
 	"TaskPacket",

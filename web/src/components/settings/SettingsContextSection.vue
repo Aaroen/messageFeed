@@ -202,6 +202,7 @@ defineExpose({ refresh })
           <div>
             <div class="settings-binding-row__title">
               {{ session.title || `Session ${session.id}` }}
+              <span v-if="session.is_primary" class="settings-status-pill">主会话</span>
               <span v-if="session.active_for_account" class="settings-status-pill settings-status-pill--ok">当前</span>
             </div>
             <div class="settings-binding-row__meta">ID {{ session.id }} / 原文 {{ session.stats.transcript_count }} / 索引 {{ session.stats.archive_index_count }} / 召回 {{ session.stats.recall_count }}</div>
@@ -212,7 +213,7 @@ defineExpose({ refresh })
             <button class="settings-action-button" type="button" :disabled="agentSessionActionID === session.id || session.active_for_account" @click="selectCurrentAgentSession(session.id)">设为当前</button>
             <button class="settings-action-button" type="button" :disabled="agentSessionActionID === session.id" @click="rebuildAgentContext(session.id)">重建索引</button>
             <button class="settings-action-button" type="button" :disabled="agentSessionActionID === session.id" @click="clearAgentContext(session.id)">清空上下文</button>
-            <button class="settings-action-button" type="button" :disabled="agentSessionActionID === session.id" @click="prepareDeleteAgentSession(session.id)">删除</button>
+            <button v-if="!session.is_primary" class="settings-action-button" type="button" :disabled="agentSessionActionID === session.id" @click="prepareDeleteAgentSession(session.id)">删除</button>
           </div>
         </div>
         <div v-if="!agentSessions.length" class="settings-panel__meta">暂无 agent session</div>

@@ -31,6 +31,7 @@ export interface AgentSession {
   channel_session_key: string
   status: string
   title: string
+  is_primary: boolean
   active_for_account: boolean
   context_initialized_at?: string
   context_rebuild_started_at?: string
@@ -735,8 +736,7 @@ export async function deleteAgentSession(id: number, input: { current_password: 
   return response.data.data
 }
 
-export async function listAgentTranscripts(id: number, input: { before_entry_id?: number; limit?: number } = {}) {
-  const response = await apiClient.get<APIEnvelope<{ entries: AgentTranscriptEntry[] }>>(
+export async function listAgentTranscripts(id: number, input: { before_entry_id?: number; limit?: number } = {}) {  const response = await apiClient.get<APIEnvelope<{ entries: AgentTranscriptEntry[] }>>(
     `/api/v1/agent/sessions/${id}/transcripts`,
     { params: input },
   )
@@ -918,6 +918,49 @@ export async function getAgentUsageStats(input: { range?: '24h' | '7d' | '30d'; 
   const response = await apiClient.get<APIEnvelope<AgentUsageStats>>(
     '/api/v1/agent/usage/stats',
     { params: input },
+  )
+  return response.data.data
+}
+
+export interface AgentMemoryBlock {
+  id: number
+  memory_kind: string
+  title: string
+  content: string
+  summary: string
+  evidence_refs: string[]
+  confidence: number
+  importance: number
+  status: string
+  version: number
+  created_at: string
+  updated_at: string
+}
+
+export interface AgentMemoryBlockListResult {
+  memories: AgentMemoryBlock[]
+}
+
+export async function listAgentMemories(input: { query?: string; limit?: number; offset?: number } = {}) {
+  const response = await apiClient.get<APIEnvelope<AgentMemoryBlockListResult>>('/api/v1/agent/memories', {
+    params: input,
+  })
+  return response.data.data.memories
+}
+
+export async function createAgentMemory(input: {
+  memory_kind?: string
+  title?: string
+  content: string
+  importance?: number
+}) {
+  const response = await apiClient.post<APIEnvelope<AgentMemoryBlock>>('/api/v1/agent/memories', input)
+  return response.data.data
+}
+
+export async function deleteAgentMemory(id: number) {
+  const response = await apiClient.delete<APIEnvelope<{ deleted_memory_id: number }>>(
+    `/api/v1/agent/memories/${id}`,
   )
   return response.data.data
 }

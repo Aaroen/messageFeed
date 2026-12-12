@@ -3,8 +3,8 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -43,6 +43,9 @@ type agentSessionService interface {
 	GetFactIndexStats(ctx context.Context, auth service.CurrentAuth) (service.AgentFactIndexStatsResult, error)
 	PreviewFactRecall(ctx context.Context, auth service.CurrentAuth, input service.AgentFactRecallPreviewInput) (service.AgentFactRecallPreviewResult, error)
 	GetTraceBundle(ctx context.Context, auth service.CurrentAuth, query service.AgentTraceQuery) (service.AgentTraceBundleResult, error)
+	ListMemoryBlocks(ctx context.Context, auth service.CurrentAuth, query string, limit int, offset int) (service.AgentMemoryBlockListResult, error)
+	CreateMemoryBlock(ctx context.Context, auth service.CurrentAuth, input service.AgentMemoryBlockCreateInput) (service.AgentMemoryBlockResponse, error)
+	DeleteMemoryBlock(ctx context.Context, auth service.CurrentAuth, blockID int64) error
 }
 
 type authPasswordVerifier interface {
@@ -114,6 +117,9 @@ func registerAgentSessionRoutes(router *gin.RouterGroup, sessionService agentSes
 	agent.GET("/progress", handler.progress)
 	agent.GET("/progress/stream", handler.progressStream)
 	agent.GET("/memory-candidates", handler.memoryCandidates)
+	agent.GET("/memories", handler.memoryBlocks)
+	agent.POST("/memories", handler.createMemoryBlock)
+	agent.DELETE("/memories/:memory_id", handler.deleteMemoryBlock)
 	agent.POST("/memory-candidates/:candidate_id/apply", handler.applyMemoryCandidate)
 	agent.POST("/memory-candidates/:candidate_id/reject", handler.rejectMemoryCandidate)
 	agent.POST("/memory-candidates/:candidate_id/revoke", handler.revokeMemoryCandidate)
@@ -688,6 +694,56 @@ func (h agentSessionHandler) memoryCandidates(c *gin.Context) {
 		return
 	}
 	Success(c, result)
+}
+
+func (h agentSessionHandler) memoryBlocks(c *gin.Context) {
+	if h.service == nil {
+		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "agent session service unavailable")
+		return
+	}
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	result, err := h.service.ListMemoryBlocks(c.Request.Context(), currentAuth(c), c.Query("query"), limit, offset)
+	if err != nil {
+		RenderError(c, err, "load memory blocks failed")
+		return
+	}
+	Success(c, result)
+}
+
+func (h agentSessionHandler) createMemoryBlock(c *gin.Context) {
+	if h.service == nil {
+		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "agent session service unavailable")
+		return
+	}
+	var request service.AgentMemoryBlockCreateInput
+	if err := c.ShouldBindJSON(&request); err != nil {
+		Error(c, http.StatusBadRequest, http.StatusBadRequest, "invalid memory payload")
+		return
+	}
+	result, err := h.service.CreateMemoryBlock(c.Request.Context(), currentAuth(c), request)
+	if err != nil {
+		RenderError(c, err, "create memory block failed")
+		return
+	}
+	Success(c, result)
+}
+
+func (h agentSessionHandler) deleteMemoryBlock(c *gin.Context) {
+	if h.service == nil {
+		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "agent session service unavailable")
+		return
+	}
+	memoryID, err := strconv.ParseInt(c.Param("memory_id"), 10, 64)
+	if err != nil || memoryID < 1 {
+		Error(c, http.StatusBadRequest, http.StatusBadRequest, "invalid memory id")
+		return
+	}
+	if err := h.service.DeleteMemoryBlock(c.Request.Context(), currentAuth(c), memoryID); err != nil {
+		RenderError(c, err, "delete memory block failed")
+		return
+	}
+	Success(c, map[string]any{"deleted_memory_id": memoryID})
 }
 
 func (h agentSessionHandler) applyMemoryCandidate(c *gin.Context) {

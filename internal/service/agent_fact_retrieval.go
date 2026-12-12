@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"messagefeed/internal/agent"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/llm"
@@ -12,6 +13,9 @@ import (
 	"strings"
 	"time"
 )
+
+// queryEmbeddingTimeout 限制查询向量化的等待时长，超时即降级为全文召回，避免阻塞对话链路。
+const queryEmbeddingTimeout = 5 * time.Second
 
 type agentFactRetriever struct {
 	repository     AgentConversationRepository
@@ -140,7 +144,9 @@ func (r *agentFactRetriever) Recall(ctx context.Context, plan domain.AgentFactRe
 		} else {
 			embeddingStartedAt := time.Now()
 			trace.EmbeddingAttempted = true
-			response, err := r.embedding.Embed(ctx, llm.EmbeddingRequest{Input: []string{plan.Query}, Operation: "query_embedding"})
+			embedCtx, cancelEmbed := context.WithTimeout(ctx, queryEmbeddingTimeout)
+			response, err := r.embedding.Embed(embedCtx, llm.EmbeddingRequest{Input: []string{plan.Query}, Operation: "query_embedding"})
+			cancelEmbed()
 			trace.EmbeddingMS = time.Since(embeddingStartedAt).Milliseconds()
 			if err != nil {
 				diagnostics.QueryEmbeddingStatus = "failed"
@@ -151,6 +157,12 @@ func (r *agentFactRetriever) Recall(ctx context.Context, plan domain.AgentFactRe
 				if plan.Mode == domain.AgentFactRecallModeSemantic {
 					return domain.AgentFactRecallResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_fact_query_embedding_failed", "query embedding failed", "service.agent_fact_retrieval.recall", true, err)
 				}
+				slog.Warn("query embedding failed, degrade to full-text recall",
+					"user_id", plan.UserID,
+					"session_id", plan.SessionID,
+					"mode", string(plan.Mode),
+					"elapsed_ms", trace.EmbeddingMS,
+					"error", err)
 			} else if len(response.Embeddings) == 0 {
 				diagnostics.QueryEmbeddingStatus = "empty"
 				diagnostics.QueryEmbeddingModel = strings.TrimSpace(response.Model)
@@ -162,6 +174,7 @@ func (r *agentFactRetriever) Recall(ctx context.Context, plan domain.AgentFactRe
 				if plan.Mode == domain.AgentFactRecallModeSemantic {
 					return domain.AgentFactRecallResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_fact_query_embedding_empty", diagnostics.VectorError, "service.agent_fact_retrieval.recall", true, nil)
 				}
+				slog.Warn("query embedding returned no vectors, degrade to full-text recall", "user_id", plan.UserID, "mode", string(plan.Mode))
 			} else {
 				queryVector := response.Embeddings[0]
 				diagnostics.QueryEmbeddingStatus = "ready"

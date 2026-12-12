@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log/slog"
 	"messagefeed/internal/agent"
 	"messagefeed/internal/agent/timeintent"
 	"messagefeed/internal/domain"
@@ -452,7 +453,7 @@ func (e agentP0CapabilityExecutor) queryRecentItems(ctx context.Context, input a
 		SourceID:      query.SourceID,
 		IsRead:        query.IsRead,
 		Limit:         50,
-		Offset:        0,
+		Offset:        query.Offset,
 		IncludeHidden: false,
 		Order:         string(domain.ItemSortOrderDesc),
 	})
@@ -502,7 +503,7 @@ func (e agentP0CapabilityExecutor) querySourceLatestItems(ctx context.Context, i
 		SourceID:      source.ID,
 		IsRead:        query.IsRead,
 		Limit:         50,
-		Offset:        0,
+		Offset:        query.Offset,
 		IncludeHidden: false,
 		Order:         string(domain.ItemSortOrderDesc),
 	})
@@ -548,8 +549,11 @@ type agentItemToolArgs struct {
 	SourceID   int64  `json:"source_id"`
 	SourceName string `json:"source_name"`
 	TimeHint   string `json:"time_hint"`
+	Hours      int    `json:"hours"`
+	Category   string `json:"category"`
 	IsRead     *bool  `json:"is_read"`
 	Limit      int    `json:"limit"`
+	Offset     int    `json:"offset"`
 }
 
 func parseAgentItemToolArgs(raw string) agentItemToolArgs {
@@ -594,27 +598,50 @@ func (e agentP0CapabilityExecutor) resolveItemSource(ctx context.Context, userID
 }
 
 type agentItemQuery struct {
-	SourceID   int64
-	SourceName string
-	Keyword    string
-	IsRead     *bool
-	TimeRange  conversationHistoryTimeRange
-	Limit      int
+	SourceID          int64
+	SourceName        string
+	Keyword           string
+	Category          string
+	categorySourceIDs []int64
+	IsRead            *bool
+	TimeRange         conversationHistoryTimeRange
+	Limit             int
+	Offset            int
 }
 
 func (e agentP0CapabilityExecutor) parseItemQuery(ctx context.Context, userID int64, args agentItemToolArgs, defaultLimit int) (agentItemQuery, error) {
 	query := agentItemQuery{
-		Keyword: strings.TrimSpace(firstNonEmptyString(args.Query, args.Keyword)),
-		IsRead:  args.IsRead,
-		Limit:   args.Limit,
+		Keyword:  strings.TrimSpace(firstNonEmptyString(args.Query, args.Keyword)),
+		Category: strings.TrimSpace(args.Category),
+		IsRead:   args.IsRead,
+		Limit:    args.Limit,
+		Offset:   args.Offset,
 	}
 	if query.Limit <= 0 {
 		query.Limit = defaultLimit
 	}
-	if query.Limit > 20 {
-		query.Limit = 20
+	if query.Limit > 50 {
+		query.Limit = 50
+	}
+	if query.Offset < 0 {
+		query.Offset = 0
 	}
 	query.TimeRange = parseConversationHistoryTimeRange("", args.TimeHint, e.currentTime())
+	if args.Hours > 0 {
+		// hours 与 time_hint 同时给出时取更窄的时间窗口。
+		hoursAfter := e.currentTime().Add(-time.Duration(args.Hours) * time.Hour)
+		hoursBefore := e.currentTime()
+		if !query.TimeRange.Valid || query.TimeRange.After == nil || hoursAfter.After(*query.TimeRange.After) {
+			query.TimeRange = conversationHistoryTimeRange{Valid: true, After: &hoursAfter, Before: &hoursBefore}
+		}
+	}
+	if len(query.Category) > 0 && e.sourceProvider != nil {
+		sourceIDs, err := e.sourceIDsByCategory(ctx, userID, query.Category)
+		if err != nil {
+			return query, err
+		}
+		query.categorySourceIDs = sourceIDs
+	}
 	if e.sourceProvider != nil && (args.SourceID > 0 || strings.TrimSpace(args.SourceName) != "") {
 		source, found, err := e.resolveItemSource(ctx, userID, args)
 		if err != nil {
@@ -628,10 +655,32 @@ func (e agentP0CapabilityExecutor) parseItemQuery(ctx context.Context, userID in
 	return query, nil
 }
 
+// sourceIDsByCategory 按订阅源分类标签筛选来源 ID。
+func (e agentP0CapabilityExecutor) sourceIDsByCategory(ctx context.Context, userID int64, category string) ([]int64, error) {
+	sources, err := e.sourceProvider.ListSources(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	target := strings.ToLower(strings.TrimSpace(category))
+	ids := make([]int64, 0, len(sources))
+	for _, source := range sources {
+		for _, tag := range source.Tags {
+			if strings.ToLower(strings.TrimSpace(tag)) == target {
+				ids = append(ids, source.ID)
+				break
+			}
+		}
+	}
+	return ids, nil
+}
+
 func filterAgentItems(items []domain.Item, query agentItemQuery) []domain.Item {
 	filtered := make([]domain.Item, 0, len(items))
 	keyword := strings.ToLower(strings.TrimSpace(query.Keyword))
 	for _, item := range items {
+		if len(query.categorySourceIDs) > 0 && !containsInt64(query.categorySourceIDs, item.SourceID) {
+			continue
+		}
 		if query.TimeRange.Valid {
 			itemTime := item.PublishedAt
 			if itemTime == nil {
@@ -672,6 +721,12 @@ func formatItemQuerySummary(query agentItemQuery) string {
 	if query.TimeRange.Valid {
 		parts = append(parts, "time_range="+query.TimeRange.After.UTC().Format(time.RFC3339)+"/"+query.TimeRange.Before.UTC().Format(time.RFC3339))
 	}
+	if query.Category != "" {
+		parts = append(parts, "category="+query.Category)
+	}
+	if query.Offset > 0 {
+		parts = append(parts, fmt.Sprintf("offset=%d", query.Offset))
+	}
 	if len(parts) == 0 {
 		return "none"
 	}
@@ -686,6 +741,12 @@ func (e agentP0CapabilityExecutor) currentTime() time.Time {
 }
 
 type conversationHistoryToolArgs struct {
+	Action        string `json:"action"`
+	MemoryID      int64  `json:"memory_id"`
+	MemoryKind    string `json:"memory_kind"`
+	Title         string `json:"title"`
+	Content       string `json:"content"`
+	Importance    int    `json:"importance"`
 	Query         string `json:"query"`
 	Keyword       string `json:"keyword"`
 	TimeHint      string `json:"time_hint"`
@@ -693,9 +754,9 @@ type conversationHistoryToolArgs struct {
 	Mode          string `json:"mode"`
 	Order         string `json:"order"`
 	Limit         int    `json:"limit"`
+	Offset        int    `json:"offset"`
 	BeforeEntryID int64  `json:"before_entry_id"`
 	AfterEntryID  int64  `json:"after_entry_id"`
-	Offset        int    `json:"offset"`
 }
 
 type scheduleMessageToolArgs struct {
@@ -917,12 +978,244 @@ func (e agentP0CapabilityExecutor) queryConversationHistory(ctx context.Context,
 	return agent.NewMCPTextCallToolResult(content, false, observation), nil
 }
 
+// agentMemoryBlockStore 是 memory_recall 的 list/save/delete 动作所需的长期记忆条目存储能力。
+type agentMemoryBlockStore interface {
+	ListAgentMemoryBlocks(ctx context.Context, options domain.AgentMemoryBlockQueryOptions) ([]domain.AgentMemoryBlock, error)
+	CreateAgentMemoryBlock(ctx context.Context, block domain.AgentMemoryBlock) (domain.AgentMemoryBlock, error)
+	RevokeAgentMemoryBlock(ctx context.Context, userID int64, blockID int64, now time.Time) (domain.AgentMemoryBlock, error)
+}
+
+func (e agentP0CapabilityExecutor) memoryBlockStore() (agentMemoryBlockStore, bool) {
+	if e.repository == nil {
+		return nil, false
+	}
+	store, ok := any(e.repository).(agentMemoryBlockStore)
+	return store, ok
+}
+
+func (e agentP0CapabilityExecutor) memoryList(ctx context.Context, input agent.MCPCallToolInput, args conversationHistoryToolArgs, observation agent.CapabilityObservation) (agent.MCPCallToolResult, error) {
+	store, ok := e.memoryBlockStore()
+	if !ok {
+		observation.Status = "failed"
+		observation.Summary = "memory block store is unavailable"
+		return agent.NewMCPTextCallToolResult("长期记忆存储当前不可用。", true, observation), nil
+	}
+	limit := args.Limit
+	if limit <= 0 {
+		limit = 12
+	}
+	if limit > 12 {
+		limit = 12
+	}
+	offset := args.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	blocks, err := store.ListAgentMemoryBlocks(ctx, domain.AgentMemoryBlockQueryOptions{
+		UserID:   input.UserID,
+		Statuses: []domain.AgentMemoryBlockStatus{domain.AgentMemoryBlockActive},
+		Query:    firstNonEmptyString(args.Query, args.Keyword),
+		Limit:    limit,
+		Offset:   offset,
+		ReadOnly: true,
+	})
+	if err != nil {
+		observation.Status = "failed"
+		observation.Summary = "list memory blocks failed"
+		return agent.NewMCPTextCallToolResult("读取长期记忆失败："+err.Error(), true, observation), nil
+	}
+	if len(blocks) == 0 {
+		observation.Status = "empty"
+		observation.Summary = "no memory blocks"
+		return agent.NewMCPTextCallToolResult("当前没有长期记忆条目。", false, observation), nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "当前共有 %d 条长期记忆（本次返回 %d 条）：\n", len(blocks), len(blocks))
+	for _, block := range blocks {
+		fmt.Fprintf(&b, "- #%d [%s] %s（importance=%d，version=%d）\n  %s\n", block.ID, string(block.MemoryKind), block.Title, block.Importance, block.Version, safeSummary(block.Content, 400))
+	}
+	observation.Status = "succeeded"
+	observation.Summary = fmt.Sprintf("listed %d memory blocks", len(blocks))
+	return agent.NewMCPTextCallToolResult(b.String(), false, observation), nil
+}
+
+func (e agentP0CapabilityExecutor) memorySave(ctx context.Context, input agent.MCPCallToolInput, args conversationHistoryToolArgs, observation agent.CapabilityObservation) (agent.MCPCallToolResult, error) {
+	content := strings.TrimSpace(args.Content)
+	if content == "" {
+		observation.Status = "failed"
+		observation.Summary = "memory content is required"
+		return agent.NewMCPTextCallToolResult("save 动作必须提供 content。", true, observation), nil
+	}
+	store, ok := e.memoryBlockStore()
+	if !ok {
+		observation.Status = "failed"
+		observation.Summary = "memory block store is unavailable"
+		return agent.NewMCPTextCallToolResult("长期记忆存储当前不可用。", true, observation), nil
+	}
+	kind := domain.AgentMemoryKind(strings.TrimSpace(args.MemoryKind))
+	if !kind.Valid() {
+		kind = domain.AgentMemoryKindPreference
+	}
+	importance := args.Importance
+	if importance <= 0 {
+		importance = 50
+	}
+	if importance > 100 {
+		importance = 100
+	}
+	now := e.currentTime()
+	block, err := store.CreateAgentMemoryBlock(ctx, domain.AgentMemoryBlock{
+		UserID:     input.UserID,
+		MemoryKind: kind,
+		Title:      firstNonEmptyString(args.Title, safeSummary(content, 60)),
+		Content:    content,
+		Summary:    safeSummary(content, 160),
+		Confidence: 0.9,
+		Importance: importance,
+		Status:     domain.AgentMemoryBlockActive,
+		Version:    1,
+		Metadata: domain.AgentJSON{
+			"source":         "memory_recall_tool",
+			"session_id":     input.SessionID,
+			"turn_id":        input.TurnID,
+			"tool_call_id":   input.CallID,
+			"embedding_sync": "async",
+		},
+		CreatedAt: now,
+		UpdatedAt: now,
+	})
+	if err != nil {
+		observation.Status = "failed"
+		observation.Summary = "create memory block failed"
+		return agent.NewMCPTextCallToolResult("写入长期记忆失败："+err.Error(), true, observation), nil
+	}
+	e.embedMemoryBlockAsync(block)
+	observation.Status = "succeeded"
+	observation.Summary = fmt.Sprintf("created memory block %d", block.ID)
+	return agent.NewMCPTextCallToolResult(fmt.Sprintf("已写入长期记忆 #%d「%s」，向量化将在后台异步完成。", block.ID, block.Title), false, observation), nil
+}
+
+// embedMemoryBlockAsync 把新增的长期记忆同步进事实索引后异步排队生成向量；失败不影响写入结果。
+func (e agentP0CapabilityExecutor) embedMemoryBlockAsync(block domain.AgentMemoryBlock) {
+	if e.repository == nil || block.ID < 1 || block.UserID < 1 {
+		return
+	}
+	store, ok := any(e.repository).(agentFactEmbeddingJobStore)
+	if !ok {
+		return
+	}
+	canonicalRef := fmt.Sprintf("memory_block:%d", block.ID)
+	fact := domain.AgentFactArchiveIndex{
+		CanonicalRef:    canonicalRef,
+		FactType:        domain.AgentFactTypeMemoryChunk,
+		FactID:          block.ID,
+		UserID:          block.UserID,
+		MemoryKind:      block.MemoryKind,
+		Topics:          []string{"memory_block", string(block.MemoryKind)},
+		Keywords:        memoryBlockKeywords(block),
+		Entities:        memoryBlockKeywords(block),
+		SummaryForIndex: safeSummary(block.Content, 320),
+		ContextualText:  strings.TrimSpace(block.Title + "\n" + block.Content),
+		Importance:      block.Importance,
+		Confidence:      block.Confidence,
+		SourceRefs:      []string{canonicalRef},
+		IndexStatus:     domain.AgentFactIndexStatusReady,
+		RiskLevel:       domain.AgentMemoryRiskLow,
+		Metadata: domain.AgentJSON{
+			"source":           "memory_recall_tool",
+			"memory_block_id":  block.ID,
+			"indexer_version":  "fact_indexer_v1",
+			"embedding_reason": "memory_block_save",
+		},
+		CreatedAt: block.CreatedAt,
+		UpdatedAt: e.currentTime(),
+	}
+	if _, err := e.repository.UpsertAgentFactArchiveIndex(context.Background(), fact); err != nil {
+		slog.Warn("upsert memory block fact index failed", "memory_block_id", block.ID, "error", err)
+		return
+	}
+	_, err := store.CreateAgentFactIndexJob(context.Background(), domain.AgentFactIndexJob{
+		JobType: domain.AgentFactIndexJobEmbed,
+		Scope: domain.AgentJSON{
+			"user_id":         block.UserID,
+			"canonical_refs":  []string{canonicalRef},
+			"reason":          "memory_block_save",
+			"embedding_model": e.factEmbeddingModel(),
+		},
+		Status:    domain.AgentFactIndexJobPending,
+		CreatedAt: e.currentTime(),
+		UpdatedAt: e.currentTime(),
+	})
+	if err != nil {
+		slog.Warn("enqueue memory block embedding job failed", "memory_block_id", block.ID, "error", err)
+	}
+}
+
+func (e agentP0CapabilityExecutor) factEmbeddingModel() string {
+	if e.factRetriever == nil {
+		return ""
+	}
+	return e.factRetriever.embeddingModel
+}
+
+func memoryBlockKeywords(block domain.AgentMemoryBlock) []string {
+	fields := strings.Fields(block.Title + " " + block.Content)
+	keywords := make([]string, 0, len(fields))
+	seen := map[string]struct{}{}
+	for _, field := range fields {
+		trimmed := strings.TrimSpace(strings.ToLower(field))
+		if len([]rune(trimmed)) < 2 {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		keywords = append(keywords, trimmed)
+		if len(keywords) >= 24 {
+			break
+		}
+	}
+	return keywords
+}
+
+func (e agentP0CapabilityExecutor) memoryDelete(ctx context.Context, input agent.MCPCallToolInput, args conversationHistoryToolArgs, observation agent.CapabilityObservation) (agent.MCPCallToolResult, error) {
+	if args.MemoryID < 1 {
+		observation.Status = "failed"
+		observation.Summary = "memory_id is required"
+		return agent.NewMCPTextCallToolResult("delete 动作必须提供 memory_id。", true, observation), nil
+	}
+	store, ok := e.memoryBlockStore()
+	if !ok {
+		observation.Status = "failed"
+		observation.Summary = "memory block store is unavailable"
+		return agent.NewMCPTextCallToolResult("长期记忆存储当前不可用。", true, observation), nil
+	}
+	block, err := store.RevokeAgentMemoryBlock(ctx, input.UserID, args.MemoryID, e.currentTime())
+	if err != nil {
+		observation.Status = "failed"
+		observation.Summary = "revoke memory block failed"
+		return agent.NewMCPTextCallToolResult("删除长期记忆失败："+err.Error(), true, observation), nil
+	}
+	observation.Status = "succeeded"
+	observation.Summary = fmt.Sprintf("revoked memory block %d", block.ID)
+	return agent.NewMCPTextCallToolResult(fmt.Sprintf("已删除长期记忆 #%d「%s」。", block.ID, block.Title), false, observation), nil
+}
+
 func (e agentP0CapabilityExecutor) memoryFactRecall(ctx context.Context, input agent.MCPCallToolInput) (agent.MCPCallToolResult, error) {
 	observation := agent.CapabilityObservation{
 		Capability: input.Capability.Key,
 		Decision:   string(agent.PolicyDecisionAllow),
 	}
 	args := parseConversationHistoryToolArgs(input.RawArguments)
+	switch strings.ToLower(strings.TrimSpace(args.Action)) {
+	case "list":
+		return e.memoryList(ctx, input, args, observation)
+	case "save":
+		return e.memorySave(ctx, input, args, observation)
+	case "delete":
+		return e.memoryDelete(ctx, input, args, observation)
+	}
 	query := firstNonEmptyString(args.Query, args.Keyword, input.Message)
 	limit := args.Limit
 	if limit <= 0 {

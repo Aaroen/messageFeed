@@ -145,3 +145,59 @@ func TestPhase4WriteApprovalsAndMarkdownExport(t *testing.T) {
 		}
 	})
 }
+
+func TestExecuteItemFavoriteListUsesFavoriteFilter(test *testing.T) {
+	var seen ListItemsInput
+	svc := &AgentConversationService{
+		recentItems: agentItemListRecorder{onList: func(input ListItemsInput) {
+			seen = input
+		}},
+	}
+	result, err := svc.executeItemFavoriteApproval(context.Background(), ExecuteInternalToolInput{UserID: 7}, `{"action":"list","limit":5,"offset":3}`)
+	if err != nil {
+		test.Fatalf("item_favorite list error: %v", err)
+	}
+	if !result.OK {
+		test.Fatalf("expected OK, got %+v", result)
+	}
+	if seen.IsFavorite == nil || !*seen.IsFavorite {
+		test.Fatalf("expected favorites-only filter, got %+v", seen.IsFavorite)
+	}
+	if seen.UserID != 7 || seen.Limit != 5 || seen.Offset != 3 {
+		test.Fatalf("unexpected list input: %+v", seen)
+	}
+	if !strings.Contains(result.Content, "当前收藏共") {
+		test.Fatalf("unexpected content: %s", result.Content)
+	}
+}
+
+type agentItemListRecorder struct {
+	onList func(input ListItemsInput)
+}
+
+func (r agentItemListRecorder) ListItems(_ context.Context, input ListItemsInput) (ListItemsResult, error) {
+	if r.onList != nil {
+		r.onList(input)
+	}
+	return ListItemsResult{
+		Items:  []domain.Item{{ID: 11, Title: "收藏的文章", SourceName: "示例来源", URL: "https://example.com/a"}},
+		Total:  1,
+		Limit:  input.Limit,
+		Offset: input.Offset,
+	}, nil
+}
+
+func TestNormalizeProactiveSkillNameAcceptsCustomSlug(test *testing.T) {
+	cases := map[string]string{
+		"intel-triage":   "intel-triage",
+		"daily-digest":   "daily-digest",
+		"":               "proactive-watch",
+		"Bad Name":       "proactive-watch",
+		"custom-watch-2": "custom-watch-2",
+	}
+	for input, want := range cases {
+		if got := normalizeProactiveSkillName(input, domain.AgentProactiveRuleTypeTopicWatch); got != want {
+			test.Fatalf("normalizeProactiveSkillName(%q) = %q, want %q", input, got, want)
+		}
+	}
+}

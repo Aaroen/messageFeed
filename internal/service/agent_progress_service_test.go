@@ -549,6 +549,10 @@ func (r *fakeAgentProgressRepository) ApplyAgentMemoryCandidate(context.Context,
 	return domain.AgentMemoryBlock{}, nil
 }
 
+func (r *fakeAgentProgressRepository) ListAgentMemoryBlocks(_ context.Context, _ domain.AgentMemoryBlockQueryOptions) ([]domain.AgentMemoryBlock, error) {
+	return nil, nil
+}
+
 func (r *fakeAgentProgressRepository) ListAgentTraceEvents(_ context.Context, options domain.AgentTraceEventListOptions) ([]domain.AgentTraceEvent, error) {
 	events := make([]domain.AgentTraceEvent, 0, len(r.traceEvents))
 	for _, event := range r.traceEvents {

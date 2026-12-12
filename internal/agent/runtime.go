@@ -121,6 +121,19 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 					"minimum":     1,
 					"maximum":     20,
 				},
+				"offset": map[string]any{
+					"type":        "integer",
+					"description": "分页偏移量，默认为 0。",
+					"minimum":     0,
+				},
+				"before_entry_id": map[string]any{
+					"type":        "integer",
+					"description": "只返回该 transcript 条目之前的内容（向前翻页）。",
+				},
+				"after_entry_id": map[string]any{
+					"type":        "integer",
+					"description": "只返回该 transcript 条目之后的内容（向后翻页）。",
+				},
 			},
 		},
 	})
@@ -135,6 +148,34 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
+				"action": map[string]any{
+					"type":        "string",
+					"enum":        []string{"recall", "list", "save", "delete"},
+					"description": "recall 语义召回（默认）；list 列出长期记忆条目；save 新增一条长期记忆；delete 删除指定记忆。",
+				},
+				"memory_id": map[string]any{
+					"type":        "integer",
+					"description": "delete 时必填的长期记忆条目 ID。",
+					"minimum":     1,
+				},
+				"memory_kind": map[string]any{
+					"type":        "string",
+					"description": "save 时的记忆类别，默认 preference。",
+				},
+				"title": map[string]any{
+					"type":        "string",
+					"description": "save 时的简短标题。",
+				},
+				"content": map[string]any{
+					"type":        "string",
+					"description": "save 时的记忆正文，应完整描述需要长期保留的事实。",
+				},
+				"importance": map[string]any{
+					"type":        "integer",
+					"description": "save 时的重要性 0-100，默认 50。",
+					"minimum":     0,
+					"maximum":     100,
+				},
 				"mode": map[string]any{
 					"type":        "string",
 					"description": "召回模式，默认 hybrid。",
@@ -142,16 +183,20 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 				},
 				"query": map[string]any{
 					"type":        "string",
-					"description": "用于长期事实索引召回的自然语言查询。",
+					"description": "用于长期事实索引召回的自然语言查询；list 时作为可选关键词过滤。",
 				},
 				"limit": map[string]any{
 					"type":        "integer",
-					"description": "返回证据片段数量，默认 8，最大 12。",
+					"description": "返回片段或条目数量，默认 8，最大 12。",
 					"minimum":     1,
 					"maximum":     12,
 				},
+				"offset": map[string]any{
+					"type":        "integer",
+					"description": "list 时的分页偏移量。",
+					"minimum":     0,
+				},
 			},
-			"required": []string{"query"},
 		},
 	})
 	registry.Register(Capability{
@@ -300,44 +345,26 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 	registry.Register(Capability{
 		Key:         "agent.proactive_rules",
 		Name:        "管理主动推送规则",
-		Description: "查看、创建、启停、删除或立即运行当前用户的主动定时或关键词事件推送规则。",
+		Description: "查看、创建、修改、启停、删除或立即运行当前用户的主动定时或关键词事件推送规则。",
 		Mode:        CapabilityModeCore,
-		Risk:        CapabilityRiskLow,
+		Risk:        CapabilityRiskMedium,
 		DataDomain:  "agent_proactive",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"action":           map[string]any{"type": "string", "enum": []string{"list", "create", "toggle", "delete", "run_now"}},
-				"rule_id":          map[string]any{"type": "integer"},
+				"action":           map[string]any{"type": "string", "enum": []string{"list", "create", "update", "toggle", "delete", "run_now"}},
+				"rule_id":          map[string]any{"type": "integer", "description": "规则 ID，update/toggle/delete/run_now 必填。"},
 				"name":             map[string]any{"type": "string"},
 				"rule_type":        map[string]any{"type": "string", "enum": []string{"daily_digest", "topic_watch", "custom_prompt"}},
 				"trigger_kind":     map[string]any{"type": "string", "enum": []string{"schedule", "event"}},
-				"skill_name":       map[string]any{"type": "string", "enum": []string{"daily-digest", "proactive-watch"}},
+				"skill_name":       map[string]any{"type": "string", "description": "关联执行的 Skill 名称，例如 daily-digest、proactive-watch、intel-triage。"},
 				"schedule_cron":    map[string]any{"type": "string"},
 				"timezone":         map[string]any{"type": "string"},
 				"prompt_template":  map[string]any{"type": "string"},
-				"keywords":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"keywords":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "事件盯盘关键词列表；传空数组表示清空。"},
+				"target_channel":   map[string]any{"type": "string", "description": "目标 Slack 频道 ID；传空字符串表示清空自动解析。"},
 				"cooldown_minutes": map[string]any{"type": "integer"},
 				"enabled":          map[string]any{"type": "boolean"},
-			},
-			"required": []string{"action"},
-		},
-	})
-	registry.Register(Capability{
-		Key:         "source.manage_subscription",
-		Name:        "管理订阅源",
-		Description: "新增 RSS 订阅源或启用/停用现有订阅源（需用户在审批页面确认后才实际执行）。",
-		Mode:        CapabilityModeCore,
-		Risk:        CapabilityRiskMedium,
-		DataDomain:  "local_feed",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"action":    map[string]any{"type": "string", "enum": []string{"add", "enable", "disable"}},
-				"url":       map[string]any{"type": "string"},
-				"source_id": map[string]any{"type": "integer"},
-				"name":      map[string]any{"type": "string"},
-				"category":  map[string]any{"type": "string"},
 			},
 			"required": []string{"action"},
 		},
@@ -362,14 +389,14 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 	registry.Register(Capability{
 		Key:         "source.manage_subscription",
 		Name:        "管理订阅源",
-		Description: "试抓、新增、修改、启用、停用或删除 RSS 订阅源；除 test 外均需用户在审批页面确认后才实际执行。",
+		Description: "查看订阅源列表或试抓、新增、修改、启用、停用、删除 RSS 订阅源；list 与 test 为只读直接返回，其余动作需用户在审批页面确认后才实际执行。",
 		Mode:        CapabilityModeCore,
 		Risk:        CapabilityRiskMedium,
 		DataDomain:  "local_feed",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"action":                 map[string]any{"type": "string", "enum": []string{"test", "add", "enable", "disable", "update", "delete"}},
+				"action":                 map[string]any{"type": "string", "enum": []string{"list", "test", "add", "enable", "disable", "update", "delete"}},
 				"url":                    map[string]any{"type": "string"},
 				"source_id":              map[string]any{"type": "integer"},
 				"name":                   map[string]any{"type": "string"},
@@ -407,16 +434,35 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 	registry.Register(Capability{
 		Key:         "item.set_favorite",
 		Name:        "标记文章收藏",
-		Description: "收藏或取消收藏指定的资讯条目（需用户在审批页面确认后才实际执行）。",
+		Description: "查看已收藏条目，或收藏/取消收藏指定的资讯条目（list 直接返回，set 需用户在审批页面确认后才实际执行）。",
 		Mode:        CapabilityModeCore,
 		Risk:        CapabilityRiskLow,
 		DataDomain:  "local_feed",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
+				"action":   map[string]any{"type": "string", "enum": []string{"list", "set"}, "description": "list 列出已收藏条目；set 为收藏或取消收藏（需审批）。"},
 				"item_id":  map[string]any{"type": "integer"},
 				"favorite": map[string]any{"type": "boolean"},
 				"title":    map[string]any{"type": "string"},
+				"limit":    map[string]any{"type": "integer", "minimum": 1, "maximum": 50},
+				"offset":   map[string]any{"type": "integer", "minimum": 0},
+			},
+		},
+	})
+	registry.Register(Capability{
+		Key:         "item.get_full_text",
+		Name:        "读取单篇文章全文",
+		Description: "按文章 ID 读取该条目的标题、来源、链接、发布时间与正文全文，用于深入阅读与引用。",
+		Mode:        CapabilityModeCore,
+		Risk:        CapabilityRiskLow,
+		DataDomain:  "local_feed",
+		Reusable:    true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"item_id":   map[string]any{"type": "integer", "description": "文章 ID（feed_recent / source_latest 返回的条目 ID）。", "minimum": 1},
+				"max_chars": map[string]any{"type": "integer", "minimum": 500, "maximum": 20000},
 			},
 			"required": []string{"item_id"},
 		},
@@ -424,13 +470,17 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 	registry.Register(Capability{
 		Key:         "note.export_markdown",
 		Name:        "导出 Obsidian Markdown 笔记",
-		Description: "生成带 YAML frontmatter 与引用来源的标准化 Obsidian Markdown 笔记并持久化为会话产物。",
+		Description: "生成带 YAML frontmatter 与引用来源的标准化 Obsidian Markdown 笔记并持久化为会话产物；list 与 get 为只读操作。",
 		Mode:        CapabilityModeCore,
 		Risk:        CapabilityRiskLow,
 		DataDomain:  "local_note",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
+				"action":        map[string]any{"type": "string", "enum": []string{"export", "list", "get"}, "description": "export 生成笔记；list 列出已导出笔记；get 读取指定产物完整 Markdown。"},
+				"artifact_id":   map[string]any{"type": "integer", "description": "get 时必填的产物 ID。"},
+				"limit":         map[string]any{"type": "integer", "minimum": 1, "maximum": 50},
+				"offset":        map[string]any{"type": "integer", "minimum": 0},
 				"title":         map[string]any{"type": "string"},
 				"body_markdown": map[string]any{"type": "string"},
 				"summary":       map[string]any{"type": "string"},
@@ -448,13 +498,13 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 					},
 				},
 			},
-			"required": []string{"title", "body_markdown"},
+			"required": []string{},
 		},
 	})
 	registry.Register(Capability{
 		Key:            "notification.send_message",
 		Name:           "直接发送消息推送",
-		Description:    "直接向 Slack、企业微信或通用 Webhook（如飞书、钉钉、Discord、Slack Incoming Webhook）实时发送消息或大事件提醒，无需创建定时规则或等待审批。",
+		Description:    "直接向 Slack、企业微信或通用 Webhook（如飞书、钉钉、Discord、Slack Incoming Webhook）实时发送消息或大事件提醒，无需创建定时规则或等待审批；action=history 可查看历史发送记录。",
 		Mode:           CapabilityModeCore,
 		Risk:           CapabilityRiskLow,
 		DataDomain:     "notification",
@@ -462,6 +512,9 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
+				"action":         map[string]any{"type": "string", "enum": []string{"send", "history"}, "description": "send 发送消息（默认）；history 查询历史发送记录。"},
+				"limit":          map[string]any{"type": "integer", "minimum": 1, "maximum": 50},
+				"offset":         map[string]any{"type": "integer", "minimum": 0},
 				"channel":        map[string]any{"type": "string", "enum": []string{"slack", "wechat_work", "webhook"}},
 				"title":          map[string]any{"type": "string"},
 				"message":        map[string]any{"type": "string"},
@@ -471,7 +524,7 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 				"severity":       map[string]any{"type": "string", "enum": []string{"info", "warning", "critical"}},
 				"thread_ts":      map[string]any{"type": "string"},
 			},
-			"required": []string{"message"},
+			"required": []string{},
 		},
 	})
 	registry.Register(Capability{
@@ -640,6 +693,15 @@ func feedItemQueryInputSchema(requireSource bool) map[string]any {
 				"type":        "string",
 				"description": "query 的兼容字段；为空时忽略。",
 			},
+			"hours": map[string]any{
+				"type":        "integer",
+				"description": "回溯小时数，例如 24 或 72；与 time_hint 同时给出时取更严格的时间窗口。",
+				"minimum":     1,
+			},
+			"category": map[string]any{
+				"type":        "string",
+				"description": "按订阅源分类标签过滤。",
+			},
 			"time_hint": map[string]any{
 				"type":        "string",
 				"description": "模型提取的时间范围提示，例如昨天、今天上午或本周；为空时不按时间过滤。",
@@ -650,9 +712,14 @@ func feedItemQueryInputSchema(requireSource bool) map[string]any {
 			},
 			"limit": map[string]any{
 				"type":        "integer",
-				"description": "返回条目数量，最近资讯概览建议读取 12 至 20 条候选，再根据内容选择重要事件；最大 20。",
+				"description": "返回条目数量，最近资讯概览建议读取 12 至 20 条候选，再根据内容选择重要事件；最大 50。",
 				"minimum":     1,
-				"maximum":     20,
+				"maximum":     50,
+			},
+			"offset": map[string]any{
+				"type":        "integer",
+				"description": "分页偏移量，默认为 0。",
+				"minimum":     0,
 			},
 		},
 		"required": required,

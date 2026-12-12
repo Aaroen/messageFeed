@@ -34,6 +34,17 @@ type AgentMemoryCandidateDecisionResult struct {
 	Candidate *AgentMemoryCandidateResponse `json:"candidate,omitempty"`
 	Memory    *AgentMemoryBlockResponse     `json:"memory,omitempty"`
 }
+type AgentMemoryBlockListResult struct {
+	Memories []AgentMemoryBlockResponse `json:"memories"`
+}
+
+type AgentMemoryBlockCreateInput struct {
+	MemoryKind string `json:"memory_kind"`
+	Title      string `json:"title"`
+	Content    string `json:"content"`
+	Importance int    `json:"importance"`
+}
+
 type AgentMemoryBlockResponse struct {
 	ID           int64    `json:"id"`
 	MemoryKind   string   `json:"memory_kind"`
@@ -279,6 +290,7 @@ type AgentSessionResponse struct {
 	ChannelSessionKey        string            `json:"channel_session_key"`
 	Status                   string            `json:"status"`
 	Title                    string            `json:"title"`
+	IsPrimary                bool              `json:"is_primary"`
 	ActiveForAccount         bool              `json:"active_for_account"`
 	ContextInitializedAt     string            `json:"context_initialized_at,omitempty"`
 	ContextRebuildStartedAt  string            `json:"context_rebuild_started_at,omitempty"`

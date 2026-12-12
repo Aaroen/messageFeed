@@ -418,3 +418,15 @@ func (f *fakeAgentProgressService) GetTraceBundle(_ context.Context, _ service.C
 	f.traceQuery = query
 	return f.traceResult, nil
 }
+
+func (f *fakeAgentProgressService) ListMemoryBlocks(_ context.Context, _ service.CurrentAuth, _ string, _ int, _ int) (service.AgentMemoryBlockListResult, error) {
+	return service.AgentMemoryBlockListResult{}, nil
+}
+
+func (f *fakeAgentProgressService) CreateMemoryBlock(_ context.Context, _ service.CurrentAuth, _ service.AgentMemoryBlockCreateInput) (service.AgentMemoryBlockResponse, error) {
+	return service.AgentMemoryBlockResponse{}, nil
+}
+
+func (f *fakeAgentProgressService) DeleteMemoryBlock(context.Context, service.CurrentAuth, int64) error {
+	return nil
+}

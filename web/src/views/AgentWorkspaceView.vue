@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Activity, LayoutGrid, ArrowUp, GitBranch, Globe, X, Code2, Copy, History, Square, RotateCcw, Eraser, Sparkles, MoreHorizontal } from '@lucide/vue'
+import { Activity, LayoutGrid, ArrowUp, GitBranch, Globe, X, Code2, Copy, History, Square, RotateCcw, Eraser, Sparkles, MoreHorizontal, Settings2 } from '@lucide/vue'
 import { getAgentTurnUsage, type AgentContextItemInput, type AgentTurn, type AgentTurnUsageDetail } from '@/api/agent'
 import { cancelAgentTurn, getAgentActivity, type AgentActivity } from '@/api/assistant'
 import { formatAPIError } from '@/api/client'
@@ -18,6 +18,7 @@ import AgentTurnActivity from '@/components/agent/AgentTurnActivity.vue'
 import AgentTurnTelemetryWhisper from '@/components/agent/AgentTurnTelemetryWhisper.vue'
 import AgentContextInspector from '@/components/agent/AgentContextInspector.vue'
 import AgentInlineApprovalCard from '@/components/agent/AgentInlineApprovalCard.vue'
+import AgentAssistantSettings from '@/components/agent/AgentAssistantSettings.vue'
 import { useAssistantStore } from '@/stores/assistant'
 import { useAgentScroll } from '@/composables/useAgentScroll'
 import { assistantErrorMessage, extractApprovalTokens, flattenRuns, isReasoningStreamItem, stripApprovalURLs, formatDuration, groupByTurn, isActiveStatus, liveTurnText, readableActivityText, runLabel, subagentRuns, statusLabel } from '@/utils/assistant'
@@ -53,6 +54,7 @@ const clearingContext = ref(false)
 const confirmClearContext = ref(false)
 const composerMenuOpen = ref(false)
 const composerMenuRef = ref<HTMLElement | null>(null)
+const assistantSettingsOpen = ref(false)
 
 function closeComposerMenu() {
   composerMenuOpen.value = false
@@ -109,7 +111,7 @@ const detailHeading = computed(() => {
 })
 const selectedRun = computed(() => runDetail.value ?? detailRuns.value.find((run) => run.id === selectedRunID.value))
 const detailResults = computed(() => (runDetail.value?.results || []).map(readableActivityText).filter(Boolean))
-const sessions = computed(() => store.sessions.map((session) => ({ id: session.id, title: session.title || '未命名对话' })))
+const sessions = computed(() => store.sessions.map((session) => ({ id: session.id, title: session.title || '未命名对话', isPrimary: session.is_primary })))
 const title = computed(() => store.workspace?.session.title || '新建对话')
 const pendingVisible = computed(() => store.pendingMessage && !turns.value.some((turn) => turn.input_text === store.pendingMessage && isActiveStatus(turn.status)))
 
@@ -537,7 +539,14 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
     @delete-session="handleDeleteSession"
   >
 
-    <template #sessions-footer><router-link :to="{ name: 'agent-plans' }"><History aria-hidden="true" />任务与执行记录</router-link></template>
+    <template #sessions-footer>
+      <div class="assistant-settings-footer">
+        <button type="button" class="assistant-settings-entry" @click="assistantSettingsOpen = true">
+          <Settings2 aria-hidden="true" />助理设置（人格与记忆）
+        </button>
+        <router-link :to="{ name: 'agent-plans' }"><History aria-hidden="true" />任务与执行记录</router-link>
+      </div>
+    </template>
     <template #details>
       <div class="assistant-details-pane">
         <div class="assistant-details-tabs" role="tablist" aria-label="检视内容">
@@ -702,10 +711,15 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
         <p v-if="!store.models.length" class="assistant-composer-hint"><router-link :to="{ name: 'settings-model' }">前往设置启用模型</router-link></p>
       </div>
   </AgentWorkspaceShell>
+  <AgentAssistantSettings v-model:open="assistantSettingsOpen" />
 </template>
 
 <style scoped>
 .assistant-auth-loading { padding: 24px; color: var(--mf-text-muted); font-size: 14px; }
+.assistant-settings-footer { display: grid; gap: 2px; width: 100%; }
+.assistant-settings-footer a, .assistant-settings-entry { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px; margin-inline-start: -6px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 550; text-decoration: none; text-align: start; cursor: pointer; }
+.assistant-settings-footer a:hover, .assistant-settings-entry:hover { background: color-mix(in oklab, var(--mf-text-muted) 12%, var(--mf-surface)); color: var(--mf-text); }
+.assistant-settings-footer svg, .assistant-settings-entry svg { width: 15px; height: 15px; flex: none; }
 .assistant-composer-menu { position: relative; display: inline-flex; align-items: center; }
 .assistant-composer-more { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--mf-text-muted); cursor: pointer; transition: background 0.14s, color 0.14s, border-color 0.14s; }
 .assistant-composer-more:hover:not(:disabled), .assistant-composer-more.is-open { background: color-mix(in oklab, var(--mf-surface-muted) 75%, transparent); color: var(--mf-text); border-color: var(--mf-border); }

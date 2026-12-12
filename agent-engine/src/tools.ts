@@ -21,6 +21,7 @@ export interface ToolCallbackContext {
 export const PHASE_TOOL_ALLOWLIST = [
   "feed_recent",
   "source_latest",
+  "item_get",
   "source_refresh",
   "history_query",
   "memory_recall",
@@ -51,14 +52,15 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
   feed_recent: {
     name: "feed_recent",
     label: "查询最近资讯",
-    description: "读取当前用户最近订阅的资讯条目，可按关键词、小时窗口、来源或分类筛选。",
-    promptSnippet: "Query user's recent subscribed feed items with optional keyword, hours, source_name, category filters.",
+    description: "读取当前用户最近订阅的资讯条目，可按关键词、小时窗口、来源、分类或分页筛选。",
+    promptSnippet: "Query user's recent subscribed feed items with optional keyword, hours, source_name, category, limit and offset filters.",
     parameters: Type.Object({
       query: Type.Optional(Type.String({ description: "关键词过滤，多个词用空格分隔。" })),
       hours: Type.Optional(Type.Integer({ description: "回溯小时数，例如 24 或 72。" })),
-      limit: Type.Optional(Type.Integer({ description: "返回条数上限，建议 5-20。" })),
+      limit: Type.Optional(Type.Integer({ description: "返回条数上限，最大 50，建议 5-20。" })),
+      offset: Type.Optional(Type.Integer({ description: "分页偏移量，默认 0。" })),
       source_name: Type.Optional(Type.String({ description: "按订阅源名称过滤。" })),
-      category: Type.Optional(Type.String({ description: "按订阅分类过滤。" })),
+      category: Type.Optional(Type.String({ description: "按订阅分类标签过滤。" })),
     }),
   },
   source_latest: {
@@ -69,9 +71,21 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
     parameters: Type.Object({
       source_name: Type.Optional(Type.String({ description: "订阅源名称或别名。" })),
       source_id: Type.Optional(Type.Integer({ description: "订阅源 ID。" })),
-      limit: Type.Optional(Type.Integer({ description: "返回条数上限。" })),
+      limit: Type.Optional(Type.Integer({ description: "返回条数上限，最大 50。" })),
+      offset: Type.Optional(Type.Integer({ description: "分页偏移量，默认 0。" })),
       hours: Type.Optional(Type.Integer({ description: "回溯小时数。" })),
+      category: Type.Optional(Type.String({ description: "按订阅分类标签过滤。" })),
       query: Type.Optional(Type.String({ description: "可选关键词过滤。" })),
+    }),
+  },
+  item_get: {
+    name: "item_get",
+    label: "读取文章全文",
+    description: "按文章 ID 读取单篇条目的标题、来源、链接、发布时间与正文，用于深入阅读与引用。",
+    promptSnippet: "Read one feed item's full metadata and body by item_id.",
+    parameters: Type.Object({
+      item_id: Type.Integer({ description: "文章 ID（feed_recent / source_latest 返回的条目 ID）。" }),
+      max_chars: Type.Optional(Type.Integer({ description: "正文截取最大字符数，默认 8000。" })),
     }),
   },
   history_query: {
@@ -96,16 +110,34 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
         }),
       ),
       limit: Type.Optional(Type.Integer({ description: "返回条数，默认 8，最大 20。" })),
+      offset: Type.Optional(Type.Integer({ description: "分页偏移量，默认 0。" })),
+      before_entry_id: Type.Optional(Type.Integer({ description: "只返回该 transcript 条目之前的内容（向前翻页）。" })),
+      after_entry_id: Type.Optional(Type.Integer({ description: "只返回该 transcript 条目之后的内容（向后翻页）。" })),
     }),
   },
   memory_recall: {
     name: "memory_recall",
-    label: "检索记忆事实",
-    description: "从用户的长期事实记忆库召回相关偏好、规则、订阅背景和历史结论。",
-    promptSnippet: "Recall long-term user facts, preferences, and persistent context.",
+    label: "长期记忆召回与管理",
+    description: "从用户的长期事实记忆库召回相关偏好、规则、订阅背景和历史结论；也可列出、新增或删除长期记忆条目。",
+    promptSnippet:
+      "Recall long-term user facts (default), or list/save/delete long-term memory entries via action.",
     parameters: Type.Object({
-      query: Type.String({ description: "检索问题或关键词。" }),
-      limit: Type.Optional(Type.Integer({ description: "召回数量上限，默认 6。" })),
+      action: Type.Optional(
+        Type.Union([
+          Type.Literal("recall"),
+          Type.Literal("list"),
+          Type.Literal("save"),
+          Type.Literal("delete"),
+        ], { description: "操作类型，默认 recall。" }),
+      ),
+      query: Type.Optional(Type.String({ description: "检索问题或关键词；list 时作为可选过滤条件。" })),
+      limit: Type.Optional(Type.Integer({ description: "召回数量上限，默认 6，最大 12。" })),
+      offset: Type.Optional(Type.Integer({ description: "list 时的分页偏移量。" })),
+      memory_id: Type.Optional(Type.Integer({ description: "delete 时必填的长期记忆条目 ID。" })),
+      memory_kind: Type.Optional(Type.String({ description: "save 时的记忆类别，默认 preference。" })),
+      title: Type.Optional(Type.String({ description: "save 时的简短标题。" })),
+      content: Type.Optional(Type.String({ description: "save 时的记忆正文。" })),
+      importance: Type.Optional(Type.Integer({ description: "save 时的重要性 0-100，默认 50。" })),
     }),
   },
   web_search: {
@@ -131,17 +163,20 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
   proactive_rules_manage: {
     name: "proactive_rules_manage",
     label: "管理主动推送规则",
-    description: "查看、创建、启停、删除或立即触发当前用户的主动定时/事件 Slack 推送规则（支持每日日报与主题盯盘）。",
-    promptSnippet: "Manage user's proactive Slack notification rules (list, create, toggle, delete, run_now).",
+    description:
+      "查看、创建、修改、启停、删除或立即触发当前用户的主动定时/事件 Slack 推送规则（支持每日日报与主题盯盘）。修改时只传需要变更的字段；keywords 传空数组表示清空关键词，target_channel 传空字符串表示改回自动解析。",
+    promptSnippet:
+      "Manage user's proactive Slack notification rules (list, create, update, toggle, delete, run_now). Prefer update over delete+recreate to preserve run history.",
     parameters: Type.Object({
       action: Type.Union([
         Type.Literal("list"),
         Type.Literal("create"),
+        Type.Literal("update"),
         Type.Literal("toggle"),
         Type.Literal("delete"),
-        Type.Literal("update"), Type.Literal("run_now"),
+        Type.Literal("run_now"),
       ], { description: "操作类型。" }),
-      rule_id: Type.Optional(Type.Integer({ description: "规则 ID（toggle/delete/run_now 时必填）。" })),
+      rule_id: Type.Optional(Type.Integer({ description: "规则 ID（update/toggle/delete/run_now 时必填）。" })),
       name: Type.Optional(Type.String({ description: "规则名称，例如 每日 AI 日报。" })),
       rule_type: Type.Optional(
         Type.Union([
@@ -156,15 +191,13 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
         }),
       ),
       skill_name: Type.Optional(
-        Type.Union([Type.Literal("daily-digest"), Type.Literal("proactive-watch")], {
-          description: "关联执行的 Skill 名称。",
-        }),
+        Type.String({ description: "关联执行的 Skill 名称，例如 daily-digest、proactive-watch、intel-triage。" }),
       ),
       schedule_cron: Type.Optional(Type.String({ description: "5段 Cron 表达式（如 0 8 * * *）或周期表达式（如 every:2h）。" })),
       timezone: Type.Optional(Type.String({ description: "IANA 时区，例如 Asia/Shanghai。" })),
       prompt_template: Type.Optional(Type.String({ description: "追加给主动巡检的补充指令。" })),
-      keywords: Type.Optional(Type.Array(Type.String(), { description: "事件盯盘关键词列表。" })),
-      target_channel: Type.Optional(Type.String({ description: "目标 Slack 频道 ID（留空则自动解析默认或最近对话频道）。" })),
+      keywords: Type.Optional(Type.Array(Type.String(), { description: "事件盯盘关键词列表；传空数组表示清空。" })),
+      target_channel: Type.Optional(Type.String({ description: "目标 Slack 频道 ID；传空字符串表示改回自动解析。" })),
       cooldown_minutes: Type.Optional(Type.Integer({ description: "事件触发冷却分钟数，默认 60。" })),
       enabled: Type.Optional(Type.Boolean({ description: "是否启用规则。" })),
     }),
@@ -190,12 +223,13 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
     name: "source_manage",
     label: "管理订阅源",
     description:
-      "test 动作无需审批，可对给定 URL 做一次只读试抓取与解析；add / enable / disable / update / delete 会生成 15 分钟审批链接，用户确认后才会写入数据库。",
+      "list 与 test 动作无需审批：list 列出已有订阅源，test 对给定 URL 做一次只读试抓取与解析；add / enable / disable / update / delete 会生成 15 分钟审批链接，用户确认后才会写入数据库。",
     promptSnippet:
-      "Test a feed URL without approval, or request add/enable/disable/update/delete of a feed source (requires user approval link confirmation).",
+      "List sources or test a feed URL without approval, or request add/enable/disable/update/delete of a feed source (requires user approval link confirmation).",
     parameters: Type.Object({
       action: Type.Union(
         [
+          Type.Literal("list"),
           Type.Literal("add"),
           Type.Literal("enable"),
           Type.Literal("disable"),
@@ -203,12 +237,12 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
           Type.Literal("delete"),
           Type.Literal("test"),
         ],
-        { description: "操作类型：test / add / enable / disable / update / delete。" },
+        { description: "操作类型：list / test / add / enable / disable / update / delete。" },
       ),
       url: Type.Optional(Type.String({ description: "订阅源 RSS/Atom HTTP(S) URL（add / test 时必填）。" })),
       source_id: Type.Optional(Type.Integer({ description: "已有订阅源 ID（enable/disable/update/delete 时必填）。" })),
       name: Type.Optional(Type.String({ description: "订阅源名称（add/update 时可选）。" })),
-      category: Type.Optional(Type.String({ description: "订阅分类标签（可选）。" })),
+      category: Type.Optional(Type.String({ description: "订阅分类标签（可选；list 时作为过滤条件）。" })),
       fetch_interval_seconds: Type.Optional(Type.Integer({ description: "抓取间隔秒数（update 时可选）。" })),
       enabled: Type.Optional(Type.Boolean({ description: "是否启用（update 时可选）。" })),
     }),
@@ -245,23 +279,40 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
   },
   item_favorite: {
     name: "item_favorite",
-    label: "标记文章收藏（需审批）",
-    description: "请求收藏或取消收藏指定文章；将生成审批确认链接，用户确认后生效。",
-    promptSnippet: "Request favoriting or unfavoriting a feed item (requires user approval link confirmation).",
+    label: "标记文章收藏",
+    description: "list 动作无需审批，列出已收藏条目；set 动作为收藏或取消收藏，将生成审批确认链接，用户确认后生效。",
+    promptSnippet: "List favorite items without approval, or request favoriting/unfavoriting a feed item (requires user approval link confirmation).",
     parameters: Type.Object({
-      item_id: Type.Integer({ description: "文章 ID。" }),
+      action: Type.Optional(
+        Type.Union([Type.Literal("list"), Type.Literal("set")], {
+          description: "操作类型：list 列出收藏（默认）；set 收藏或取消收藏。",
+        }),
+      ),
+      item_id: Type.Optional(Type.Integer({ description: "文章 ID（set 时必填）。" })),
       favorite: Type.Optional(Type.Boolean({ description: "true 为收藏，false 为取消收藏，默认 true。" })),
       title: Type.Optional(Type.String({ description: "文章标题（便于审批页展示）。" })),
+      limit: Type.Optional(Type.Integer({ description: "list 时返回条数上限，默认 20，最大 50。" })),
+      offset: Type.Optional(Type.Integer({ description: "list 时分页偏移量。" })),
     }),
   },
   note_export_markdown: {
     name: "note_export_markdown",
-    label: "导出 Obsidian Markdown 笔记",
-    description: "整理研究或简报结论，生成带 YAML frontmatter 与引用来源的标准化 Obsidian Markdown 笔记并保存为产物。",
-    promptSnippet: "Export a structured Obsidian-compatible Markdown note with YAML frontmatter and source links.",
+    label: "导出与浏览 Obsidian Markdown 笔记",
+    description:
+      "export 生成带 YAML frontmatter 与引用来源的标准化 Obsidian Markdown 笔记并保存为产物；list 与 get 为只读动作，用于取回已导出的笔记。",
+    promptSnippet:
+      "Export a structured Obsidian-compatible Markdown note, or list/get previously exported notes.",
     parameters: Type.Object({
-      title: Type.String({ description: "笔记标题。" }),
-      body_markdown: Type.String({ description: "笔记 Markdown 正文。" }),
+      action: Type.Optional(
+        Type.Union([Type.Literal("export"), Type.Literal("list"), Type.Literal("get")], {
+          description: "操作类型：export 生成笔记（默认）；list 列出已导出笔记；get 读取指定产物完整 Markdown。",
+        }),
+      ),
+      artifact_id: Type.Optional(Type.Integer({ description: "get 时必填的产物 ID。" })),
+      limit: Type.Optional(Type.Integer({ description: "list 时返回条数上限，默认 20，最大 50。" })),
+      offset: Type.Optional(Type.Integer({ description: "list 时分页偏移量。" })),
+      title: Type.Optional(Type.String({ description: "笔记标题（export 时必填）。" })),
+      body_markdown: Type.Optional(Type.String({ description: "笔记 Markdown 正文（export 时必填）。" })),
       summary: Type.Optional(Type.String({ description: "一句话摘要。" })),
       tags: Type.Optional(Type.Array(Type.String(), { description: "Obsidian 标签列表。" })),
       folder: Type.Optional(Type.String({ description: "目标目录，默认 messageFeed/Inbox。" })),
@@ -280,9 +331,18 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
   notification_send: {
     name: "notification_send",
     label: "发送消息推送",
-    description: "直接向 Slack、企业微信或通用 Webhook（支持飞书、钉钉、Discord、Slack Incoming Webhook）实时发送消息、简报或大事件提醒，无需创建定时规则或等待审批。",
-    promptSnippet: "Send an immediate notification or alert directly to Slack, WeChat Work, or a Webhook (Feishu, DingTalk, Discord, Slack, generic) without requiring approval or a scheduled rule.",
+    description:
+      "send 动作直接向 Slack、企业微信或通用 Webhook（支持飞书、钉钉、Discord、Slack Incoming Webhook）实时发送消息、简报或大事件提醒，无需创建定时规则或等待审批；history 动作查询历史发送记录。",
+    promptSnippet:
+      "Send an immediate notification or alert to Slack, WeChat Work, or a Webhook, or query past notification records via action=history.",
     parameters: Type.Object({
+      action: Type.Optional(
+        Type.Union([Type.Literal("send"), Type.Literal("history")], {
+          description: "操作类型：send 发送消息（默认）；history 查询历史发送记录。",
+        }),
+      ),
+      limit: Type.Optional(Type.Integer({ description: "history 时返回条数上限，默认 20，最大 50。" })),
+      offset: Type.Optional(Type.Integer({ description: "history 时分页偏移量。" })),
       channel: Type.Optional(
         Type.Union([
           Type.Literal("slack"),
@@ -291,7 +351,7 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
         ], { description: "推送平台，默认 slack；传入 webhook_url 时自动识别为 webhook。" }),
       ),
       title: Type.Optional(Type.String({ description: "消息或提醒标题（可选）。" })),
-      message: Type.String({ description: "要发送的正文内容（必填，支持 Markdown/纯文本）。" }),
+      message: Type.Optional(Type.String({ description: "要发送的正文内容（send 时必填，支持 Markdown/纯文本）。" })),
       target: Type.Optional(Type.String({ description: "目标标识：Slack 频道 ID（留空自动使用默认或最近对话频道）、企微成员 ID 或 Webhook URL。" })),
       webhook_url: Type.Optional(Type.String({ description: "通用 Webhook 的公网 HTTP/HTTPS 地址（channel=webhook 时使用）。" })),
       webhook_format: Type.Optional(

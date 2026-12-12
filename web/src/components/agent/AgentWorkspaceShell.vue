@@ -4,7 +4,7 @@ import { LayoutGrid, GitBranch, Clock, X, Maximize2, Minimize2, PanelLeftClose, 
 
 defineProps<{
   title: string
-  sessions: { id: number; title: string }[]
+  sessions: { id: number; title: string; isPrimary?: boolean }[]
   activeID: number
   sessionBusy?: boolean
   canManageSessions?: boolean
@@ -160,7 +160,7 @@ defineExpose({ openDetails, closePanels })
             </form>
             <template v-else>
               <button type="button" class="assistant-shell-session" :aria-current="session.id === activeID ? 'true' : undefined" :title="session.title" :disabled="sessionBusy" @click="selectSession(session.id)"><MessageSquare aria-hidden="true" /><span>{{ session.title }}</span></button>
-              <div v-if="canManageSessions" class="assistant-shell-session-ops" :class="{ confirming: confirmingDeleteID === session.id }">
+              <div v-if="canManageSessions && !session.isPrimary" class="assistant-shell-session-ops" :class="{ confirming: confirmingDeleteID === session.id }">
                 <template v-if="confirmingDeleteID === session.id">
                   <button type="button" class="assistant-shell-session-confirm" :disabled="sessionBusy" @click.stop="requestDelete(session.id)">确认删除</button>
                   <button type="button" class="assistant-shell-session-op" aria-label="取消删除" @click.stop="confirmingDeleteID = 0"><X aria-hidden="true" /></button>

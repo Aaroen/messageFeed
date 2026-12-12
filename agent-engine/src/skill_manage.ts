@@ -163,14 +163,152 @@ export function rollbackManagedSkill(
   return { filePath, restoredFrom };
 }
 
+export function renameManagedSkill(
+  skillsDir: string,
+  slug: string,
+  nextSlug: string,
+): { from: string; to: string; filePath: string } {
+  const safeSlug = assertSlug(slug);
+  const safeNext = assertSlug(nextSlug);
+  if (safeSlug === safeNext) {
+    throw new Error("原技能名称与新技能名称相同。");
+  }
+  const fromPath = skillFilePath(skillsDir, safeSlug);
+  if (!existsSync(fromPath)) {
+    throw new Error(`技能 ${safeSlug} 不存在。`);
+  }
+  if (existsSync(skillDirPath(skillsDir, safeNext))) {
+    throw new Error(`技能 ${safeNext} 已存在，不能覆盖重命名。`);
+  }
+  const markdown = readFileSync(fromPath, "utf-8");
+  const renamed = markdown.replace(/^---\n([\s\S]*?)\n---/, (_match, frontmatter: string) => {
+    const nextFrontmatter = /^name:/m.test(frontmatter)
+      ? frontmatter.replace(/^name:.*$/m, `name: ${safeNext}`)
+      : `name: ${safeNext}\n${frontmatter}`;
+    return `---\n${nextFrontmatter}\n---`;
+  });
+  backupSkill(skillsDir, safeSlug);
+  mkdirSync(skillDirPath(skillsDir, safeNext), { recursive: true });
+  const filePath = skillFilePath(skillsDir, safeNext);
+  writeFileSync(filePath, renamed, "utf-8");
+  rmSync(skillDirPath(skillsDir, safeSlug), { recursive: true, force: true });
+  return { from: safeSlug, to: safeNext, filePath };
+}
+
+export interface SkillHistoryEntry {
+  timestamp: string;
+  size: number;
+}
+
+export function listManagedSkillHistory(skillsDir: string, slug: string): SkillHistoryEntry[] {
+  const safeSlug = assertSlug(slug);
+  const historyDir = join(historyDirPath(skillsDir, safeSlug));
+  if (!existsSync(historyDir)) {
+    return [];
+  }
+  return listBackups(skillsDir, safeSlug).map((name) => ({
+    timestamp: name.replace(/\.md$/, ""),
+    size: statSync(join(historyDir, name)).size,
+  }));
+}
+
+// diffManagedSkill 输出当前版本与指定历史版本的行级差异，未指定时间戳时取最近一次备份。
+export function diffManagedSkill(skillsDir: string, slug: string, stamp?: string): {
+  compared: string;
+  diff: string;
+  added: number;
+  removed: number;
+} {
+  const safeSlug = assertSlug(slug);
+  const currentPath = skillFilePath(skillsDir, safeSlug);
+  if (!existsSync(currentPath)) {
+    throw new Error(`技能 ${safeSlug} 不存在。`);
+  }
+  const backups = listBackups(skillsDir, safeSlug);
+  if (backups.length === 0) {
+    throw new Error(`技能 ${safeSlug} 没有历史版本可比对。`);
+  }
+  const requested = (stamp ?? "").trim();
+  const compared =
+    (requested ? backups.find((name) => name === `${requested}.md` || name === requested) : backups[backups.length - 1]) ?? "";
+  if (!compared) {
+    throw new Error(`技能 ${safeSlug} 不存在时间戳为 ${requested} 的历史版本。`);
+  }
+  const before = readFileSync(join(historyDirPath(skillsDir, safeSlug), compared), "utf-8").replace(/\r\n/g, "\n").split("\n");
+  const after = readFileSync(currentPath, "utf-8").replace(/\r\n/g, "\n").split("\n");
+  const { text, added, removed } = renderUnifiedDiff(before, after);
+  return { compared, diff: text, added, removed };
+}
+
+function renderUnifiedDiff(before: string[], after: string[]): { text: string; added: number; removed: number } {
+  const table = buildLCS(before, after);
+  const lines: string[] = [];
+  let added = 0;
+  let removed = 0;
+  let index = 0;
+  while (index < table.length) {
+    const row = table[index];
+    if (row.kind === "same") {
+      lines.push(`  ${row.value}`);
+      index += 1;
+      continue;
+    }
+    if (row.kind === "remove") {
+      lines.push(`- ${row.value}`);
+      removed += 1;
+    } else {
+      lines.push(`+ ${row.value}`);
+      added += 1;
+    }
+    index += 1;
+  }
+  return { text: lines.join("\n"), added, removed };
+}
+
+function buildLCS(before: string[], after: string[]): { kind: "same" | "add" | "remove"; value: string }[] {
+  const rows = before.length;
+  const cols = after.length;
+  const lengths: number[][] = Array.from({ length: rows + 1 }, () => new Array<number>(cols + 1).fill(0));
+  for (let i = rows - 1; i >= 0; i -= 1) {
+    for (let j = cols - 1; j >= 0; j -= 1) {
+      lengths[i][j] = before[i] === after[j] ? lengths[i + 1][j + 1] + 1 : Math.max(lengths[i + 1][j], lengths[i][j + 1]);
+    }
+  }
+  const output: { kind: "same" | "add" | "remove"; value: string }[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < rows && j < cols) {
+    if (before[i] === after[j]) {
+      output.push({ kind: "same", value: before[i] });
+      i += 1;
+      j += 1;
+    } else if (lengths[i + 1][j] >= lengths[i][j + 1]) {
+      output.push({ kind: "remove", value: before[i] });
+      i += 1;
+    } else {
+      output.push({ kind: "add", value: after[j] });
+      j += 1;
+    }
+  }
+  while (i < rows) {
+    output.push({ kind: "remove", value: before[i] });
+    i += 1;
+  }
+  while (j < cols) {
+    output.push({ kind: "add", value: after[j] });
+    j += 1;
+  }
+  return output;
+}
+
 export function createSkillManageTool(options: SkillManageOptions): ToolDefinition {
   return {
     name: "skill_manage",
     label: "管理技能（自扩展）",
     description:
-      "查看、读取、写入、删除或回滚当前 Agent 的专属技能（SKILL.md）。写入与删除会自动备份旧版本到 .history 并即时热加载，供后续轮次生效。",
+      "查看、读取、写入、删除、重命名、回滚或比对当前 Agent 的专属技能（SKILL.md）。写入与删除会自动备份旧版本到 .history 并即时热加载，供后续轮次生效。",
     promptSnippet:
-      "Manage the agent's own skills: list, read, upsert, delete, rollback. Upsert/delete auto-backup to .history and hot reload.",
+      "Manage the agent's own skills: list, read, upsert, delete, rename, rollback, list_history, diff. Upsert/delete/rename auto-backup to .history and hot reload.",
     parameters: Type.Object({
       action: Type.Union(
         [
@@ -178,14 +316,18 @@ export function createSkillManageTool(options: SkillManageOptions): ToolDefiniti
           Type.Literal("read"),
           Type.Literal("upsert"),
           Type.Literal("delete"),
+          Type.Literal("rename"),
           Type.Literal("rollback"),
+          Type.Literal("list_history"),
+          Type.Literal("diff"),
         ],
         { description: "操作类型。" },
       ),
       slug: Type.Optional(Type.String({ description: "技能名称（小写字母、数字与连字符，例如 intel-triage）。" })),
+      next_slug: Type.Optional(Type.String({ description: "rename 时的目标技能名称。" })),
       description: Type.Optional(Type.String({ description: "技能一句话说明（upsert 时必填）。" })),
       content: Type.Optional(Type.String({ description: "技能正文 Markdown（upsert 时必填，不含 frontmatter）。" })),
-      timestamp: Type.Optional(Type.String({ description: "回滚目标历史版本时间戳，留空则回滚到最近一次备份。" })),
+      timestamp: Type.Optional(Type.String({ description: "回滚或 diff 的目标历史版本时间戳，留空则使用最近一次备份。" })),
     }),
     execute: async (_toolCallId, params) => {
       const args = (params ?? {}) as Record<string, unknown>;
@@ -252,7 +394,40 @@ export function createSkillManageTool(options: SkillManageOptions): ToolDefiniti
             details: { ok: true, skill: slug, ...result },
           };
         }
-        throw new Error(`不支持的 action：${action || "(空)"}，允许 list / read / upsert / delete / rollback。`);
+        if (action === "rename") {
+          const slug = assertSlug(args.slug);
+          const result = renameManagedSkill(options.skillsDir, slug, String(args.next_slug ?? ""));
+          await options.reload?.();
+          return {
+            content: [{ type: "text", text: `已把技能 ${result.from} 重命名为 ${result.to} → ${result.filePath}，旧版本已备份到 .history。` }],
+            details: { ok: true, ...result },
+          };
+        }
+        if (action === "list_history") {
+          const slug = assertSlug(args.slug);
+          const history = listManagedSkillHistory(options.skillsDir, slug);
+          const text =
+            history.length === 0
+              ? `技能 ${slug} 暂无历史版本。`
+              : history.map((item) => `- ${item.timestamp} (${item.size} bytes)`).join("\n");
+          return { content: [{ type: "text", text }], details: { ok: true, skill: slug, history } };
+        }
+        if (action === "diff") {
+          const slug = assertSlug(args.slug);
+          const result = diffManagedSkill(options.skillsDir, slug, args.timestamp ? String(args.timestamp) : undefined);
+          return {
+            content: [
+              {
+                type: "text",
+                text: `技能 ${slug} 当前版本与 ${result.compared} 的差异（+${result.added} / -${result.removed}）：\n${result.diff}`,
+              },
+            ],
+            details: { ok: true, skill: slug, ...result },
+          };
+        }
+        throw new Error(
+          `不支持的 action：${action || "(空)"}，允许 list / read / upsert / delete / rename / rollback / list_history / diff。`,
+        );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         return {

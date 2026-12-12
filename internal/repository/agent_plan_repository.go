@@ -339,6 +339,37 @@ func (r *AgentRepository) CreateAgentCapabilityAuditLog(ctx context.Context, log
 	return agentCapabilityAuditLogModelToDomain(model), nil
 }
 
+// ListAgentCapabilityAuditLogs 按用户与 capability key 列出审计日志，用于 notification_send 的历史记录查询。
+func (r *AgentRepository) ListAgentCapabilityAuditLogs(ctx context.Context, userID int64, capabilityKey string, limit int, offset int) ([]domain.AgentCapabilityAuditLog, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.agent_capability_audit.list", "select", "agent_capability_audit_logs")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	query := r.db.WithContext(ctx).Model(&agentCapabilityAuditLogModel{}).Where("user_id = ?", userID)
+	if key := strings.TrimSpace(capabilityKey); key != "" {
+		query = query.Where("capability_key = ?", key)
+	}
+	var models []agentCapabilityAuditLogModel
+	if err := query.Order("created_at DESC, id DESC").Offset(offset).Limit(limit).Find(&models).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return nil, opErr
+	}
+	logs := make([]domain.AgentCapabilityAuditLog, 0, len(models))
+	for _, model := range models {
+		logs = append(logs, agentCapabilityAuditLogModelToDomain(model))
+	}
+	return logs, nil
+}
+
 func (r *AgentRepository) CreateAgentApproval(ctx context.Context, approval domain.AgentApproval) (domain.AgentApproval, error) {
 	ctx, finish := traceRepositoryOperation(ctx, "repository.agent_approval.create", "insert", "agent_approvals")
 	var opErr error

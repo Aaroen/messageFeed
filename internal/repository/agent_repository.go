@@ -2,8 +2,8 @@ package repository
 
 import (
 	"context"
-	"encoding/json"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/metrics"
@@ -142,8 +142,8 @@ type agentTranscriptArchiveIndexModel struct {
 
 type agentRecallEventModel struct {
 	ID           int64 `gorm:"primaryKey"`
-	SessionID    int64
-	TurnID       int64
+	SessionID    *int64
+	TurnID       *int64
 	UserID       int64            `gorm:"not null"`
 	Query        string           `gorm:"column:query_text"`
 	QueryParams  domain.AgentJSON `gorm:"column:query_json;serializer:json;type:jsonb;not null"`
@@ -1486,8 +1486,8 @@ func agentRecallEventModelFromDomain(event domain.AgentRecallEvent) agentRecallE
 	event = normalizeRecallEvent(event)
 	return agentRecallEventModel{
 		ID:           event.ID,
-		SessionID:    event.SessionID,
-		TurnID:       event.TurnID,
+		SessionID:    int64Pointer(event.SessionID),
+		TurnID:       int64Pointer(event.TurnID),
 		UserID:       event.UserID,
 		Query:        event.Query,
 		QueryParams:  cloneAgentJSON(event.QueryParams),
@@ -1501,8 +1501,8 @@ func agentRecallEventModelFromDomain(event domain.AgentRecallEvent) agentRecallE
 func agentRecallEventModelToDomain(model agentRecallEventModel) domain.AgentRecallEvent {
 	return domain.AgentRecallEvent{
 		ID:           model.ID,
-		SessionID:    model.SessionID,
-		TurnID:       model.TurnID,
+		SessionID:    int64Value(model.SessionID),
+		TurnID:       int64Value(model.TurnID),
 		UserID:       model.UserID,
 		Query:        model.Query,
 		QueryParams:  cloneAgentJSON(model.QueryParams),

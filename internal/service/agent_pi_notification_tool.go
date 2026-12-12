@@ -38,6 +38,9 @@ var notificationNonPublicNetworks = [...]netip.Prefix{
 }
 
 type notificationSendArgs struct {
+	Action        string `json:"action"`
+	Limit         int    `json:"limit"`
+	Offset        int    `json:"offset"`
 	Channel       string `json:"channel"`
 	Title         string `json:"title"`
 	Message       string `json:"message"`
@@ -61,6 +64,9 @@ func (s *AgentConversationService) executeNotificationSend(ctx context.Context, 
 	}
 
 	message := strings.TrimSpace(args.Message)
+	if strings.ToLower(strings.TrimSpace(args.Action)) == "history" {
+		return s.executeNotificationHistory(ctx, input, args), nil
+	}
 	if message == "" {
 		return ExecuteInternalToolResult{
 			OK:         false,
@@ -360,8 +366,58 @@ func (s *AgentConversationService) sendDirectWebhookNotification(
 	}
 }
 
-func (s *AgentConversationService) recordNotificationSendAudit(
-	ctx context.Context,
+// notificationAuditStore 是 notification_send 的 history 动作所需的审计日志查询能力。
+type notificationAuditStore interface {
+	ListAgentCapabilityAuditLogs(ctx context.Context, userID int64, capabilityKey string, limit int, offset int) ([]domain.AgentCapabilityAuditLog, error)
+}
+
+func (s *AgentConversationService) executeNotificationHistory(ctx context.Context, input ExecuteInternalToolInput, args notificationSendArgs) ExecuteInternalToolResult {
+	if s == nil || s.repository == nil {
+		return ExecuteInternalToolResult{OK: false, Tool: PiToolNotificationSend, Capability: "notification.send_message", Content: "推送历史存储当前不可用。", Error: "notification store unavailable"}
+	}
+	store, ok := any(s.repository).(notificationAuditStore)
+	if !ok {
+		return ExecuteInternalToolResult{OK: false, Tool: PiToolNotificationSend, Capability: "notification.send_message", Content: "推送历史查询当前不可用。", Error: "notification history unsupported"}
+	}
+	limit := args.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	offset := args.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	logs, err := store.ListAgentCapabilityAuditLogs(ctx, input.UserID, "notification.send_message", limit, offset)
+	if err != nil {
+		return ExecuteInternalToolResult{OK: false, Tool: PiToolNotificationSend, Capability: "notification.send_message", Content: "读取推送历史失败: " + err.Error(), Error: err.Error()}
+	}
+	if len(logs) == 0 {
+		return ExecuteInternalToolResult{OK: true, Tool: PiToolNotificationSend, Capability: "notification.send_message", Content: "当前没有推送发送记录。", StructuredContent: map[string]any{"records": []any{}}}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "最近 %d 条推送记录：\n", len(logs))
+	rows := make([]map[string]any, 0, len(logs))
+	for _, log := range logs {
+		fmt.Fprintf(&b, "- %s [%s] %s → %s\n", log.CreatedAt.UTC().Format(time.RFC3339), log.Status, log.InputSummary, safeSummary(log.OutputSummary, 160))
+		if log.ErrorMessage != "" {
+			b.WriteString("  失败原因: " + safeSummary(log.ErrorMessage, 200) + "\n")
+		}
+		rows = append(rows, map[string]any{
+			"id":             log.ID,
+			"created_at":     log.CreatedAt.UTC().Format(time.RFC3339),
+			"status":         log.Status,
+			"input_summary":  log.InputSummary,
+			"output_summary": log.OutputSummary,
+			"error_message":  log.ErrorMessage,
+		})
+	}
+	return ExecuteInternalToolResult{OK: true, Tool: PiToolNotificationSend, Capability: "notification.send_message", Content: b.String(), StructuredContent: map[string]any{"records": rows}}
+}
+
+func (s *AgentConversationService) recordNotificationSendAudit(ctx context.Context,
 	input ExecuteInternalToolInput,
 	channel string,
 	severity string,

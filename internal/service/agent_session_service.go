@@ -37,6 +37,7 @@ type AgentSessionRepository interface {
 	ListAgentMemoryCandidates(ctx context.Context, userID int64, status domain.AgentMemoryCandidateStatus, limit int) ([]domain.AgentMemoryCandidate, error)
 	UpdateAgentMemoryCandidateStatus(ctx context.Context, userID int64, candidateID int64, status domain.AgentMemoryCandidateStatus, reason string, now time.Time) (domain.AgentMemoryCandidate, error)
 	ApplyAgentMemoryCandidate(ctx context.Context, userID int64, candidateID int64, now time.Time) (domain.AgentMemoryBlock, error)
+	ListAgentMemoryBlocks(ctx context.Context, options domain.AgentMemoryBlockQueryOptions) ([]domain.AgentMemoryBlock, error)
 	ListAgentTraceEvents(ctx context.Context, options domain.AgentTraceEventListOptions) ([]domain.AgentTraceEvent, error)
 	ListAgentRecallTraces(ctx context.Context, options domain.AgentRecallTraceListOptions) ([]domain.AgentRecallTrace, error)
 	ListAgentEmbeddingTraces(ctx context.Context, options domain.AgentEmbeddingTraceListOptions) ([]domain.AgentEmbeddingTrace, error)
@@ -162,6 +163,7 @@ func agentSessionResponse(session domain.AgentSession, stats domain.AgentSession
 		ChannelSessionKey:        session.ChannelSessionKey,
 		Status:                   string(session.Status),
 		Title:                    session.Title,
+		IsPrimary:                session.ChannelSessionKey == primaryAgentSessionKey(session.UserID),
 		ActiveForAccount:         active,
 		ContextInitializedAt:     formatOptionalTime(session.ContextInitializedAt),
 		ContextRebuildStartedAt:  formatOptionalTime(session.ContextRebuildStartedAt),

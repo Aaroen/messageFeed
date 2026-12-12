@@ -14,6 +14,7 @@ import (
 const (
 	PiToolFeedRecent       = "feed_recent"
 	PiToolSourceLatest     = "source_latest"
+	PiToolItemGet          = "item_get"
 	PiToolSourceRefresh    = "source_refresh"
 	PiToolHistoryQuery     = "history_query"
 	PiToolMemoryRecall     = "memory_recall"
@@ -39,6 +40,7 @@ type piToolMapping struct {
 var phase1PiToolMappings = []piToolMapping{
 	{PiName: PiToolFeedRecent, CapabilityKey: "feed.query_recent_items"},
 	{PiName: PiToolSourceLatest, CapabilityKey: "source.query_latest_items"},
+	{PiName: PiToolItemGet, CapabilityKey: "item.get_full_text"},
 	{PiName: PiToolSourceRefresh, CapabilityKey: "source.refresh"},
 	{PiName: PiToolHistoryQuery, CapabilityKey: "conversation.query_history"},
 	{PiName: PiToolMemoryRecall, CapabilityKey: "memory.fact_recall"},
@@ -92,6 +94,7 @@ func piPhase1ToolsForWebSearchMode(webSearchMode string) []string {
 	tools := []string{
 		PiToolFeedRecent,
 		PiToolSourceLatest,
+		PiToolItemGet,
 		PiToolSourceRefresh,
 		PiToolHistoryQuery,
 		PiToolMemoryRecall,
@@ -241,6 +244,10 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 	case PiToolNotificationSend:
 		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
 			return s.executeNotificationSend(ctx, input, rawArgs)
+		})
+	case PiToolItemGet:
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeItemGet(ctx, input, rawArgs)
 		})
 	}
 

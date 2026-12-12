@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"messagefeed/internal/domain"
 	"messagefeed/internal/notifier"
 )
+
+// proactiveSkillSlugPattern 校验关联 Skill 名称，与 agent-engine 侧的 skill slug 规则一致。
+var proactiveSkillSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
 type AgentProactiveStore interface {
 	CreateAgentProactiveRule(ctx context.Context, rule domain.AgentProactiveRule) (domain.AgentProactiveRule, error)
@@ -59,9 +63,9 @@ func NewAgentProactiveService(options AgentProactiveServiceOptions) *AgentProact
 		nowFn = time.Now
 	}
 	return &AgentProactiveService{
-		store:               options.Store,
-		conversation:        options.Conversation,
-		itemLister:          options.ItemLister,
+		store:                options.Store,
+		conversation:         options.Conversation,
+		itemLister:           options.ItemLister,
 		slackSender:          options.SlackSender,
 		slackDefaultChannel:  strings.TrimSpace(options.SlackDefaultChannel),
 		slackChannelResolver: options.SlackChannelResolver,
@@ -530,6 +534,11 @@ func (s *AgentProactiveService) HandleToolCall(ctx context.Context, userID int64
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
 		return "", nil, fmt.Errorf("%w: invalid arguments: %v", domain.ErrInvalidInput, err)
 	}
+	// rawFields 用于区分字段未提供与显式传入空值（清空）两种语义。
+	rawFields := map[string]json.RawMessage{}
+	_ = json.Unmarshal([]byte(rawArgs), &rawFields)
+	_, hasKeywords := rawFields["keywords"]
+	_, hasTargetChannel := rawFields["target_channel"]
 	auth := CurrentAuth{Authenticated: true, User: domain.User{ID: userID}}
 	action := strings.ToLower(strings.TrimSpace(args.Action))
 
@@ -609,6 +618,18 @@ func (s *AgentProactiveService) HandleToolCall(ctx context.Context, userID int64
 			v := args.Name
 			upInput.Name = &v
 		}
+		if strings.TrimSpace(args.RuleType) != "" {
+			v := args.RuleType
+			upInput.RuleType = &v
+		}
+		if strings.TrimSpace(args.TriggerKind) != "" {
+			v := args.TriggerKind
+			upInput.TriggerKind = &v
+		}
+		if strings.TrimSpace(args.SkillName) != "" {
+			v := args.SkillName
+			upInput.SkillName = &v
+		}
 		if strings.TrimSpace(args.ScheduleCron) != "" {
 			v := args.ScheduleCron
 			upInput.ScheduleCron = &v
@@ -621,11 +642,11 @@ func (s *AgentProactiveService) HandleToolCall(ctx context.Context, userID int64
 			v := args.PromptTemplate
 			upInput.PromptTemplate = &v
 		}
-		if strings.TrimSpace(args.TargetChannel) != "" {
-			v := args.TargetChannel
+		if hasTargetChannel {
+			v := strings.TrimSpace(args.TargetChannel)
 			upInput.TargetChannel = &v
 		}
-		if len(args.Keywords) > 0 {
+		if hasKeywords {
 			upInput.Keywords = args.Keywords
 			upInput.KeywordsSet = true
 		}
@@ -750,11 +771,9 @@ func normalizeProactiveTriggerKind(raw string) (string, error) {
 }
 
 func normalizeProactiveSkillName(raw, ruleType string) string {
-	switch strings.TrimSpace(raw) {
-	case "daily-digest":
-		return "daily-digest"
-	case "proactive-watch":
-		return "proactive-watch"
+	name := strings.TrimSpace(raw)
+	if name != "" && proactiveSkillSlugPattern.MatchString(name) {
+		return name
 	}
 	if ruleType == domain.AgentProactiveRuleTypeDailyDigest {
 		return "daily-digest"

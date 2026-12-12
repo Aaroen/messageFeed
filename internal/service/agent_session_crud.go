@@ -288,6 +288,109 @@ func (s *AgentSessionService) updateMemoryCandidateStatus(ctx context.Context, a
 	response := agentMemoryCandidateResponse(candidate)
 	return AgentMemoryCandidateDecisionResult{Candidate: &response}, nil
 }
+
+// agentMemoryBlockWriter 是长期记忆手动写入与删除所需的存储能力。
+type agentMemoryBlockWriter interface {
+	CreateAgentMemoryBlock(ctx context.Context, block domain.AgentMemoryBlock) (domain.AgentMemoryBlock, error)
+	RevokeAgentMemoryBlock(ctx context.Context, userID int64, blockID int64, now time.Time) (domain.AgentMemoryBlock, error)
+}
+
+func (s *AgentSessionService) ListMemoryBlocks(ctx context.Context, auth CurrentAuth, query string, limit int, offset int) (AgentMemoryBlockListResult, error) {
+	if s == nil || s.repository == nil {
+		return AgentMemoryBlockListResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_memory_unavailable", "agent memory service is unavailable", "service.agent_session.memory_blocks", false, nil)
+	}
+	if !auth.Authenticated || auth.User.ID < 1 {
+		return AgentMemoryBlockListResult{}, fmt.Errorf("%w: authenticated user is required", domain.ErrInvalidInput)
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	blocks, err := s.repository.ListAgentMemoryBlocks(ctx, domain.AgentMemoryBlockQueryOptions{
+		UserID:   auth.User.ID,
+		Statuses: []domain.AgentMemoryBlockStatus{domain.AgentMemoryBlockActive},
+		Query:    strings.TrimSpace(query),
+		Limit:    limit,
+		Offset:   offset,
+		ReadOnly: true,
+	})
+	if err != nil {
+		return AgentMemoryBlockListResult{}, err
+	}
+	result := AgentMemoryBlockListResult{Memories: make([]AgentMemoryBlockResponse, 0, len(blocks))}
+	for _, block := range blocks {
+		result.Memories = append(result.Memories, agentMemoryBlockResponse(block))
+	}
+	return result, nil
+}
+
+func (s *AgentSessionService) CreateMemoryBlock(ctx context.Context, auth CurrentAuth, input AgentMemoryBlockCreateInput) (AgentMemoryBlockResponse, error) {
+	if s == nil || s.repository == nil {
+		return AgentMemoryBlockResponse{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_memory_unavailable", "agent memory service is unavailable", "service.agent_session.memory_block_create", false, nil)
+	}
+	if !auth.Authenticated || auth.User.ID < 1 {
+		return AgentMemoryBlockResponse{}, fmt.Errorf("%w: authenticated user is required", domain.ErrInvalidInput)
+	}
+	content := strings.TrimSpace(input.Content)
+	if content == "" {
+		return AgentMemoryBlockResponse{}, fmt.Errorf("%w: content is required", domain.ErrInvalidInput)
+	}
+	store, ok := any(s.repository).(agentMemoryBlockWriter)
+	if !ok {
+		return AgentMemoryBlockResponse{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_memory_write_unsupported", "agent memory write is unsupported", "service.agent_session.memory_block_create", false, nil)
+	}
+	kind := domain.AgentMemoryKind(strings.TrimSpace(input.MemoryKind))
+	if !kind.Valid() {
+		kind = domain.AgentMemoryKindPreference
+	}
+	importance := input.Importance
+	if importance <= 0 {
+		importance = 50
+	}
+	if importance > 100 {
+		importance = 100
+	}
+	now := s.now().UTC()
+	block, err := store.CreateAgentMemoryBlock(ctx, domain.AgentMemoryBlock{
+		UserID:     auth.User.ID,
+		MemoryKind: kind,
+		Title:      firstNonEmptyString(strings.TrimSpace(input.Title), safeSummary(content, 60)),
+		Content:    content,
+		Summary:    safeSummary(content, 160),
+		Confidence: 0.9,
+		Importance: importance,
+		Status:     domain.AgentMemoryBlockActive,
+		Version:    1,
+		Metadata:   domain.AgentJSON{"source": "settings_memory_panel"},
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	})
+	if err != nil {
+		return AgentMemoryBlockResponse{}, err
+	}
+	return agentMemoryBlockResponse(block), nil
+}
+
+func (s *AgentSessionService) DeleteMemoryBlock(ctx context.Context, auth CurrentAuth, blockID int64) error {
+	if s == nil || s.repository == nil {
+		return domain.NewAppError(domain.ErrorKindUnavailable, "agent_memory_unavailable", "agent memory service is unavailable", "service.agent_session.memory_block_delete", false, nil)
+	}
+	if !auth.Authenticated || auth.User.ID < 1 || blockID < 1 {
+		return fmt.Errorf("%w: authenticated user and memory id are required", domain.ErrInvalidInput)
+	}
+	store, ok := any(s.repository).(agentMemoryBlockWriter)
+	if !ok {
+		return domain.NewAppError(domain.ErrorKindUnavailable, "agent_memory_write_unsupported", "agent memory write is unsupported", "service.agent_session.memory_block_delete", false, nil)
+	}
+	_, err := store.RevokeAgentMemoryBlock(ctx, auth.User.ID, blockID, s.now().UTC())
+	return err
+}
+
 func (s *AgentSessionService) RenameSession(ctx context.Context, auth CurrentAuth, sessionID int64, title string) (AgentSessionResponse, error) {
 	if s == nil || s.repository == nil {
 		return AgentSessionResponse{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_sessions_unavailable", "agent session service is unavailable", "service.agent_session.rename", false, nil)
@@ -298,6 +401,13 @@ func (s *AgentSessionService) RenameSession(ctx context.Context, auth CurrentAut
 	cleaned := strings.TrimSpace(title)
 	if cleaned == "" {
 		return AgentSessionResponse{}, fmt.Errorf("%w: title is required", domain.ErrInvalidInput)
+	}
+	existing, err := s.repository.GetAgentSession(ctx, auth.User.ID, sessionID)
+	if err != nil {
+		return AgentSessionResponse{}, err
+	}
+	if existing.ChannelSessionKey == primaryAgentSessionKey(auth.User.ID) {
+		return AgentSessionResponse{}, domain.NewAppError(domain.ErrorKindForbidden, "agent_primary_session_rename_forbidden", "主会话不支持重命名，请使用会话列表中的其他会话。", "service.agent_session.rename", false, nil)
 	}
 	if runes := []rune(cleaned); len(runes) > 120 {
 		cleaned = string(runes[:120])
@@ -329,7 +439,22 @@ func (s *AgentSessionService) DeleteSession(ctx context.Context, auth CurrentAut
 	if sessionID < 1 {
 		return fmt.Errorf("%w: session id is required", domain.ErrInvalidInput)
 	}
+	if err := s.ensureSessionDeletable(ctx, auth.User.ID, sessionID); err != nil {
+		return err
+	}
 	return s.repository.DeleteAgentSession(ctx, auth.User.ID, sessionID)
+}
+
+// ensureSessionDeletable 阻止删除主会话；主会话上下文通过「清空会话上下文」重置。
+func (s *AgentSessionService) ensureSessionDeletable(ctx context.Context, userID int64, sessionID int64) error {
+	session, err := s.repository.GetAgentSession(ctx, userID, sessionID)
+	if err != nil {
+		return err
+	}
+	if session.ChannelSessionKey == primaryAgentSessionKey(userID) {
+		return domain.NewAppError(domain.ErrorKindForbidden, "agent_primary_session_delete_forbidden", "主会话不支持删除，如需重置请使用清空会话上下文。", "service.agent_session.delete", false, nil)
+	}
+	return nil
 }
 func (s *AgentSessionService) ListTranscripts(ctx context.Context, auth CurrentAuth, sessionID int64, beforeEntryID int64, limit int) (AgentTranscriptListResult, error) {
 	if s == nil || s.repository == nil {
