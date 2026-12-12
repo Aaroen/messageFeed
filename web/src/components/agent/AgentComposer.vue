@@ -116,11 +116,11 @@ defineExpose({ focus: () => input.value?.focus() })
 </template>
 
 <style scoped>
-.agent-composer { position: relative; display: grid; gap: 0; padding: 7px 10px; border: 1px solid color-mix(in oklab, var(--mf-border-strong, var(--mf-border)) 55%, transparent); border-radius: 999px; background: color-mix(in oklab, var(--mf-surface) 58%, transparent); -webkit-backdrop-filter: blur(24px) saturate(190%); backdrop-filter: blur(24px) saturate(190%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 72%), 0 10px 30px rgb(0 0 0 / 12%), 0 2px 6px rgb(0 0 0 / 6%); transition: border-radius 260ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease-out, box-shadow 180ms ease-out; }
+.agent-composer { position: relative; display: grid; gap: 0; padding: 7px 10px; border: 1px solid color-mix(in oklab, #fff 74%, var(--mf-border-strong, var(--mf-border))); border-radius: 999px; background: color-mix(in oklab, var(--mf-surface) 60%, transparent); -webkit-backdrop-filter: blur(24px) saturate(210%); backdrop-filter: blur(24px) saturate(210%); box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 90%), inset 0 -1px 0 rgb(255 255 255 / 26%), 0 10px 30px rgb(0 0 0 / 12%), 0 2px 6px rgb(0 0 0 / 6%); transition: border-radius 260ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease-out, box-shadow 180ms ease-out; }
 .agent-composer.is-expanded { border-radius: 26px; }
-.agent-composer:has(textarea:focus) { box-shadow: inset 0 1px 0 rgb(255 255 255 / 72%), 0 12px 34px rgb(0 0 0 / 14%), 0 0 0 3px color-mix(in oklab, var(--mf-primary) 10%, transparent); }
+.agent-composer:has(textarea:focus) { box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 90%), inset 0 -1px 0 rgb(255 255 255 / 26%), 0 12px 34px rgb(0 0 0 / 14%), 0 0 0 3px color-mix(in oklab, var(--mf-primary) 10%, transparent); }
 .agent-composer:has(textarea:focus-visible) { border-color: color-mix(in oklab, var(--mf-primary) 38%, transparent); }
-:global(body[data-theme='dark']) .agent-composer { border-color: color-mix(in oklab, #fff 15%, transparent); background: color-mix(in oklab, var(--mf-surface) 52%, transparent); box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%), 0 12px 34px rgb(0 0 0 / 50%), 0 2px 8px rgb(0 0 0 / 34%); }
+:global(body[data-theme='dark']) .agent-composer { border-color: rgb(255 255 255 / 22%); background: linear-gradient(rgb(255 255 255 / 12%), rgb(255 255 255 / 7%)); box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 26%), inset 0 -1px 0 rgb(255 255 255 / 8%), 0 12px 34px rgb(0 0 0 / 50%), 0 2px 8px rgb(0 0 0 / 34%); }
 .agent-composer-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .agent-composer-handle { position: absolute; z-index: 1; inset: -8px 0 auto; height: 16px; cursor: ns-resize; touch-action: none; }
 .agent-composer-handle::after { content: ''; display: block; width: 32px; height: 3px; margin: 6px auto; border-radius: 3px; background: var(--mf-text-muted); opacity: .55; }

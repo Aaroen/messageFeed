@@ -160,25 +160,18 @@ body[data-theme='dark'] .app-header {
   box-sizing: border-box;
   inline-size: var(--feed-tabs-width);
   padding: 3px;
-  border: 1px solid var(--mf-border);
+  border: 1px solid color-mix(in oklab, #fff 74%, var(--mf-border-strong, var(--mf-border)));
   border-radius: 999px;
-  background: var(--mf-surface);
-  box-shadow: var(--mf-header-shadow);
+  background: color-mix(in oklab, var(--mf-surface) 60%, transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(210%);
+  backdrop-filter: blur(24px) saturate(210%);
+  box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 90%), inset 0 -1px 0 rgb(255 255 255 / 26%), 0 6px 20px rgb(0 0 0 / 12%), 0 2px 6px rgb(0 0 0 / 6%);
 }
 
-@media (max-width: 799px) {
-  .app-main--agent-mobile .feed-tabs {
-    border-color: color-mix(in oklab, var(--mf-border-strong) 70%, transparent);
-    background: color-mix(in oklab, var(--mf-surface) 72%, transparent);
-    -webkit-backdrop-filter: blur(18px) saturate(175%);
-    backdrop-filter: blur(18px) saturate(175%);
-    box-shadow: 0 3px 16px rgb(0 0 0 / 12%);
-  }
-
-  body[data-theme='dark'] .app-main--agent-mobile .feed-tabs {
-    border-color: color-mix(in oklab, #fff 16%, transparent);
-    box-shadow: 0 3px 18px rgb(0 0 0 / 42%);
-  }
+body[data-theme='dark'] .feed-tabs {
+  border-color: rgb(255 255 255 / 22%);
+  background: linear-gradient(rgb(255 255 255 / 12%), rgb(255 255 255 / 7%));
+  box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 26%), inset 0 -1px 0 rgb(255 255 255 / 8%), 0 8px 24px rgb(0 0 0 / 46%), 0 2px 8px rgb(0 0 0 / 32%);
 }
 
 .feed-tab {
@@ -208,9 +201,15 @@ body[data-theme='dark'] .app-header {
 }
 
 .feed-tab--active {
-  background: var(--mf-tab-active-bg);
+  background: linear-gradient(rgb(255 255 255 / 82%), rgb(255 255 255 / 54%));
   color: var(--mf-primary-strong);
   font-weight: 700;
+  box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 90%), 0 1px 3px rgb(0 0 0 / 10%);
+}
+
+body[data-theme='dark'] .feed-tab--active {
+  background: linear-gradient(rgb(255 255 255 / 14%), rgb(255 255 255 / 8%));
+  box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 22%), 0 1px 3px rgb(0 0 0 / 30%);
 }
 
 .app-content.app-content--feed {

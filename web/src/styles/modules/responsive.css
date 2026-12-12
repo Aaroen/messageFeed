@@ -140,6 +140,8 @@
   .feed-header-brand { display: none; }
   .feed-tab { height: 44px; gap: 5px; }
   .app-header-slot--feed { --feed-tabs-width: min(360px, calc(100vw - 116px)); }
+  body:has(.sources-page) .app-header h1 { font-size: 19px; }
+  body:has(.sources-page) .app-content--page { padding-inline: 12px; }
 }
 
 @media (max-width: 420px) {
