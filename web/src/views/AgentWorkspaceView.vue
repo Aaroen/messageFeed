@@ -7,8 +7,10 @@ import { cancelAgentTurn, getAgentActivity, type AgentActivity } from '@/api/ass
 import { formatAPIError } from '@/api/client'
 import { getCurrentAuth } from '@/api/auth'
 import { getFeedItem, type FeedItem } from '@/api/feed'
+import { modelSelectionKey } from '@/api/agentModels'
 import { plainPreviewText } from '@/utils/readerContent'
 import AgentModelSelect from '@/components/agent/AgentModelSelect.vue'
+import AgentEffortSlider from '@/components/agent/AgentEffortSlider.vue'
 import AgentGuestChat from '@/components/agent/AgentGuestChat.vue'
 import AgentComposer from '@/components/agent/AgentComposer.vue'
 import AgentMarkdown from '@/components/agent/AgentMarkdown.vue'
@@ -24,13 +26,13 @@ import { AGENT_IMAGE_ACCEPT, MAX_AGENT_IMAGES, collectImageFiles, prepareAgentIm
 import { assistantErrorMessage, extractApprovalTokens, flattenRuns, isReasoningStreamItem, stripApprovalURLs, formatDuration, groupByTurn, isActiveStatus, liveTurnText, readableActivityText, runLabel, subagentRuns, statusLabel } from '@/utils/assistant'
 
 const store = useAssistantStore()
-const fullscreen = defineModel<boolean>('fullscreen', { default: false })
 const authenticated = ref(false)
 const authLoaded = ref(false)
 const route = useRoute()
 const router = useRouter()
 const draft = ref('')
 const reasoningEffort = ref('')
+const reasoningLevels = ref<string[]>([])
 const drafts = new Map<number, string>()
 const messageList = ref<HTMLElement | null>(null)
 const composer = ref<InstanceType<typeof AgentComposer> | null>(null)
@@ -54,6 +56,12 @@ const clearingContext = ref(false)
 const confirmClearContext = ref(false)
 const composerMenuOpen = ref(false)
 const composerMenuRef = ref<HTMLElement | null>(null)
+const modelPickerOpen = ref(false)
+const effortOpen = ref(false)
+const composerControls = ref<HTMLElement | null>(null)
+const foldSearch = ref(false)
+const foldEffort = ref(false)
+let foldFrame = 0
 
 const attachedImages = ref<AgentImageDraft[]>([])
 const imageInput = ref<HTMLInputElement | null>(null)
@@ -121,7 +129,11 @@ const detailHeading = computed(() => {
 const selectedRun = computed(() => runDetail.value ?? detailRuns.value.find((run) => run.id === selectedRunID.value))
 const detailResults = computed(() => (runDetail.value?.results || []).map(readableActivityText).filter(Boolean))
 const sessions = computed(() => store.sessions.map((session) => ({ id: session.id, title: session.title || '未命名对话', isPrimary: session.is_primary })))
-const title = computed(() => store.workspace?.session.title || '新建对话')
+const selectedModelLabel = computed(() => {
+  const model = store.models.find((entry) => modelSelectionKey(entry) === store.selectedModelKey)
+  return model ? model.display_name || model.model : ''
+})
+const composerExpand = computed(() => modelPickerOpen.value || effortOpen.value || composerMenuOpen.value || attachedImages.value.length > 0)
 const pendingVisible = computed(() => (!!store.pendingMessage || store.pendingImages.length > 0) && !turns.value.some((turn) => turn.input_text === store.pendingMessage && isActiveStatus(turn.status)))
 
 const welcomeSuggestions = [
@@ -580,8 +592,43 @@ watch(() => store.workspace?.runs, (runs) => {
   if (selected && runDetail.value && runDetail.value.updated_at !== selected.updated_at) void loadDetail(selected.id)
 })
 
+function applyComposerFolds() {
+  foldFrame = 0
+  const box = composerControls.value
+  if (!box) return
+  foldSearch.value = false
+  foldEffort.value = false
+  nextTick(() => {
+    const opened = composerControls.value
+    if (!opened || opened.scrollWidth <= opened.clientWidth + 1) return
+    foldSearch.value = true
+    nextTick(() => {
+      const searched = composerControls.value
+      if (searched && searched.scrollWidth > searched.clientWidth + 1) foldEffort.value = true
+    })
+  })
+}
+
+function scheduleComposerFolds() {
+  if (foldFrame) return
+  foldFrame = requestAnimationFrame(applyComposerFolds)
+}
+
+let observedComposerWidth = -1
+watch(composerControls, (element, _previous, onCleanup) => {
+  if (!element) return
+  const observer = new ResizeObserver((entries) => {
+    const width = Math.round(entries[0].contentRect.width)
+    if (width === observedComposerWidth) return
+    observedComposerWidth = width
+    scheduleComposerFolds()
+  })
+  observer.observe(element)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
+
 onMounted(async () => {
-  document.addEventListener('pointerdown', handleDocumentPointerDown)
+  document.addEventListener('pointerdown', handleDocumentPointerDown, true)
   document.addEventListener('keydown', handleDocumentKeydown)
   store.reset()
   try {
@@ -596,8 +643,9 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', handleDocumentPointerDown)
+  document.removeEventListener('pointerdown', handleDocumentPointerDown, true)
   document.removeEventListener('keydown', handleDocumentKeydown)
+  cancelAnimationFrame(foldFrame)
   store.reset()
   ++detailVersion
   resizeCleanup?.()
@@ -609,13 +657,11 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 </script>
 
 <template>
-  <AgentGuestChat v-if="authLoaded && !authenticated" v-model:fullscreen="fullscreen" />
+  <AgentGuestChat v-if="authLoaded && !authenticated" />
   <p v-else-if="!authLoaded" class="assistant-auth-loading" role="status">{{ store.error || '正在加载助理…' }}</p>
   <AgentWorkspaceShell
     v-else
     ref="shell"
-    v-model:fullscreen="fullscreen"
-    :title="title"
     :sessions="sessions"
     :active-i-d="store.sessionID"
     :session-busy="store.sending"
@@ -761,12 +807,14 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
             <button v-for="prompt in attachedItemPrompts" :key="prompt" type="button" :disabled="store.sending || store.active" @click="sendQuickPrompt(prompt)">{{ prompt }}</button>
           </div>
         </div>
-        <AgentComposer ref="composer" v-model="draft" class="assistant-composer" label="发送给助理的消息" :disabled="store.sending" @submit="sendMessage">
-          <div class="assistant-composer-controls">
+        <AgentComposer ref="composer" v-model="draft" class="assistant-composer" label="发送给助理的消息" :disabled="store.sending" :expand="composerExpand" @submit="sendMessage">
+          <div ref="composerControls" class="assistant-composer-controls">
             <input ref="imageInput" class="assistant-image-input" type="file" :accept="AGENT_IMAGE_ACCEPT" multiple @change="onImageInputChange" />
             <button type="button" class="assistant-image-button" :disabled="store.sending || attachedImages.length >= MAX_AGENT_IMAGES" aria-label="上传图片" title="上传图片（也可粘贴或拖拽）" @click="pickImages"><ImagePlus aria-hidden="true" /></button>
-            <AgentModelSelect v-model="store.selectedModelKey" v-model:effort="reasoningEffort" :models="store.models" :disabled="store.sending || store.active" />
+            <AgentModelSelect v-model="store.selectedModelKey" v-model:effort="reasoningEffort" v-model:levels="reasoningLevels" v-model:open="modelPickerOpen" :models="store.models" :disabled="store.sending || store.active" />
+            <AgentEffortSlider v-if="reasoningLevels.length && !foldEffort" v-model="reasoningEffort" v-model:open="effortOpen" :levels="reasoningLevels" :model="selectedModelLabel" :disabled="store.sending || store.active" />
             <button
+              v-if="!foldSearch"
               type="button"
               class="assistant-search-toggle"
               :class="`is-${store.webSearchMode}`"
@@ -779,40 +827,55 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
               <span>{{ webSearchLabel }}</span>
             </button>
           </div>
-          <div v-if="store.sessionID && turns.length" ref="composerMenuRef" class="assistant-composer-menu">
+          <div v-if="foldSearch || foldEffort || (store.sessionID && turns.length)" ref="composerMenuRef" class="assistant-composer-menu">
             <button
               type="button"
               class="assistant-composer-more"
-              :class="{ 'is-open': composerMenuOpen }"
-              :disabled="clearingContext || store.active"
+              :class="{ 'is-open': composerMenuOpen, 'has-folded': foldSearch || foldEffort }"
+              :disabled="Boolean(store.sessionID && turns.length) && (clearingContext || store.active)"
               :aria-expanded="composerMenuOpen"
               aria-haspopup="menu"
-              aria-label="更多会话操作"
-              title="更多会话操作"
+              aria-label="更多操作"
+              title="更多操作"
               @click="toggleComposerMenu"
             >
               <MoreHorizontal aria-hidden="true" />
             </button>
             <div v-if="composerMenuOpen" class="assistant-composer-popover" role="menu">
-              <div class="assistant-popover-label">会话上下文</div>
-              <div v-if="confirmClearContext" class="assistant-popover-confirm">
-                <p>确认清空当前上下文？模型将不再携带以上历史，但聊天记录会保留。</p>
-                <div class="assistant-popover-confirm-actions">
-                  <button type="button" class="assistant-popover-cancel" @click="confirmClearContext = false">取消</button>
-                  <button type="button" class="assistant-popover-danger" :disabled="clearingContext || store.active" @click="handleClearContext">{{ clearingContext ? '清空中…' : '确认清空' }}</button>
-                </div>
-              </div>
-              <button v-else type="button" class="assistant-popover-item is-danger" role="menuitem" :disabled="clearingContext || store.active" @click="handleClearContext">
-                <Eraser aria-hidden="true" />
+              <button v-if="foldSearch" type="button" class="assistant-popover-item" role="menuitem" @click="store.cycleWebSearchMode()">
+                <Globe aria-hidden="true" />
                 <span>
-                  <strong>清空会话上下文</strong>
-                  <small>保留消息记录，后续从新上下文开始</small>
+                  <strong>联网检索</strong>
+                  <small>{{ webSearchLabel }}</small>
                 </span>
               </button>
+              <div v-if="foldEffort && reasoningLevels.length" class="assistant-popover-fold">
+                <AgentEffortSlider v-model="reasoningEffort" v-model:open="effortOpen" :levels="reasoningLevels" :model="selectedModelLabel" :disabled="store.sending || store.active" />
+              </div>
+              <template v-if="store.sessionID && turns.length">
+                <div v-if="foldSearch || foldEffort" class="assistant-popover-divider" />
+                <div class="assistant-popover-label">会话上下文</div>
+                <div v-if="confirmClearContext" class="assistant-popover-confirm">
+                  <p>确认清空当前上下文？模型将不再携带以上历史，但聊天记录会保留。</p>
+                  <div class="assistant-popover-confirm-actions">
+                    <button type="button" class="assistant-popover-cancel" @click="confirmClearContext = false">取消</button>
+                    <button type="button" class="assistant-popover-danger" :disabled="clearingContext || store.active" @click="handleClearContext">{{ clearingContext ? '清空中…' : '确认清空' }}</button>
+                  </div>
+                </div>
+                <button v-else type="button" class="assistant-popover-item is-danger" role="menuitem" :disabled="clearingContext || store.active" @click="handleClearContext">
+                  <Eraser aria-hidden="true" />
+                  <span>
+                    <strong>清空会话上下文</strong>
+                    <small>保留消息记录，后续从新上下文开始</small>
+                  </span>
+                </button>
+              </template>
             </div>
           </div>
-          <button v-if="store.active" type="button" class="assistant-send-button stop" :disabled="stopping || latestTurn?.cancel_requested" aria-label="停止当前任务" @click="stopTurn"><Square /></button>
-          <button v-else type="submit" class="assistant-send-button" :disabled="(!draft.trim() && !attachedImages.length) || store.sending || !store.selectedModel" aria-label="发送消息"><ArrowUp /></button>
+          <template #send>
+            <button v-if="store.active" type="button" class="assistant-send-button stop" :disabled="stopping || latestTurn?.cancel_requested" aria-label="停止当前任务" @click="stopTurn"><Square /></button>
+            <button v-else type="submit" class="assistant-send-button" :disabled="(!draft.trim() && !attachedImages.length) || store.sending || !store.selectedModel" aria-label="发送消息"><ArrowUp /></button>
+          </template>
         </AgentComposer>
         <p v-if="!store.models.length" class="assistant-composer-hint"><router-link :to="{ name: 'settings-model' }">前往设置启用模型</router-link></p>
       </div>
@@ -849,11 +912,15 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-lightbox-close svg { width: 18px; height: 18px; }
 .assistant-lightbox-close:hover { background: rgb(255 255 255 / 18%); }
 .assistant-composer-menu { position: relative; display: inline-flex; align-items: center; }
-.assistant-composer-more { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--mf-text-muted); cursor: pointer; transition: background 0.14s, color 0.14s, border-color 0.14s; }
+.assistant-composer-more { position: relative; display: inline-grid; place-items: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--mf-text-muted); cursor: pointer; transition: background 0.14s, color 0.14s, border-color 0.14s; }
+.assistant-composer-more.has-folded::after { content: ''; position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--mf-primary-strong, var(--mf-primary)); }
 .assistant-composer-more:hover:not(:disabled), .assistant-composer-more.is-open { background: color-mix(in oklab, var(--mf-surface-muted) 75%, transparent); color: var(--mf-text); border-color: var(--mf-border); }
 .assistant-composer-more:disabled { opacity: 0.4; cursor: not-allowed; }
 .assistant-composer-more svg { width: 15px; height: 15px; }
-.assistant-composer-popover { position: absolute; bottom: calc(100% + 8px); left: 0; width: 244px; padding: 6px; border-radius: 10px; border: 1px solid var(--mf-border); background: var(--mf-surface); box-shadow: 0 10px 28px rgb(0 0 0 / 32%); z-index: 30; display: grid; gap: 4px; }
+.assistant-composer-popover { position: absolute; bottom: calc(100% + 8px); right: 0; left: auto; width: 244px; max-width: calc(100vw - 32px); padding: 6px; border-radius: 10px; border: 1px solid var(--mf-border); background: var(--mf-surface); box-shadow: 0 10px 28px rgb(0 0 0 / 32%); z-index: 30; display: grid; gap: 4px; }
+.assistant-popover-divider { height: 1px; margin: 2px 4px; background: var(--mf-border); }
+.assistant-popover-fold { display: flex; }
+.assistant-popover-fold :deep(.effort-trigger) { flex: 1; justify-content: space-between; min-height: 38px; padding-inline: 8px; font-size: 12.5px; }
 .assistant-popover-label { padding: 3px 8px; font-size: 11px; color: var(--mf-text-muted); }
 .assistant-popover-item { display: flex; align-items: flex-start; gap: 8px; width: 100%; border: 0; border-radius: 7px; padding: 8px; background: transparent; color: var(--mf-text); text-align: left; cursor: pointer; }
 .assistant-popover-item:hover:not(:disabled) { background: color-mix(in oklab, var(--mf-surface-muted) 70%, transparent); }
@@ -873,7 +940,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-icon-button:disabled { opacity: .45; cursor: default; }
 .assistant-detail-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: var(--mf-text-muted); font-size: 12px; cursor: pointer; white-space: nowrap; }
 .assistant-detail-toggle:hover { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); }
-.assistant-message-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 44px 28px 16px; }
+.assistant-message-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 28px 16px; }
 .assistant-message-column { width: min(100%, 712px); margin: 0 auto; }
 .assistant-turn { margin-bottom: 30px; }
 .assistant-user-message { display: flex; flex-direction: column; align-items: flex-end; margin-bottom: 26px; }
@@ -910,7 +977,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-attached-chips button { border: 1px solid var(--mf-border); background: var(--mf-surface); color: var(--mf-text-muted); border-radius: 999px; padding: 4px 11px; font-size: 12px; cursor: pointer; }
 .assistant-attached-chips button:hover:not(:disabled) { color: var(--mf-text); border-color: var(--mf-accent-border); }
 .assistant-send-button { flex: none; display: grid; place-items: center; width: 35px; height: 35px; border: 0; border-radius: 50%; background: var(--mf-text); color: var(--mf-surface); cursor: pointer; font-size: 17px; }
-.assistant-composer-controls { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.assistant-composer-controls { display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 .assistant-search-toggle { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid var(--mf-border); border-radius: 999px; background: var(--mf-surface-muted, #f4f5f7); color: var(--mf-text-muted); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background 140ms ease, color 140ms ease, border-color 140ms ease; }
 .assistant-search-toggle svg { width: 13px; height: 13px; flex: none; }
 .assistant-search-toggle:hover:not(:disabled) { color: var(--mf-text); border-color: var(--mf-border-strong, var(--mf-border)); }
@@ -941,18 +1008,16 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 @container (max-width: 630px) { .assistant-message-list { padding-inline: 17px; } .assistant-composer-area { padding-inline: 14px; } }
 @media (max-width: 799px), (pointer: coarse) { .assistant-icon-button, .assistant-detail-toggle, .assistant-send-button { min-width: 44px; min-height: 44px; } }
 @media (max-width: 799px) {
-  .assistant-message-list { flex: 1 0 auto; overflow: visible; padding: 12px 12px 8px; }
+  .assistant-message-list { flex: 1 0 auto; overflow: visible; padding: 10px 12px calc(74px + env(safe-area-inset-bottom)); }
   .assistant-turn { margin-bottom: 18px; }
   .assistant-user-message { margin-bottom: 14px; }
   .assistant-user-message p { max-width: 94%; padding: 9px 13px; }
-  .assistant-composer-area { position: sticky; bottom: 0; z-index: 20; width: auto; margin: 4px 8px max(6px, env(safe-area-inset-bottom)); padding: 6px 0 max(6px, env(safe-area-inset-bottom)); background: color-mix(in oklab, var(--mf-page) 94%, transparent); }
-  .assistant-composer-controls { flex: 0 1 auto; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-  .assistant-send-button { width: 34px; height: 34px; min-width: 34px; min-height: 34px; }
-}
-@media (max-width: 520px) {
-  .assistant-composer-controls { gap: 2px; }
-  .assistant-search-toggle { width: 28px; padding: 0; justify-content: center; }
+  .assistant-welcome { min-height: 0; justify-content: flex-start; padding: 12px 0; }
+  .assistant-composer-area { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; width: auto; margin: 0; padding: 6px 8px max(6px, env(safe-area-inset-bottom)); background: color-mix(in oklab, var(--mf-page) 94%, transparent); }
+  .assistant-composer-controls { gap: 4px; }
+  .assistant-image-button, .assistant-search-toggle, .assistant-composer-more { width: 28px; height: 28px; }
+  .assistant-search-toggle { padding: 0; justify-content: center; }
   .assistant-search-toggle > span { display: none; }
-  .assistant-image-button, .assistant-composer-more { width: 32px; height: 32px; }
+  .assistant-send-button { width: 30px; height: 30px; min-width: 30px; min-height: 30px; }
 }
 </style>

@@ -11,7 +11,7 @@ const id = useId()
 const trigger = ref<HTMLButtonElement | null>(null)
 const dialog = ref<HTMLDialogElement | null>(null)
 const list = ref<HTMLElement | null>(null)
-const open = ref(false)
+const open = defineModel<boolean>('open', { default: false })
 const pinned = ref<string[]>([])
 const selected = computed(() => props.choices.find(choice => choice.key === selectedKey.value))
 const orderedChoices = computed(() => [...props.choices]
@@ -133,10 +133,8 @@ defineExpose({ dismiss: close })
   .model-icon { width: 44px; height: 44px; }
 }
 @media (max-width: 799px) {
-  .model-button { min-height: 32px; padding-inline: 4px; }
-}
-@media (max-width: 520px) {
-  .model-button > span { max-width: 118px; }
+  .model-button { min-height: 28px; padding-inline: 4px; font-size: 12px; }
+  .model-button > span { flex: 0 1 auto; min-width: 68px; max-width: 144px; }
 }
 @media (forced-colors: active) {
   .model-dialog { outline: 1px solid CanvasText; }

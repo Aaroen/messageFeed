@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { getModelReasoningLevels, modelSelectionKey, type AgentModel } from '@/api/agentModels'
-import AgentEffortSlider from './AgentEffortSlider.vue'
 import AgentModelPicker from './AgentModelPicker.vue'
 
 const props = defineProps<{ models: AgentModel[]; disabled?: boolean; guest?: boolean }>()
 const modelValue = defineModel<string>({ required: true })
 const effort = defineModel<string>('effort', { required: true })
-const levels = ref<string[]>([])
+const open = defineModel<boolean>('open', { default: false })
+const levels = defineModel<string[]>('levels', { default: () => [] })
 const levelsLoading = ref(false)
 const levelsUnavailable = ref(false)
 const selected = computed(() => props.models.find(model => modelSelectionKey(model) === modelValue.value))
@@ -37,9 +37,8 @@ watch(selected, async (model, _previous, onCleanup) => {
 
 <template>
   <div class="assistant-model-controls" @pointerdown.stop @touchstart.stop @touchmove.stop @touchend.stop>
-    <AgentModelPicker v-model="modelValue" :choices="choices" :disabled="disabled" />
-    <AgentEffortSlider v-if="levels.length && selected" v-model="effort" :levels="levels" :model="selected.display_name || selected.model" :disabled="disabled" />
-    <span v-else-if="levelsLoading || levelsUnavailable" class="assistant-effort-status" role="status">{{ levelsLoading ? '正在读取思考档位…' : '暂时无法读取思考档位' }}</span>
+    <AgentModelPicker v-model="modelValue" v-model:open="open" :choices="choices" :disabled="disabled" />
+    <span v-if="!levels.length && (levelsLoading || levelsUnavailable)" class="assistant-effort-status" role="status">{{ levelsLoading ? '正在读取思考档位…' : '暂时无法读取思考档位' }}</span>
   </div>
 </template>
 

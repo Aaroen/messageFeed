@@ -144,10 +144,10 @@ describe('助理事件与执行树', () => {
       const handle = element.querySelector('[role="separator"]')!
       handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
       await nextTick()
-      expect(handle.getAttribute('aria-valuenow')).toBe('64')
+      expect(handle.getAttribute('aria-valuenow')).toBe('42')
       handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
       await nextTick()
-      expect(handle.getAttribute('aria-valuenow')).toBe('48')
+      expect(handle.getAttribute('aria-valuenow')).toBe('26')
     } finally { app.unmount() }
   })
 })

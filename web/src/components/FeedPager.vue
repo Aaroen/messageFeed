@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, type StyleValue } from 'vue'
+import { computed, type StyleValue } from 'vue'
 import { useRoute } from 'vue-router'
 
 import type { FeedItem } from '@/api/feed'
@@ -55,8 +55,6 @@ const conversationMode = computed(() => route.name === 'agent' && !['turn_id', '
 const subscriptionsActive = computed(() => props.activeKey === 'subscriptions' && readerClosed.value)
 const recommendationsActive = computed(() => props.activeKey === 'recommendations' && readerClosed.value)
 const agentActive = computed(() => props.activeKey === 'agent' && readerClosed.value)
-const fullscreen = ref(false)
-watch(() => agentActive.value && conversationMode.value, active => { if (!active) fullscreen.value = false })
 
 function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?: DOMRect) {
   emit('open-item', item, sourceKind, originRect)
@@ -64,7 +62,7 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
 </script>
 
 <template>
-  <div class="feed-stage" :class="{ 'feed-stage--assistant': conversationMode, 'feed-stage--fullscreen': fullscreen && conversationMode && agentActive }">
+  <div class="feed-stage" :class="{ 'feed-stage--assistant': conversationMode }">
     <div class="feed-track" :style="feedTrackStyle">
       <section class="feed-pane" :aria-hidden="!subscriptionsActive" :inert="!subscriptionsActive">
         <SubscriptionFeedView
@@ -107,7 +105,7 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
         />
       </section>
       <section class="feed-pane feed-pane--agent" :aria-hidden="!agentActive" :inert="!agentActive">
-        <AgentWorkspaceView v-if="agentActive && conversationMode" v-model:fullscreen="fullscreen" />
+        <AgentWorkspaceView v-if="agentActive && conversationMode" />
         <AgentPlanView v-else-if="agentActive" />
       </section>
     </div>
@@ -121,7 +119,4 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
 .feed-stage--assistant .feed-pane { height: 100%; min-height: 0; overflow: hidden; }
 .feed-stage--assistant .feed-pane--agent { padding-inline: 0; }
 .app-main--feed:has(.feed-stage--assistant) > .app-header { box-shadow: none; }
-.app-main--feed:has(.feed-stage--fullscreen) > .app-header { display: none; }
-.app-content--feed:has(.feed-stage--fullscreen) { padding-top: env(safe-area-inset-top, 0px) !important; }
-.app-shell:has(.feed-stage--fullscreen) > :is(.nav-open-button, .nav-scrim, .nav-panel) { display: none; }
 </style>

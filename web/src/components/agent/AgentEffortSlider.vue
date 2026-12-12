@@ -8,7 +8,7 @@ const effort = defineModel<string>({ required: true })
 const id = useId()
 const trigger = ref<HTMLButtonElement | null>(null)
 const dialog = ref<HTMLDialogElement | null>(null)
-const open = ref(false)
+const open = defineModel<boolean>('open', { default: false })
 const labels: Record<string, string> = { off: '关闭', none: '关闭', minimal: '极低', low: '低', medium: '中等', high: '高', xhigh: '极高', max: '最高' }
 const options = computed(() => ['', ...props.levels])
 const committed = computed(() => Math.max(0, options.value.indexOf(effort.value)))
@@ -231,7 +231,7 @@ function handleKey(event: KeyboardEvent) {
 .effort-labels span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .effort-labels .selected { color: var(--mf-text); font-weight: 700; }
 @media (max-width: 767px), (pointer: coarse) { .effort-trigger, .effort-heading button { min-width: 44px; min-height: 44px; } }
-@media (max-width: 799px) { .effort-trigger { min-width: 0; min-height: 32px; padding-inline: 4px; } }
+@media (max-width: 799px) { .effort-trigger { min-width: 0; min-height: 28px; padding-inline: 4px; font-size: 12px; } }
 @media (forced-colors: active) { .effort-track, .effort-markers { display: none; } .effort-input { appearance: auto; opacity: 1; } }
 @media (prefers-reduced-motion: no-preference) {
   .effort-panel[open] .lit .effort-particle { animation: effort-particle var(--particle-duration) cubic-bezier(.16, .55, .58, 1) var(--particle-delay) infinite; }
