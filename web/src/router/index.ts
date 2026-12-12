@@ -61,6 +61,7 @@ const settingsRoutes = [
   { path: 'notifications/:channel(slack)?', name: 'settings-notifications', title: '阅读与通知', section: 'notifications' },
   { path: 'preferences', name: 'settings-preferences', title: '阅读与通知', section: 'preferences' },
   { path: 'model', name: 'settings-model', title: '模型与 Agent', section: 'model' },
+  { path: 'persona', name: 'settings-persona', title: '模型与 Agent', section: 'persona' },
   { path: 'agent-policy', name: 'settings-agent-policy', title: '模型与 Agent', section: 'agent-policy' },
   { path: 'usage', name: 'settings-usage', title: '用量与上下文', section: 'usage' },
   { path: 'overview', name: 'settings-overview', title: '系统管理', section: 'overview', ownerOnly: true },

@@ -12,6 +12,7 @@ const SettingsSecuritySection = defineAsyncComponent(() => import('@/components/
 const SettingsSlackSection = defineAsyncComponent(() => import('@/components/settings/SettingsSlackSection.vue'))
 const SettingsPreferencesSection = defineAsyncComponent(() => import('@/components/settings/SettingsPreferencesSection.vue'))
 const SettingsModelSection = defineAsyncComponent(() => import('@/components/settings/SettingsModelSection.vue'))
+const SettingsPersonaSection = defineAsyncComponent(() => import('@/components/settings/SettingsPersonaSection.vue'))
 const SettingsAdminSection = defineAsyncComponent(() => import('@/components/settings/SettingsAdminSection.vue'))
 const SettingsContextSection = defineAsyncComponent(() => import('@/components/settings/SettingsContextSection.vue'))
 const SettingsUsageSection = defineAsyncComponent(() => import('@/components/settings/SettingsUsageSection.vue'))
@@ -38,7 +39,7 @@ type SettingsTabItem = {
 }
 
 const allowedSections = computed(() => {
-  const base = ['account', 'profile', 'security', 'preferences', 'notifications', 'model', 'agent-policy', 'usage']
+  const base = ['account', 'profile', 'security', 'preferences', 'notifications', 'model', 'persona', 'agent-policy', 'usage']
   if (!isOwner.value) return base
   return [...base, 'overview', 'invites', 'users', 'runtime', 'tests', 'context']
 })
@@ -57,9 +58,10 @@ const groupTabs = computed<SettingsTabItem[]>(() => {
       { id: 'notifications', title: 'Slack 通知', path: '/settings/notifications/slack' },
     ]
   }
-  if (['model', 'agent-policy', 'usage', 'context'].includes(section)) {
+  if (['model', 'persona', 'agent-policy', 'usage', 'context'].includes(section)) {
     const tabs: SettingsTabItem[] = [
       { id: 'model', title: '模型配置', path: '/settings/model' },
+      { id: 'persona', title: '人设与记忆', path: '/settings/persona' },
       { id: 'agent-policy', title: 'Agent 策略', path: '/settings/agent-policy' },
       { id: 'usage', title: '用量与上下文', path: '/settings/usage' },
     ]
@@ -191,6 +193,11 @@ defineExpose({ refreshPage })
         v-else-if="activeSettingsPanel === 'model'"
         ref="activeSectionRef"
         :is-owner="isOwner"
+      />
+      <SettingsPersonaSection
+        v-else-if="activeSettingsPanel === 'persona'"
+        ref="activeSectionRef"
+        @error="authError = $event"
       />
       <SettingsAdminSection
         v-else-if="isAdminPanel && isOwner"

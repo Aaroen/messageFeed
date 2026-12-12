@@ -119,6 +119,10 @@ func (s *AgentConversationService) executeNotificationSend(ctx context.Context, 
 	}
 
 	s.recordNotificationSendAudit(ctx, input, channel, severity, result)
+	if result.OK && isProactiveProvider(input.Provider) {
+		notifyChannel, notifyTS := notificationResultTarget(result)
+		s.recordProactiveNotification(input.SessionID, notifyChannel, notifyTS, s.now().UTC())
+	}
 	return result, nil
 }
 
@@ -140,6 +144,10 @@ func (s *AgentConversationService) sendDirectSlackNotification(
 	}
 
 	channelID := strings.TrimSpace(args.Target)
+	if channelID == "" && isProactiveProvider(input.Provider) {
+		// 主动轮次未显式传频道时继承当前规则的 target_channel。
+		channelID = s.proactiveChannelFor(input.SessionID)
+	}
 	if channelID == "" {
 		channelID = strings.TrimSpace(s.slackDefaultChannel)
 	}
@@ -449,6 +457,34 @@ func (s *AgentConversationService) recordNotificationSendAudit(ctx context.Conte
 		},
 		CreatedAt: s.now().UTC(),
 	})
+}
+
+// isProactiveProvider 判断本次工具调用是否来自主动引擎轮次。
+func isProactiveProvider(provider string) bool {
+	return strings.EqualFold(strings.TrimSpace(provider), "proactive")
+}
+
+// notificationResultTarget 从推送结果中提取频道标识与消息时间戳。
+func notificationResultTarget(result ExecuteInternalToolResult) (string, string) {
+	channel := ""
+	ts := ""
+	if result.StructuredContent != nil {
+		if value, ok := result.StructuredContent["channel"].(string); ok {
+			channel = strings.TrimSpace(value)
+		}
+		for _, key := range []string{"message_ts", "message_id"} {
+			if value, ok := result.StructuredContent[key].(string); ok && strings.TrimSpace(value) != "" {
+				ts = strings.TrimSpace(value)
+				break
+			}
+		}
+		if ts == "" {
+			if value, ok := result.StructuredContent["target"].(string); ok {
+				ts = strings.TrimSpace(value)
+			}
+		}
+	}
+	return channel, ts
 }
 
 func normalizeNotificationSeverity(raw string) string {

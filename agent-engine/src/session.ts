@@ -154,7 +154,7 @@ function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolean, skil
   }
   if (req.proactive) {
     lines.push(
-      `\n<proactive_context>\n本次为主动引擎触发（trigger_kind=${req.proactive.trigger_kind || "schedule"}, rule=${req.proactive.rule_name || ""}, rule_id=${req.proactive.rule_id || 0}）。最终输出将仅尝试投递到 Slack，若无高价值新进展请按技能要求返回 NO_PUSH: <原因>。\n</proactive_context>`,
+      `\n<proactive_context>\n本次为主动引擎触发（trigger_kind=${req.proactive.trigger_kind || "schedule"}, rule=${req.proactive.rule_name || ""}, rule_id=${req.proactive.rule_id || 0}）。\n如需向 Slack 推送内容，请调用 \`notification_send\` 发送纯净正文（不要附加元信息、抓取统计或寒暄）。调用后你的最终回复**仅展示在网页主会话**，可用来汇报执行过程、源异常与优化建议，不会再次推送到 Slack。\n若无值得推送的新进展，请直接回复 \`NO_PUSH: <原因>\`。\n</proactive_context>`,
     );
   }
   if (req.user_context && req.user_context.trim()) {

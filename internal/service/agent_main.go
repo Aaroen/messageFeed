@@ -2,10 +2,10 @@ package service
 
 import (
 	"context"
-	"net/http"
 	"messagefeed/internal/agent"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/llm"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +78,9 @@ type AgentConversationService struct {
 	processTimeout         time.Duration
 	notificationTimeout    time.Duration
 	progressNotifyInterval time.Duration
+	proactiveNotifyMu      sync.Mutex
+	proactiveNotify        map[int64]proactiveNotificationRecord
+	proactiveChannel       map[int64]string
 	lockMu                 sync.Mutex
 	sessionLocks           map[int64]*sync.Mutex
 	activeProcessMu        sync.Mutex

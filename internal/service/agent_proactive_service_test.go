@@ -382,3 +382,141 @@ func TestAgentProactiveSlackChannelFallbackAndManualRunPreservesNextRunAt(t *tes
 		}
 	})
 }
+
+func TestAgentProactiveSkipsFallbackPushWhenNotificationToolAlreadySent(test *testing.T) {
+	shanghai, _ := time.LoadLocation("Asia/Shanghai")
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, shanghai).UTC()
+
+	test.Run("tool already pushed -> framework skips fallback forward", func(t *testing.T) {
+		store := newFakeProactiveStore(domain.AgentNotificationPreference{UserID: 1, QuietHoursEnabled: false})
+		dueAt := now.Add(-time.Minute)
+		_, _ = store.CreateAgentProactiveRule(context.Background(), domain.AgentProactiveRule{
+			UserID:        1,
+			Name:          "定时巡检",
+			RuleType:      domain.AgentProactiveRuleTypeTopicWatch,
+			TriggerKind:   domain.AgentProactiveTriggerSchedule,
+			SkillName:     "proactive-watch",
+			ScheduleCron:  "every:2h",
+			Timezone:      "Asia/Shanghai",
+			TargetChannel: "C_RULE",
+			Enabled:       true,
+			NextRunAt:     &dueAt,
+		})
+		runner := &fakeProactiveTurnRunner{result: ProactivePrimaryTurnResult{
+			TurnID:        91,
+			Reply:         "已在工具内推送本次简报，二维码源出现 429 告警，建议降低抓取频率。",
+			Notified:      true,
+			NotifyChannel: "C_RULE",
+			NotifyTS:      "1700000111.000200",
+		}}
+		slack := &fakeSlackSender{}
+		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			Store:               store,
+			Conversation:        runner,
+			SlackSender:         slack,
+			SlackDefaultChannel: "C_PROACTIVE",
+			Now:                 func() time.Time { return now },
+		})
+
+		res, err := svc.RunDueOnce(context.Background(), 10)
+		if err != nil {
+			t.Fatalf("RunDueOnce error: %v", err)
+		}
+		if sent := slack.snapshot(); len(sent) != 0 {
+			t.Fatalf("模型已推送时不允许再兜底转发，实际发送 %d 条", len(sent))
+		}
+		if res.PushedCount != 1 {
+			t.Fatalf("expected 1 pushed run, got %+v", res)
+		}
+		if len(store.runs) != 1 {
+			t.Fatalf("expected 1 run, got %d", len(store.runs))
+		}
+		run := store.runs[0]
+		if run.Status != domain.AgentProactiveRunStatusPushed || run.SlackChannel != "C_RULE" || run.SlackTS != "1700000111.000200" {
+			t.Fatalf("unexpected run record: %+v", run)
+		}
+		if !strings.Contains(run.Summary, "429") {
+			t.Fatalf("回复正文应保留在主会话，实际 summary=%q", run.Summary)
+		}
+		rule := store.rules[1]
+		if rule.LastPushedAt == nil || rule.LastStatus != domain.AgentProactiveRunStatusPushed {
+			t.Fatalf("expected rule marked pushed, got %+v", rule)
+		}
+	})
+
+	test.Run("tool not called -> framework keeps fallback forward", func(t *testing.T) {
+		store := newFakeProactiveStore(domain.AgentNotificationPreference{UserID: 1, QuietHoursEnabled: false})
+		dueAt := now.Add(-time.Minute)
+		_, _ = store.CreateAgentProactiveRule(context.Background(), domain.AgentProactiveRule{
+			UserID:       1,
+			Name:         "定时巡检",
+			RuleType:     domain.AgentProactiveRuleTypeTopicWatch,
+			TriggerKind:  domain.AgentProactiveTriggerSchedule,
+			SkillName:    "proactive-watch",
+			ScheduleCron: "every:2h",
+			Timezone:     "Asia/Shanghai",
+			Enabled:      true,
+			NextRunAt:    &dueAt,
+		})
+		runner := &fakeProactiveTurnRunner{result: ProactivePrimaryTurnResult{TurnID: 92, Reply: "今日三条重要进展。"}}
+		slack := &fakeSlackSender{}
+		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			Store:               store,
+			Conversation:        runner,
+			SlackSender:         slack,
+			SlackDefaultChannel: "C_PROACTIVE",
+			Now:                 func() time.Time { return now },
+		})
+
+		res, err := svc.RunDueOnce(context.Background(), 10)
+		if err != nil {
+			t.Fatalf("RunDueOnce error: %v", err)
+		}
+		sent := slack.snapshot()
+		if res.PushedCount != 1 || len(sent) != 1 || sent[0].Channel != "C_PROACTIVE" {
+			t.Fatalf("expected fallback push to default channel, res=%+v sent=%+v", res, sent)
+		}
+		if store.runs[0].SlackChannel != "C_PROACTIVE" || store.runs[0].SlackTS == "" {
+			t.Fatalf("unexpected run record: %+v", store.runs[0])
+		}
+	})
+}
+
+func TestProactiveNotificationTrackingAndChannelInheritance(test *testing.T) {
+	now := time.Date(2026, 12, 12, 11, 0, 0, 0, time.UTC)
+	slack := &fakeSlackSender{}
+	svc := &AgentConversationService{slackSender: slack, slackDefaultChannel: "C_DEFAULT", now: func() time.Time { return now }}
+
+	svc.setProactiveTurnDefaults(7, "C_RULE")
+	result, err := svc.executeNotificationSend(context.Background(), ExecuteInternalToolInput{
+		UserID: 1, SessionID: 7, Provider: "proactive",
+	}, `{"message":"早报正文"}`)
+	if err != nil {
+		test.Fatalf("executeNotificationSend error: %v", err)
+	}
+	if !result.OK {
+		test.Fatalf("expected OK, got %+v", result)
+	}
+	sent := slack.snapshot()
+	if len(sent) != 1 || sent[0].Channel != "C_RULE" {
+		test.Fatalf("主动轮次未传 channel 时应继承规则 channel，实际 %+v", sent)
+	}
+	record, found := svc.takeProactiveNotification(7, now.Add(time.Minute))
+	if !found || record.Channel != "slack" || record.TS == "" {
+		test.Fatalf("expected recorded proactive notification, got %+v found=%v", record, found)
+	}
+	if _, foundAgain := svc.takeProactiveNotification(7, now.Add(time.Minute)); foundAgain {
+		test.Fatal("通知记录取出后必须清除")
+	}
+	svc.setProactiveTurnDefaults(8, "C_RULE")
+	if _, stale := svc.takeProactiveNotification(8, now.Add(proactiveNotificationTTL+time.Minute)); stale {
+		test.Fatal("超过有效期的通知记录必须被忽略")
+	}
+	if got := svc.proactiveChannelFor(8); got != "C_RULE" {
+		test.Fatalf("unexpected inherited channel: %q", got)
+	}
+	svc.clearProactiveTurnState(8)
+	if got := svc.proactiveChannelFor(8); got != "" {
+		test.Fatalf("轮次结束后应清理继承频道，实际 %q", got)
+	}
+}

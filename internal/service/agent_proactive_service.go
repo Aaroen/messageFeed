@@ -469,15 +469,28 @@ func (s *AgentProactiveService) executeRule(
 
 	prompt := buildProactiveRulePrompt(rule, triggerKind, matchedItems)
 	turnRes, err := s.conversation.RunProactivePrimaryTurn(ctx, ProactivePrimaryTurnInput{
-		UserID:      rule.UserID,
-		RuleID:      rule.ID,
-		RuleName:    rule.Name,
-		TriggerKind: triggerKind,
-		SkillName:   rule.SkillName,
-		Prompt:      prompt,
+		UserID:        rule.UserID,
+		RuleID:        rule.ID,
+		RuleName:      rule.Name,
+		TriggerKind:   triggerKind,
+		SkillName:     rule.SkillName,
+		TargetChannel: rule.TargetChannel,
+		Prompt:        prompt,
 	})
 	if err != nil {
 		return finishRun(domain.AgentProactiveRunStatusFailed, "", "", "", err.Error(), 0, false)
+	}
+	// 模型已经通过 notification_send 推送：直接标记 pushed，跳过引擎的兜底转发。
+	if turnRes.Notified {
+		return finishRun(
+			domain.AgentProactiveRunStatusPushed,
+			strings.TrimSpace(turnRes.NotifyChannel),
+			strings.TrimSpace(turnRes.NotifyTS),
+			turnRes.Reply,
+			"",
+			turnRes.TurnID,
+			true,
+		)
 	}
 	if turnRes.SkippedNoPush {
 		return finishRun(domain.AgentProactiveRunStatusSkippedNoPush, "", "", turnRes.SkipReason, "", 0, false)

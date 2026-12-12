@@ -53,7 +53,7 @@ func (s *agentFactEmbeddingService) EmbedFacts(ctx context.Context, facts []doma
 		if fact.UserID == 0 || strings.TrimSpace(fact.CanonicalRef) == "" || strings.TrimSpace(fact.ContextualText) == "" {
 			continue
 		}
-		if embeddingStatusReadyForCurrentHash(fact) {
+		if s.embeddingStatusReadyForCurrentHash(fact) {
 			continue
 		}
 		batch = append(batch, fact)
@@ -90,9 +90,10 @@ func (s *agentFactEmbeddingService) embedBatch(ctx context.Context, facts []doma
 		s.recordEmbeddingTraceBatch(ctx, facts, hashes, inputChars, response.Model, 0, domain.AgentEmbeddingTraceFailed, time.Since(startedAt), domain.ErrInvalidInput)
 		return domain.ErrInvalidInput
 	}
-	model := strings.TrimSpace(response.Model)
+	model := strings.TrimSpace(s.model)
+	providerModel := strings.TrimSpace(response.Model)
 	if model == "" {
-		model = s.model
+		model = providerModel
 	}
 	now := s.now().UTC()
 	for index, vector := range response.Embeddings {
@@ -112,6 +113,7 @@ func (s *agentFactEmbeddingService) embedBatch(ctx context.Context, facts []doma
 			EmbeddingStatus:    domain.AgentFactEmbeddingStatusReady,
 			Metadata: domain.AgentJSON{
 				"source":          "agent_fact_archive_index",
+				"provider_model":  providerModel,
 				"indexer_version": fact.Metadata["indexer_version"],
 			},
 			CreatedAt: now,
@@ -121,12 +123,13 @@ func (s *agentFactEmbeddingService) embedBatch(ctx context.Context, facts []doma
 			return err
 		}
 		fact.Embedding = domain.AgentJSON{
-			"provider":     "openai_compatible",
-			"model":        model,
-			"dimension":    len(vector),
-			"content_hash": hash,
-			"status":       string(domain.AgentFactEmbeddingStatusReady),
-			"embedded_at":  now.Format(time.RFC3339),
+			"provider":       "openai_compatible",
+			"provider_model": providerModel,
+			"model":          model,
+			"dimension":      len(vector),
+			"content_hash":   hash,
+			"status":         string(domain.AgentFactEmbeddingStatusReady),
+			"embedded_at":    now.Format(time.RFC3339),
 		}
 		fact.UpdatedAt = now
 		if _, err := s.store.UpsertAgentFactArchiveIndex(ctx, fact); err != nil {
@@ -183,13 +186,22 @@ func (s *agentFactEmbeddingService) recordEmbeddingTrace(ctx context.Context, fa
 	_, _ = store.CreateAgentEmbeddingTrace(ctx, trace)
 }
 
-func embeddingStatusReadyForCurrentHash(fact domain.AgentFactArchiveIndex) bool {
+// embeddingStatusReadyForCurrentHash 判断事实是否已经持有当前模型的可用向量。
+// 模型名与内容哈希必须同时匹配，否则切换嵌入模型后旧状态会永久阻止重算。
+func (s *agentFactEmbeddingService) embeddingStatusReadyForCurrentHash(fact domain.AgentFactArchiveIndex) bool {
 	if fact.Embedding == nil {
 		return false
 	}
 	status, _ := fact.Embedding["status"].(string)
 	hash, _ := fact.Embedding["content_hash"].(string)
-	return status == string(domain.AgentFactEmbeddingStatusReady) && hash == embeddingContentHash(normalizeEmbeddingInput(fact.ContextualText))
+	if status != string(domain.AgentFactEmbeddingStatusReady) || hash != embeddingContentHash(normalizeEmbeddingInput(fact.ContextualText)) {
+		return false
+	}
+	storedModel, _ := fact.Embedding["model"].(string)
+	if strings.TrimSpace(s.model) == "" {
+		return true
+	}
+	return strings.TrimSpace(storedModel) == strings.TrimSpace(s.model)
 }
 
 func normalizeEmbeddingInput(text string) string {
