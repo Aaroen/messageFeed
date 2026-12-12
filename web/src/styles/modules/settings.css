@@ -951,19 +951,38 @@
   }
 
   .settings-tabs {
+    flex: 1;
+    min-width: 0;
+    order: 1;
+    gap: 2px;
+    padding: 3px;
     -webkit-overflow-scrolling: touch;
   }
 
   .settings-tab {
-    min-height: 34px;
-    padding: 0 10px;
+    flex: 0 0 auto;
+    min-height: 30px;
+    padding: 7px 9px;
     font-size: 12.5px;
+    white-space: nowrap;
   }
 
   .settings-refresh-button {
-    min-height: 34px;
-    padding: 0 10px;
-    font-size: 12px;
+    order: 2;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .settings-refresh-button span {
+    display: none;
+  }
+
+  .settings-refresh-button svg {
+    width: 16px;
+    height: 16px;
   }
 
   .settings-panel {
@@ -972,13 +991,17 @@
     border-radius: 10px;
   }
 
+  .settings-page[data-settings-section] .settings-panel {
+    padding: 14px 15px;
+  }
+
   .settings-panel__header {
     align-items: flex-start;
     gap: 8px;
   }
 
   .settings-panel__title {
-    font-size: 14px;
+    font-size: 16px;
   }
 
   .settings-action-button {
@@ -1035,10 +1058,23 @@
   }
 
   .settings-input,
-  .settings-textarea,
   .settings-field input:not([type='checkbox']):not([type='radio']),
-  .settings-field select,
-  .settings-field textarea {
-    font-size: 16px;
+  .settings-field select {
+    font-weight: 450;
+    font-size: 15px;
+    min-height: 40px;
+    padding: 8px 12px;
+  }
+
+  .settings-page[data-settings-section='runtime'] .settings-description-list dd {
+    font-size: 13.5px;
+    font-weight: 500;
+    word-break: break-all;
+  }
+
+  .settings-action-button--danger {
+    width: auto;
+    justify-self: end;
+    align-self: flex-end;
   }
 }

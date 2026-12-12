@@ -151,7 +151,7 @@ defineExpose({ refreshPage })
             {{ tab.title }}
           </a>
         </nav>
-        <button class="settings-refresh-button" type="button" :disabled="authLoading || configLoading" @click="refreshPage">
+        <button class="settings-refresh-button" type="button" aria-label="刷新" :disabled="authLoading || configLoading" @click="refreshPage">
           <RefreshCw :class="{ 'is-spinning': authLoading || configLoading }" aria-hidden="true" />
           <span>{{ authLoading || configLoading ? '刷新中' : '刷新' }}</span>
         </button>

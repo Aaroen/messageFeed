@@ -121,7 +121,7 @@ defineExpose({ refresh: loadSessions })
             <div class="settings-binding-row__title">{{ session.current ? '当前会话' : `会话 ${session.id}` }}</div>
             <div class="settings-binding-row__meta">{{ session.ip_address || '无 IP' }} / 最近 {{ formatTime(session.last_seen_at) }}</div>
           </div>
-          <button class="settings-action-button" type="button" :disabled="sessionRevokingID === session.id" @click="revokeUserSession(session.id, session.current)">
+          <button class="settings-action-button settings-action-button--danger" type="button" :disabled="sessionRevokingID === session.id" @click="revokeUserSession(session.id, session.current)">
             {{ sessionRevokingID === session.id ? '撤销中' : '撤销' }}
           </button>
         </div>

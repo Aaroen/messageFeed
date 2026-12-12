@@ -484,6 +484,23 @@ function taskKindLabel(kind: string) {
   return labels[kind] || kind || '任务'
 }
 
+function permissionLabel(value?: string) {
+  const labels: Record<string, string> = {
+    allow: '策略放行',
+    deny: '策略拦截',
+    confirm: '需确认',
+  }
+  return labels[value || ''] || value || '权限未知'
+}
+
+function budgetLabel(value?: string) {
+  const labels: Record<string, string> = {
+    within_budget: '预算内',
+    over_budget: '超出预算',
+  }
+  return labels[value || ''] || value || '预算未知'
+}
+
 function progressQuery() {
   const query: { plan_id?: number; turn_id?: number; run_id?: number; scheduled_task_id?: number } = {}
   if (effectivePlanID.value > 0) {
@@ -815,8 +832,8 @@ function boolValue(value: unknown) {
               </span>
             </span>
             <span class="task-record-side">
-              <span>{{ task.permission_status || '权限未知' }}</span>
-              <strong>{{ task.budget_status || '预算未知' }}</strong>
+              <span>{{ permissionLabel(task.permission_status) }}</span>
+              <strong>{{ budgetLabel(task.budget_status) }}</strong>
             </span>
           </button>
         </div>
@@ -1495,6 +1512,63 @@ body[data-theme='dark'] .state-band {
 
   .task-record-side {
     justify-items: start;
+  }
+}
+
+@media (max-width: 799px) {
+  .progress-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .eyebrow {
+    display: none;
+  }
+
+  .header-copy h1 {
+    font-size: 18px;
+  }
+
+  .header-copy p:last-child {
+    margin-top: 2px;
+    overflow: hidden;
+    font-size: 12.5px;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .header-actions {
+    flex: none;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .text-button {
+    flex: none;
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+
+  .panel {
+    padding: 12px;
+  }
+
+  .task-record-row {
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .task-record-title {
+    font-size: 14.5px;
+  }
+
+  .task-record-summary {
+    font-size: 13px;
   }
 }
 

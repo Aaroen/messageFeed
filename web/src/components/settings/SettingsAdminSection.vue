@@ -201,7 +201,7 @@ defineExpose({ refresh })
           <div class="settings-binding-row__title">{{ user.username }} / {{ userStatusLabel(user.status) }}</div>
           <div class="settings-binding-row__meta">{{ userMeta(user) }}</div>
         </div>
-        <button v-if="user.role !== 'owner' && user.status !== 'deleted'" class="settings-action-button" type="button" :disabled="userDeletingID === user.id" @click="deleteUser(user.id)">{{ userDeletingID === user.id ? '删除中' : '删除' }}</button>
+        <button v-if="user.role !== 'owner' && user.status !== 'deleted'" class="settings-action-button settings-action-button--danger" type="button" :disabled="userDeletingID === user.id" @click="deleteUser(user.id)">{{ userDeletingID === user.id ? '删除中' : '删除' }}</button>
         <button v-else-if="user.role !== 'owner' && user.restorable" class="settings-action-button" type="button" :disabled="userRestoringID === user.id" @click="restoreDeletedUser(user.id)">{{ userRestoringID === user.id ? '恢复中' : '恢复' }}</button>
       </div>
       <div v-if="!users.length" class="settings-panel__meta">暂无用户</div>
