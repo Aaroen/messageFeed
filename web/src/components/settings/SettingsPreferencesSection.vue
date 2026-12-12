@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { ChevronDown } from '@lucide/vue'
+import { onMounted, ref, watch } from 'vue'
+import { ChevronDown, Eraser, Globe } from '@lucide/vue'
 import {
   createAgentProactiveRule,
   deleteAgentProactiveRule,
@@ -15,8 +15,45 @@ import {
 } from '@/api/agent'
 import { formatAPIError } from '@/api/client'
 import { readSourceTimelinePreloadSetting, updateSourceTimelinePreloadSetting } from '@/composables/useReaderSettingsSync'
+import { useAssistantStore } from '@/stores/assistant'
 
-withDefaults(defineProps<{ mode?: 'reading' | 'agent' }>(), { mode: 'reading' })
+const props = withDefaults(defineProps<{ mode?: 'reading' | 'agent' }>(), { mode: 'reading' })
+
+const assistant = useAssistantStore()
+const primarySessionID = ref(0)
+const confirmClearContext = ref(false)
+const clearingContext = ref(false)
+const contextMessage = ref('')
+
+const webSearchModes = [
+  { value: 'auto' as const, label: '自动' },
+  { value: 'on' as const, label: '强制开启' },
+  { value: 'off' as const, label: '仅站内' },
+]
+
+async function loadPrimarySession() {
+  try {
+    if (!assistant.sessions.length) await assistant.loadSessions()
+    primarySessionID.value = assistant.sessions.find((session) => session.is_primary)?.id || 0
+  } catch (error) {
+    contextMessage.value = formatAPIError(error)
+  }
+}
+
+async function clearPrimaryContext() {
+  if (!primarySessionID.value || clearingContext.value) return
+  clearingContext.value = true
+  contextMessage.value = ''
+  try {
+    await assistant.clearContext(primarySessionID.value)
+    contextMessage.value = '主会话上下文已清空，聊天记录保留'
+  } catch (error) {
+    contextMessage.value = formatAPIError(error)
+  } finally {
+    clearingContext.value = false
+    confirmClearContext.value = false
+  }
+}
 
 const sourceTimelinePreload = ref(true)
 const agentNotificationPreference = ref<AgentNotificationPreference>({
@@ -208,6 +245,10 @@ async function save() {
   }
 }
 
+watch(() => props.mode, (mode) => {
+  if (mode === 'agent') void loadPrimarySession()
+}, { immediate: true })
+
 onMounted(() => { void refresh() })
 defineExpose({ refresh })
 </script>
@@ -392,6 +433,40 @@ defineExpose({ refresh })
     <section class="settings-panel">
       <div class="settings-panel__header">
         <div>
+          <div class="settings-panel__title">对话偏好与主会话</div>
+          <div class="settings-panel__meta">助理发消息时的默认联网能力，以及主会话的模型上下文重置</div>
+        </div>
+      </div>
+      <div class="settings-switch-list">
+        <div class="settings-switch-item settings-chat-preference">
+          <div class="settings-switch-item__copy">
+            <strong><Globe aria-hidden="true" />默认联网能力</strong>
+            <span>选择后立即生效，助理发消息时按此策略执行联网</span>
+          </div>
+          <div class="settings-segments" role="group" aria-label="默认联网能力">
+            <button v-for="mode in webSearchModes" :key="mode.value" type="button" :aria-pressed="assistant.webSearchMode === mode.value" @click="assistant.setWebSearchMode(mode.value)">{{ mode.label }}</button>
+          </div>
+        </div>
+        <div class="settings-switch-item settings-chat-preference">
+          <div class="settings-switch-item__copy">
+            <strong><Eraser aria-hidden="true" />主会话上下文</strong>
+            <span>清空模型携带的历史上下文，主会话聊天记录保留</span>
+          </div>
+          <div class="settings-chat-actions">
+            <template v-if="confirmClearContext">
+              <button class="settings-action-button" type="button" @click="confirmClearContext = false">取消</button>
+              <button class="settings-action-button settings-action-button--danger" type="button" :disabled="clearingContext" @click="clearPrimaryContext">{{ clearingContext ? '清空中…' : '确认清空' }}</button>
+            </template>
+            <button v-else class="settings-action-button" type="button" :disabled="!primarySessionID || clearingContext" @click="confirmClearContext = true">清空主会话上下文</button>
+          </div>
+        </div>
+      </div>
+      <div v-if="contextMessage" class="settings-inline-alert settings-inline-alert--success">{{ contextMessage }}</div>
+    </section>
+
+    <section class="settings-panel">
+      <div class="settings-panel__header">
+        <div>
           <div class="settings-panel__title">并发与每日配额</div>
           <div class="settings-panel__meta">{{ loading ? '加载中…' : '限制单用户后台并发规模与每日外部调用预算' }}</div>
         </div>
@@ -475,3 +550,18 @@ defineExpose({ refresh })
     </details>
   </div>
 </template>
+
+<style scoped>
+.settings-switch-item__copy strong { display: inline-flex; align-items: center; gap: 5px; }
+.settings-switch-item__copy strong svg { width: 13px; height: 13px; color: var(--mf-text-muted); }
+.settings-segments { display: flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--mf-border); border-radius: 999px; background: var(--mf-page); }
+.settings-segments button { min-height: 30px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; color: var(--mf-text-muted); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.settings-segments button:hover { color: var(--mf-text); }
+.settings-segments button[aria-pressed='true'] { background: var(--mf-accent); color: var(--mf-surface); font-weight: 700; }
+.settings-chat-actions { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+@media (max-width: 560px) {
+  .settings-chat-preference { flex-direction: column; align-items: stretch; gap: 10px; }
+  .settings-chat-actions { justify-content: flex-start; }
+  .settings-segments { align-self: flex-start; }
+}
+</style>

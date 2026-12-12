@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Activity, LayoutGrid, ArrowUp, GitBranch, Globe, X, Code2, Copy, History, Square, RotateCcw, Eraser, Sparkles, Plus } from '@lucide/vue'
+import { Activity, LayoutGrid, ArrowUp, GitBranch, X, Code2, Copy, History, Square, RotateCcw, Sparkles, Plus } from '@lucide/vue'
 import { getAgentTurnUsage, type AgentContextItemInput, type AgentImagePayload, type AgentTurn, type AgentTurnUsageDetail } from '@/api/agent'
 import { cancelAgentTurn, getAgentActivity, type AgentActivity } from '@/api/assistant'
 import { formatAPIError } from '@/api/client'
@@ -95,15 +95,7 @@ function handleHeadroomScroll() {
 }
 const detailWidth = ref(340)
 const copiedTurnID = ref(0)
-const clearingContext = ref(false)
-const confirmClearContext = ref(false)
 const modelPickerOpen = ref(false)
-
-const webSearchModes = [
-  { value: 'auto' as const, label: '自动' },
-  { value: 'on' as const, label: '强制开启' },
-  { value: 'off' as const, label: '仅站内' },
-]
 
 const attachedImages = ref<AgentImageDraft[]>([])
 const imageInput = ref<HTMLInputElement | null>(null)
@@ -147,7 +139,6 @@ const selectedRun = computed(() => runDetail.value ?? detailRuns.value.find((run
 const detailResults = computed(() => (runDetail.value?.results || []).map(readableActivityText).filter(Boolean))
 const sessions = computed(() => store.sessions.map((session) => ({ id: session.id, title: session.title || '未命名对话', isPrimary: session.is_primary })))
 const composerExpand = computed(() => modelPickerOpen.value || attachedImages.value.length > 0)
-const clearContextDisabled = computed(() => !store.sessionID || !turns.value.length || store.active || store.sending || clearingContext.value)
 const pendingVisible = computed(() => (!!store.pendingMessage || store.pendingImages.length > 0) && !turns.value.some((turn) => turn.input_text === store.pendingMessage && isActiveStatus(turn.status)))
 
 const welcomeSuggestions = [
@@ -327,7 +318,6 @@ async function loadAttachedFeedItem() {
 
 async function selectSession(id: number) {
   if (store.sending) return
-  confirmClearContext.value = false
   const nextQuery: Record<string, string> = { session: id ? String(id) : '0' }
   if (route.query.feed_item) nextQuery.feed_item = String(route.query.feed_item)
   await router.replace({ name: 'agent', query: nextQuery })
@@ -342,7 +332,6 @@ async function loadSession(id: number) {
   runDetail.value = null
   detailError.value = ''
   detailLoading.value = false
-  confirmClearContext.value = false
   ++detailVersion
   followBottom.value = true
   await store.selectSession(id)
@@ -369,20 +358,6 @@ async function handleDeleteSession(id: number) {
     showTransientNotice('会话已删除')
   } catch (cause) {
     store.error = formatAPIError(cause)
-  }
-}
-
-async function handleClearContext() {
-  if (!store.sessionID || clearingContext.value) return
-  clearingContext.value = true
-  try {
-    await store.clearContext(store.sessionID)
-    confirmClearContext.value = false
-    showTransientNotice('当前会话上下文已清空')
-  } catch (cause) {
-    store.error = formatAPIError(cause)
-  } finally {
-    clearingContext.value = false
   }
 }
 
@@ -461,7 +436,6 @@ async function sendText(rawMessage: string, contextItem?: AgentContextItemInput,
   selectedRunID.value = 0
   selectedTurnID.value = 0
   runDetail.value = null
-  confirmClearContext.value = false
   ++detailVersion
   followBottom.value = true
   const succeeded = await store.send(message, reasoningEffort.value, contextItem, undefined, images)
@@ -654,25 +628,6 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
     @delete-session="handleDeleteSession"
   >
 
-    <template #preferences>
-      <div class="assistant-preference">
-        <div class="assistant-preference-head"><Globe aria-hidden="true" /><span>默认联网能力</span></div>
-        <div class="assistant-preference-segments" role="group" aria-label="默认联网能力">
-          <button v-for="mode in webSearchModes" :key="mode.value" type="button" :aria-pressed="store.webSearchMode === mode.value" @click="store.setWebSearchMode(mode.value)">{{ mode.label }}</button>
-        </div>
-      </div>
-      <div class="assistant-preference">
-        <div class="assistant-preference-head"><Eraser aria-hidden="true" /><span>会话上下文</span></div>
-        <template v-if="confirmClearContext">
-          <p class="assistant-preference-note">模型将不再携带以上历史，聊天记录会保留。</p>
-          <div class="assistant-preference-actions">
-            <button type="button" class="assistant-preference-cancel" @click="confirmClearContext = false">取消</button>
-            <button type="button" class="assistant-preference-danger" :disabled="clearingContext" @click="handleClearContext">{{ clearingContext ? '清空中…' : '确认清空' }}</button>
-          </div>
-        </template>
-        <button v-else type="button" class="assistant-preference-button" :disabled="clearContextDisabled" @click="confirmClearContext = true">清空当前会话上下文</button>
-      </div>
-    </template>
     <template #sessions-footer><router-link :to="{ name: 'agent-plans' }"><History aria-hidden="true" />任务与执行记录</router-link></template>
     <template #details>
       <div class="assistant-details-pane">
@@ -852,22 +807,6 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-lightbox-close { position: absolute; top: 18px; right: 18px; display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid rgb(255 255 255 / 22%); border-radius: 50%; background: rgb(0 0 0 / 35%); color: #fff; cursor: pointer; }
 .assistant-lightbox-close svg { width: 18px; height: 18px; }
 .assistant-lightbox-close:hover { background: rgb(255 255 255 / 18%); }
-.assistant-preference { display: grid; gap: 6px; min-width: 0; }
-.assistant-preference-head { display: flex; align-items: center; gap: 6px; color: var(--mf-text-muted); font-size: 11.5px; font-weight: 550; }
-.assistant-preference-head svg { width: 13px; height: 13px; }
-.assistant-preference-segments { display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--mf-surface); }
-.assistant-preference-segments button { flex: 1 1 auto; min-width: 0; min-height: 26px; padding: 0 6px; border: 0; border-radius: 999px; background: transparent; color: var(--mf-text-muted); font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
-.assistant-preference-segments button:hover { color: var(--mf-text); }
-.assistant-preference-segments button[aria-pressed='true'] { background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); color: var(--mf-primary-strong); font-weight: 650; }
-.assistant-preference-button { min-height: 28px; padding: 0 8px; border: 1px solid var(--mf-border); border-radius: 8px; background: var(--mf-surface); color: var(--mf-text-muted); font: inherit; font-size: 11.5px; cursor: pointer; }
-.assistant-preference-button:hover:not(:disabled) { color: var(--mf-text); border-color: var(--mf-border-strong, var(--mf-border)); }
-.assistant-preference-button:disabled { opacity: .45; cursor: default; }
-.assistant-preference-note { margin: 0; color: #f85149; font-size: 11.5px; line-height: 1.45; }
-.assistant-preference-actions { display: flex; justify-content: flex-end; gap: 6px; }
-.assistant-preference-cancel { border: 1px solid var(--mf-border); border-radius: 6px; background: transparent; color: var(--mf-text-muted); padding: 3px 9px; font-size: 11.5px; cursor: pointer; }
-.assistant-preference-cancel:hover { color: var(--mf-text); }
-.assistant-preference-danger { border: 0; border-radius: 6px; background: #f85149; color: #fff; padding: 3px 10px; font-size: 11.5px; font-weight: 550; cursor: pointer; }
-.assistant-preference-danger:disabled { opacity: 0.5; cursor: not-allowed; }
 .assistant-icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; background: transparent; padding: 6px 8px; border-radius: 6px; color: var(--mf-text-muted); cursor: pointer; font-size: 14px; }
 .assistant-icon-button:hover:not(:disabled) { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); }
 .assistant-icon-button:disabled { opacity: .45; cursor: default; }

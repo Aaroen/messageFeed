@@ -108,7 +108,7 @@ function chooseModel(key: string) {
 .model-overlay-head button:hover { background: var(--mf-surface-muted); color: var(--mf-text); }
 .model-overlay-head svg { width: 15px; height: 15px; }
 .model-overlay-section { display: flex; flex-direction: column; flex: 1 1 auto; gap: 6px; padding: 6px 16px 10px; min-height: 0; }
-.model-overlay-section + .model-overlay-section { flex: none; }
+.model-overlay-section + .model-overlay-section { flex: none; padding-bottom: 16px; }
 .model-overlay-section h3 { margin: 0; color: var(--mf-text-muted); font-size: 11px; font-weight: 550; letter-spacing: .02em; }
 .model-overlay-models { display: grid; flex: 1 1 auto; gap: 2px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .model-overlay-model { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--mf-text); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }

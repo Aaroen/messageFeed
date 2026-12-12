@@ -152,7 +152,7 @@ function handleKey(event: KeyboardEvent) {
 .effort-tick, .effort-travel { position: absolute; top: 50%; }
 .effort-tick { width: 4px; height: 4px; border-radius: 50%; background: var(--mf-text-muted); transform: translate(-50%, -50%); }
 .effort-tick.reached { background: var(--mf-surface); }
-.effort-travel { left: 0; transform: translateX(calc((100cqw - 28px) * var(--effort-ratio))); }
+.effort-travel { left: calc(var(--effort-ratio) * 100%); }
 .effort-thumb { display: block; width: 28px; height: 28px; border-radius: 50%; background: var(--mf-surface); box-shadow: 0 2px 5px rgb(0 0 0 / 32%); transform: translate(-50%, -50%); }
 .effort-thumb::after { content: ''; position: absolute; inset: 9px; border-radius: 50%; background: var(--mf-primary); }
 .effort-tail { display: none; position: absolute; inset: 0 calc(100% + 2px) auto auto; width: min(var(--tail-length, 108px), calc((100cqw - 28px) * var(--effort-ratio))); height: var(--effort-track-height); overflow: clip; transform: translateY(-50%); }
@@ -166,6 +166,8 @@ function handleKey(event: KeyboardEvent) {
 .effort-particle.spill { right: -2px; background: var(--mf-text-muted); box-shadow: 0 0 2px var(--mf-surface); }
 .effort-labels { position: relative; height: 18px; margin-inline: 14px; color: var(--mf-text-muted); font-size: 12px; }
 .effort-labels span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.effort-labels span:first-child { transform: translateX(0); }
+.effort-labels span:last-child { transform: translateX(-100%); }
 .effort-labels .selected { color: var(--mf-text); font-weight: 700; }
 @media (forced-colors: active) { .effort-track, .effort-markers { display: none; } .effort-input { appearance: auto; opacity: 1; } }
 @media (prefers-reduced-motion: no-preference) {

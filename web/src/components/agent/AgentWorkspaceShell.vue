@@ -169,7 +169,6 @@ defineExpose({ openDetails, closePanels })
           </div>
           <p v-if="!sessions.length" class="assistant-shell-empty">暂无会话记录</p>
         </nav>
-        <div v-if="$slots.preferences" class="assistant-shell-preferences"><slot name="preferences" /></div>
         <div class="assistant-shell-foot"><slot name="sessions-footer" /></div>
       </aside>
     </Teleport>
@@ -230,7 +229,6 @@ defineExpose({ openDetails, closePanels })
 .assistant-shell-rename-input { flex: 1; min-width: 0; height: 30px; padding: 2px 7px; border: 1px solid var(--mf-accent-border, var(--mf-primary)); border-radius: 5px; background: var(--mf-surface); color: var(--mf-text); font: inherit; font-size: 13px; }
 .assistant-shell-session:disabled, .assistant-shell-new-session:disabled { opacity: .65; cursor: default; }
 .assistant-shell-empty { margin: 0; padding: 10px 9px; }
-.assistant-shell-preferences { flex: none; display: grid; gap: 8px; padding: 9px 12px; border-top: 1px solid var(--mf-border); }
 .assistant-shell-foot { min-height: 52px; margin-top: auto; padding-bottom: env(safe-area-inset-bottom, 0px); }
 .assistant-shell-foot :slotted(a) { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; border-radius: 6px; padding-inline: 6px; margin-inline-start: -6px; color: inherit; text-decoration: none; }
 .assistant-shell-details-header { justify-content: space-between; min-height: 63px; padding: 10px 13px 10px 17px; }
