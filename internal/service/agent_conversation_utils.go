@@ -248,6 +248,11 @@ func primaryAgentSessionKey(userID int64) string {
 	return fmt.Sprintf("primary:user:%d", userID)
 }
 
+// isPrimaryAgentSession 判断会话是否为主会话；主会话禁止重命名与删除。
+func isPrimaryAgentSession(session domain.AgentSession) bool {
+	return session.UserID > 0 && session.ChannelSessionKey == primaryAgentSessionKey(session.UserID)
+}
+
 func webAgentSessionKey(userID int64, channel string) string {
 	normalized := normalizeWebAgentChannel(channel)
 	if normalized == "web" || normalized == "assistant" {

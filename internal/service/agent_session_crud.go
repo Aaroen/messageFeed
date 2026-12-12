@@ -406,7 +406,7 @@ func (s *AgentSessionService) RenameSession(ctx context.Context, auth CurrentAut
 	if err != nil {
 		return AgentSessionResponse{}, err
 	}
-	if existing.ChannelSessionKey == primaryAgentSessionKey(auth.User.ID) {
+	if isPrimaryAgentSession(existing) {
 		return AgentSessionResponse{}, domain.NewAppError(domain.ErrorKindForbidden, "agent_primary_session_rename_forbidden", "主会话不支持重命名，请使用会话列表中的其他会话。", "service.agent_session.rename", false, nil)
 	}
 	if runes := []rune(cleaned); len(runes) > 120 {
@@ -451,7 +451,7 @@ func (s *AgentSessionService) ensureSessionDeletable(ctx context.Context, userID
 	if err != nil {
 		return err
 	}
-	if session.ChannelSessionKey == primaryAgentSessionKey(userID) {
+	if isPrimaryAgentSession(session) {
 		return domain.NewAppError(domain.ErrorKindForbidden, "agent_primary_session_delete_forbidden", "主会话不支持删除，如需重置请使用清空会话上下文。", "service.agent_session.delete", false, nil)
 	}
 	return nil

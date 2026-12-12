@@ -163,7 +163,7 @@ func agentSessionResponse(session domain.AgentSession, stats domain.AgentSession
 		ChannelSessionKey:        session.ChannelSessionKey,
 		Status:                   string(session.Status),
 		Title:                    session.Title,
-		IsPrimary:                session.ChannelSessionKey == primaryAgentSessionKey(session.UserID),
+		IsPrimary:                isPrimaryAgentSession(session),
 		ActiveForAccount:         active,
 		ContextInitializedAt:     formatOptionalTime(session.ContextInitializedAt),
 		ContextRebuildStartedAt:  formatOptionalTime(session.ContextRebuildStartedAt),

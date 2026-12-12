@@ -201,3 +201,18 @@ func TestNormalizeProactiveSkillNameAcceptsCustomSlug(test *testing.T) {
 		}
 	}
 }
+
+func TestIsPrimaryAgentSessionMarksPrimarySession(test *testing.T) {
+	primary := domain.AgentSession{ID: 82, UserID: 1, ChannelSessionKey: primaryAgentSessionKey(1), Title: "主会话"}
+	if !isPrimaryAgentSession(primary) {
+		test.Fatalf("expected primary session to be detected")
+	}
+	manual := domain.AgentSession{ID: 30, UserID: 1, ChannelSessionKey: "web:user:1:assistant"}
+	if isPrimaryAgentSession(manual) {
+		test.Fatalf("expected manual session not to be primary")
+	}
+	otherUser := domain.AgentSession{ID: 5, UserID: 2, ChannelSessionKey: "primary:user:1"}
+	if isPrimaryAgentSession(otherUser) {
+		test.Fatalf("primary key of a different user must not mark this session primary")
+	}
+}
