@@ -30,11 +30,11 @@ const flow = [5, 9, 14].map((count, zone) => Array.from({ length: count }, (_, i
     '--flow-size': `${1.25 + progress * 1.2 + Math.random() * 1.2}px`,
   }
 }))
-const particles = Array.from({ length: 32 }, (_, index) => {
-  const kind = index < 10 ? 'spark' : index < 18 ? 'shard' : index < 24 ? 'ember' : 'spill'
+const tailParticles = Array.from({ length: 24 }, (_, index) => {
+  const kind = index < 10 ? 'spark' : index < 18 ? 'shard' : 'ember'
   const direction = index % 2 ? -1 : 1
-  const angle = kind === 'spill' ? 40 + Math.random() * 30 : kind === 'spark' ? 3 + Math.random() * 8 : 9 + Math.random() * 25
-  const distance = kind === 'spill' ? 15 + Math.random() * 14 : kind === 'ember' ? -(32 + Math.random() * 55) : -(56 + Math.random() * 112)
+  const angle = kind === 'spark' ? 3 + Math.random() * 8 : 9 + Math.random() * 25
+  const distance = kind === 'ember' ? -(32 + Math.random() * 55) : -(56 + Math.random() * 112)
   const duration = kind === 'spark' ? 340 + Math.random() * 360 : 700 + Math.random() * 820
   return {
     kind,
@@ -50,8 +50,6 @@ const particles = Array.from({ length: 32 }, (_, index) => {
     },
   }
 })
-const tailParticles = particles.slice(0, 24)
-const spillParticles = particles.slice(24)
 let dragBounds: DOMRect
 
 watch(committed, cancelDrag)
@@ -121,7 +119,6 @@ function handleKey(event: KeyboardEvent) {
           <span class="effort-tail">
             <span v-for="(particle, index) in tailParticles" :key="index" class="effort-particle" :class="particle.kind" :style="particle.style"></span>
           </span>
-          <span v-for="(particle, index) in spillParticles" v-show="atLimit" :key="index" class="effort-particle spill" :style="particle.style"></span>
           <span class="effort-thumb"></span>
         </span>
       </div>
@@ -163,7 +160,6 @@ function handleKey(event: KeyboardEvent) {
 .effort-particle.shard { display: none; width: calc(var(--particle-size) * 1.6); height: calc(var(--particle-size) * .55); background: color-mix(in srgb, var(--mf-aqua) 45%, white); }
 .at-limit .effort-particle.shard { display: block; }
 .effort-particle.ember { background: color-mix(in srgb, var(--mf-primary) 38%, white); }
-.effort-particle.spill { right: -2px; background: var(--mf-text-muted); box-shadow: 0 0 2px var(--mf-surface); }
 .effort-labels { position: relative; height: 18px; margin-inline: 14px; color: var(--mf-text-muted); font-size: 12px; }
 .effort-labels span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .effort-labels span:first-child { transform: translateX(0); }

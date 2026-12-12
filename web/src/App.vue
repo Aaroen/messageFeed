@@ -692,7 +692,7 @@ onMounted(() => {
 })
 
 watch(
-  () => route.fullPath,
+  () => route.name,
   () => {
     void refreshNavigationAuth()
   },

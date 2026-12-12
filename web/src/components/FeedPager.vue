@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, type StyleValue } from 'vue'
+import { computed, ref, watch, type StyleValue } from 'vue'
 import { useRoute } from 'vue-router'
 
 import type { FeedItem } from '@/api/feed'
@@ -55,6 +55,9 @@ const conversationMode = computed(() => route.name === 'agent' && !['turn_id', '
 const subscriptionsActive = computed(() => props.activeKey === 'subscriptions' && readerClosed.value)
 const recommendationsActive = computed(() => props.activeKey === 'recommendations' && readerClosed.value)
 const agentActive = computed(() => props.activeKey === 'agent' && readerClosed.value)
+const agentVisited = ref(false)
+const workspaceMounted = computed(() => agentVisited.value && (conversationMode.value || !agentActive.value))
+watch(agentActive, (active) => { if (active) agentVisited.value = true }, { immediate: true })
 
 function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?: DOMRect) {
   emit('open-item', item, sourceKind, originRect)
@@ -104,8 +107,8 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
           @open-item="handleOpenItem"
         />
       </section>
-      <section class="feed-pane feed-pane--agent" :aria-hidden="!agentActive" :inert="!agentActive">
-        <AgentWorkspaceView v-if="agentActive && conversationMode" />
+      <section class="feed-pane feed-pane--agent" :class="{ 'is-parked': !agentActive }" :aria-hidden="!agentActive" :inert="!agentActive">
+        <AgentWorkspaceView v-if="workspaceMounted" :active="agentActive && conversationMode" />
         <AgentPlanView v-else-if="agentActive" />
       </section>
     </div>
@@ -118,6 +121,7 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
 .feed-stage--assistant .feed-track { height: 100%; grid-template-rows: minmax(0, 1fr); }
 .feed-stage--assistant .feed-pane { height: 100%; min-height: 0; overflow: hidden; }
 .feed-stage--assistant .feed-pane--agent { padding-inline: 0; }
+.feed-pane--agent.is-parked { display: none; }
 .app-main--feed:has(.feed-stage--assistant) > .app-header { box-shadow: none; }
 
 @media (max-width: 799px) {

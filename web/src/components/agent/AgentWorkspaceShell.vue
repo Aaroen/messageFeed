@@ -11,6 +11,7 @@ defineProps<{
 }>()
 const emit = defineEmits<{
   selectSession: [id: number]
+  prefetchSession: [id: number]
   toggleDetails: []
   renameSession: [id: number, title: string]
   deleteSession: [id: number]
@@ -154,7 +155,7 @@ defineExpose({ openDetails, closePanels })
               <button type="button" class="assistant-shell-session-op" aria-label="取消重命名" title="取消重命名" @click="cancelRename"><X aria-hidden="true" /></button>
             </form>
             <template v-else>
-              <button type="button" class="assistant-shell-session" :aria-current="session.id === activeID ? 'true' : undefined" :title="session.title" :disabled="sessionBusy" @click="selectSession(session.id)"><MessageSquare aria-hidden="true" /><span>{{ session.title }}</span></button>
+              <button type="button" class="assistant-shell-session" :aria-current="session.id === activeID ? 'true' : undefined" :title="session.title" :disabled="sessionBusy" @pointerenter="emit('prefetchSession', session.id)" @focus="emit('prefetchSession', session.id)" @click="selectSession(session.id)"><MessageSquare aria-hidden="true" /><span>{{ session.title }}</span></button>
               <div v-if="canManageSessions && !session.isPrimary" class="assistant-shell-session-ops" :class="{ confirming: confirmingDeleteID === session.id }">
                 <template v-if="confirmingDeleteID === session.id">
                   <button type="button" class="assistant-shell-session-confirm" :disabled="sessionBusy" @click.stop="requestDelete(session.id)">确认删除</button>

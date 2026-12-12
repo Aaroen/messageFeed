@@ -20,6 +20,7 @@ export const useAssistantStore = defineStore('assistant', () => {
   const sessionID = ref(0)
   const workspaces = ref<Record<number, AgentWorkspace>>({})
   const loading = ref(false)
+  const sessionsLoaded = ref(false)
   const sending = ref(false)
   const reconnecting = ref(false)
   const error = ref('')
@@ -36,6 +37,7 @@ export const useAssistantStore = defineStore('assistant', () => {
   let selectionVersion = 0
   let reconnectAttempts = 0
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  const prefetching = new Set<number>()
 
   function clearReconnectTimer() {
     if (reconnectTimer) {
@@ -53,6 +55,7 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   async function loadSessions() {
     sessions.value = (await listAgentSessions()).sessions
+    sessionsLoaded.value = true
   }
 
   async function loadModels() {
@@ -181,7 +184,9 @@ export const useAssistantStore = defineStore('assistant', () => {
     sessionID.value = id
     error.value = ''
     if (!id) { loading.value = false; return }
-    loading.value = true
+    const cached = workspaces.value[id]
+    loading.value = !cached
+    if (cached && active.value) connect(id)
     try {
       await refreshWorkspace(id, version)
     } catch (cause) {
@@ -189,6 +194,27 @@ export const useAssistantStore = defineStore('assistant', () => {
     } finally {
       if (version === selectionVersion) loading.value = false
     }
+  }
+
+  function prefetchSession(id: number) {
+    if (!id || workspaces.value[id] || prefetching.has(id)) return
+    prefetching.add(id)
+    void getAgentWorkspace(id)
+      .then((snapshot) => {
+        if (!workspaces.value[snapshot.session.id]) applySnapshot(snapshot)
+      })
+      .catch(() => undefined)
+      .finally(() => prefetching.delete(id))
+  }
+
+  function pauseStream() {
+    if (active.value || sending.value) return
+    disconnect()
+  }
+
+  function resumeStream() {
+    if (!sessionID.value) return
+    if (active.value) connect(sessionID.value)
   }
 
   function setWebSearchMode(mode: WebSearchMode) {
@@ -285,6 +311,8 @@ export const useAssistantStore = defineStore('assistant', () => {
     workspaces.value = {}
     sessionID.value = 0
     models.value = []
+    sessionsLoaded.value = false
+    prefetching.clear()
   }
 
 
@@ -314,5 +342,5 @@ export const useAssistantStore = defineStore('assistant', () => {
     await refreshWorkspace(id, selectionVersion)
   }
 
-  return { sessions, sessionID, workspace, loading, sending, reconnecting, error, active, pendingMessage, pendingImages, models, selectedModelKey, selectedModel, webSearchMode, setWebSearchMode, loadModels, loadSessions, selectSession, send, reconnectStream, renameSession, deleteSession, clearContext, loadOlder, reset }
+  return { sessions, sessionID, workspace, loading, sessionsLoaded, sending, reconnecting, error, active, pendingMessage, pendingImages, models, selectedModelKey, selectedModel, webSearchMode, setWebSearchMode, loadModels, loadSessions, selectSession, prefetchSession, pauseStream, resumeStream, send, reconnectStream, renameSession, deleteSession, clearContext, loadOlder, reset }
 })

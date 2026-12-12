@@ -21,6 +21,7 @@ import {
   type AgentTraceEvent,
 } from '@/api/agent'
 import { apiUrl, formatAPIError } from '@/api/client'
+import AgentLoadingState from '@/components/agent/AgentLoadingState.vue'
 import { appPushRouteKey } from '@/composables/useAppNavigationActions'
 import { isTerminalAgentProgressStatus, resolveAgentProgressPollingInterval } from '@/utils/agentProgress'
 
@@ -779,7 +780,7 @@ function boolValue(value: unknown) {
       </div>
     </header>
 
-    <section v-if="loading" class="state-band">{{ isTaskListMode ? '正在加载任务记录。' : '正在加载任务进度。' }}</section>
+    <section v-if="loading" class="state-band state-band--loading"><AgentLoadingState compact :title="isTaskListMode ? '正在加载任务记录' : '正在加载任务进度'" /></section>
     <section v-else-if="errorMessage" class="state-band state-band--error">{{ errorMessage }}</section>
     <section v-else-if="isTaskListMode" class="task-history-layout">
       <section class="panel">
@@ -1431,6 +1432,13 @@ body[data-theme='dark'] .state-band {
   margin: 0 auto;
   padding: 16px 18px;
   color: var(--mf-text-muted);
+}
+
+.state-band--loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
 }
 
 .state-band--error {

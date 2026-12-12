@@ -18,11 +18,13 @@ import AgentTurnActivity from '@/components/agent/AgentTurnActivity.vue'
 import AgentTurnTelemetryWhisper from '@/components/agent/AgentTurnTelemetryWhisper.vue'
 import AgentContextInspector from '@/components/agent/AgentContextInspector.vue'
 import AgentInlineApprovalCard from '@/components/agent/AgentInlineApprovalCard.vue'
+import AgentLoadingState from '@/components/agent/AgentLoadingState.vue'
 import { useAssistantStore } from '@/stores/assistant'
 import { useAgentScroll } from '@/composables/useAgentScroll'
 import { AGENT_IMAGE_ACCEPT, MAX_AGENT_IMAGES, collectImageFiles, prepareAgentImage, type AgentImageDraft } from '@/utils/imageAttach'
 import { assistantErrorMessage, extractApprovalTokens, flattenRuns, isReasoningStreamItem, stripApprovalURLs, formatDuration, groupByTurn, isActiveStatus, liveTurnText, readableActivityText, runLabel, subagentRuns, statusLabel } from '@/utils/assistant'
 
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 const store = useAssistantStore()
 const authenticated = ref(false)
 const authLoaded = ref(false)
@@ -547,7 +549,7 @@ function beginResize(event: PointerEvent) {
   resizeCleanup = stop
 }
 
-watch(() => `${store.workspace?.cursor}:${latestTurn.value?.status}:${turns.value.length}:${store.pendingMessage}`, async () => { await nextTick(); scrollBottom() })
+watch(() => `${store.workspace?.cursor}:${latestTurn.value?.status}:${turns.value.length}:${store.pendingMessage}`, async () => { if (!props.active) return; await nextTick(); scrollBottom() })
 watch(() => store.sessionID, () => { selectedRunID.value = 0; selectedTurnID.value = 0; runDetail.value = null; usageError.value = ''; ++detailVersion; ++usageVersion })
 watch(() => [latestTurn.value?.id, latestTurn.value?.status, detailTab.value] as const, ([turnID, status, tab]) => {
   if (tab === 'context' && turnID && !selectedTurnID.value && (status === 'succeeded' || status === 'completed')) {
@@ -571,7 +573,7 @@ function currentRouteSession() {
   return Number.isSafeInteger(id) && id >= 0 ? id : 0
 }
 
-onMounted(async () => {
+function attachWindowListeners() {
   document.addEventListener('keydown', handleDocumentKeydown)
   window.visualViewport?.addEventListener('resize', scheduleKeyboardState)
   window.visualViewport?.addEventListener('scroll', scheduleKeyboardState)
@@ -579,19 +581,9 @@ onMounted(async () => {
   document.addEventListener('focusout', scheduleKeyboardState)
   headroomLastY = window.scrollY
   window.addEventListener('scroll', handleHeadroomScroll, { passive: true })
-  store.reset()
-  try {
-    authenticated.value = (await getCurrentAuth()).authenticated
-    authLoaded.value = true
-    if (!authenticated.value) return
-    await store.loadModels()
-    await store.loadSessions()
-    await loadSession(currentRouteSession())
-    await loadAttachedFeedItem()
-  } catch (cause) { store.error = formatAPIError(cause) }
-})
+}
 
-onBeforeUnmount(() => {
+function detachWindowListeners() {
   document.removeEventListener('keydown', handleDocumentKeydown)
   window.removeEventListener('scroll', handleHeadroomScroll)
   window.visualViewport?.removeEventListener('resize', scheduleKeyboardState)
@@ -599,9 +591,67 @@ onBeforeUnmount(() => {
   document.removeEventListener('focusin', scheduleKeyboardState)
   document.removeEventListener('focusout', scheduleKeyboardState)
   cancelAnimationFrame(keyboardFrame)
+  keyboardFrame = 0
+  keyboardOpen.value = false
   document.documentElement.style.removeProperty('--agent-keyboard-offset')
   setHeaderHidden(false)
-  store.reset()
+}
+
+async function loadWorkspaceData() {
+  const routeSession = Number(route.query.session ?? 0)
+  const explicitSession = Number.isSafeInteger(routeSession) && routeSession > 0 ? routeSession : 0
+  const sessionsReady = store.loadSessions()
+  if (explicitSession) void loadSession(explicitSession)
+  else void sessionsReady.then(() => loadSession(currentRouteSession()))
+  await Promise.all([sessionsReady, store.loadModels(), loadAttachedFeedItem()])
+}
+
+function refreshWorkspaceOnReturn() {
+  if (!authLoaded.value || !authenticated.value || store.sending) return
+  void store.loadSessions().catch((cause) => { store.error = formatAPIError(cause) })
+  if (!store.active && store.sessionID) void store.selectSession(store.sessionID)
+}
+
+async function bootstrap() {
+  if (store.sessionsLoaded) {
+    authLoaded.value = true
+    authenticated.value = true
+    void getCurrentAuth().then((auth) => { if (!auth.authenticated) authenticated.value = false }).catch(() => undefined)
+    void loadWorkspaceData().catch((cause) => { store.error = formatAPIError(cause) })
+    if (!store.active && store.sessionID) void store.selectSession(store.sessionID)
+    return
+  }
+  try {
+    authenticated.value = (await getCurrentAuth()).authenticated
+    authLoaded.value = true
+    if (!authenticated.value) return
+    await loadWorkspaceData()
+  } catch (cause) { store.error = formatAPIError(cause) }
+}
+
+watch(() => props.active, (active) => {
+  if (active) {
+    attachWindowListeners()
+    scheduleKeyboardState()
+    store.resumeStream()
+    refreshWorkspaceOnReturn()
+    return
+  }
+  releaseInactiveResources()
+})
+
+function releaseInactiveResources() {
+  detachWindowListeners()
+  store.pauseStream()
+}
+
+onMounted(() => {
+  if (props.active) attachWindowListeners()
+  void bootstrap()
+})
+
+onBeforeUnmount(() => {
+  releaseInactiveResources()
   ++detailVersion
   resizeCleanup?.()
   if (copyTimer) clearTimeout(copyTimer)
@@ -613,7 +663,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 
 <template>
   <AgentGuestChat v-if="authLoaded && !authenticated" />
-  <p v-else-if="!authLoaded" class="assistant-auth-loading" role="status">{{ store.error || '正在加载助理…' }}</p>
+  <AgentLoadingState v-else-if="!authLoaded" class="assistant-auth-loading" :title="store.error || '正在加载助理'" subtitle="正在确认登录状态与模型配置" />
   <AgentWorkspaceShell
     v-else
     ref="shell"
@@ -623,6 +673,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
     can-manage-sessions
     :style="{ '--assistant-panel-width': `${detailWidth}px` }"
     @select-session="selectSession"
+    @prefetch-session="store.prefetchSession"
     @toggle-details="showDetails(0, false)"
     @rename-session="handleRenameSession"
     @delete-session="handleDeleteSession"
@@ -686,8 +737,8 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
       <div v-if="statusNotice" class="assistant-notice" role="status">{{ statusNotice }}</div>
       <div v-if="store.reconnecting" class="assistant-reconnect" role="status">连接中断，正在尝试恢复实时对话…</div>
       <div v-if="store.error" class="assistant-error" role="alert"><span>{{ assistantErrorMessage(store.error) }}</span><div class="assistant-error-actions"><button type="button" class="assistant-retry-stream" @click="store.reconnectStream()">重连</button><button class="assistant-icon-button" type="button" aria-label="关闭错误提示" @click="store.error = ''"><X /></button></div></div>
-      <div ref="messageList" class="assistant-message-list" aria-label="对话消息" @scroll.passive="handleScroll">
-        <div v-if="store.loading && !turns.length" class="assistant-state-note" role="status">正在读取对话…</div>
+      <div ref="messageList" class="assistant-message-list" :class="{ 'assistant-message-list--loading': store.loading && !turns.length }" aria-label="对话消息" @scroll.passive="handleScroll">
+        <AgentLoadingState v-if="store.loading && !turns.length" title="正在读取对话" subtitle="载入最近的对话内容与执行记录" />
         <div v-else-if="!turns.length && !store.pendingMessage" class="assistant-welcome">
           <span class="assistant-welcome-symbol"><Code2 /></span>
           <h1>有什么需要处理？</h1>
@@ -784,7 +835,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 </template>
 
 <style scoped>
-.assistant-auth-loading { padding: 24px; color: var(--mf-text-muted); font-size: 14px; }
+.assistant-auth-loading { height: 100%; min-height: min(55svh, 360px); }
 .assistant-image-input { display: none; }
 .assistant-image-button { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--mf-border); border-radius: 999px; background: var(--mf-surface-muted, #f4f5f7); color: var(--mf-text-muted); cursor: pointer; transition: color 140ms ease, border-color 140ms ease, background 140ms ease; }
 .assistant-image-button:hover:not(:disabled) { color: var(--mf-text); border-color: var(--mf-border-strong, var(--mf-border)); }
@@ -813,6 +864,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-detail-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: var(--mf-text-muted); font-size: 12px; cursor: pointer; white-space: nowrap; }
 .assistant-detail-toggle:hover { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); }
 .assistant-message-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 28px 16px; }
+.assistant-message-list--loading { display: flex; flex-direction: column; justify-content: center; }
 .assistant-message-column { width: min(100%, 712px); margin: 0 auto; }
 .assistant-turn { margin-bottom: 30px; }
 .assistant-user-message { display: flex; flex-direction: column; align-items: flex-end; margin-bottom: 26px; }
