@@ -191,8 +191,9 @@ defineExpose({ openDetails, closePanels })
 .has-details { --assistant-right: var(--assistant-panel-width, 288px); }
 .assistant-shell-conversation { display: flex; flex-direction: column; grid-column: 2; min-width: 0; min-height: 0; container-type: inline-size; }
 .assistant-shell-float { position: sticky; top: 8px; z-index: 22; display: flex; align-items: flex-start; justify-content: space-between; flex: none; height: 0; padding-inline: 10px; overflow: visible; pointer-events: none; }
-.assistant-shell-float-button { pointer-events: auto; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid color-mix(in oklab, var(--mf-border) 70%, transparent); border-radius: 50%; background: color-mix(in oklab, var(--mf-surface) 74%, transparent); backdrop-filter: blur(12px); color: var(--mf-text-muted); box-shadow: 0 2px 10px rgb(0 0 0 / 14%); cursor: pointer; }
-.assistant-shell-float-button:hover { color: var(--mf-text); background: color-mix(in oklab, var(--mf-surface) 92%, transparent); }
+.assistant-shell-float-button { pointer-events: auto; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid color-mix(in oklab, var(--mf-border-strong, var(--mf-border)) 70%, transparent); border-radius: 50%; background: color-mix(in oklab, var(--mf-surface) 72%, transparent); -webkit-backdrop-filter: blur(18px) saturate(175%); backdrop-filter: blur(18px) saturate(175%); color: var(--mf-text-muted); box-shadow: 0 3px 14px rgb(0 0 0 / 12%); cursor: pointer; }
+.assistant-shell-float-button:hover { color: var(--mf-text); background: color-mix(in oklab, var(--mf-surface) 90%, transparent); }
+:global(body[data-theme='dark']) .assistant-shell-float-button { border-color: color-mix(in oklab, #fff 16%, transparent); box-shadow: 0 3px 16px rgb(0 0 0 / 42%); }
 .assistant-shell-float-button svg { width: 17px; height: 17px; }
 .assistant-shell-button, .assistant-shell-session, .assistant-shell-new-session { padding: 0; border: 0; background: transparent; color: var(--mf-text-muted); font: inherit; cursor: pointer; }
 .assistant-shell-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; min-width: 34px; min-height: 34px; border-radius: 6px; }
@@ -244,6 +245,7 @@ defineExpose({ openDetails, closePanels })
   .app-main--agent-mobile .assistant-shell { height: auto !important; min-height: 100svh; overflow: visible !important; }
   .app-main--agent-mobile .assistant-shell-conversation { height: auto !important; min-height: 100svh; overflow: visible !important; container-type: normal; }
   .assistant-shell-float { padding-inline: 8px; top: calc(var(--feed-header-height, 56px) + 6px); transition: top var(--motion-short) var(--ease-emphasized); }
+  .app-main--agent-mobile .assistant-shell-float::before { content: ''; position: fixed; top: 0; right: 0; left: 0; z-index: -1; height: calc(env(safe-area-inset-top, 0px) + 52px); pointer-events: none; -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%); -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 55%, transparent 100%); mask-image: linear-gradient(to bottom, #000 0%, #000 55%, transparent 100%); background: linear-gradient(to bottom, color-mix(in oklab, var(--mf-page) 82%, transparent) 0%, color-mix(in oklab, var(--mf-page) 40%, transparent) 62%, transparent 100%); }
   html.agent-header-hidden .app-main--agent-mobile .assistant-shell-float { top: max(8px, env(safe-area-inset-top)); }
 }
 @media (max-width: 799px), (pointer: coarse) {

@@ -27,16 +27,14 @@ watch(expanded, (value) => {
   drawerTimer = window.setTimeout(() => { drawerInteractive.value = true }, 240)
 }, { flush: 'sync' })
 
-function handlePointerDown(event: PointerEvent) {
-  const alreadyExpanded = expanded.value
+function handlePointerDown() {
+  if (!expanded.value) return
   interacting.value = true
+}
+
+function handleClick(event: MouseEvent) {
   const target = event.target as HTMLElement | null
-  if (!target || target.closest('button, a, select, .agent-composer-handle')) return
-  if (target === input.value) {
-    if (!alreadyExpanded) input.value.focus()
-    return
-  }
-  if (!alreadyExpanded) event.preventDefault()
+  if (!target || target.closest('button, a, select, textarea, .agent-composer-handle')) return
   input.value?.focus()
 }
 
@@ -78,7 +76,8 @@ function stopResize(event: PointerEvent) {
 
 function handleOutsidePointerDown(event: PointerEvent) {
   const root = form.value
-  if (root && event.target instanceof Node && root.contains(event.target)) return
+  if (!root || !(event.target instanceof Node) || root.contains(event.target)) return
+  if (event.target instanceof Element && event.target.closest('dialog')) return
   interacting.value = false
 }
 
@@ -92,7 +91,7 @@ defineExpose({ focus: () => input.value?.focus() })
 </script>
 
 <template>
-  <form ref="form" class="agent-composer" :class="{ 'is-expanded': expanded, 'is-drawer-interactive': drawerInteractive }" @submit.prevent="emit('submit')" @pointerdown="handlePointerDown">
+  <form ref="form" class="agent-composer" :class="{ 'is-expanded': expanded, 'is-drawer-interactive': drawerInteractive }" @submit.prevent="emit('submit')" @pointerdown="handlePointerDown" @click="handleClick">
     <div class="agent-composer-handle" role="separator" tabindex="0" aria-orientation="horizontal"
       aria-label="调整输入框高度" :aria-controls="id" :aria-valuenow="height" :aria-valuemin="minHeight" :aria-valuemax="maxHeight"
       @pointerdown="startResize" @pointermove="moveResize" @pointerup="stopResize" @pointercancel="stopResize" @lostpointercapture="stopResize"
@@ -117,11 +116,11 @@ defineExpose({ focus: () => input.value?.focus() })
 </template>
 
 <style scoped>
-.agent-composer { position: relative; display: grid; gap: 0; padding: 7px 10px; border: 1px solid transparent; border-radius: 22px; background: var(--mf-surface); box-shadow: 0 2px 5px rgb(0 0 0 / 12%), 0 6px 20px rgb(0 0 0 / 9%); }
-.agent-composer::after { content: ''; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0; box-shadow: 0 4px 12px color-mix(in srgb, var(--mf-primary) 22%, transparent), 0 10px 24px rgb(0 0 0 / 17%); }
-.agent-composer:has(textarea:focus)::after { opacity: 1; }
-.agent-composer:has(textarea:focus-visible) { border-color: var(--mf-primary); }
-@media (prefers-reduced-motion: no-preference) { .agent-composer::after { transition: opacity 180ms ease-out; } }
+.agent-composer { position: relative; display: grid; gap: 0; padding: 7px 10px; border: 1px solid color-mix(in oklab, var(--mf-border-strong, var(--mf-border)) 65%, transparent); border-radius: 26px; background: color-mix(in oklab, var(--mf-surface) 82%, transparent); -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%); box-shadow: 0 4px 20px rgb(0 0 0 / 8%), 0 1px 3px rgb(0 0 0 / 5%); transition: border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease-out, box-shadow 180ms ease-out; }
+.agent-composer.is-expanded { border-radius: 24px; }
+.agent-composer:has(textarea:focus) { box-shadow: 0 4px 22px rgb(0 0 0 / 9%), 0 0 0 3px color-mix(in oklab, var(--mf-primary) 10%, transparent); }
+.agent-composer:has(textarea:focus-visible) { border-color: color-mix(in oklab, var(--mf-primary) 38%, transparent); }
+:global(body[data-theme='dark']) .agent-composer { border-color: color-mix(in oklab, #fff 15%, transparent); background: color-mix(in oklab, var(--mf-surface) 74%, transparent); box-shadow: 0 4px 22px rgb(0 0 0 / 42%), inset 0 1px 0 rgb(255 255 255 / 6%); }
 .agent-composer-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .agent-composer-handle { position: absolute; z-index: 1; inset: -8px 0 auto; height: 16px; cursor: ns-resize; touch-action: none; }
 .agent-composer-handle::after { content: ''; display: block; width: 32px; height: 3px; margin: 6px auto; border-radius: 3px; background: var(--mf-text-muted); opacity: .55; }
@@ -146,7 +145,7 @@ defineExpose({ focus: () => input.value?.focus() })
 .agent-composer-toolbar { display: flex; align-items: center; gap: 8px; min-width: 0; padding-top: 6px; }
 .agent-composer-toolbar > :last-child { margin-inline-start: auto; }
 @media (max-width: 799px), (pointer: coarse) {
-  .agent-composer { border-radius: 20px; padding: 7px 9px; }
+  .agent-composer { padding: 7px 9px; }
   .agent-composer-handle { display: none; }
   .agent-composer textarea { font-size: 16px; }
   .agent-composer-field::after { font-size: 16px; }

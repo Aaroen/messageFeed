@@ -48,8 +48,25 @@ const stopping = ref(false)
 const loadingOlder = ref(false)
 const { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollTop } = useAgentScroll(messageList)
 const mobileViewport = window.matchMedia('(max-width: 799px)')
+const keyboardOpen = ref(false)
+let keyboardFrame = 0
 let headroomLastY = 0
 let headroomUp = 0
+
+function syncKeyboardState() {
+  const viewport = window.visualViewport
+  const offset = viewport ? Math.max(0, window.innerHeight - (viewport.height + viewport.offsetTop)) : 0
+  document.documentElement.style.setProperty('--agent-keyboard-offset', `${offset}px`)
+  keyboardOpen.value = mobileViewport.matches && (offset > 24 || document.activeElement instanceof HTMLTextAreaElement)
+}
+
+function scheduleKeyboardState() {
+  if (keyboardFrame) return
+  keyboardFrame = requestAnimationFrame(() => {
+    keyboardFrame = 0
+    syncKeyboardState()
+  })
+}
 
 function setHeaderHidden(hidden: boolean) {
   document.documentElement.classList.toggle('agent-header-hidden', hidden)
@@ -582,6 +599,10 @@ function currentRouteSession() {
 
 onMounted(async () => {
   document.addEventListener('keydown', handleDocumentKeydown)
+  window.visualViewport?.addEventListener('resize', scheduleKeyboardState)
+  window.visualViewport?.addEventListener('scroll', scheduleKeyboardState)
+  document.addEventListener('focusin', scheduleKeyboardState)
+  document.addEventListener('focusout', scheduleKeyboardState)
   headroomLastY = window.scrollY
   window.addEventListener('scroll', handleHeadroomScroll, { passive: true })
   store.reset()
@@ -599,6 +620,12 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', handleDocumentKeydown)
   window.removeEventListener('scroll', handleHeadroomScroll)
+  window.visualViewport?.removeEventListener('resize', scheduleKeyboardState)
+  window.visualViewport?.removeEventListener('scroll', scheduleKeyboardState)
+  document.removeEventListener('focusin', scheduleKeyboardState)
+  document.removeEventListener('focusout', scheduleKeyboardState)
+  cancelAnimationFrame(keyboardFrame)
+  document.documentElement.style.removeProperty('--agent-keyboard-offset')
   setHeaderHidden(false)
   store.reset()
   ++detailVersion
@@ -759,7 +786,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
           </div>
         </div>
       </div>
-      <div class="assistant-composer-area" :class="{ 'is-dragging': draggingImages }" @paste="handleComposerPaste" @dragenter.prevent="handleComposerDragOver" @dragover="handleComposerDragOver" @dragleave="handleComposerDragLeave" @drop="handleComposerDrop">
+      <div class="assistant-composer-area" :class="{ 'is-dragging': draggingImages, 'is-keyboard-open': keyboardOpen }" @paste="handleComposerPaste" @dragenter.prevent="handleComposerDragOver" @dragover="handleComposerDragOver" @dragleave="handleComposerDragLeave" @drop="handleComposerDrop">
         <div v-if="draggingImages" class="assistant-drop-hint" aria-hidden="true">松开鼠标添加图片</div>
         <p v-if="imageNotice" class="assistant-image-notice" role="status">{{ imageNotice }}</p>
         <div v-if="attachedImages.length" class="assistant-image-strip" aria-label="已添加的图片">
@@ -887,7 +914,8 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-send-button:disabled { opacity: .28; cursor: default; }
 .assistant-send-button.stop { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); border: 1px solid var(--mf-border); }
 .assistant-composer-hint { text-align: center; color: var(--mf-text-muted); font-size: 12px; margin: 9px 0 0; line-height: 1.6; }
-.assistant-jump-button { position: absolute; top: -42px; left: 50%; transform: translateX(-50%); border: 1px solid var(--mf-border-strong, var(--mf-border)); background: var(--mf-surface); box-shadow: 0 4px 14px rgb(0 0 0 / 18%); padding: 6px 14px; border-radius: 20px; font-size: 12px; color: var(--mf-text); cursor: pointer; }
+.assistant-jump-button { position: absolute; top: -42px; left: 50%; transform: translateX(-50%); border: 1px solid color-mix(in oklab, var(--mf-border-strong, var(--mf-border)) 60%, transparent); background: color-mix(in oklab, var(--mf-surface) 78%, transparent); -webkit-backdrop-filter: blur(18px) saturate(175%); backdrop-filter: blur(18px) saturate(175%); box-shadow: 0 4px 16px rgb(0 0 0 / 14%); padding: 6px 14px; border-radius: 20px; font-size: 12px; color: var(--mf-text); cursor: pointer; }
+body[data-theme='dark'] .assistant-jump-button { border-color: color-mix(in oklab, #fff 16%, transparent); box-shadow: 0 4px 18px rgb(0 0 0 / 42%); }
 .assistant-load-older { text-align: center; margin-bottom: 24px; }
 .assistant-load-older button { border: 0; background: transparent; color: var(--mf-text-muted); font-size: 13px; cursor: pointer; padding: 8px; }
 .assistant-resizer { position: absolute; z-index: 3; inset-block: 0; inset-inline-end: calc(var(--assistant-panel-width) - 2px); width: 5px; background: transparent; cursor: col-resize; touch-action: none; }
@@ -913,7 +941,9 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
   .assistant-user-message { margin-bottom: 14px; }
   .assistant-user-message p { max-width: 94%; padding: 9px 13px; }
   .assistant-welcome { min-height: 0; justify-content: flex-start; padding: 12px 0; }
-  .assistant-composer-area { position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; width: auto; margin: 0; padding: 6px 8px max(6px, env(safe-area-inset-bottom)); background: color-mix(in oklab, var(--mf-page) 94%, transparent); }
+  .assistant-composer-area { position: fixed; left: 0; right: 0; bottom: var(--agent-keyboard-offset, 0px); z-index: 45; width: auto; margin: 0; padding: 6px 8px max(10px, env(safe-area-inset-bottom)); border: 0; background: transparent !important; }
+  .assistant-composer-area.is-keyboard-open { padding-bottom: 6px; }
+  .assistant-composer-area::before { content: ''; position: absolute; left: 0; right: 0; bottom: 0; top: -28px; z-index: -1; pointer-events: none; -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%); -webkit-mask-image: linear-gradient(to top, #000 0%, #000 48%, transparent 100%); mask-image: linear-gradient(to top, #000 0%, #000 48%, transparent 100%); background: linear-gradient(to top, color-mix(in oklab, var(--mf-page) 86%, transparent) 0%, color-mix(in oklab, var(--mf-page) 46%, transparent) 55%, transparent 100%); }
   .assistant-composer-controls { gap: 4px; }
   .assistant-image-button { width: 28px; height: 28px; }
   .assistant-send-button { width: 30px; height: 30px; min-width: 30px; min-height: 30px; }

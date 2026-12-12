@@ -247,6 +247,29 @@ body[data-theme='dark'] .nav-item--active:hover {
     transition: transform var(--motion-short) var(--ease-emphasized);
   }
 
+  .app-main--agent-mobile .app-header,
+  body[data-theme='dark'] .app-main--agent-mobile .app-header {
+    overflow: visible;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .app-main--agent-mobile .app-header::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: -18px;
+    left: 0;
+    z-index: -1;
+    pointer-events: none;
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 52%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 52%, transparent 100%);
+    background: linear-gradient(to bottom, color-mix(in oklab, var(--mf-page) 88%, transparent) 0%, color-mix(in oklab, var(--mf-page) 46%, transparent) 60%, transparent 100%);
+  }
+
   html.agent-header-hidden .app-main--agent-mobile .app-header,
   html.agent-header-hidden .app-shell:has(> .app-main--agent-mobile) .nav-open-button {
     transform: translateY(-110%) !important;

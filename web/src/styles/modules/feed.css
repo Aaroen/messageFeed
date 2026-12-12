@@ -166,6 +166,21 @@ body[data-theme='dark'] .app-header {
   box-shadow: var(--mf-header-shadow);
 }
 
+@media (max-width: 799px) {
+  .app-main--agent-mobile .feed-tabs {
+    border-color: color-mix(in oklab, var(--mf-border-strong) 70%, transparent);
+    background: color-mix(in oklab, var(--mf-surface) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(175%);
+    backdrop-filter: blur(18px) saturate(175%);
+    box-shadow: 0 3px 16px rgb(0 0 0 / 12%);
+  }
+
+  body[data-theme='dark'] .app-main--agent-mobile .feed-tabs {
+    border-color: color-mix(in oklab, #fff 16%, transparent);
+    box-shadow: 0 3px 18px rgb(0 0 0 / 42%);
+  }
+}
+
 .feed-tab {
   display: flex;
   align-items: center;

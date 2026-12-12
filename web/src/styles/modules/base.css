@@ -175,6 +175,22 @@ a:active,
     background var(--motion-fast) var(--ease-standard);
 }
 
+@media (max-width: 799px) {
+  .app-shell:has(> .app-main--agent-mobile) .nav-open-button {
+    border: 1px solid color-mix(in oklab, var(--mf-border-strong) 70%, transparent);
+    border-radius: 50%;
+    background: color-mix(in oklab, var(--mf-surface) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(175%);
+    backdrop-filter: blur(18px) saturate(175%);
+    box-shadow: 0 3px 16px rgb(0 0 0 / 12%);
+  }
+
+  body[data-theme='dark'] .app-shell:has(> .app-main--agent-mobile) .nav-open-button {
+    border-color: color-mix(in oklab, #fff 16%, transparent);
+    box-shadow: 0 3px 18px rgb(0 0 0 / 42%);
+  }
+}
+
 .nav-open-button--detail {
   z-index: 140;
 }
