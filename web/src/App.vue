@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, provide, ref, watch , onBeforeUnmount } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { getCurrentAuth } from '@/api/auth'
@@ -10,6 +10,17 @@ const AppReaderStackOutlet = defineAsyncComponent(() => import('@/components/App
 import BackendMaintenanceBanner from '@/components/BackendMaintenanceBanner.vue'
 import LiquidGlassDefs from '@/components/LiquidGlassDefs.vue'
 import { useAgentTopBarBridge } from '@/composables/useAgentTopBarBridge'
+import {
+  asMobileFeedTabKey,
+  beginMobileTabSwitch,
+  captureActiveAgentScroll,
+  endMobileTabSwitchSoon,
+  getMobileFeedTabScroll,
+  isMobileDocumentScrollViewport,
+  isMobileTabSwitching,
+  saveMobileFeedTabScroll,
+  scrollWindowInstant,
+} from '@/composables/useMobileTabScroll'
 import { useChromeState } from '@/composables/useChromeState'
 import {
   type FeedSourceKind,
@@ -223,6 +234,15 @@ function setFeedContentElementSynced(element: HTMLElement | null) {
 }
 
 function scrollFeedContentToSynced(scrollTop: number) {
+  if (isMobileDocumentScrollViewport() && !agentRouteActive.value) {
+    const restored = scrollWindowInstant(scrollTop)
+    const activeTab = asMobileFeedTabKey(route.name)
+    if (activeTab) {
+      saveMobileFeedTabScroll(activeTab, restored)
+    }
+    syncFeedScrollTop(restored)
+    return
+  }
   feedContent.scrollTo(scrollTop)
   syncFeedScrollTop(feedContent.currentScrollTop())
 }
@@ -1307,6 +1327,7 @@ const mainOutletRuntime = useAppMainOutletRuntime({
 })
 const {
   agentHeaderHidden,
+  setAgentHeaderHidden,
   triggerAgentToggleSessions,
   triggerAgentToggleDetails,
 } = useAgentTopBarBridge()
@@ -1319,6 +1340,10 @@ function handleTopTabNavigate(path: string) {
     !detailReaderOpen.value &&
     !sourceReaderOpen.value
   ) {
+    const activeTab = asMobileFeedTabKey(route.name)
+    if (activeTab) {
+      saveMobileFeedTabScroll(activeTab, 0)
+    }
     setFeedHeaderHidden(false)
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -1329,11 +1354,12 @@ function handleTopTabNavigate(path: string) {
   navigateTo(path)
 }
 
-let feedHeadroomLastY = 0
-let feedHeadroomUp = 0
-let feedHeadroomDown = 0
+let mobileHeadroomLastY = 0
+let mobileHeadroomUp = 0
+let mobileHeadroomDown = 0
 let feedHeadroomHidden = false
-let feedScrollRaf = 0
+let mobileAgentHeadroomHidden = false
+let mobileScrollRaf = 0
 
 function setFeedHeaderHidden(hidden: boolean) {
   if (feedHeadroomHidden === hidden && typeof document !== 'undefined') {
@@ -1347,63 +1373,150 @@ function setFeedHeaderHidden(hidden: boolean) {
   }
 }
 
-function flushMobileFeedWindowScroll() {
-  feedScrollRaf = 0
-  const active =
+function setMobileAgentHeaderHidden(hidden: boolean) {
+  if (mobileAgentHeadroomHidden === hidden && typeof document !== 'undefined') {
+    if (document.documentElement.classList.contains('agent-header-hidden') === hidden) {
+      return
+    }
+  }
+  mobileAgentHeadroomHidden = hidden
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.toggle('agent-header-hidden', hidden)
+  }
+  setAgentHeaderHidden(hidden)
+}
+
+function resetMobileHeadroomBaseline() {
+  mobileHeadroomUp = 0
+  mobileHeadroomDown = 0
+  mobileHeadroomLastY = typeof window !== 'undefined' ? window.scrollY : 0
+}
+
+function flushMobileWindowScroll() {
+  mobileScrollRaf = 0
+  const mobileActive =
     windowWidth.value < 800 &&
     isFeedRoute.value &&
-    !agentRouteActive.value &&
     !detailReaderOpen.value &&
     !sourceReaderOpen.value
-  if (!active) {
+  if (!mobileActive) {
     setFeedHeaderHidden(false)
+    setMobileAgentHeaderHidden(false)
     return
   }
+  if (isMobileTabSwitching()) {
+    resetMobileHeadroomBaseline()
+    return
+  }
+
   const y = window.scrollY
-  syncFeedScrollTop(y)
-  if (feedPullActive.value) {
-    feedHeadroomUp = 0
-    feedHeadroomDown = 0
+  const isAgent = route.name === 'agent'
+
+  if (!isAgent) {
+    setMobileAgentHeaderHidden(false)
+    const activeTab = asMobileFeedTabKey(route.name)
+    if (activeTab) {
+      saveMobileFeedTabScroll(activeTab, y)
+    }
+    syncFeedScrollTop(y)
+    if (feedPullActive.value) {
+      resetMobileHeadroomBaseline()
+      setFeedHeaderHidden(false)
+      return
+    }
+  } else {
     setFeedHeaderHidden(false)
-    return
   }
-  const delta = y - feedHeadroomLastY
-  feedHeadroomLastY = y
+
+  const delta = y - mobileHeadroomLastY
+  mobileHeadroomLastY = y
   if (y <= 48) {
-    feedHeadroomUp = 0
-    feedHeadroomDown = 0
-    setFeedHeaderHidden(false)
+    mobileHeadroomUp = 0
+    mobileHeadroomDown = 0
+    if (isAgent) {
+      setMobileAgentHeaderHidden(false)
+    } else {
+      setFeedHeaderHidden(false)
+    }
     return
   }
   if (delta > 0) {
-    feedHeadroomUp = 0
-    feedHeadroomDown += delta
-    if (feedHeadroomDown >= 8) {
-      setFeedHeaderHidden(true)
+    mobileHeadroomUp = 0
+    mobileHeadroomDown += delta
+    if (mobileHeadroomDown >= 8) {
+      if (isAgent) {
+        setMobileAgentHeaderHidden(true)
+      } else {
+        setFeedHeaderHidden(true)
+      }
     }
   } else if (delta < 0) {
-    feedHeadroomDown = 0
-    feedHeadroomUp -= delta
-    if (feedHeadroomUp >= 10) {
-      setFeedHeaderHidden(false)
+    mobileHeadroomDown = 0
+    mobileHeadroomUp -= delta
+    if (mobileHeadroomUp >= 10) {
+      if (isAgent) {
+        setMobileAgentHeaderHidden(false)
+      } else {
+        setFeedHeaderHidden(false)
+      }
     }
   }
 }
 
-function handleMobileFeedWindowScroll() {
-  if (feedScrollRaf || typeof window === 'undefined') {
+function handleMobileWindowScroll() {
+  if (mobileScrollRaf || typeof window === 'undefined') {
     return
   }
-  feedScrollRaf = window.requestAnimationFrame(flushMobileFeedWindowScroll)
+  mobileScrollRaf = window.requestAnimationFrame(flushMobileWindowScroll)
 }
 
+const removeMobileScrollBeforeEach = router.beforeEach((to, from) => {
+  if (!isMobileDocumentScrollViewport() || to.name === from.name) {
+    return
+  }
+  const fromFeedTab = asMobileFeedTabKey(from.name)
+  const toFeedTab = asMobileFeedTabKey(to.name)
+  if (fromFeedTab && !detailReaderOpen.value && !sourceReaderOpen.value) {
+    saveMobileFeedTabScroll(fromFeedTab, window.scrollY)
+  } else if (from.name === 'agent') {
+    captureActiveAgentScroll()
+  }
+  if (fromFeedTab || from.name === 'agent' || toFeedTab || to.name === 'agent') {
+    beginMobileTabSwitch()
+  }
+})
+
 watch(
-  () => [route.fullPath, windowWidth.value < 800, detailReaderOpen.value, sourceReaderOpen.value],
-  () => {
-    feedHeadroomUp = 0
-    feedHeadroomDown = 0
-    feedHeadroomLastY = typeof window !== 'undefined' ? window.scrollY : 0
+  () => route.name,
+  (nextName) => {
     setFeedHeaderHidden(false)
+    setMobileAgentHeaderHidden(false)
+    resetMobileHeadroomBaseline()
+    if (!isMobileDocumentScrollViewport()) {
+      return
+    }
+    const nextFeedTab = asMobileFeedTabKey(nextName)
+    if (nextFeedTab && !detailReaderOpen.value && !sourceReaderOpen.value) {
+      void nextTick(() => {
+        const targetY = getMobileFeedTabScroll(nextFeedTab)
+        scrollWindowInstant(targetY)
+        resetMobileHeadroomBaseline()
+        syncFeedScrollTop(typeof window !== 'undefined' ? window.scrollY : targetY)
+      })
+      return
+    }
+    if (nextName !== 'agent') {
+      endMobileTabSwitchSoon()
+    }
+  },
+)
+
+watch(
+  () => [windowWidth.value < 800, detailReaderOpen.value, sourceReaderOpen.value],
+  () => {
+    resetMobileHeadroomBaseline()
+    setFeedHeaderHidden(false)
+    setMobileAgentHeaderHidden(false)
   },
 )
 
@@ -1415,20 +1528,22 @@ watch(feedPullActive, (pulling) => {
 
 onMounted(() => {
   if (typeof window !== 'undefined') {
-    feedHeadroomLastY = window.scrollY
-    window.addEventListener('scroll', handleMobileFeedWindowScroll, { passive: true })
+    resetMobileHeadroomBaseline()
+    window.addEventListener('scroll', handleMobileWindowScroll, { passive: true })
   }
 })
 
 onBeforeUnmount(() => {
+  removeMobileScrollBeforeEach()
   if (typeof window !== 'undefined') {
-    if (feedScrollRaf) {
-      window.cancelAnimationFrame(feedScrollRaf)
-      feedScrollRaf = 0
+    if (mobileScrollRaf) {
+      window.cancelAnimationFrame(mobileScrollRaf)
+      mobileScrollRaf = 0
     }
-    window.removeEventListener('scroll', handleMobileFeedWindowScroll)
+    window.removeEventListener('scroll', handleMobileWindowScroll)
   }
   setFeedHeaderHidden(false)
+  setMobileAgentHeaderHidden(false)
 })
 
 const mainOutletProps = mainOutletRuntime.props
@@ -1465,7 +1580,7 @@ routeRuntime.installRouteSessionWatchers({
   resetFeedPagerTransition,
   resetSwipeTransition,
   setTopChromeVisible,
-  currentFeedScrollTop: feedContent.currentScrollTop,
+  currentFeedScrollTop: () => (isMobileDocumentScrollViewport() && !agentRouteActive.value ? window.scrollY : feedContent.currentScrollTop()),
   updateFeedScrollTop: feedScroll.update,
   currentPageScrollTop: pageOutlet.currentScrollTop,
   rememberFeedScrollTop: (scrollTop) => {

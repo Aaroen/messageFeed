@@ -278,7 +278,8 @@ body[data-theme='dark'] .feed-tab--active {
     transition: none !important;
   }
 
-  .app-main--feed:not(.app-main--agent-mobile) .feed-stage:not(:has(.feed-track[style*='transition'])) .feed-pane[aria-hidden='true'] {
+  .app-main--feed:not(.app-main--agent-mobile) .feed-stage:not(:has(.feed-track[style*='translate3d'])) .feed-pane[aria-hidden='true'] {
+    display: none !important;
     height: 0 !important;
     overflow: hidden !important;
   }

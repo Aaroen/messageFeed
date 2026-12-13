@@ -140,10 +140,13 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
 .app-main--feed:has(.feed-stage--assistant) > .app-header { box-shadow: none; }
 
 @media (max-width: 799px) {
-  .app-main--agent-mobile .feed-stage:not(:has(.feed-track[style*='transition'])),
-  .app-main--agent-mobile .feed-stage--assistant:not(:has(.feed-track[style*='transition'])) { height: auto !important; width: 100% !important; margin: 0 !important; overflow: visible !important; transform: none !important; will-change: auto !important; }
-  .app-main--agent-mobile .feed-stage--assistant:not(:has(.feed-track[style*='transition'])) .feed-track { display: block !important; height: auto !important; transform: none !important; will-change: auto !important; }
-  .app-main--agent-mobile .feed-stage--assistant:not(:has(.feed-track[style*='transition'])) .feed-pane:not(.feed-pane--agent) { display: none !important; }
-  .app-main--agent-mobile .feed-stage--assistant:not(:has(.feed-track[style*='transition'])) .feed-pane--agent { height: auto !important; min-height: 0; overflow: visible !important; padding: 0 !important; }
+  .app-main--feed .feed-stage:not(:has(.feed-track[style*='translate3d'])),
+  .app-main--agent-mobile .feed-stage:not(:has(.feed-track[style*='translate3d'])),
+  .app-main--agent-mobile .feed-stage--assistant:not(:has(.feed-track[style*='translate3d'])) { height: auto !important; width: 100% !important; margin: 0 !important; overflow: visible !important; transform: none !important; will-change: auto !important; }
+  .app-main--feed .feed-stage:not(:has(.feed-track[style*='translate3d'])) .feed-track,
+  .app-main--agent-mobile .feed-stage--assistant:not(:has(.feed-track[style*='translate3d'])) .feed-track { display: block !important; height: auto !important; transform: none !important; will-change: auto !important; }
+  .app-main--feed .feed-stage:not(:has(.feed-track[style*='translate3d'])) .feed-pane[aria-hidden='true'],
+  .app-main--agent-mobile .feed-stage--assistant:not(:has(.feed-track[style*='translate3d'])) .feed-pane:not(.feed-pane--agent) { display: none !important; }
+  .app-main--agent-mobile .feed-stage--assistant:not(:has(.feed-track[style*='translate3d'])) .feed-pane--agent { height: auto !important; min-height: 0; overflow: visible !important; padding: 0 !important; }
 }
 </style>

@@ -98,10 +98,20 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
     transition: settling.value ? pagerTransition : 'none',
   }))
 
-  const trackStyle = computed(() => ({
-    transform: `translate3d(calc(${-trackBaseIndex.value * 100}% + ${cssPx(dragOffset.value)}), 0, 0)`,
-    transition: settling.value ? pagerTransition : undefined,
-  }))
+  const trackStyle = computed(() => {
+    const mobile = options.getWindowWidth() < 800
+    const hasHorizontalDrag = viewSwipeActive.value || Math.abs(dragOffset.value) > 0.5
+    if (mobile && !hasHorizontalDrag) {
+      return {
+        transform: 'none',
+        transition: undefined,
+      }
+    }
+    return {
+      transform: `translate3d(calc(${-trackBaseIndex.value * 100}% + ${cssPx(dragOffset.value)}), 0, 0)`,
+      transition: settling.value ? pagerTransition : undefined,
+    }
+  })
 
   const swipeProgress = computed(() =>
     clampProgress(Math.abs(dragOffset.value) / Math.max(1, Math.min(options.getWindowWidth(), 320))),
@@ -245,7 +255,7 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
   }
 
   function beginProgrammaticFeedSwitch(path: string): FeedPagerProgrammaticNavigationResult {
-    if (!options.isFeedRoute() || options.isDetailReaderOpen()) {
+    if (!options.isFeedRoute() || options.isDetailReaderOpen() || options.getWindowWidth() < 800) {
       return {
         animated: false,
       }

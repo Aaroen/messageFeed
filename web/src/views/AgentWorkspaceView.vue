@@ -22,7 +22,7 @@ import AgentLoadingState from '@/components/agent/AgentLoadingState.vue'
 import AgentStatusIndicator from '@/components/agent/AgentStatusIndicator.vue'
 import { useAssistantStore } from '@/stores/assistant'
 import { useAgentScroll } from '@/composables/useAgentScroll'
-import { setAgentHeaderHidden } from '@/composables/useAgentTopBarBridge'
+import { endMobileTabSwitchSoon, isMobileTabSwitching, registerAgentScrollSaveHook } from '@/composables/useMobileTabScroll'
 import { AGENT_IMAGE_ACCEPT, MAX_AGENT_IMAGES, collectImageFiles, prepareAgentImage, type AgentImageDraft } from '@/utils/imageAttach'
 import { assistantErrorMessage, extractApprovalTokens, flattenRuns, isReasoningStreamItem, stripApprovalURLs, formatDuration, groupByTurn, isActiveStatus, liveTurnText, readableActivityText, runLabel, subagentRuns, statusLabel } from '@/utils/assistant'
 
@@ -50,12 +50,10 @@ const usageError = ref('')
 let usageVersion = 0
 const stopping = ref(false)
 const loadingOlder = ref(false)
-const { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollTop, saveScrollPosition, savedScrollPosition, restoreScrollPosition } = useAgentScroll(messageList)
+const { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollTop, saveScrollPosition, savedScrollPosition, restoreScrollPosition } = useAgentScroll(messageList, { isActive: () => props.active })
 const mobileViewport = window.matchMedia('(max-width: 799px)')
 const keyboardOpen = ref(false)
 let keyboardFrame = 0
-let headroomLastY = 0
-let headroomUp = 0
 
 function syncKeyboardState() {
   const focusedInput = document.activeElement instanceof HTMLTextAreaElement || document.activeElement instanceof HTMLInputElement
@@ -74,32 +72,6 @@ function scheduleKeyboardState() {
   })
 }
 
-function setHeaderHidden(hidden: boolean) {
-  document.documentElement.classList.toggle('agent-header-hidden', hidden)
-  setAgentHeaderHidden(hidden)
-}
-
-function handleHeadroomScroll() {
-  if (!mobileViewport.matches) {
-    setHeaderHidden(false)
-    return
-  }
-  const y = window.scrollY
-  const delta = y - headroomLastY
-  headroomLastY = y
-  if (y <= 48) {
-    headroomUp = 0
-    setHeaderHidden(false)
-    return
-  }
-  if (delta > 0) {
-    headroomUp = 0
-    setHeaderHidden(true)
-  } else if (delta < 0) {
-    headroomUp -= delta
-    if (headroomUp >= 10) setHeaderHidden(false)
-  }
-}
 const detailWidth = ref(340)
 const copiedTurnID = ref(0)
 const modelPickerOpen = ref(false)
@@ -589,13 +561,10 @@ function attachWindowListeners() {
   window.visualViewport?.addEventListener('scroll', scheduleKeyboardState)
   document.addEventListener('focusin', scheduleKeyboardState)
   document.addEventListener('focusout', scheduleKeyboardState)
-  headroomLastY = window.scrollY
-  window.addEventListener('scroll', handleHeadroomScroll, { passive: true })
 }
 
 function detachWindowListeners() {
   document.removeEventListener('keydown', handleDocumentKeydown)
-  window.removeEventListener('scroll', handleHeadroomScroll)
   window.visualViewport?.removeEventListener('resize', scheduleKeyboardState)
   window.visualViewport?.removeEventListener('scroll', scheduleKeyboardState)
   document.removeEventListener('focusin', scheduleKeyboardState)
@@ -604,7 +573,6 @@ function detachWindowListeners() {
   keyboardFrame = 0
   keyboardOpen.value = false
   document.documentElement.style.removeProperty('--agent-keyboard-offset')
-  setHeaderHidden(false)
 }
 
 async function loadWorkspaceData() {
@@ -657,15 +625,21 @@ watch(() => props.active, (active) => {
     void restoreActiveScroll()
     return
   }
-  saveScrollPosition(store.sessionID)
+  if (!isMobileTabSwitching()) {
+    saveScrollPosition(store.sessionID)
+  }
   releaseInactiveResources()
 })
 
 async function restoreActiveScroll() {
   await nextTick()
-  restoreScrollPosition(store.sessionID)
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-  if (props.active) restoreScrollPosition(store.sessionID)
+  if (!props.active) {
+    endMobileTabSwitchSoon()
+    return
+  }
+  restoreScrollPosition(store.sessionID, () => {
+    endMobileTabSwitchSoon()
+  })
 }
 
 function releaseInactiveResources() {
@@ -673,12 +647,21 @@ function releaseInactiveResources() {
   store.pauseStream()
 }
 
+let unregisterAgentScrollSave: (() => void) | null = null
+
 onMounted(() => {
+  unregisterAgentScrollSave = registerAgentScrollSaveHook(() => {
+    if (props.active && store.sessionID) {
+      saveScrollPosition(store.sessionID)
+    }
+  })
   if (props.active) attachWindowListeners()
   void bootstrap()
 })
 
 onBeforeUnmount(() => {
+  unregisterAgentScrollSave?.()
+  unregisterAgentScrollSave = null
   releaseInactiveResources()
   ++detailVersion
   resizeCleanup?.()

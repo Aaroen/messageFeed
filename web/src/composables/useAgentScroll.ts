@@ -1,8 +1,14 @@
 import { onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
 
+import { isMobileTabSwitching } from '@/composables/useMobileTabScroll'
+
 const documentScrollQuery = '(max-width: 799px)'
 
 export type AgentScrollPosition = { scrollTop: number; followBottom: boolean }
+
+type UseAgentScrollOptions = {
+  isActive?: () => boolean
+}
 
 function documentScrollMode() {
   return typeof window !== 'undefined' && window.matchMedia(documentScrollQuery).matches
@@ -12,10 +18,21 @@ function scrollingRoot() {
   return document.scrollingElement || document.documentElement
 }
 
-export function useAgentScroll(element: Ref<HTMLElement | null>) {
+function scrollWindowInstantRaw(value: number) {
+  const target = Math.max(0, Number.isFinite(value) ? value : 0)
+  if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') return
+  try {
+    window.scrollTo({ top: target, left: 0, behavior: 'instant' as ScrollBehavior })
+  } catch {
+    window.scrollTo(0, target)
+  }
+}
+
+export function useAgentScroll(element: Ref<HTMLElement | null>, options?: UseAgentScrollOptions) {
   const followBottom = ref(true)
   const positions = new Map<number, AgentScrollPosition>()
   let frame = 0
+  let restoreFrame = 0
   let restoring = false
 
   function metrics() {
@@ -35,14 +52,15 @@ export function useAgentScroll(element: Ref<HTMLElement | null>) {
   function applyScrollTop(value: number) {
     const area = element.value
     if (area && !documentScrollMode()) {
-      area.scrollTop = value
+      area.scrollTop = Math.max(0, value)
       return
     }
-    window.scrollTo(0, value)
+    scrollWindowInstantRaw(value)
   }
 
   function handleScroll() {
-    if (restoring) return
+    if (restoring || isMobileTabSwitching()) return
+    if (options?.isActive && !options.isActive()) return
     const { scrollTop, scrollHeight, clientHeight } = metrics()
     followBottom.value = scrollHeight - scrollTop - clientHeight < 80
   }
@@ -66,11 +84,13 @@ export function useAgentScroll(element: Ref<HTMLElement | null>) {
     frame = requestAnimationFrame(() => {
       frame = 0
       if (!followBottom.value) return
+      if (options?.isActive && !options.isActive()) return
       applyScrollTop(maxScrollTop())
     })
   }
 
   function saveScrollPosition(id: number) {
+    if (!id || restoring) return
     positions.set(id, { scrollTop: metrics().scrollTop, followBottom: followBottom.value })
   }
 
@@ -78,32 +98,44 @@ export function useAgentScroll(element: Ref<HTMLElement | null>) {
     return positions.get(id)
   }
 
-  function restoreScrollPosition(id: number) {
+  function restoreScrollPosition(id: number, onSettled?: () => void) {
     const saved = positions.get(id)
     cancelAnimationFrame(frame)
     frame = 0
+    cancelAnimationFrame(restoreFrame)
+    restoreFrame = 0
     restoring = true
+    const max = maxScrollTop()
     if (saved && !saved.followBottom) {
       followBottom.value = false
-      applyScrollTop(saved.scrollTop)
+      applyScrollTop(max > 0 ? Math.min(saved.scrollTop, max) : saved.scrollTop)
     } else {
       followBottom.value = true
-      applyScrollTop(maxScrollTop())
+      applyScrollTop(max)
     }
-    requestAnimationFrame(() => {
+    restoreFrame = requestAnimationFrame(() => {
+      restoreFrame = 0
+      if (options?.isActive && !options.isActive()) {
+        restoring = false
+        onSettled?.()
+        return
+      }
+      const nextMax = maxScrollTop()
       if (saved && !saved.followBottom) {
-        applyScrollTop(Math.min(saved.scrollTop, maxScrollTop()))
+        applyScrollTop(Math.min(saved.scrollTop, nextMax))
       } else {
-        applyScrollTop(maxScrollTop())
+        applyScrollTop(nextMax)
       }
       followBottom.value = saved ? saved.followBottom : true
       restoring = false
+      onSettled?.()
     })
   }
 
   onMounted(() => window.addEventListener('scroll', handleScroll, { passive: true }))
   onBeforeUnmount(() => {
     cancelAnimationFrame(frame)
+    cancelAnimationFrame(restoreFrame)
     window.removeEventListener('scroll', handleScroll)
   })
 
