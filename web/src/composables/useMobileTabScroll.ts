@@ -1,6 +1,13 @@
+import { reactive } from 'vue'
+
 export type MobileFeedTabKey = 'subscriptions' | 'recommendations'
 
-const tabScrollPositions = new Map<MobileFeedTabKey, number>()
+/** 移动端列表 Tab 的保存位置，驱动停放列的 --parked-scroll-y，横滑过程中即可看到上次阅读位置 */
+export const mobileFeedTabScrollPositions = reactive<Record<MobileFeedTabKey, number>>({
+  subscriptions: 0,
+  recommendations: 0,
+})
+
 let switching = false
 let switchingReleaseFrame = 0
 let activeAgentSaveHook: (() => void) | null = null
@@ -44,12 +51,11 @@ export function saveMobileFeedTabScroll(tab: MobileFeedTabKey, scrollTop?: numbe
     return
   }
   const raw = scrollTop !== undefined ? scrollTop : typeof window !== 'undefined' ? window.scrollY : 0
-  const clamped = Math.max(0, Number.isFinite(raw) ? raw : 0)
-  tabScrollPositions.set(tab, clamped)
+  mobileFeedTabScrollPositions[tab] = Math.max(0, Number.isFinite(raw) ? raw : 0)
 }
 
 export function getMobileFeedTabScroll(tab: MobileFeedTabKey): number {
-  return tabScrollPositions.get(tab) ?? 0
+  return mobileFeedTabScrollPositions[tab]
 }
 
 export function registerAgentScrollSaveHook(hook: () => void): () => void {
@@ -84,7 +90,8 @@ export function resetMobileTabScrollStateForTests(): void {
     window.cancelAnimationFrame(switchingReleaseFrame)
     switchingReleaseFrame = 0
   }
-  tabScrollPositions.clear()
+  mobileFeedTabScrollPositions.subscriptions = 0
+  mobileFeedTabScrollPositions.recommendations = 0
   switching = false
   activeAgentSaveHook = null
 }

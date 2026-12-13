@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch, type StyleValue } fro
 import { useRoute } from 'vue-router'
 
 import type { FeedItem } from '@/api/feed'
+import { isMobileDocumentScrollViewport, mobileFeedTabScrollPositions } from '@/composables/useMobileTabScroll'
 import AgentPlanView from '@/views/AgentPlanView.vue'
 import AgentWorkspaceView from '@/views/AgentWorkspaceView.vue'
 import SubscriptionFeedView from '@/views/SubscriptionFeedView.vue'
@@ -79,6 +80,14 @@ const recommendationsPaneRef = ref<HTMLElement | null>(null)
 const subscriptionsScrollTop = ref(0)
 const recommendationsScrollTop = ref(0)
 
+// 激活列不读响应式位置，避免滚动时触发重渲染；停放列读位置即时更新
+const subscriptionsParkedStyle = computed<StyleValue>(() =>
+  subscriptionsActive.value ? undefined : { '--parked-scroll-y': `${mobileFeedTabScrollPositions.subscriptions}px` },
+)
+const recommendationsParkedStyle = computed<StyleValue>(() =>
+  recommendationsActive.value ? undefined : { '--parked-scroll-y': `${mobileFeedTabScrollPositions.recommendations}px` },
+)
+
 function handlePaneScroll(tab: FeedSourceKind, event: Event) {
   const target = event.currentTarget as HTMLElement | null
   if (!target) return
@@ -93,6 +102,10 @@ function handlePaneScroll(tab: FeedSourceKind, event: Event) {
 
 function handleScrollPaneToTopEvent(event: Event) {
   const tab = (event as CustomEvent<{ tab?: string }>).detail?.tab
+  if (isMobileDocumentScrollViewport()) {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
   const pane = tab === 'subscriptions' ? subscriptionsPaneRef.value : tab === 'recommendations' ? recommendationsPaneRef.value : null
   pane?.scrollTo({ top: 0, behavior: 'smooth' })
 }
@@ -116,6 +129,7 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
       <section
         ref="subscriptionsPaneRef"
         class="feed-pane feed-pane--scroll"
+        :style="subscriptionsParkedStyle"
         :aria-hidden="!subscriptionsActive"
         :inert="!subscriptionsActive"
         @scroll.passive="(event) => handlePaneScroll('subscriptions', event)"
@@ -142,6 +156,7 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
       <section
         ref="recommendationsPaneRef"
         class="feed-pane feed-pane--scroll"
+        :style="recommendationsParkedStyle"
         :aria-hidden="!recommendationsActive"
         :inert="!recommendationsActive"
         @scroll.passive="(event) => handlePaneScroll('recommendations', event)"

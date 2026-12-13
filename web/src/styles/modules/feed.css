@@ -563,5 +563,15 @@ body[data-theme='dark'] .feed-tab--active {
     overflow: hidden;
     align-self: start;
   }
+
+  /* 停放列直接对准上次阅读位置：横滑过程中可见，落地后由窗口滚动接管同一像素位置 */
+  .app-main--feed .feed-pane--scroll[aria-hidden='true'] {
+    overflow: hidden;
+  }
+
+  .app-main--feed .feed-pane--scroll[aria-hidden='true'] > .feed-list-page {
+    transform: translate3d(0, calc(-1 * var(--parked-scroll-y, 0px)), 0);
+    will-change: transform;
+  }
 }
 
