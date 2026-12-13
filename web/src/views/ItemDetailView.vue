@@ -119,7 +119,7 @@ const detailSrcdoc = computed(() => {
     background: #eceef2;
     font-weight: 640;
   }
-  html[data-theme="dark"] body { color: #f1f3f7; }
+  html[data-theme="dark"] body { color: #f5f5f5; }
   html[data-theme="dark"] h1,
   html[data-theme="dark"] h2,
   html[data-theme="dark"] h3,
@@ -133,7 +133,7 @@ const detailSrcdoc = computed(() => {
     background: #242933;
   }
   html[data-theme="dark"] :not(pre) > code { background: #242933; }
-  html[data-theme="dark"] a { color: #60a5fa; }
+  html[data-theme="dark"] a { color: #e5e5e5; }
   html[data-theme="dark"] blockquote {
     border-left-color: rgba(96, 165, 250, 0.5);
     color: #9ca6b8;

@@ -7,7 +7,7 @@ function applyTheme(nextDark: boolean) {
   if (typeof document === 'undefined') {
     return
   }
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', nextDark ? '#111318' : '#f5f6f8')
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', nextDark ? '#000000' : '#f5f6f8')
   if (nextDark) {
     document.documentElement.setAttribute('data-theme', 'dark')
     document.body.setAttribute('data-theme', 'dark')
