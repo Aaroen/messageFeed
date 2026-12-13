@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  resolveSwipeSettleDuration,
+  useFeedPagerTransition,
+} from '@/composables/useFeedPagerTransition'
+
+const stageWidth = 390
+const switchDistance = 108
+
+function createPager(activeKey: string | symbol | null | undefined = 'recommendations') {
+  return useFeedPagerTransition({
+    getActiveKey: () => activeKey,
+    getWindowWidth: () => stageWidth,
+    isFeedRoute: () => true,
+    isDetailReaderOpen: () => false,
+  })
+}
+
+function lockHorizontalSwipe(pager: ReturnType<typeof createPager>) {
+  pager.beginViewSwipeCandidate()
+  const result = pager.tryBeginDrag(-20)
+  expect(result.started).toBe(true)
+}
+
+describe('useFeedPagerTransition resolveDragCommitPath', () => {
+  it('returns null before the view swipe axis is locked', () => {
+    const pager = createPager()
+    expect(pager.resolveDragCommitPath(-150, true, switchDistance, { velocityX: -0.5 })).toBeNull()
+  })
+
+  it('commits a slow drag once it crosses the switch distance', () => {
+    const pager = createPager()
+    lockHorizontalSwipe(pager)
+    expect(pager.resolveDragCommitPath(-130, true, switchDistance, { velocityX: 0 })).toBe('/agent')
+  })
+
+  it('rolls back a slow drag that stays under the switch distance', () => {
+    const pager = createPager()
+    lockHorizontalSwipe(pager)
+    expect(pager.resolveDragCommitPath(-80, true, switchDistance, { velocityX: 0 })).toBeNull()
+  })
+
+  it('commits a flick when velocity and delta share a direction', () => {
+    const pager = createPager()
+    lockHorizontalSwipe(pager)
+    expect(pager.resolveDragCommitPath(-40, true, switchDistance, { velocityX: -0.5 })).toBe('/agent')
+  })
+
+  it('commits a one third screen drag finished with a flick', () => {
+    const pager = createPager()
+    lockHorizontalSwipe(pager)
+    expect(pager.resolveDragCommitPath(-130, true, switchDistance, { velocityX: -0.42 })).toBe('/agent')
+  })
+
+  it('rolls back when the release velocity reverses the drag direction', () => {
+    const pager = createPager()
+    lockHorizontalSwipe(pager)
+    expect(pager.resolveDragCommitPath(-130, true, switchDistance, { velocityX: 0.4 })).toBeNull()
+  })
+
+  it('projects a short fast flick past half the stage width', () => {
+    const pager = createPager()
+    lockHorizontalSwipe(pager)
+    expect(pager.resolveDragCommitPath(-20, true, switchDistance, { velocityX: -1.2 })).toBe('/agent')
+  })
+
+  it('rolls back a short flick whose projection stays under half the stage width', () => {
+    const pager = createPager()
+    lockHorizontalSwipe(pager)
+    expect(pager.resolveDragCommitPath(-20, true, switchDistance, { velocityX: -0.5 })).toBeNull()
+  })
+
+  it('accepts an explicit stage width for the projection threshold', () => {
+    const pager = createPager()
+    lockHorizontalSwipe(pager)
+    expect(
+      pager.resolveDragCommitPath(-55, true, 300, { velocityX: -0.3, stageWidth: 200 }),
+    ).toBe('/agent')
+  })
+})
+
+describe('useFeedPagerTransition settle duration', () => {
+  it('clamps the computed duration between 160ms and 280ms', () => {
+    expect(resolveSwipeSettleDuration(0, 0)).toBe(160)
+    expect(resolveSwipeSettleDuration(400, 0)).toBe(280)
+    expect(resolveSwipeSettleDuration(390, 2)).toBe(195)
+    expect(resolveSwipeSettleDuration(390, 10)).toBe(160)
+    for (const sample of [
+      resolveSwipeSettleDuration(10, 0),
+      resolveSwipeSettleDuration(120, 0.8),
+      resolveSwipeSettleDuration(300, 2),
+    ]) {
+      expect(sample).toBeGreaterThanOrEqual(160)
+      expect(sample).toBeLessThanOrEqual(280)
+    }
+  })
+
+  it('applies a velocity aware duration while settling and restores the default transition', () => {
+    const pager = createPager()
+    lockHorizontalSwipe(pager)
+    pager.resolveDragCommitPath(-130, true, switchDistance, { velocityX: -2 })
+    const result = pager.finishSwipeResult('/agent')
+    expect(result.committed).toBe(true)
+    expect(pager.trackStyle.value.transition).toBe('transform 195ms cubic-bezier(0.22, 1, 0.36, 1)')
+
+    pager.beginProgrammaticNavigation()
+    expect(pager.trackStyle.value.transition).toBe(
+      'transform var(--motion-normal) cubic-bezier(0.22, 1, 0.36, 1)',
+    )
+  })
+})

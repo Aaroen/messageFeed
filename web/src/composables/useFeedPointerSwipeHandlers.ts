@@ -1,3 +1,6 @@
+import { createSwipeVelocityTracker } from '@/utils/swipeVelocity'
+import type { FeedPagerCommitOptions } from '@/composables/useFeedPagerTransition'
+
 type ReadableRef<T> = {
   readonly value: T
 }
@@ -20,7 +23,12 @@ type FeedPagerPointerController = {
     deltaX: number,
     options?: { resetBlockedDirection?: boolean },
   ) => { blocked: boolean }
-  resolveDragCommitPath: (deltaX: number, horizontal: boolean, switchDistance: number) => string | null
+  resolveDragCommitPath: (
+    deltaX: number,
+    horizontal: boolean,
+    switchDistance: number,
+    options?: FeedPagerCommitOptions,
+  ) => string | null
   endPointerTracking: () => void
 }
 
@@ -46,6 +54,8 @@ type FeedPointerSwipeHandlersOptions = {
 }
 
 export function useFeedPointerSwipeHandlers(options: FeedPointerSwipeHandlersOptions) {
+  const velocityTracker = createSwipeVelocityTracker()
+
   function ignoresPointerGesture(event: PointerEvent) {
     return event.pointerType === 'mouse' || event.pointerType === 'touch'
   }
@@ -67,6 +77,8 @@ export function useFeedPointerSwipeHandlers(options: FeedPointerSwipeHandlersOpt
     }
 
     options.gestureOrigin.begin(event.clientX, event.clientY, options.navigationProgress.value)
+    velocityTracker.reset()
+    velocityTracker.record(event.clientX, event.timeStamp)
     options.navigationGesture.clearActiveSwipes()
     options.feedPagerTransition.beginPointerTracking(event.pointerId)
   }
@@ -77,6 +89,7 @@ export function useFeedPointerSwipeHandlers(options: FeedPointerSwipeHandlersOpt
     }
 
     const { deltaX, deltaY } = options.gestureOrigin.delta(event.clientX, event.clientY)
+    velocityTracker.record(event.clientX, event.timeStamp)
 
     if (options.viewSwipeCandidateActive.value && !options.viewSwipeActive.value) {
       if (Math.abs(deltaY) > 12 && Math.abs(deltaY) >= Math.abs(deltaX) * 0.85) {
@@ -103,7 +116,7 @@ export function useFeedPointerSwipeHandlers(options: FeedPointerSwipeHandlersOpt
       }
     }
 
-    if (!options.viewSwipeActive.value || !options.isViewHorizontalSwipe(deltaX, deltaY)) {
+    if (!options.viewSwipeActive.value) {
       return
     }
 
@@ -122,17 +135,20 @@ export function useFeedPointerSwipeHandlers(options: FeedPointerSwipeHandlersOpt
     }
 
     if (!options.viewSwipeActive.value) {
+      velocityTracker.reset()
       options.feedPagerTransition.endPointerTracking()
       return
     }
 
-    const { deltaX, deltaY } = options.gestureOrigin.delta(event.clientX, event.clientY)
-    const horizontal = options.isViewHorizontalSwipe(deltaX, deltaY)
+    const { deltaX } = options.gestureOrigin.delta(event.clientX, event.clientY)
+    velocityTracker.record(event.clientX, event.timeStamp)
+    const velocityX = velocityTracker.velocity()
 
     const nextPath = options.feedPagerTransition.resolveDragCommitPath(
       deltaX,
-      horizontal,
+      true,
       options.viewSwitchDistance,
+      { velocityX },
     )
     if (nextPath) {
       options.suppressFollowingClick()
@@ -141,6 +157,7 @@ export function useFeedPointerSwipeHandlers(options: FeedPointerSwipeHandlersOpt
       options.finishViewSwipe(null)
     }
 
+    velocityTracker.reset()
     options.feedPagerTransition.endPointerTracking()
   }
 
@@ -153,6 +170,7 @@ export function useFeedPointerSwipeHandlers(options: FeedPointerSwipeHandlersOpt
     if (hadViewSwipe) {
       options.finishViewSwipe(null)
     }
+    velocityTracker.reset()
     options.feedPagerTransition.endPointerTracking()
   }
 

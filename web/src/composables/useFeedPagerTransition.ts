@@ -46,6 +46,11 @@ type FeedPagerDragUpdateResult = {
   blocked: boolean
 }
 
+export type FeedPagerCommitOptions = {
+  velocityX?: number
+  stageWidth?: number
+}
+
 function cssPx(value: number) {
   return `${(Number.isFinite(value) ? value : 0).toFixed(2)}px`
 }
@@ -61,10 +66,28 @@ function blockedDragOffset(deltaX: number, windowWidth: number) {
   return deltaX > 0 ? offset : -offset
 }
 
+const feedPagerFlickVelocity = 0.32
+const feedPagerFlickMinimumDistance = 24
+const feedPagerReversalVelocity = 0.25
+const feedPagerProjectionDecelerationMS = 160
+const feedPagerProjectionRatio = 0.5
+const feedPagerSlowDragScreenRatio = 0.3
+const feedPagerFallbackStageWidth = 390
+const feedPagerSettleMinDurationMS = 160
+const feedPagerSettleMaxDurationMS = 280
+const feedPagerSettleReferenceVelocity = 0.75
+
+export function resolveSwipeSettleDuration(remainingDistance: number, velocityX: number) {
+  const distance = Math.abs(remainingDistance)
+  const speed = Math.max(Math.abs(velocityX), feedPagerSettleReferenceVelocity)
+  return Math.min(feedPagerSettleMaxDurationMS, Math.max(feedPagerSettleMinDurationMS, distance / speed))
+}
+
 export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
-  const dragThreshold = options.dragThreshold ?? 24
+  const dragThreshold = options.dragThreshold ?? 10
   const dragOffset = ref(0)
   const settling = ref(false)
+  const settlingDurationMS = ref<number | null>(null)
   const viewSwipeCandidateActive = ref(false)
   const viewSwipeActive = ref(false)
   const gestureBaseIndex = ref<number | null>(null)
@@ -75,13 +98,19 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
   let delayedCommitTimerToken = 0
   let startedWithHiddenChrome = false
   let activePointerId: number | null = null
+  let lastReleaseVelocityX = 0
 
   const activeIndex = computed(() => feedKeyIndex(options.getActiveKey()))
   const dragBaseIndex = computed(() => gestureBaseIndex.value ?? activeIndex.value)
   const trackBaseIndex = computed(() => transitionBaseIndex.value ?? dragBaseIndex.value)
   const activeSurface = computed<FeedSwipeSurface>(() => feedPagerPages[activeIndex.value].surface)
 
-  const pagerTransition = 'transform var(--motion-normal) cubic-bezier(0.22, 1, 0.36, 1)'
+  const pagerSettleEasing = 'cubic-bezier(0.22, 1, 0.36, 1)'
+  const pagerTransition = computed(() =>
+    settlingDurationMS.value === null
+      ? `transform var(--motion-normal) ${pagerSettleEasing}`
+      : `transform ${Math.round(settlingDurationMS.value)}ms ${pagerSettleEasing}`,
+  )
 
   const visualIndex = computed(() => {
     const width = Math.max(1, options.getWindowWidth())
@@ -95,12 +124,12 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
 
   const tabLensStyle = computed(() => ({
     transform: `translate3d(${(visualIndex.value * 100).toFixed(3)}%, 0, 0)`,
-    transition: settling.value ? pagerTransition : 'none',
+    transition: settling.value ? pagerTransition.value : 'none',
   }))
 
   const trackStyle = computed(() => ({
     transform: `translate3d(calc(${-trackBaseIndex.value * 100}% + ${cssPx(dragOffset.value)}), 0, 0)`,
-    transition: settling.value ? pagerTransition : undefined,
+    transition: settling.value ? pagerTransition.value : undefined,
   }))
 
   const swipeProgress = computed(() =>
@@ -130,18 +159,29 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
     return surfaceFromOffset(deltaX) !== null
   }
 
-  function commitPath(deltaX: number, horizontal: boolean, switchDistance: number) {
-    if (!horizontal) {
-      return null
-    }
+  function commitPathByDirection(deltaX: number) {
     const baseIndex = dragBaseIndex.value
-    if (deltaX <= -switchDistance && baseIndex < lastFeedPagerIndex) {
-      return feedPagerPages[baseIndex + 1].path
+    if (deltaX < 0) {
+      return baseIndex < lastFeedPagerIndex ? feedPagerPages[baseIndex + 1].path : null
     }
-    if (deltaX >= switchDistance && baseIndex > 0) {
-      return feedPagerPages[baseIndex - 1].path
+    if (deltaX > 0) {
+      return baseIndex > 0 ? feedPagerPages[baseIndex - 1].path : null
     }
     return null
+  }
+
+  function resolveStageWidth(stageWidth?: number) {
+    if (Number.isFinite(stageWidth) && (stageWidth as number) > 0) {
+      return stageWidth as number
+    }
+    const windowWidth = options.getWindowWidth()
+    if (Number.isFinite(windowWidth) && windowWidth > 0) {
+      return windowWidth
+    }
+    if (typeof window !== 'undefined' && Number.isFinite(window.innerWidth) && window.innerWidth > 0) {
+      return window.innerWidth
+    }
+    return feedPagerFallbackStageWidth
   }
 
   function feedPathIndex(path: string) {
@@ -169,11 +209,47 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
     return (baseIndex - resolvedTargetIndex) * options.getWindowWidth()
   }
 
-  function resolveDragCommitPath(deltaX: number, horizontal: boolean, switchDistance: number) {
-    if (!viewSwipeActive.value) {
+  function resolveDragCommitPath(
+    deltaX: number,
+    horizontal: boolean,
+    switchDistance: number,
+    commitOptions: FeedPagerCommitOptions = {},
+  ) {
+    if (!viewSwipeActive.value || !horizontal) {
       return null
     }
-    return commitPath(deltaX, horizontal, switchDistance)
+
+    const velocityX = commitOptions.velocityX ?? 0
+    lastReleaseVelocityX = velocityX
+    const sameDirection = deltaX !== 0 && Math.sign(velocityX) === Math.sign(deltaX)
+
+    if (deltaX !== 0 && !sameDirection && Math.abs(velocityX) >= feedPagerReversalVelocity) {
+      return null
+    }
+
+    if (
+      sameDirection &&
+      Math.abs(velocityX) >= feedPagerFlickVelocity &&
+      Math.abs(deltaX) >= feedPagerFlickMinimumDistance
+    ) {
+      return commitPathByDirection(deltaX)
+    }
+
+    const stageWidth = resolveStageWidth(commitOptions.stageWidth)
+    const projected = deltaX + velocityX * feedPagerProjectionDecelerationMS
+    if (
+      deltaX !== 0 &&
+      Math.sign(projected) === Math.sign(deltaX) &&
+      Math.abs(projected) >= stageWidth * feedPagerProjectionRatio
+    ) {
+      return commitPathByDirection(deltaX)
+    }
+
+    if (Math.abs(deltaX) >= Math.min(switchDistance, stageWidth * feedPagerSlowDragScreenRatio)) {
+      return commitPathByDirection(deltaX)
+    }
+
+    return null
   }
 
   function directionFromOffset(offset: number) {
@@ -208,6 +284,10 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
     const baseIndex = dragBaseIndex.value
     const targetOffset = nextPath ? targetOffsetForPath(nextPath, baseIndex, true) : null
     const committed = targetOffset !== null
+    settlingDurationMS.value = resolveSwipeSettleDuration(
+      (targetOffset ?? 0) - dragOffset.value,
+      consumeReleaseVelocity(),
+    )
     const swipeStartedWithHiddenChrome = consumeStartedWithHiddenChrome()
     setSettling(true)
     clearDelayedCommitTimer()
@@ -240,6 +320,7 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
   function beginProgrammaticNavigation() {
     clearTimers()
     unlockTransitionBaseIndex()
+    settlingDurationMS.value = null
     setSettling(true)
     setDragOffset(0)
   }
@@ -260,6 +341,7 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
 
     clearTimers()
     lockTransitionBaseIndex()
+    settlingDurationMS.value = null
     setSettling(true)
     setDragOffset(targetOffset)
     return {
@@ -283,6 +365,7 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
 
   function beginViewSwipeCandidate() {
     lockGestureBaseIndex()
+    lastReleaseVelocityX = 0
     viewSwipeCandidateActive.value = true
     viewSwipeActive.value = false
   }
@@ -363,6 +446,9 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
 
   function setSettling(nextSettling: boolean) {
     settling.value = nextSettling
+    if (!nextSettling) {
+      settlingDurationMS.value = null
+    }
   }
 
   function lockTransitionBaseIndex() {
@@ -389,6 +475,12 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
 
   function clearStartedWithHiddenChrome() {
     startedWithHiddenChrome = false
+  }
+
+  function consumeReleaseVelocity() {
+    const velocity = lastReleaseVelocityX
+    lastReleaseVelocityX = 0
+    return velocity
   }
 
   function consumeStartedWithHiddenChrome() {
@@ -501,8 +593,10 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
     resetViewSwipeTracking()
     unlockTransitionBaseIndex()
     unlockGestureBaseIndex()
+    lastReleaseVelocityX = 0
     dragOffset.value = 0
     settling.value = false
+    settlingDurationMS.value = null
   }
 
   return {

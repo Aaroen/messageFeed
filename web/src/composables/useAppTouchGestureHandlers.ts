@@ -1,3 +1,6 @@
+import { createSwipeVelocityTracker } from '@/utils/swipeVelocity'
+import type { FeedPagerCommitOptions } from '@/composables/useFeedPagerTransition'
+
 type ReadableRef<T> = {
   readonly value: T
 }
@@ -35,7 +38,12 @@ type FeedPagerTouchController = {
   cancelViewSwipeCandidate: () => void
   tryBeginDrag: (deltaX: number) => { started: boolean; blocked: boolean }
   updateDragDelta: (deltaX: number) => { blocked: boolean }
-  resolveDragCommitPath: (deltaX: number, horizontal: boolean, switchDistance: number) => string | null
+  resolveDragCommitPath: (
+    deltaX: number,
+    horizontal: boolean,
+    switchDistance: number,
+    options?: FeedPagerCommitOptions,
+  ) => string | null
   endPointerTracking: () => void
 }
 
@@ -84,6 +92,7 @@ type AppTouchGestureHandlersOptions = {
 
 export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptions) {
   let verticalTopChromeRevealed = false
+  const velocityTracker = createSwipeVelocityTracker()
 
   function preventDefaultIfCancelable(event: TouchEvent) {
     if (event.cancelable) {
@@ -123,6 +132,7 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
   }
 
   function cancelTrackedTouchGesture() {
+    velocityTracker.reset()
     const hadNavigationGesture = options.navigationGesture.hasActiveSwipe()
     const hadViewGesture = options.viewSwipeActive.value
     const hadBackGesture = options.readerBackSwipeTrackingActive.value
@@ -159,6 +169,8 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
     }
 
     const touch = event.touches[0]
+    velocityTracker.reset()
+    velocityTracker.record(touch.clientX, event.timeStamp)
     options.gestureOrigin.begin(touch.clientX, touch.clientY, options.navigationProgress.value)
 
     if (options.navigationVisible.value) {
@@ -201,6 +213,7 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
 
     const touch = event.touches[0]
     const { deltaX, deltaY } = options.gestureOrigin.delta(touch.clientX, touch.clientY)
+    velocityTracker.record(touch.clientX, event.timeStamp)
     const verticalTopChromeReveal = revealTopChromeFromVerticalSwipe(deltaX, deltaY)
 
     if (
@@ -215,8 +228,8 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
       return
     }
 
-    const horizontal = options.isHorizontalSwipe(deltaX, deltaY)
-    const viewHorizontal = options.isViewHorizontalSwipe(deltaX, deltaY)
+    const viewHorizontal =
+      options.viewSwipeActive.value || options.isViewHorizontalSwipe(deltaX, deltaY)
 
     if (options.readerBackSwipeCandidateActive.value || options.readerBackSwipeTrackingActive.value) {
       const handledBackSwipe = options.updateBackSwipe(deltaX, deltaY, false, touch.clientX)
@@ -281,8 +294,6 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
       options.syncViewSwipeTransition(options.viewDragOffset.value)
       return
     }
-
-    void horizontal
   }
 
   function handleTouchEnd(event: TouchEvent) {
@@ -300,6 +311,8 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
 
     const touch = event.changedTouches[0]
     const { deltaX, deltaY } = options.gestureOrigin.delta(touch.clientX, touch.clientY)
+    velocityTracker.record(touch.clientX, event.timeStamp)
+    const velocityX = velocityTracker.velocity()
     const horizontal = options.isHorizontalSwipe(deltaX, deltaY)
 
     if (options.readerBackSwipeTrackingActive.value) {
@@ -334,10 +347,16 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
     if (options.viewSwipeActive.value) {
       options.suppressFollowingClick()
       options.finishViewSwipe(
-        options.feedPagerTransition.resolveDragCommitPath(deltaX, horizontal, options.viewSwitchDistance),
+        options.feedPagerTransition.resolveDragCommitPath(
+          deltaX,
+          true,
+          options.viewSwitchDistance,
+          { velocityX },
+        ),
       )
     }
 
+    velocityTracker.reset()
     options.resetGestureTracking()
   }
 
