@@ -58,7 +58,7 @@ export function useReaderSourceSubscription(options: ReaderSourceSubscriptionOpt
     if (options.sourceSubscriptionLoading.value) {
       return '处理中'
     }
-    return options.sourceSubscription.value?.status === 'active' ? '关闭' : '开启'
+    return options.sourceSubscription.value?.status === 'active' ? '已订阅' : '订阅'
   })
   const sourceToggleActive = computed(() => authenticated.value && options.sourceSubscription.value?.status === 'active')
   const sourceToggleDisabled = computed(() => options.sourceSubscriptionLoading.value)

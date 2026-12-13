@@ -1,62 +1,30 @@
 import { computed, type Ref } from 'vue'
 
-type StretchAnchor = 'left' | 'right' | null
-
 type ReaderSourceSurfaceMotionOptions = {
   feedHeaderHeight: Ref<number>
-  darkTheme: Ref<boolean>
   visible: Ref<boolean>
   underDetail: Ref<boolean>
-  revealProgress: Ref<number>
-  dismissProgress: Ref<number>
   offset: Ref<number>
-  stretch: Ref<number>
-  stretchAnchor: Ref<StretchAnchor>
   dragging: Ref<boolean>
   blocksGestures: () => boolean
 }
 
-function cssNumber(value: number, precision = 2) {
-  return (Number.isFinite(value) ? value : 0).toFixed(precision)
-}
-
 function cssPx(value: number) {
-  return `${cssNumber(value)}px`
-}
-
-function cssTranslate3d(x: number, y: number, z = 0) {
-  return `translate3d(${cssPx(x)}, ${cssPx(y)}, ${cssPx(z)})`
-}
-
-function stretchTransformOrigin(stretch: number, anchor: StretchAnchor) {
-  if (stretch > 0 || anchor === 'left') {
-    return 'left center'
-  }
-  if (stretch < 0 || anchor === 'right') {
-    return 'right center'
-  }
-  return undefined
+  return `${(Number.isFinite(value) ? value : 0).toFixed(2)}px`
 }
 
 export function useReaderSourceSurfaceMotion(options: ReaderSourceSurfaceMotionOptions) {
   const surfaceStyle = computed(() => {
-    const overlayBaseOpacity = options.darkTheme.value ? 0.48 : 0.34
-    const sourceStretch = options.stretch.value
+    const visible = options.visible.value
+    const transition = options.dragging.value ? 'none' : 'transform var(--motion-reader) var(--ease-standard), opacity var(--motion-reader) var(--ease-standard)'
     return {
       '--feed-header-height': `${options.feedHeaderHeight.value}px`,
-      zIndex: options.underDetail.value ? 96 : options.visible.value ? 110 : 90,
-      opacity: !options.visible.value
-        ? '0'
-        : options.underDetail.value
-          ? (overlayBaseOpacity + options.revealProgress.value * (1 - overlayBaseOpacity)).toFixed(3)
-          : (1 - options.dismissProgress.value).toFixed(3),
-      pointerEvents:
-        !options.visible.value || options.blocksGestures() ? ('none' as const) : ('auto' as const),
-      transform: `${cssTranslate3d(options.offset.value, 0)} scaleX(${(1 + Math.abs(sourceStretch)).toFixed(4)})`,
-      transformOrigin: stretchTransformOrigin(sourceStretch, options.stretchAnchor.value),
-      transition: options.dragging.value
-        ? 'none'
-        : 'opacity var(--motion-normal) var(--ease-standard), transform var(--motion-normal) var(--ease-standard)',
+      zIndex: options.underDetail.value ? 96 : visible ? 110 : 90,
+      visibility: visible ? ('visible' as const) : ('hidden' as const),
+      opacity: visible ? '1' : '0',
+      transform: `translate3d(${cssPx(options.offset.value)}, 0, 0)`,
+      transition,
+      pointerEvents: !visible || options.blocksGestures() ? ('none' as const) : ('auto' as const),
     }
   })
 

@@ -20,17 +20,9 @@ withDefaults(
     sourceInteractive?: boolean
     sourceUnderDetail?: boolean
     sourceStyle?: StyleValue
-    sourceTitleRevealMounted?: boolean
-    sourceTitleRevealStyle?: StyleValue
-    sourceTitle?: string
-    sourceMeta?: string
-    sourceNameMorphMounted?: boolean
-    sourceNameMorphStyle?: StyleValue
-    sourceNameMorphText?: string
     detailOpen?: boolean
     detailInteractive?: boolean
     detailStyle?: StyleValue
-    detailBackdropStyle?: StyleValue
     sourceNotice?: SourceNotice | null
     topChromePhase?: ChromePhase
     topChromeProgress?: number
@@ -38,8 +30,7 @@ withDefaults(
     sourceHeaderStyle?: StyleValue
     sourceChromeInteractive?: boolean
     sourceName?: string
-    sourceTitleTextStyle?: StyleValue
-    sourceTitleLayerStyle?: StyleValue
+    sourceMeta?: string
     sourceMainLayerStyle?: StyleValue
     sourcePullStatusStyle?: StyleValue
     sourcePullIconStyle?: StyleValue
@@ -50,7 +41,6 @@ withDefaults(
     sourceToggleActive?: boolean
     sourceToggleLabel?: string
     sourceToggleDisabled?: boolean
-    sourceContentStyle?: StyleValue
     readerSource?: ReaderSource | null
     sourceTimelineId?: number
     sourceScrollTop?: number
@@ -60,25 +50,12 @@ withDefaults(
     morphingItemHeight?: number | null
     feedItemPreviewProgress?: number
     sourceBackgroundRefresh?: boolean
-    detailTransitionStyle?: StyleValue
     detailItem?: FeedItem | null
-    detailMorphVisible?: boolean
-    detailMorphTextStyle?: StyleValue
-    detailMorphMetaStyle?: StyleValue
-    detailMorphTitleStyle?: StyleValue
-    detailMorphSummaryStyle?: StyleValue
-    detailMorphSourceLabelStyle?: StyleValue
     detailDisplayDate?: string
-    detailMorphSummaryVisible?: boolean
-    detailPreviewSummary?: string
-    detailContentStyle?: StyleValue
-    detailInlineMetaStyle?: StyleValue
-    detailFrameStyle?: StyleValue
-    detailActionsStyle?: StyleValue
     detailLoading?: boolean
     detailError?: string
     detailSrcdoc?: string
-    detailInlineSourceStyle?: StyleValue
+    detailFrameStyle?: StyleValue
     detailProgressVisible?: boolean
     detailReadingProgress?: number
     detailProgressStyle?: StyleValue
@@ -94,17 +71,9 @@ withDefaults(
     sourceInteractive: false,
     sourceUnderDetail: false,
     sourceStyle: undefined,
-    sourceTitleRevealMounted: false,
-    sourceTitleRevealStyle: undefined,
-    sourceTitle: '',
-    sourceMeta: '',
-    sourceNameMorphMounted: false,
-    sourceNameMorphStyle: undefined,
-    sourceNameMorphText: '',
     detailOpen: false,
     detailInteractive: false,
     detailStyle: undefined,
-    detailBackdropStyle: undefined,
     sourceNotice: null,
     topChromePhase: 'visible',
     topChromeProgress: 1,
@@ -112,8 +81,7 @@ withDefaults(
     sourceHeaderStyle: undefined,
     sourceChromeInteractive: true,
     sourceName: '',
-    sourceTitleTextStyle: undefined,
-    sourceTitleLayerStyle: undefined,
+    sourceMeta: '',
     sourceMainLayerStyle: undefined,
     sourcePullStatusStyle: undefined,
     sourcePullIconStyle: undefined,
@@ -124,35 +92,21 @@ withDefaults(
     sourceToggleActive: false,
     sourceToggleLabel: '',
     sourceToggleDisabled: false,
-    sourceContentStyle: undefined,
     readerSource: null,
     sourceTimelineId: 0,
     sourceScrollTop: 0,
-    feedHeaderHeight: 86,
+    feedHeaderHeight: 56,
     morphingItemId: null,
     morphingHeightLockItemId: null,
     morphingItemHeight: null,
     feedItemPreviewProgress: 0,
     sourceBackgroundRefresh: false,
-    detailTransitionStyle: undefined,
     detailItem: null,
-    detailMorphVisible: false,
-    detailMorphTextStyle: undefined,
-    detailMorphMetaStyle: undefined,
-    detailMorphTitleStyle: undefined,
-    detailMorphSummaryStyle: undefined,
-    detailMorphSourceLabelStyle: undefined,
     detailDisplayDate: '',
-    detailMorphSummaryVisible: false,
-    detailPreviewSummary: '',
-    detailContentStyle: undefined,
-    detailInlineMetaStyle: undefined,
-    detailFrameStyle: undefined,
-    detailActionsStyle: undefined,
     detailLoading: false,
     detailError: '',
     detailSrcdoc: '',
-    detailInlineSourceStyle: undefined,
+    detailFrameStyle: undefined,
     detailProgressVisible: false,
     detailReadingProgress: 0,
     detailProgressStyle: undefined,
@@ -196,17 +150,9 @@ const emit = defineEmits<{
     :source-interactive="sourceInteractive"
     :source-under-detail="sourceUnderDetail"
     :source-style="sourceStyle"
-    :source-title-reveal-mounted="sourceTitleRevealMounted"
-    :source-title-reveal-style="sourceTitleRevealStyle"
-    :source-title="sourceTitle"
-    :source-meta="sourceMeta"
-    :source-name-morph-mounted="sourceNameMorphMounted"
-    :source-name-morph-style="sourceNameMorphStyle"
-    :source-name-morph-text="sourceNameMorphText"
     :detail-open="detailOpen"
     :detail-interactive="detailInteractive"
     :detail-style="detailStyle"
-    :detail-backdrop-style="detailBackdropStyle"
   >
     <template #source>
       <AppReaderSourceOutlet
@@ -218,8 +164,6 @@ const emit = defineEmits<{
         :source-chrome-interactive="sourceChromeInteractive"
         :source-name="sourceName"
         :source-meta="sourceMeta"
-        :source-title-text-style="sourceTitleTextStyle"
-        :source-title-layer-style="sourceTitleLayerStyle"
         :source-main-layer-style="sourceMainLayerStyle"
         :source-pull-status-style="sourcePullStatusStyle"
         :source-pull-icon-style="sourcePullIconStyle"
@@ -230,7 +174,6 @@ const emit = defineEmits<{
         :source-toggle-active="sourceToggleActive"
         :source-toggle-label="sourceToggleLabel"
         :source-toggle-disabled="sourceToggleDisabled"
-        :source-content-style="sourceContentStyle"
         :reader-source="readerSource"
         :source-timeline-id="sourceTimelineId"
         :source-scroll-top="sourceScrollTop"
@@ -253,25 +196,12 @@ const emit = defineEmits<{
 
     <template #detail>
       <AppReaderDetailOutlet
-        :detail-transition-style="detailTransitionStyle"
         :detail-item="detailItem"
-        :detail-morph-visible="detailMorphVisible"
-        :detail-morph-text-style="detailMorphTextStyle"
-        :detail-morph-meta-style="detailMorphMetaStyle"
-        :detail-morph-title-style="detailMorphTitleStyle"
-        :detail-morph-summary-style="detailMorphSummaryStyle"
-        :detail-morph-source-label-style="detailMorphSourceLabelStyle"
         :detail-display-date="detailDisplayDate"
-        :detail-morph-summary-visible="detailMorphSummaryVisible"
-        :detail-preview-summary="detailPreviewSummary"
-        :detail-content-style="detailContentStyle"
-        :detail-inline-meta-style="detailInlineMetaStyle"
-        :detail-frame-style="detailFrameStyle"
-        :detail-actions-style="detailActionsStyle"
         :detail-loading="detailLoading"
         :detail-error="detailError"
         :detail-srcdoc="detailSrcdoc"
-        :detail-inline-source-style="detailInlineSourceStyle"
+        :detail-frame-style="detailFrameStyle"
         :detail-progress-visible="detailProgressVisible"
         :detail-reading-progress="detailReadingProgress"
         :detail-progress-style="detailProgressStyle"

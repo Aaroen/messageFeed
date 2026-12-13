@@ -447,31 +447,34 @@ body[data-theme='dark'] .feed-tab--active {
   position: fixed;
   inset: 0;
   z-index: 90;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: block;
+  overflow: hidden;
   background: var(--mf-page);
   color: var(--mf-text);
-  will-change: opacity;
+  box-shadow: -18px 0 36px -20px rgba(15, 23, 42, 0.32);
 }
 
 .reader-overlay--detail {
   z-index: 100;
-  display: block;
-  overflow: hidden;
-  background: transparent;
 }
 
 .reader-overlay--source {
-  display: block;
-  overflow: hidden;
+  z-index: 110;
 }
 
-.reader-overlay__backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  background: var(--mf-page);
-  pointer-events: none;
+@keyframes reader-layer-enter {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.reader-overlay--detail,
+.reader-overlay--source {
+  animation: reader-layer-enter var(--motion-reader) var(--ease-emphasized) backwards;
 }
 
 /* 移动端订阅/推荐页恢复主文档滚动，使 Chrome 可在下滑时收起地址栏 */

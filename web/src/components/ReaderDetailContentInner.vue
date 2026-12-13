@@ -13,8 +13,6 @@ withDefaults(
     error?: string
     displayDate?: string
     srcdoc?: string
-    inlineMetaStyle?: StyleValue
-    inlineSourceStyle?: StyleValue
     frameStyle?: StyleValue
   }>(),
   {
@@ -23,8 +21,6 @@ withDefaults(
     error: '',
     displayDate: '',
     srcdoc: '',
-    inlineMetaStyle: undefined,
-    inlineSourceStyle: undefined,
     frameStyle: undefined,
   },
 )
@@ -52,12 +48,11 @@ function setFrameRef(value: Element | ComponentPublicInstance | null) {
 
 <template>
   <AppAlert v-if="error" type="warning" show-icon :content="error" />
-  <section v-if="item" class="reader-detail__surface">
-    <div class="reader-detail__inline-meta" :style="inlineMetaStyle">
+  <article v-if="item" class="reader-detail__surface">
+    <div class="reader-detail__inline-meta">
       <button
         :ref="setInlineSourceRef"
         class="reader-detail__inline-source"
-        :style="inlineSourceStyle"
         type="button"
         :title="`查看来源：${item.source_name || '未知来源'}`"
         @pointerdown.stop
@@ -67,8 +62,9 @@ function setFrameRef(value: Element | ComponentPublicInstance | null) {
         <span>{{ item.source_name || '未知来源' }}</span>
         <ChevronRight aria-hidden="true" />
       </button>
-      <span>{{ displayDate }}</span>
+      <span class="reader-detail__date">{{ displayDate }}</span>
     </div>
+    <h1 class="reader-detail__title">{{ item.title || '无标题' }}</h1>
     <iframe
       :ref="setFrameRef"
       class="reader-detail__frame"
@@ -78,7 +74,7 @@ function setFrameRef(value: Element | ComponentPublicInstance | null) {
       :srcdoc="srcdoc"
       @load="emit('frame-load')"
     />
-  </section>
+  </article>
   <section v-else class="empty-surface">
     <FluidLoader v-if="loading" :size="68" />
     <template v-else>

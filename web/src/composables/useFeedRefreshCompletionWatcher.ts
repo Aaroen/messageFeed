@@ -25,7 +25,6 @@ type FeedRefreshCompletionWatcherOptions = {
   refreshCompletion: RefreshCompletionController
   topPull: TopPullCompletionController
   settleDelayMS: () => number
-  settleSourceContentAfterRefresh: () => void
   collapseTopChrome: () => void
   canApplyCompletionEffects?: (payload: { wasSource: boolean; pullViewKey: string }) => boolean
 }
@@ -53,9 +52,6 @@ export function useFeedRefreshCompletionWatcher(options: FeedRefreshCompletionWa
       }
 
       const refreshResult = options.refreshCompletion.finish(options.settleDelayMS())
-      if (refreshResult.wasSource) {
-        options.settleSourceContentAfterRefresh()
-      }
       options.topPull.resetStartedWithChrome()
       options.collapseTopChrome()
       return

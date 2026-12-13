@@ -21,8 +21,6 @@ withDefaults(
     sourceChromeInteractive?: boolean
     sourceName?: string
     sourceMeta?: string
-    sourceTitleTextStyle?: StyleValue
-    sourceTitleLayerStyle?: StyleValue
     sourceMainLayerStyle?: StyleValue
     sourcePullStatusStyle?: StyleValue
     sourcePullIconStyle?: StyleValue
@@ -33,7 +31,6 @@ withDefaults(
     sourceToggleActive?: boolean
     sourceToggleLabel?: string
     sourceToggleDisabled?: boolean
-    sourceContentStyle?: StyleValue
     readerSource?: ReaderSource | null
     sourceTimelineId?: number
     sourceScrollTop?: number
@@ -53,8 +50,6 @@ withDefaults(
     sourceChromeInteractive: true,
     sourceName: '',
     sourceMeta: '',
-    sourceTitleTextStyle: undefined,
-    sourceTitleLayerStyle: undefined,
     sourceMainLayerStyle: undefined,
     sourcePullStatusStyle: undefined,
     sourcePullIconStyle: undefined,
@@ -65,7 +60,6 @@ withDefaults(
     sourceToggleActive: false,
     sourceToggleLabel: '',
     sourceToggleDisabled: false,
-    sourceContentStyle: undefined,
     readerSource: null,
     sourceTimelineId: 0,
     sourceScrollTop: 0,
@@ -100,8 +94,6 @@ const emit = defineEmits<{
     :chrome-interactive="sourceChromeInteractive"
     :source-name="sourceName"
     :source-meta="sourceMeta"
-    :title-text-style="sourceTitleTextStyle"
-    :title-layer-style="sourceTitleLayerStyle"
     :main-layer-style="sourceMainLayerStyle"
     :pull-status-style="sourcePullStatusStyle"
     :pull-icon-style="sourcePullIconStyle"
@@ -112,7 +104,6 @@ const emit = defineEmits<{
     :toggle-active="sourceToggleActive"
     :toggle-label="sourceToggleLabel"
     :toggle-disabled="sourceToggleDisabled"
-    :content-style="sourceContentStyle"
     :reader-source="readerSource"
     :source-timeline-id="sourceTimelineId"
     :scroll-top="sourceScrollTop"

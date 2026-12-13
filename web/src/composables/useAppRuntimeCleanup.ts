@@ -20,9 +20,6 @@ type AppRuntimeCleanupOptions = {
   readerRouteSync: {
     clearTimer: RuntimeCleaner
   }
-  readerMotion: {
-    resetSourceContentMotion: RuntimeCleaner
-  }
   detailSourceTransition: {
     clearRectCapture: RuntimeCleaner
   }
@@ -60,7 +57,6 @@ export function useAppRuntimeCleanup(options: AppRuntimeCleanupOptions) {
     () => options.chrome.reset(),
     () => options.route.clearTimer(),
     () => options.readerRouteSync.clearTimer(),
-    () => options.readerMotion.resetSourceContentMotion(),
     () => options.detailSourceTransition.clearRectCapture(),
     () => options.pagePull.invalidateRefreshCompletion(),
     () => options.pagePull.reset(),

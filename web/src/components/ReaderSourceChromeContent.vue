@@ -7,16 +7,12 @@ withDefaults(
   defineProps<{
     sourceName?: string
     sourceMeta?: string
-    titleTextStyle?: StyleValue
-    titleLayerStyle?: StyleValue
     mainLayerStyle?: StyleValue
     mainHidden?: boolean
   }>(),
   {
     sourceName: '',
     sourceMeta: '',
-    titleTextStyle: undefined,
-    titleLayerStyle: undefined,
     mainLayerStyle: undefined,
     mainHidden: false,
   },
@@ -25,13 +21,12 @@ withDefaults(
 
 <template>
   <div class="reader-source-capsule" :style="mainLayerStyle" :aria-hidden="mainHidden ? 'true' : undefined">
-    <div class="reader-overlay__title" :style="titleLayerStyle">
+    <div class="reader-overlay__title">
       <button
         class="reader-source-name"
         type="button"
         :popovertarget="titleID"
         :tabindex="mainHidden ? -1 : undefined"
-        :style="titleTextStyle"
       >
         {{ sourceName }}
       </button>

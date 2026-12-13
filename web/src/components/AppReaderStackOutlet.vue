@@ -18,17 +18,9 @@ const props = withDefaults(
     sourceInteractive?: boolean
     sourceUnderDetail?: boolean
     sourceStyle?: StyleValue
-    sourceTitleRevealMounted?: boolean
-    sourceTitleRevealStyle?: StyleValue
-    sourceTitle?: string
-    sourceMeta?: string
-    sourceNameMorphMounted?: boolean
-    sourceNameMorphStyle?: StyleValue
-    sourceNameMorphText?: string
     detailOpen?: boolean
     detailInteractive?: boolean
     detailStyle?: StyleValue
-    detailBackdropStyle?: StyleValue
     sourceNotice?: SourceNotice | null
     topChromePhase?: ChromePhase
     topChromeProgress?: number
@@ -36,8 +28,7 @@ const props = withDefaults(
     sourceHeaderStyle?: StyleValue
     sourceChromeInteractive?: boolean
     sourceName?: string
-    sourceTitleTextStyle?: StyleValue
-    sourceTitleLayerStyle?: StyleValue
+    sourceMeta?: string
     sourceMainLayerStyle?: StyleValue
     sourcePullStatusStyle?: StyleValue
     sourcePullIconStyle?: StyleValue
@@ -48,7 +39,6 @@ const props = withDefaults(
     sourceToggleActive?: boolean
     sourceToggleLabel?: string
     sourceToggleDisabled?: boolean
-    sourceContentStyle?: StyleValue
     readerSource?: ReaderSource | null
     sourceTimelineId?: number
     sourceScrollTop?: number
@@ -58,25 +48,12 @@ const props = withDefaults(
     morphingItemHeight?: number | null
     feedItemPreviewProgress?: number
     sourceBackgroundRefresh?: boolean
-    detailTransitionStyle?: StyleValue
     detailItem?: FeedItem | null
-    detailMorphVisible?: boolean
-    detailMorphTextStyle?: StyleValue
-    detailMorphMetaStyle?: StyleValue
-    detailMorphTitleStyle?: StyleValue
-    detailMorphSummaryStyle?: StyleValue
-    detailMorphSourceLabelStyle?: StyleValue
     detailDisplayDate?: string
-    detailMorphSummaryVisible?: boolean
-    detailPreviewSummary?: string
-    detailContentStyle?: StyleValue
-    detailInlineMetaStyle?: StyleValue
-    detailFrameStyle?: StyleValue
-    detailActionsStyle?: StyleValue
     detailLoading?: boolean
     detailError?: string
     detailSrcdoc?: string
-    detailInlineSourceStyle?: StyleValue
+    detailFrameStyle?: StyleValue
     detailProgressVisible?: boolean
     detailReadingProgress?: number
     detailProgressStyle?: StyleValue
@@ -92,17 +69,9 @@ const props = withDefaults(
     sourceInteractive: false,
     sourceUnderDetail: false,
     sourceStyle: undefined,
-    sourceTitleRevealMounted: false,
-    sourceTitleRevealStyle: undefined,
-    sourceTitle: '',
-    sourceMeta: '',
-    sourceNameMorphMounted: false,
-    sourceNameMorphStyle: undefined,
-    sourceNameMorphText: '',
     detailOpen: false,
     detailInteractive: false,
     detailStyle: undefined,
-    detailBackdropStyle: undefined,
     sourceNotice: null,
     topChromePhase: 'visible',
     topChromeProgress: 1,
@@ -110,8 +79,7 @@ const props = withDefaults(
     sourceHeaderStyle: undefined,
     sourceChromeInteractive: true,
     sourceName: '',
-    sourceTitleTextStyle: undefined,
-    sourceTitleLayerStyle: undefined,
+    sourceMeta: '',
     sourceMainLayerStyle: undefined,
     sourcePullStatusStyle: undefined,
     sourcePullIconStyle: undefined,
@@ -122,35 +90,21 @@ const props = withDefaults(
     sourceToggleActive: false,
     sourceToggleLabel: '',
     sourceToggleDisabled: false,
-    sourceContentStyle: undefined,
     readerSource: null,
     sourceTimelineId: 0,
     sourceScrollTop: 0,
-    feedHeaderHeight: 86,
+    feedHeaderHeight: 56,
     morphingItemId: null,
     morphingHeightLockItemId: null,
     morphingItemHeight: null,
     feedItemPreviewProgress: 0,
     sourceBackgroundRefresh: false,
-    detailTransitionStyle: undefined,
     detailItem: null,
-    detailMorphVisible: false,
-    detailMorphTextStyle: undefined,
-    detailMorphMetaStyle: undefined,
-    detailMorphTitleStyle: undefined,
-    detailMorphSummaryStyle: undefined,
-    detailMorphSourceLabelStyle: undefined,
     detailDisplayDate: '',
-    detailMorphSummaryVisible: false,
-    detailPreviewSummary: '',
-    detailContentStyle: undefined,
-    detailInlineMetaStyle: undefined,
-    detailFrameStyle: undefined,
-    detailActionsStyle: undefined,
     detailLoading: false,
     detailError: '',
     detailSrcdoc: '',
-    detailInlineSourceStyle: undefined,
+    detailFrameStyle: undefined,
     detailProgressVisible: false,
     detailReadingProgress: 0,
     detailProgressStyle: undefined,

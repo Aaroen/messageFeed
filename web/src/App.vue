@@ -641,16 +641,11 @@ const readerPresentationRuntime = useAppReaderPresentationRuntime({
     topChromePhase,
     topChromeProgress,
     feedContentCollapsed,
-    feedChromeSettling,
   },
   theme: {
     darkTheme,
   },
-  source: {
-    foregroundPullActive: foregroundSourcePullActive,
-  },
   timings: {
-    resolveDelay: motionDelay,
     detailFrameMetricsInitialDelay,
     detailFrameMetricsSettledDelay,
   },
@@ -1123,9 +1118,6 @@ const feedChromeScrollRuntime = useAppFeedChromeScrollRuntime({
       installWatcher: feedRefreshCompletionRuntime.installRefreshCompletionWatcher,
       feedOrSourcePullActive,
       settleDelayMS: () => motionDelay(topRefreshSettleDuration) + motionTimings.motionCleanupBuffer,
-      settleSourceContentAfterRefresh: () => {
-        readerMotionState.settleSourceContentAfterRefresh(topRefreshSettleDuration)
-      },
     },
   },
   scroll: {
@@ -1667,9 +1659,6 @@ const runtimeCleanup = useAppRuntimeCleanup({
   },
   readerRouteSync: {
     clearTimer: readerRouteSync.clearTimer,
-  },
-  readerMotion: {
-    resetSourceContentMotion: readerMotionState.resetSourceContentMotion,
   },
   detailSourceTransition: {
     clearRectCapture: clearDetailSourceTransitionRectCapture,

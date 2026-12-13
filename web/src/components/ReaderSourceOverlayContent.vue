@@ -30,8 +30,6 @@ const props = withDefaults(
     chromeInteractive?: boolean
     sourceName?: string
     sourceMeta?: string
-    titleTextStyle?: StyleValue
-    titleLayerStyle?: StyleValue
     mainLayerStyle?: StyleValue
     pullStatusStyle?: StyleValue
     pullIconStyle?: StyleValue
@@ -42,7 +40,6 @@ const props = withDefaults(
     toggleActive?: boolean
     toggleLabel?: string
     toggleDisabled?: boolean
-    contentStyle?: StyleValue
     readerSource?: ReaderSource | null
     sourceTimelineId?: number
     scrollTop?: number
@@ -62,8 +59,6 @@ const props = withDefaults(
     chromeInteractive: true,
     sourceName: '',
     sourceMeta: '',
-    titleTextStyle: undefined,
-    titleLayerStyle: undefined,
     mainLayerStyle: undefined,
     pullStatusStyle: undefined,
     pullIconStyle: undefined,
@@ -74,11 +69,10 @@ const props = withDefaults(
     toggleActive: false,
     toggleLabel: '',
     toggleDisabled: false,
-    contentStyle: undefined,
     readerSource: null,
     sourceTimelineId: 0,
     scrollTop: 0,
-    headerHeight: 86,
+    headerHeight: 56,
     morphingItemId: null,
     morphingHeightLockItemId: null,
     morphingItemHeight: null,
@@ -146,8 +140,6 @@ function refreshSource() {
     <ReaderSourceChromeContent
       :source-name="sourceName"
       :source-meta="sourceMeta"
-      :title-text-style="titleTextStyle"
-      :title-layer-style="titleLayerStyle"
       :main-layer-style="mainLayerStyle"
       :main-hidden="mainHidden"
     />
@@ -192,7 +184,6 @@ function refreshSource() {
   <div
     :ref="setContentRef"
     class="reader-overlay__content reader-overlay__content--source"
-    :style="contentStyle"
     @scroll.passive="(event) => emit('content-scroll', event)"
   >
     <ReaderSourceFeed

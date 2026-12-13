@@ -1,67 +1,27 @@
-.detail-source-morph {
-  position: fixed;
-  z-index: 145;
-  overflow: visible;
-  color: var(--mf-primary-strong);
-  font-weight: 780;
-  line-height: 1.32;
-  pointer-events: none;
-  text-overflow: clip;
-  transform-origin: left top;
-  white-space: nowrap;
-  will-change: left, top, width, font-size, opacity, filter;
+/* ReaderStack 覆层：详情与订阅源都是不透明独立页面层，内容从顶部安全区下方展开 */
+:root {
+  --reader-safe-top: env(safe-area-inset-top, 0px);
+  --reader-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --reader-chrome-clearance: 64px;
+  --reader-chrome-glass: rgba(255, 255, 255, 0.86);
+  --reader-chrome-glass-hover: rgba(255, 255, 255, 0.94);
+  --reader-chrome-border: rgba(15, 23, 42, 0.1);
+  --reader-chrome-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.72),
+    0 10px 26px rgba(15, 23, 42, 0.12),
+    0 2px 6px rgba(15, 23, 42, 0.06);
 }
 
-.source-title-reveal {
-  position: fixed;
-  z-index: 146;
-  display: grid;
-  min-width: 0;
-  height: 44px;
-  align-content: center;
-  gap: 2px;
-  overflow: hidden;
-  pointer-events: none;
-  transform-origin: left center;
-  will-change: opacity, transform, filter;
+body[data-theme='dark'] {
+  --reader-chrome-glass: rgba(22, 29, 42, 0.88);
+  --reader-chrome-glass-hover: rgba(32, 41, 56, 0.94);
+  --reader-chrome-border: rgba(255, 255, 255, 0.13);
+  --reader-chrome-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.14),
+    0 12px 30px rgba(0, 0, 0, 0.48),
+    0 2px 8px rgba(0, 0, 0, 0.32);
 }
 
-.source-title-reveal span,
-.source-title-reveal small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.source-title-reveal span {
-  color: var(--mf-text);
-  font-size: 18px;
-  font-weight: 780;
-  line-height: 1.25;
-}
-
-.source-title-reveal small {
-  color: var(--mf-text-muted);
-  font-size: 12px;
-  line-height: 1.3;
-}
-
-.reader-transition-surface {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  width: 100%;
-  height: 100%;
-  grid-template-rows: minmax(0, 1fr);
-  overflow: hidden;
-  background: var(--mf-page);
-  border: 1px solid var(--mf-border);
-  box-shadow: 0 12px 34px rgba(31, 45, 61, 0.07);
-  contain: layout paint;
-  will-change: transform, width, height, opacity, border-radius;
-}
-
-/* ReaderStack 覆层自带的悬浮液态玻璃顶栏，详情与订阅源共用 */
 .reader-glass-button {
   display: grid;
   flex: none;
@@ -69,23 +29,19 @@
   height: 44px;
   place-items: center;
   padding: 0;
-  border: 1px solid color-mix(in oklab, #fff 72%, var(--mf-border));
+  border: 1px solid var(--reader-chrome-border);
   border-radius: 50%;
-  background: var(--lg-tint);
+  background: var(--reader-chrome-glass);
   color: var(--mf-text);
   cursor: pointer;
   touch-action: manipulation;
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
-  backdrop-filter: blur(22px) saturate(185%);
-  box-shadow: var(--lg-shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--reader-chrome-shadow);
   transition:
     transform var(--motion-fast) var(--ease-standard),
     background var(--motion-fast) var(--ease-standard),
     opacity var(--motion-fast) var(--ease-standard);
-}
-
-body[data-theme='dark'] .reader-glass-button {
-  border-color: color-mix(in oklab, #fff 16%, transparent);
 }
 
 .reader-glass-button svg {
@@ -94,7 +50,7 @@ body[data-theme='dark'] .reader-glass-button {
 }
 
 .reader-glass-button:hover {
-  background: var(--lg-tint-hover);
+  background: var(--reader-chrome-glass-hover);
 }
 
 .reader-glass-button:active {
@@ -110,9 +66,10 @@ body[data-theme='dark'] .reader-glass-button {
   animation: refresh-spin var(--motion-refresh-spin) var(--ease-linear) infinite;
 }
 
+/* 订阅源覆层顶栏 */
 .reader-source-bar {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  top: calc(var(--reader-safe-top) + 8px);
   right: 10px;
   left: 10px;
   z-index: 6;
@@ -120,28 +77,45 @@ body[data-theme='dark'] .reader-glass-button {
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
+  height: 44px;
   pointer-events: none;
   will-change: transform, opacity;
 }
 
-.reader-source-capsule {
-  display: grid;
-  min-width: 0;
-  max-width: min(460px, 100%);
-  justify-self: center;
-  padding: 6px 16px;
-  border: 1px solid color-mix(in oklab, #fff 66%, var(--mf-border));
-  border-radius: 999px;
-  background: var(--lg-tint);
-  text-align: center;
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
-  backdrop-filter: blur(22px) saturate(185%);
-  box-shadow: var(--lg-shadow);
+.reader-source-bar::before {
+  content: '';
+  position: absolute;
+  top: calc(-1 * (var(--reader-safe-top) + 8px));
+  right: -10px;
+  bottom: -34px;
+  left: -10px;
+  z-index: -1;
+  background: linear-gradient(
+    to bottom,
+    var(--mf-page) 0%,
+    var(--mf-page) 62%,
+    transparent 100%
+  );
+  pointer-events: none;
 }
 
-body[data-theme='dark'] .reader-source-capsule {
-  border-color: color-mix(in oklab, #fff 14%, transparent);
+.reader-source-capsule {
+  display: grid;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: min(460px, 100%);
+  height: 44px;
+  align-content: center;
+  justify-self: center;
+  padding: 4px 16px;
+  overflow: hidden;
+  border: 1px solid var(--reader-chrome-border);
+  border-radius: 999px;
+  background: var(--reader-chrome-glass);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--reader-chrome-shadow);
+  text-align: start;
 }
 
 .reader-source-bar__actions {
@@ -154,14 +128,14 @@ body[data-theme='dark'] .reader-source-capsule {
 .reader-overlay__title {
   display: grid;
   min-width: 0;
-  gap: 2px;
+  gap: 1px;
 }
 
 .reader-overlay__title small {
   overflow: hidden;
   color: var(--mf-text-muted);
-  font-size: 12px;
-  line-height: 1.3;
+  font-size: 11px;
+  line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -179,104 +153,40 @@ body[data-theme='dark'] .reader-source-capsule {
 }
 
 .reader-source-toggle {
-  min-width: 64px;
+  min-width: 68px;
   min-height: 44px;
   border-radius: 999px;
 }
 
+/* 覆层内容滚动区 */
 .reader-overlay__content {
   position: relative;
   z-index: 2;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 24px 18px;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
 }
 
 .reader-overlay__content--source {
   height: 100%;
-  padding-top: calc(var(--feed-header-height, 86px) + 14px);
-  padding-inline: 0;
-  transition: none;
+  padding: calc(var(--reader-safe-top) + var(--reader-chrome-clearance)) 0
+    calc(var(--reader-safe-bottom) + 24px);
 }
 
 .reader-overlay__content--source .feed-reading {
   padding-block: 0;
 }
 
-.reader-morph-text {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  display: grid;
-  align-content: start;
-  gap: 8px;
-  padding: 16px;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.reader-morph-text__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  overflow: hidden;
-  color: var(--mf-text-muted);
-  font-size: 12px;
-  line-height: 1.3;
-}
-
-.reader-morph-text__source,
-.reader-morph-text__source-label {
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--mf-primary-strong);
-  cursor: pointer;
-  font: inherit;
-  font-weight: 760;
-}
-
-.reader-morph-text__source-label {
-  display: inline-flex;
-  align-items: center;
-  cursor: default;
-}
-
-.reader-morph-text h2 {
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
-  color: var(--mf-text);
-  font-size: 18px;
-  line-height: 1.38;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.reader-morph-text p {
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
-  color: var(--mf-text-muted);
-  font-size: 14px;
-  line-height: 1.65;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-
 .reader-overlay__content .feed-list-page {
   min-height: 0;
 }
 
+/* 详情页正文：元信息行 → 标题 → 正文 iframe，单层确定性结构 */
 .reader-detail {
-  display: grid;
-  justify-items: center;
-  overflow-y: auto;
-  padding: calc(env(safe-area-inset-top, 0px) + 64px) 20px calc(96px + env(safe-area-inset-bottom, 0px));
+  height: 100%;
+  padding: calc(var(--reader-safe-top) + var(--reader-chrome-clearance)) 20px
+    calc(var(--reader-safe-bottom) + 92px);
   scrollbar-width: none;
   touch-action: pan-y;
 }
@@ -291,11 +201,8 @@ body[data-theme='dark'] .reader-source-capsule {
   display: grid;
   width: min(860px, 100%);
   gap: 14px;
-  padding: 6px 0 22px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  margin: 0 auto;
+  padding: 0 0 8px;
 }
 
 .reader-detail__inline-meta {
@@ -315,21 +222,19 @@ body[data-theme='dark'] .reader-source-capsule {
   justify-self: start;
   min-width: 0;
   max-width: 100%;
-  min-height: 26px;
-  padding: 2px 8px 2px 10px;
+  min-height: 28px;
+  padding: 2px 8px 2px 11px;
   overflow: hidden;
-  border: 1px solid color-mix(in oklab, var(--mf-primary) 22%, transparent);
+  border: 1px solid color-mix(in oklab, var(--mf-primary) 24%, transparent);
   border-radius: 999px;
-  background: color-mix(in oklab, var(--mf-primary) 8%, transparent);
+  background: color-mix(in oklab, var(--mf-primary) 9%, transparent);
   color: var(--mf-primary-strong);
   font-size: 13px;
   font-weight: 780;
   line-height: 1.35;
   text-align: left;
   cursor: pointer;
-  transform-origin: left center;
   white-space: nowrap;
-  will-change: opacity, transform;
   transition:
     background var(--motion-fast) var(--ease-standard),
     border-color var(--motion-fast) var(--ease-standard);
@@ -349,21 +254,26 @@ body[data-theme='dark'] .reader-source-capsule {
 }
 
 .reader-detail__inline-source:hover {
-  border-color: color-mix(in oklab, var(--mf-primary) 34%, transparent);
-  background: color-mix(in oklab, var(--mf-primary) 14%, transparent);
+  border-color: color-mix(in oklab, var(--mf-primary) 36%, transparent);
+  background: color-mix(in oklab, var(--mf-primary) 15%, transparent);
 }
 
-.reader-detail__surface h1 {
+.reader-detail__date {
+  font-size: 12.5px;
+}
+
+.reader-detail__title {
   margin: 0;
   color: var(--mf-text);
-  font-size: 32px;
-  line-height: 1.25;
+  font-size: clamp(24px, 5.4vw, 33px);
+  font-weight: 780;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .reader-detail__frame {
   width: 100%;
-  height: var(--detail-frame-content-height, var(--detail-frame-min-height, 62vh));
-  min-height: var(--detail-frame-min-height, 62vh);
+  min-height: 62vh;
   border: 0;
   background: transparent;
   pointer-events: none;
@@ -421,9 +331,10 @@ body[data-theme='dark'] .reader-detail-progress__thumb {
   display: none;
 }
 
+/* 详情覆层顶栏 */
 .reader-detail-chrome {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  top: calc(var(--reader-safe-top) + 8px);
   right: 10px;
   left: 10px;
   z-index: 6;
@@ -431,12 +342,30 @@ body[data-theme='dark'] .reader-detail-progress__thumb {
   grid-template-columns: 44px minmax(0, 1fr) 44px;
   align-items: center;
   gap: 10px;
+  height: 44px;
   opacity: 0;
   pointer-events: none;
   visibility: hidden;
   transition:
     opacity var(--motion-chrome) var(--ease-standard),
     visibility var(--motion-chrome) var(--ease-standard);
+}
+
+.reader-detail-chrome::before {
+  content: '';
+  position: absolute;
+  top: calc(-1 * (var(--reader-safe-top) + 8px));
+  right: -10px;
+  bottom: -34px;
+  left: -10px;
+  z-index: -1;
+  background: linear-gradient(
+    to bottom,
+    var(--mf-page) 0%,
+    var(--mf-page) 62%,
+    transparent 100%
+  );
+  pointer-events: none;
 }
 
 .reader-detail-chrome--visible {
@@ -451,29 +380,26 @@ body[data-theme='dark'] .reader-detail-progress__thumb {
 
 .reader-detail-chrome__title {
   display: grid;
+  box-sizing: border-box;
   min-width: 0;
   max-width: min(560px, 100%);
-  min-height: 40px;
+  height: 40px;
   align-content: center;
   justify-self: center;
-  padding: 6px 18px;
+  padding: 0 18px;
   overflow: hidden;
-  border: 1px solid color-mix(in oklab, #fff 66%, var(--mf-border));
+  border: 1px solid var(--reader-chrome-border);
   border-radius: 999px;
-  background: var(--lg-tint);
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
-  backdrop-filter: blur(22px) saturate(185%);
-  box-shadow: var(--lg-shadow);
+  background: var(--reader-chrome-glass);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--reader-chrome-shadow);
   opacity: 0;
   pointer-events: none;
   transform: translate3d(0, -6px, 0);
   transition:
     opacity var(--motion-chrome) var(--ease-standard),
     transform var(--motion-chrome) var(--ease-emphasized);
-}
-
-body[data-theme='dark'] .reader-detail-chrome__title {
-  border-color: color-mix(in oklab, #fff 14%, transparent);
 }
 
 .reader-detail-chrome.is-title-visible .reader-detail-chrome__title {
@@ -503,34 +429,49 @@ body[data-theme='dark'] .reader-detail-chrome__title {
   pointer-events: none;
 }
 
+/* 详情页底部操作栏 */
 .reader-detail-action-bar {
   display: flex;
+  box-sizing: border-box;
   min-width: 0;
   align-items: center;
   gap: 8px;
-  padding: 6px;
-  border: 1px solid color-mix(in oklab, #fff 70%, var(--mf-border));
+  padding: 5px;
+  border: 1px solid var(--reader-chrome-border);
   border-radius: 999px;
-  background: var(--lg-tint);
-  -webkit-backdrop-filter: blur(24px) saturate(185%);
-  backdrop-filter: blur(24px) saturate(185%);
-  box-shadow: var(--lg-shadow);
-}
-
-body[data-theme='dark'] .reader-detail-action-bar {
-  border-color: color-mix(in oklab, #fff 14%, transparent);
+  background: var(--reader-chrome-glass);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--reader-chrome-shadow);
 }
 
 .reader-detail-action-bar--floating {
   position: absolute;
   right: 12px;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  bottom: calc(var(--reader-safe-bottom) + 14px);
   left: 12px;
   z-index: 6;
   justify-content: center;
   width: fit-content;
   margin: 0 auto;
   max-width: calc(100vw - 24px);
+}
+
+.reader-detail-action-bar--floating::before {
+  content: '';
+  position: absolute;
+  top: -22px;
+  right: -12px;
+  bottom: calc(-1 * (var(--reader-safe-bottom) + 14px));
+  left: -12px;
+  z-index: -1;
+  background: linear-gradient(
+    to top,
+    var(--mf-page) 0%,
+    color-mix(in oklab, var(--mf-page) 82%, transparent) 58%,
+    transparent 100%
+  );
+  pointer-events: none;
 }
 
 .reader-detail-action-bar__ask {
@@ -588,7 +529,7 @@ body[data-theme='dark'] .reader-detail-action-bar {
 .reader-detail-action-bar .item-action-bar.item-action-bar--compact .item-action-bar__button:hover,
 .reader-detail-action-bar .item-action-bar.item-action-bar--compact .item-action-bar__button--active {
   border: 0;
-  background: var(--lg-tint-hover);
+  background: var(--reader-chrome-glass-hover);
 }
 
 .reader-detail-action-bar__origin {
@@ -614,7 +555,7 @@ body[data-theme='dark'] .reader-detail-action-bar {
 .reader-detail__action-alert {
   position: absolute;
   right: 16px;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+  bottom: calc(var(--reader-safe-bottom) + 76px);
   left: 16px;
   z-index: 7;
   margin: 0 auto;
@@ -630,9 +571,23 @@ body[data-theme='dark'] .reader-detail-action-bar {
 }
 
 @media (max-width: 799px) {
+  :root {
+    --reader-chrome-clearance: 62px;
+  }
+
+  .reader-detail {
+    padding-inline: 16px;
+    padding-bottom: calc(var(--reader-safe-bottom) + 86px);
+  }
+
   .reader-detail-chrome__title {
     max-width: 100%;
-    padding: 6px 14px;
+    padding: 0 14px;
+  }
+
+  .reader-source-capsule {
+    max-width: 100%;
+    padding: 4px 12px;
   }
 
   .reader-detail-action-bar--floating {
@@ -707,4 +662,3 @@ body[data-theme='dark'] .reader-detail-action-bar {
 .reader-toast {
   z-index: 120;
 }
-

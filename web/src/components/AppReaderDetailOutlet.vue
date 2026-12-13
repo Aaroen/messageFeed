@@ -7,25 +7,12 @@ import type { ItemStateKey } from '@/composables/useItemStateActions'
 
 withDefaults(
   defineProps<{
-    detailTransitionStyle?: StyleValue
     detailItem?: FeedItem | null
-    detailMorphVisible?: boolean
-    detailMorphTextStyle?: StyleValue
-    detailMorphMetaStyle?: StyleValue
-    detailMorphTitleStyle?: StyleValue
-    detailMorphSummaryStyle?: StyleValue
-    detailMorphSourceLabelStyle?: StyleValue
     detailDisplayDate?: string
-    detailMorphSummaryVisible?: boolean
-    detailPreviewSummary?: string
-    detailContentStyle?: StyleValue
-    detailInlineMetaStyle?: StyleValue
-    detailFrameStyle?: StyleValue
-    detailActionsStyle?: StyleValue
     detailLoading?: boolean
     detailError?: string
     detailSrcdoc?: string
-    detailInlineSourceStyle?: StyleValue
+    detailFrameStyle?: StyleValue
     detailProgressVisible?: boolean
     detailReadingProgress?: number
     detailProgressStyle?: StyleValue
@@ -37,25 +24,12 @@ withDefaults(
     detailActionError?: string
   }>(),
   {
-    detailTransitionStyle: undefined,
     detailItem: null,
-    detailMorphVisible: false,
-    detailMorphTextStyle: undefined,
-    detailMorphMetaStyle: undefined,
-    detailMorphTitleStyle: undefined,
-    detailMorphSummaryStyle: undefined,
-    detailMorphSourceLabelStyle: undefined,
     detailDisplayDate: '',
-    detailMorphSummaryVisible: false,
-    detailPreviewSummary: '',
-    detailContentStyle: undefined,
-    detailInlineMetaStyle: undefined,
-    detailFrameStyle: undefined,
-    detailActionsStyle: undefined,
     detailLoading: false,
     detailError: '',
     detailSrcdoc: '',
-    detailInlineSourceStyle: undefined,
+    detailFrameStyle: undefined,
     detailProgressVisible: false,
     detailReadingProgress: 0,
     detailProgressStyle: undefined,
@@ -87,25 +61,12 @@ const emit = defineEmits<{
 
 <template>
   <ReaderDetailOverlayContent
-    :transition-style="detailTransitionStyle"
     :item="detailItem"
-    :morph-visible="detailMorphVisible"
-    :morph-text-style="detailMorphTextStyle"
-    :morph-meta-style="detailMorphMetaStyle"
-    :morph-title-style="detailMorphTitleStyle"
-    :morph-summary-style="detailMorphSummaryStyle"
-    :morph-source-label-style="detailMorphSourceLabelStyle"
     :display-date="detailDisplayDate"
-    :morph-summary-visible="detailMorphSummaryVisible"
-    :preview-summary="detailPreviewSummary"
-    :content-style="detailContentStyle"
-    :inline-meta-style="detailInlineMetaStyle"
-    :frame-style="detailFrameStyle"
-    :actions-style="detailActionsStyle"
     :loading="detailLoading"
     :error="detailError"
     :srcdoc="detailSrcdoc"
-    :inline-source-style="detailInlineSourceStyle"
+    :frame-style="detailFrameStyle"
     :progress-visible="detailProgressVisible"
     :reading-progress="detailReadingProgress"
     :progress-style="detailProgressStyle"

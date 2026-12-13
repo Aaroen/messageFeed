@@ -69,6 +69,12 @@ export function useReaderRouteSync(options: ReaderRouteSyncOptions) {
   let pendingSync = false
   let pendingForcePush = false
   let activeHistoryForcePush = false
+  // 关闭阅读器时的 router.back 只能派发一次，避免同一轮事件里重复回退到会话首个历史条目
+  let closeBackInFlight = false
+
+  function releaseCloseBack() {
+    closeBackInFlight = false
+  }
 
   function clearReleaseTimer() {
     if (typeof window !== 'undefined' && releaseTimer !== 0) {
@@ -83,6 +89,7 @@ export function useReaderRouteSync(options: ReaderRouteSyncOptions) {
     pendingSync = false
     pendingForcePush = false
     activeHistoryForcePush = false
+    closeBackInFlight = false
     clearReleaseTimer()
     syncing = false
     options.setProgrammaticRouteNavigation(false)
@@ -138,6 +145,7 @@ export function useReaderRouteSync(options: ReaderRouteSyncOptions) {
 
     const query = readerURLQuery()
     if (readerQueriesEqual(options.route.query, query)) {
+      releaseCloseBack()
       return
     }
 
@@ -153,10 +161,12 @@ export function useReaderRouteSync(options: ReaderRouteSyncOptions) {
       const willRead = Boolean(query.item || query.source)
       if (isPublicFeed && !wasReading && willRead) {
         await options.router.push({ ...target, state: { messagefeedReaderOrigin: options.route.fullPath } })
-      } else if (isPublicFeed && wasReading && !willRead &&
+      } else if (isPublicFeed && wasReading && !willRead && !closeBackInFlight &&
         window.history.state?.messagefeedReaderOrigin === options.router.resolve(target).fullPath &&
         window.history.state.back === window.history.state.messagefeedReaderOrigin) {
+        closeBackInFlight = true
         options.router.back()
+        window.setTimeout(releaseCloseBack, 400)
       } else {
         await options.router.replace(target)
       }

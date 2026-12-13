@@ -1,4 +1,3 @@
-import { computed } from 'vue'
 import type { Ref } from 'vue'
 
 import { useAppReaderDetailHeaderState } from '@/composables/useAppReaderDetailHeaderState'
@@ -18,16 +17,11 @@ type AppReaderPresentationRuntimeOptions = {
     topChromePhase: Ref<ChromePhase>
     topChromeProgress: Ref<number>
     feedContentCollapsed: Ref<boolean>
-    feedChromeSettling: Ref<boolean>
   }
   theme: {
     darkTheme: Ref<boolean>
   }
-  source: {
-    foregroundPullActive: Ref<boolean>
-  }
   timings: {
-    resolveDelay: (duration: number) => number
     detailFrameMetricsInitialDelay: number
     detailFrameMetricsSettledDelay: number
   }
@@ -47,87 +41,25 @@ export function useAppReaderPresentationRuntime(options: AppReaderPresentationRu
     },
     sourceSurface: {
       feedHeaderHeight: options.chrome.feedHeaderHeight,
-      darkTheme: options.theme.darkTheme,
       visible: readerStack.sourceReaderVisible,
       underDetail: readerStack.sourceReaderUnderDetail,
-      revealProgress: readerStack.sourceReaderRevealProgress,
-      dismissProgress: readerStack.sourceReaderDismissProgress,
       offset: readerStack.sourceReaderOffset,
-      stretch: readerStack.sourceReaderStretch,
-      stretchAnchor: readerStack.sourceStretchAnchor,
       dragging: readerStack.readerBackDragging,
       blocksGestures: readerStack.detailBlocksGestures,
     },
-    sourceContent: {
-      headerHeight: options.chrome.feedHeaderHeight,
-      darkTheme: options.theme.darkTheme,
-      underDetail: readerStack.sourceReaderUnderDetail,
-      revealProgress: readerStack.sourceReaderRevealProgress,
-      chromeSettling: computed(
-        () => options.chrome.feedChromeSettling.value && !readerStack.readerBackDragging.value,
-      ),
-      isVisible: () =>
-        readerStack.sourceReaderVisible.value && !readerStack.sourceReaderUnderDetail.value,
-      resolveDelay: options.timings.resolveDelay,
-    },
     detailSurface: {
-      stretch: readerStack.detailReaderStretch,
-      stretchAnchor: readerStack.detailStretchAnchor,
+      backExitProgress: readerStack.detailBackExitProgress,
+      sourceExitProgress: readerStack.detailSourceExitProgress,
       dragging: readerStack.readerBackDragging,
-      blockedBackSwipeActive: readerStack.sourceReaderBlockedBackSwipeActive,
-      returningToFeed: readerStack.detailReturningToFeed,
-      surfaceProgress: readerStack.detailSurfaceProgress,
-      committedListReturn: readerStack.detailCommittedListReturn,
     },
     detailContent: {
-      surfaceProgress: readerStack.detailSurfaceProgress,
-      sourceExitProgress: readerStack.detailSourceExitProgress,
       frameContentHeight: readerStack.detailFrameContentHeight,
-      dragging: readerStack.readerBackDragging,
-      committedListReturn: readerStack.detailCommittedListReturn,
     },
     detailProgress: {
       visible: readerStack.detailProgressVisible,
       dragging: readerStack.detailProgressDragging,
       readerBackDragging: readerStack.readerBackDragging,
       readingProgress: readerStack.detailReadingProgress,
-    },
-    detailText: {
-      surfaceProgress: readerStack.detailSurfaceProgress,
-      sourceLabelOpacity: readerStack.sourceNameMorphLabelOpacity,
-      sourceLabelBlur: readerStack.sourceNameMorphLabelBlur,
-      readerBackDragging: readerStack.readerBackDragging,
-      committedListReturn: readerStack.detailCommittedListReturn,
-    },
-    sourceTitle: {
-      revealReady: readerStack.sourceTitleRevealReady,
-      pullActive: options.source.foregroundPullActive,
-      titleProgress: readerStack.sourceTitleProgress,
-      revealProgress: readerStack.sourceTitleRevealProgress,
-      nameOriginRect: readerStack.detailSourceNameOriginRect,
-      nameTargetRect: readerStack.detailSourceNameTargetRect,
-      nameMorphProgress: readerStack.sourceNameMorphProgress,
-      windowWidth: options.viewport.windowWidth,
-      headerHeight: options.chrome.feedHeaderHeight,
-      readerBackDragging: readerStack.readerBackDragging,
-    },
-    detailTransition: {
-      originRect: readerStack.detailOriginRect,
-      sourceItemTargetRect: readerStack.detailSourceItemTargetRect,
-      restoringFromSourceReader: readerStack.detailRestoringFromSourceReader,
-      sourceExitProgress: readerStack.detailSourceExitProgress,
-      backExitProgress: readerStack.detailBackExitProgress,
-      surfaceProgress: readerStack.detailSurfaceProgress,
-      windowWidth: options.viewport.windowWidth,
-      windowHeight: options.viewport.windowHeight,
-      darkTheme: options.theme.darkTheme,
-      readerBackDragging: readerStack.readerBackDragging,
-      sourceReturnTargetPending: readerStack.sourceReaderReturnTargetPending,
-      blockedBackSwipeActive: readerStack.sourceReaderBlockedBackSwipeActive,
-      returningToFeed: readerStack.detailReturningToFeed,
-      entrySettling: readerStack.detailEntrySettling,
-      chromeSettling: options.chrome.feedChromeSettling,
-      committedListReturn: readerStack.detailCommittedListReturn,
     },
     detailFrame: {
       item: readerStack.detailItem,
@@ -139,12 +71,8 @@ export function useAppReaderPresentationRuntime(options: AppReaderPresentationRu
 
   const readerMorph = useAppReaderMorphVisibilityState({
     readerSource: readerStack.readerSource,
-    sourceToggleActive: readerStack.sourceToggleActive,
     readerMotion,
     detailItem: readerStack.detailItem,
-    sourceNameMorphVisible: readerStack.sourceNameMorphVisible,
-    detailMorphTextVisible: readerStack.detailMorphTextVisible,
-    detailMorphSummaryVisible: readerStack.detailMorphSummaryVisible,
   })
 
   return {

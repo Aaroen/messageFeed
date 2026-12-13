@@ -57,7 +57,6 @@ export function useAppFeedChromeScrollRuntime(options: AppFeedChromeScrollRuntim
       feedOrSourcePullActive: refreshCompletion.feedOrSourcePullActive,
       topPull: options.feedChrome.topPull.topPull,
       settleDelayMS: refreshCompletion.settleDelayMS,
-      settleSourceContentAfterRefresh: refreshCompletion.settleSourceContentAfterRefresh,
       collapseTopChrome: options.feedChrome.topPull.collapseTopChrome,
     })
   }

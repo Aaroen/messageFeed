@@ -4,34 +4,19 @@ import { computed, type ComponentPublicInstance, type StyleValue } from 'vue'
 import type { FeedItem } from '@/api/feed'
 import ReaderDetailActionBar from '@/components/ReaderDetailActionBar.vue'
 import ReaderDetailContentInner from '@/components/ReaderDetailContentInner.vue'
-import ReaderDetailMorphText from '@/components/ReaderDetailMorphText.vue'
 import ReaderDetailProgress from '@/components/ReaderDetailProgress.vue'
 import ReaderDetailTopBar from '@/components/ReaderDetailTopBar.vue'
-import ReaderDetailTransitionSurface from '@/components/ReaderDetailTransitionSurface.vue'
 import type { ItemStateKey } from '@/composables/useItemStateActions'
 import { useReaderDetailTopBarState } from '@/composables/useReaderDetailTopBarState'
 
 const props = withDefaults(
   defineProps<{
-    transitionStyle?: StyleValue
     item?: FeedItem | null
-    morphVisible?: boolean
-    morphTextStyle?: StyleValue
-    morphMetaStyle?: StyleValue
-    morphTitleStyle?: StyleValue
-    morphSummaryStyle?: StyleValue
-    morphSourceLabelStyle?: StyleValue
     displayDate?: string
-    morphSummaryVisible?: boolean
-    previewSummary?: string
-    contentStyle?: StyleValue
-    inlineMetaStyle?: StyleValue
     frameStyle?: StyleValue
-    actionsStyle?: StyleValue
     loading?: boolean
     error?: string
     srcdoc?: string
-    inlineSourceStyle?: StyleValue
     progressVisible?: boolean
     readingProgress?: number
     progressStyle?: StyleValue
@@ -43,25 +28,12 @@ const props = withDefaults(
     actionError?: string
   }>(),
   {
-    transitionStyle: undefined,
     item: null,
-    morphVisible: false,
-    morphTextStyle: undefined,
-    morphMetaStyle: undefined,
-    morphTitleStyle: undefined,
-    morphSummaryStyle: undefined,
-    morphSourceLabelStyle: undefined,
     displayDate: '',
-    morphSummaryVisible: false,
-    previewSummary: '',
-    contentStyle: undefined,
-    inlineMetaStyle: undefined,
     frameStyle: undefined,
-    actionsStyle: undefined,
     loading: false,
     error: '',
     srcdoc: '',
-    inlineSourceStyle: undefined,
     progressVisible: false,
     readingProgress: 0,
     progressStyle: undefined,
@@ -121,48 +93,28 @@ function handleContentScroll(event: Event) {
     :title-visible="titleVisible"
     @close="emit('close')"
   />
-  <ReaderDetailTransitionSurface
-    :root-style="transitionStyle"
+  <div
+    :ref="setContentRef"
+    class="reader-overlay__content reader-detail"
+    @scroll.passive="handleContentScroll"
   >
-    <ReaderDetailMorphText
+    <ReaderDetailContentInner
       :item="item"
-      :visible="morphVisible"
-      :root-style="morphTextStyle"
-      :meta-style="morphMetaStyle"
-      :title-style="morphTitleStyle"
-      :summary-style="morphSummaryStyle"
-      :source-label-style="morphSourceLabelStyle"
+      :loading="loading"
+      :error="error"
       :display-date="displayDate"
-      :summary-visible="morphSummaryVisible"
-      :summary="previewSummary"
+      :srcdoc="srcdoc"
+      :frame-style="frameStyle"
+      @inline-source-ref="(element) => emit('inline-source-ref', element)"
+      @frame-ref="(element) => emit('frame-ref', element)"
+      @frame-load="emit('frame-load')"
+      @open-source="emit('open-source')"
     />
-    <div
-      :ref="setContentRef"
-      class="reader-overlay__content reader-detail"
-      :style="contentStyle"
-      @scroll.passive="handleContentScroll"
-    >
-      <ReaderDetailContentInner
-        :item="item"
-        :loading="loading"
-        :error="error"
-        :display-date="displayDate"
-        :srcdoc="srcdoc"
-        :inline-meta-style="inlineMetaStyle"
-        :inline-source-style="inlineSourceStyle"
-        :frame-style="frameStyle"
-        @inline-source-ref="(element) => emit('inline-source-ref', element)"
-        @frame-ref="(element) => emit('frame-ref', element)"
-        @frame-load="emit('frame-load')"
-        @open-source="emit('open-source')"
-      />
-    </div>
-  </ReaderDetailTransitionSurface>
+  </div>
   <ReaderDetailActionBar
     v-if="chromeVisible"
     :item="item"
     :busy-key="actionBusy"
-    :style="actionsStyle"
     @toggle-read="emit('toggle-read')"
     @toggle-favorite="emit('toggle-favorite')"
     @toggle-hidden="emit('toggle-hidden')"
