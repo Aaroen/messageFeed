@@ -261,14 +261,18 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
       return
     }
 
-    if (options.viewSwipeCandidateActive.value && viewHorizontal) {
-      const dragStart = options.feedPagerTransition.tryBeginDrag(deltaX)
-      if (dragStart.started) {
-        options.navigationGesture.cancelCandidates()
-        options.showTopChromeForViewSwipe()
-        options.beginViewSwipeTransition(deltaX)
-      } else {
-        return
+    if (options.viewSwipeCandidateActive.value && !options.viewSwipeActive.value) {
+      if (Math.abs(deltaY) > 12 && Math.abs(deltaY) >= Math.abs(deltaX) * 0.85) {
+        options.feedPagerTransition.cancelViewSwipeCandidate()
+      } else if (viewHorizontal) {
+        const dragStart = options.feedPagerTransition.tryBeginDrag(deltaX)
+        if (dragStart.started) {
+          options.navigationGesture.cancelCandidates()
+          options.showTopChromeForViewSwipe()
+          options.beginViewSwipeTransition(deltaX)
+        } else {
+          return
+        }
       }
     }
 

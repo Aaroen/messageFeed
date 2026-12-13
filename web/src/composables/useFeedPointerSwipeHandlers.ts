@@ -79,6 +79,10 @@ export function useFeedPointerSwipeHandlers(options: FeedPointerSwipeHandlersOpt
     const { deltaX, deltaY } = options.gestureOrigin.delta(event.clientX, event.clientY)
 
     if (options.viewSwipeCandidateActive.value && !options.viewSwipeActive.value) {
+      if (Math.abs(deltaY) > 12 && Math.abs(deltaY) >= Math.abs(deltaX) * 0.85) {
+        options.feedPagerTransition.cancelPointerCandidate()
+        return
+      }
       if (!options.isViewHorizontalSwipe(deltaX, deltaY)) {
         return
       }

@@ -62,7 +62,7 @@ function blockedDragOffset(deltaX: number, windowWidth: number) {
 }
 
 export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
-  const dragThreshold = options.dragThreshold ?? 8
+  const dragThreshold = options.dragThreshold ?? 24
   const dragOffset = ref(0)
   const settling = ref(false)
   const viewSwipeCandidateActive = ref(false)

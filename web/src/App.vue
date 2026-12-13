@@ -1284,7 +1284,7 @@ const mainOutletRuntime = useAppMainOutletRuntime({
     morphingItemHeight,
     feedItemPreviewProgress,
     pageContentInnerStyle,
-    navigateTo,
+    navigateTo: handleTopTabNavigate,
     setFeedContentElement,
     handleFeedContentScroll,
     handleFeedPointerDown,
@@ -1312,16 +1312,43 @@ const {
 } = useAgentTopBarBridge()
 const agentRouteActive = computed(() => feedVisualActiveKey.value === 'agent' && isFeedRoute.value)
 
+function handleTopTabNavigate(path: string) {
+  if (
+    route.path === path &&
+    (path === '/subscriptions' || path === '/recommendations') &&
+    !detailReaderOpen.value &&
+    !sourceReaderOpen.value
+  ) {
+    setFeedHeaderHidden(false)
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+    feedContent.contentElement.value?.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
+  navigateTo(path)
+}
+
 let feedHeadroomLastY = 0
 let feedHeadroomUp = 0
+let feedHeadroomDown = 0
+let feedHeadroomHidden = false
+let feedScrollRaf = 0
 
 function setFeedHeaderHidden(hidden: boolean) {
+  if (feedHeadroomHidden === hidden && typeof document !== 'undefined') {
+    if (document.documentElement.classList.contains('feed-header-hidden') === hidden) {
+      return
+    }
+  }
+  feedHeadroomHidden = hidden
   if (typeof document !== 'undefined') {
     document.documentElement.classList.toggle('feed-header-hidden', hidden)
   }
 }
 
-function handleMobileFeedWindowScroll() {
+function flushMobileFeedWindowScroll() {
+  feedScrollRaf = 0
   const active =
     windowWidth.value < 800 &&
     isFeedRoute.value &&
@@ -1334,17 +1361,28 @@ function handleMobileFeedWindowScroll() {
   }
   const y = window.scrollY
   syncFeedScrollTop(y)
+  if (feedPullActive.value) {
+    feedHeadroomUp = 0
+    feedHeadroomDown = 0
+    setFeedHeaderHidden(false)
+    return
+  }
   const delta = y - feedHeadroomLastY
   feedHeadroomLastY = y
   if (y <= 48) {
     feedHeadroomUp = 0
+    feedHeadroomDown = 0
     setFeedHeaderHidden(false)
     return
   }
   if (delta > 0) {
     feedHeadroomUp = 0
-    setFeedHeaderHidden(true)
+    feedHeadroomDown += delta
+    if (feedHeadroomDown >= 8) {
+      setFeedHeaderHidden(true)
+    }
   } else if (delta < 0) {
+    feedHeadroomDown = 0
     feedHeadroomUp -= delta
     if (feedHeadroomUp >= 10) {
       setFeedHeaderHidden(false)
@@ -1352,14 +1390,28 @@ function handleMobileFeedWindowScroll() {
   }
 }
 
+function handleMobileFeedWindowScroll() {
+  if (feedScrollRaf || typeof window === 'undefined') {
+    return
+  }
+  feedScrollRaf = window.requestAnimationFrame(flushMobileFeedWindowScroll)
+}
+
 watch(
   () => [route.fullPath, windowWidth.value < 800, detailReaderOpen.value, sourceReaderOpen.value],
   () => {
     feedHeadroomUp = 0
+    feedHeadroomDown = 0
     feedHeadroomLastY = typeof window !== 'undefined' ? window.scrollY : 0
     setFeedHeaderHidden(false)
   },
 )
+
+watch(feedPullActive, (pulling) => {
+  if (pulling) {
+    setFeedHeaderHidden(false)
+  }
+})
 
 onMounted(() => {
   if (typeof window !== 'undefined') {
@@ -1370,6 +1422,10 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (typeof window !== 'undefined') {
+    if (feedScrollRaf) {
+      window.cancelAnimationFrame(feedScrollRaf)
+      feedScrollRaf = 0
+    }
     window.removeEventListener('scroll', handleMobileFeedWindowScroll)
   }
   setFeedHeaderHidden(false)

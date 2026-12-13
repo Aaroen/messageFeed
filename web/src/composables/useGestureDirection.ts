@@ -5,7 +5,7 @@ type GestureDirectionOptions = {
 export function useGestureDirection(options: GestureDirectionOptions) {
   const directionLockRatio = 1.25
   const navigationDragRatio = 1.1
-  const viewDirectionLockRatio = 1.35
+  const viewDirectionLockRatio = 2.0
   const topPullDirectionLockRatio = 1.18
 
   function isHorizontalSwipe(deltaX: number, deltaY: number) {

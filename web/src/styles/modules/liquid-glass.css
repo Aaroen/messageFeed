@@ -283,20 +283,51 @@ body[data-theme='dark'] .feed-tab--active {
     overflow: hidden !important;
   }
 
+  /* Prevent mobile browser native pull-to-refresh from hijacking app pull-to-refresh while preserving document scroll & URL bar sync */
+  html:has(.app-main--feed:not(.app-main--agent-mobile)),
+  html:has(.app-main--feed:not(.app-main--agent-mobile)) body {
+    overscroll-behavior-y: contain;
+  }
+
+  /* Keep header container pinned so the 4-layer progressive blur fades purely via GPU opacity without re-rasterization jank */
   .app-main--feed:not(.app-main--agent-mobile) .app-header,
   body[data-theme='dark'] .app-main--feed:not(.app-main--agent-mobile) .app-header {
     position: fixed;
     top: 0;
     right: 0;
     left: 0;
-    transform: translateY(0) !important;
+    transform: none !important;
     opacity: 1 !important;
-    transition: transform var(--motion-short) var(--ease-emphasized), opacity var(--motion-fast) var(--ease-standard) !important;
+    transition: none !important;
+    pointer-events: none;
   }
 
-  html.feed-header-hidden .app-main--feed:not(.app-main--agent-mobile) .app-header,
+  .app-main--feed:not(.app-main--agent-mobile) > .app-header:not(.app-header--detail) .app-header-progressive-blur {
+    opacity: 1;
+    will-change: opacity;
+    transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  html.feed-header-hidden .app-main--feed:not(.app-main--agent-mobile) > .app-header:not(.app-header--detail) .app-header-progressive-blur {
+    opacity: 0;
+  }
+
+  /* Synchronize floating oval pill and left sidebar button identically on GPU (same distance, same easing, same duration) */
+  .app-main--feed:not(.app-main--agent-mobile) .app-header-slot--feed,
+  .app-shell:has(> .app-main--feed:not(.app-main--agent-mobile)) .nav-open-button {
+    transform: translate3d(0, 0, 0) !important;
+    opacity: 1 !important;
+    pointer-events: auto;
+    will-change: transform, opacity;
+    backface-visibility: hidden;
+    transition:
+      transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+  }
+
+  html.feed-header-hidden .app-main--feed:not(.app-main--agent-mobile) .app-header-slot--feed,
   html.feed-header-hidden .app-shell:has(> .app-main--feed:not(.app-main--agent-mobile)) .nav-open-button {
-    transform: translateY(calc(-100% - 32px)) !important;
+    transform: translate3d(0, -76px, 0) !important;
     opacity: 0 !important;
     pointer-events: none !important;
   }
@@ -368,4 +399,16 @@ body[data-theme='dark'] .app-main--feed > .app-header:not(.app-header--detail) {
   backdrop-filter: blur(20px) saturate(200%);
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 6%, transparent 34%);
   mask-image: linear-gradient(to bottom, #000 0%, #000 6%, transparent 34%);
+}
+
+/* Pull-to-refresh floating liquid glass pill inside transparent feed header */
+.app-main--feed > .app-header:not(.app-header--detail) .feed-header-layer--refresh {
+  width: auto;
+  min-height: 40px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: var(--lg-tint);
+  -webkit-backdrop-filter: blur(14px) saturate(190%);
+  backdrop-filter: url(#lg-pill-filter) blur(2.6px) saturate(195%) contrast(1.04);
+  box-shadow: var(--lg-shadow);
 }

@@ -242,8 +242,11 @@ const pageClass = computed(() => ({
 const freezeBodyForTopChromePull = computed(
   () => props.freezeBodyDuringTopRefresh || pullStartedWithVisibleChrome.value,
 )
+function isMobileNativeFeedScroll() {
+  return typeof window !== 'undefined' && window.innerWidth < 800 && isMainFeed.value
+}
 const feedBodyPullFeedbackActive = computed(
-  () => pullDragging.value && !refreshing.value && !freezeBodyForTopChromePull.value,
+  () => pullDragging.value && !refreshing.value && (isMobileNativeFeedScroll() || !freezeBodyForTopChromePull.value),
 )
 const feedBodyShift = computed(() => {
   if (!feedBodyPullFeedbackActive.value) {
@@ -954,6 +957,9 @@ function touchStartsBelowTopChrome(touch: Touch) {
 }
 
 function feedIsAtPullStart() {
+  if (isMobileNativeFeedScroll()) {
+    return window.scrollY <= 2
+  }
   return props.scrollTop <= feedVisibleContentTopOffset(props.headerHeight) + 1
 }
 
@@ -977,10 +983,16 @@ function handleTouchStart(event: TouchEvent) {
     return
   }
 
-  const startedWithLayoutChrome =
-    props.freezeBodyDuringTopRefresh || (!props.topChromeContentCollapsed && safeTopChromeProgress.value > 0.04)
+  const mobileNativeFeed = isMobileNativeFeedScroll()
+  const startedWithLayoutChrome = mobileNativeFeed
+    ? true
+    : props.freezeBodyDuringTopRefresh || (!props.topChromeContentCollapsed && safeTopChromeProgress.value > 0.04)
   topPullStartedNotified = false
-  touchStartChromeDistance = startedWithLayoutChrome ? props.headerHeight * safeTopChromeProgress.value : 0
+  touchStartChromeDistance = mobileNativeFeed
+    ? 0
+    : startedWithLayoutChrome
+      ? props.headerHeight * safeTopChromeProgress.value
+      : 0
   pullRefresh.begin(startedWithLayoutChrome)
   pullRefresh.beginGestureCandidate(touch.clientX, touch.clientY)
 }

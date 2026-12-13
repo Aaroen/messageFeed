@@ -35,7 +35,7 @@ type AppGestureDistanceOptions = {
 }
 
 const defaultNavigationOpenDistance = 72
-const defaultViewSwitchDistance = 62
+const defaultViewSwitchDistance = 108
 
 type AppGestureInteractionRuntimeOptions<
   TSwipeSurface extends string,
