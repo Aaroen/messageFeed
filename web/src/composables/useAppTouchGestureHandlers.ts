@@ -311,8 +311,7 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
 
     const touch = event.changedTouches[0]
     const { deltaX, deltaY } = options.gestureOrigin.delta(touch.clientX, touch.clientY)
-    velocityTracker.record(touch.clientX, event.timeStamp)
-    const velocityX = velocityTracker.velocity()
+    const velocityX = velocityTracker.velocity(event.timeStamp)
     const horizontal = options.isHorizontalSwipe(deltaX, deltaY)
 
     if (options.readerBackSwipeTrackingActive.value) {

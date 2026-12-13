@@ -141,8 +141,7 @@ export function useFeedPointerSwipeHandlers(options: FeedPointerSwipeHandlersOpt
     }
 
     const { deltaX } = options.gestureOrigin.delta(event.clientX, event.clientY)
-    velocityTracker.record(event.clientX, event.timeStamp)
-    const velocityX = velocityTracker.velocity()
+    const velocityX = velocityTracker.velocity(event.timeStamp)
 
     const nextPath = options.feedPagerTransition.resolveDragCommitPath(
       deltaX,

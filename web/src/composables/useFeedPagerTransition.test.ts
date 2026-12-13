@@ -62,13 +62,13 @@ describe('useFeedPagerTransition resolveDragCommitPath', () => {
   it('projects a short fast flick past half the stage width', () => {
     const pager = createPager()
     lockHorizontalSwipe(pager)
-    expect(pager.resolveDragCommitPath(-20, true, switchDistance, { velocityX: -1.2 })).toBe('/agent')
+    expect(pager.resolveDragCommitPath(-15, true, switchDistance, { velocityX: -1.2 })).toBe('/agent')
   })
 
   it('rolls back a short flick whose projection stays under half the stage width', () => {
     const pager = createPager()
     lockHorizontalSwipe(pager)
-    expect(pager.resolveDragCommitPath(-20, true, switchDistance, { velocityX: -0.5 })).toBeNull()
+    expect(pager.resolveDragCommitPath(-15, true, switchDistance, { velocityX: -0.4 })).toBeNull()
   })
 
   it('accepts an explicit stage width for the projection threshold', () => {
@@ -81,18 +81,18 @@ describe('useFeedPagerTransition resolveDragCommitPath', () => {
 })
 
 describe('useFeedPagerTransition settle duration', () => {
-  it('clamps the computed duration between 160ms and 280ms', () => {
-    expect(resolveSwipeSettleDuration(0, 0)).toBe(160)
-    expect(resolveSwipeSettleDuration(400, 0)).toBe(280)
+  it('clamps the computed duration between 140ms and 240ms', () => {
+    expect(resolveSwipeSettleDuration(0, 0)).toBe(140)
+    expect(resolveSwipeSettleDuration(400, 0)).toBe(240)
     expect(resolveSwipeSettleDuration(390, 2)).toBe(195)
-    expect(resolveSwipeSettleDuration(390, 10)).toBe(160)
+    expect(resolveSwipeSettleDuration(390, 10)).toBe(140)
     for (const sample of [
       resolveSwipeSettleDuration(10, 0),
       resolveSwipeSettleDuration(120, 0.8),
       resolveSwipeSettleDuration(300, 2),
     ]) {
-      expect(sample).toBeGreaterThanOrEqual(160)
-      expect(sample).toBeLessThanOrEqual(280)
+      expect(sample).toBeGreaterThanOrEqual(140)
+      expect(sample).toBeLessThanOrEqual(240)
     }
   })
 

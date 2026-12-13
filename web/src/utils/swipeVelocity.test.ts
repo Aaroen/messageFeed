@@ -21,10 +21,10 @@ describe('createSwipeVelocityTracker', () => {
   it('tracks a reversal in the tail of the gesture', () => {
     const tracker = createSwipeVelocityTracker()
     tracker.record(300, 0)
-    tracker.record(200, 40)
-    tracker.record(120, 60)
-    tracker.record(200, 80)
-    expect(tracker.velocity()).toBeGreaterThan(0)
+    tracker.record(200, 60)
+    tracker.record(100, 130)
+    tracker.record(250, 160)
+    expect(tracker.velocity(170)).toBeGreaterThan(0)
   })
 
   it('drops samples older than the trailing window', () => {
@@ -35,5 +35,19 @@ describe('createSwipeVelocityTracker', () => {
     expect(tracker.velocity()).toBe(0)
     tracker.reset()
     expect(tracker.velocity()).toBe(0)
+  })
+
+  it('keeps the real flick speed when the release point stays at the last move coordinate', () => {
+    const tracker = createSwipeVelocityTracker()
+    tracker.record(200, 0)
+    tracker.record(120, 20)
+    expect(tracker.velocity(35)).toBe(-4)
+  })
+
+  it('returns zero when the finger rests longer than the window before release', () => {
+    const tracker = createSwipeVelocityTracker()
+    tracker.record(200, 0)
+    tracker.record(120, 20)
+    expect(tracker.velocity(200)).toBe(0)
   })
 })

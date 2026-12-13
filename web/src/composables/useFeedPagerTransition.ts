@@ -66,15 +66,15 @@ function blockedDragOffset(deltaX: number, windowWidth: number) {
   return deltaX > 0 ? offset : -offset
 }
 
-const feedPagerFlickVelocity = 0.32
-const feedPagerFlickMinimumDistance = 24
-const feedPagerReversalVelocity = 0.25
-const feedPagerProjectionDecelerationMS = 160
-const feedPagerProjectionRatio = 0.5
-const feedPagerSlowDragScreenRatio = 0.3
+const feedPagerFlickVelocity = 0.20
+const feedPagerFlickMinimumDistance = 18
+const feedPagerReversalVelocity = 0.28
+const feedPagerProjectionDecelerationMS = 220
+const feedPagerProjectionRatio = 0.38
+const feedPagerSlowDragScreenRatio = 0.22
 const feedPagerFallbackStageWidth = 390
-const feedPagerSettleMinDurationMS = 160
-const feedPagerSettleMaxDurationMS = 280
+const feedPagerSettleMinDurationMS = 140
+const feedPagerSettleMaxDurationMS = 240
 const feedPagerSettleReferenceVelocity = 0.75
 
 export function resolveSwipeSettleDuration(remainingDistance: number, velocityX: number) {
@@ -84,7 +84,7 @@ export function resolveSwipeSettleDuration(remainingDistance: number, velocityX:
 }
 
 export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
-  const dragThreshold = options.dragThreshold ?? 10
+  const dragThreshold = options.dragThreshold ?? 6
   const dragOffset = ref(0)
   const settling = ref(false)
   const settlingDurationMS = ref<number | null>(null)

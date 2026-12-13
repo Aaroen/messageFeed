@@ -8,7 +8,7 @@ type VelocitySample = {
 
 export type SwipeVelocityTracker = {
   record: (position: number, timestamp: number) => void
-  velocity: () => number
+  velocity: (now?: number) => number
   reset: () => void
 }
 
@@ -26,18 +26,25 @@ export function createSwipeVelocityTracker(): SwipeVelocityTracker {
     }
   }
 
-  function velocity() {
+  function velocity(now?: number) {
+    if (samples.length === 0) {
+      return 0
+    }
+    const end = now ?? samples[samples.length - 1].timestamp
+    const cutoff = end - velocityWindowMS
+    while (samples.length > 0 && samples[0].timestamp < cutoff) {
+      samples.shift()
+    }
     if (samples.length < 2) {
       return 0
     }
+    const first = samples[0]
     const last = samples[samples.length - 1]
-    for (let index = samples.length - 2; index >= 0; index -= 1) {
-      const span = last.timestamp - samples[index].timestamp
-      if (span >= minimumSampleSpanMS) {
-        return (last.position - samples[index].position) / span
-      }
+    const span = last.timestamp - first.timestamp
+    if (span < minimumSampleSpanMS) {
+      return 0
     }
-    return 0
+    return (last.position - first.position) / span
   }
 
   function reset() {

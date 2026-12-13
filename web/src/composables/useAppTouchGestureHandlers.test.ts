@@ -123,10 +123,22 @@ describe('useAppTouchGestureHandlers view swipe axis lock', () => {
     const { handlers, finishViewSwipe } = setup()
 
     handlers.handleTouchStart(touchEvent(300, 300, 0))
-    handlers.handleTouchMove(touchEvent(180, 300, 20))
-    handlers.handleTouchMove(touchEvent(80, 300, 40))
-    handlers.handleTouchEnd(touchEvent(160, 300, 60))
+    handlers.handleTouchMove(touchEvent(200, 300, 60))
+    handlers.handleTouchMove(touchEvent(100, 300, 130))
+    handlers.handleTouchMove(touchEvent(250, 300, 160))
+    handlers.handleTouchEnd(touchEvent(250, 300, 170))
 
     expect(finishViewSwipe).toHaveBeenCalledWith(null)
+  })
+
+  it('keeps the flick speed when the release arrives 15ms after the last move at the same point', () => {
+    const { handlers, finishViewSwipe } = setup()
+
+    handlers.handleTouchStart(touchEvent(300, 300, 0))
+    handlers.handleTouchMove(touchEvent(280, 300, 20))
+    handlers.handleTouchMove(touchEvent(270, 300, 40))
+    handlers.handleTouchEnd(touchEvent(270, 300, 55))
+
+    expect(finishViewSwipe).toHaveBeenCalledWith('/agent')
   })
 })
