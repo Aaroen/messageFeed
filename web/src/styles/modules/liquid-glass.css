@@ -290,6 +290,7 @@ body[data-theme='dark'] .feed-tab--active {
   html.feed-header-hidden .app-main--feed > .app-header:not(.app-header--detail) .app-header-progressive-blur,
   html.agent-header-hidden .app-main--feed > .app-header:not(.app-header--detail) .app-header-progressive-blur {
     opacity: 0;
+    transition: opacity 520ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   /* Keep pill above progressive blur without dropping .nav-open-button out of fixed z-index: 50 */
@@ -328,6 +329,9 @@ body[data-theme='dark'] .feed-tab--active {
     transform: translate3d(0, -76px, 0) !important;
     opacity: 0 !important;
     pointer-events: none !important;
+    transition:
+      transform 620ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 520ms cubic-bezier(0.22, 1, 0.36, 1) !important;
   }
 
   /* Keep top-left button pinned & visible when Agent header hides so it morphs in place to Sessions */
@@ -445,6 +449,7 @@ body[data-theme='dark'] .feed-tab--active {
   html.feed-header-hidden .app-main--feed > .app-header:not(.app-header--detail) .app-header-progressive-blur,
   html.agent-header-hidden .app-main--feed > .app-header:not(.app-header--detail) .app-header-progressive-blur {
     opacity: 0;
+    transition: opacity 520ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   /* Keep desktop pill above progressive blur while preserving fixed z-index: 50 on .nav-open-button */
@@ -484,6 +489,9 @@ body[data-theme='dark'] .feed-tab--active {
     transform: translate3d(0, -76px, 0) !important;
     opacity: 0 !important;
     pointer-events: none !important;
+    transition:
+      transform 620ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 520ms cubic-bezier(0.22, 1, 0.36, 1) !important;
   }
 
   /* On desktop Agent, keep top-left button pinned & visible when header hides so it morphs in place to Sessions */
