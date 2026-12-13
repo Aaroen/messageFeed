@@ -303,14 +303,14 @@ body[data-theme='dark'] .feed-tab--active {
     z-index: 50;
   }
 
-  /* Synchronized GPU hide/show for floating oval pill and left sidebar button across all 3 mobile tabs */
+  /* Synchronized hide/show for the floating oval pill and left sidebar button across all 3 mobile tabs (no persistent compositing layer, so the pill's own backdrop-filter stays live) */
   .app-main--feed .app-header-slot--feed,
   .app-shell:has(> .app-main--feed) .nav-open-button {
-    transform: translate3d(0, 0, 0) !important;
+    transform: none !important;
     opacity: 1 !important;
     pointer-events: auto;
-    will-change: transform;
-    backface-visibility: hidden;
+    will-change: auto !important;
+    backface-visibility: visible;
     transition:
       transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
       opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
@@ -332,7 +332,7 @@ body[data-theme='dark'] .feed-tab--active {
 
   /* Keep top-left button pinned & visible when Agent header hides so it morphs in place to Sessions */
   html.agent-header-hidden .app-shell:has(> .app-main--agent-mobile) .nav-open-button {
-    transform: translate3d(0, 0, 0) !important;
+    transform: none !important;
     opacity: 1 !important;
     pointer-events: auto !important;
   }
@@ -458,14 +458,14 @@ body[data-theme='dark'] .feed-tab--active {
     z-index: 50;
   }
 
-  /* Synchronized GPU hide/show for desktop floating oval pill & left sidebar button (no will-change: opacity so backdrop-filter stays live!) */
+  /* Synchronized hide/show for the desktop floating oval pill & left sidebar button (no persistent compositing layer, so backdrop-filter stays live!) */
   .app-main--feed .app-header-slot--feed,
   .app-shell:has(> .app-main--feed) .nav-open-button {
-    transform: translate3d(0, 0, 0) !important;
+    transform: none !important;
     opacity: 1 !important;
     pointer-events: auto;
-    will-change: transform;
-    backface-visibility: hidden;
+    will-change: auto !important;
+    backface-visibility: visible;
     transition:
       transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
       opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
@@ -488,7 +488,7 @@ body[data-theme='dark'] .feed-tab--active {
 
   /* On desktop Agent, keep top-left button pinned & visible when header hides so it morphs in place to Sessions */
   html.agent-header-hidden .app-shell:has(> .app-main--feed:has(.feed-stage--assistant)) .nav-open-button {
-    transform: translate3d(0, 0, 0) !important;
+    transform: none !important;
     opacity: 1 !important;
     pointer-events: auto !important;
   }
