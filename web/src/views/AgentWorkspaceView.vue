@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { LayoutGrid, ArrowUp, X, Code2, Copy, History, Square, RotateCcw, Sparkles, Plus } from '@lucide/vue'
+import { LayoutGrid, ArrowUp, X, Copy, History, Square, RotateCcw, Sparkles, Plus } from '@lucide/vue'
 import { type AgentContextItemInput, type AgentImagePayload, type AgentTurn } from '@/api/agent'
 import { cancelAgentTurn } from '@/api/assistant'
 import { formatAPIError } from '@/api/client'
@@ -17,6 +17,7 @@ import AgentTurnActivity from '@/components/agent/AgentTurnActivity.vue'
 import AgentTurnTelemetryWhisper from '@/components/agent/AgentTurnTelemetryWhisper.vue'
 import AgentInlineApprovalCard from '@/components/agent/AgentInlineApprovalCard.vue'
 import AgentLoadingState from '@/components/agent/AgentLoadingState.vue'
+import FluidLoader from '@/components/FluidLoader.vue'
 import AgentStatusIndicator from '@/components/agent/AgentStatusIndicator.vue'
 import { useAssistantStore } from '@/stores/assistant'
 import { useAgentScroll } from '@/composables/useAgentScroll'
@@ -111,13 +112,6 @@ const itemsByTurn = computed(() => groupByTurn(store.workspace?.items || []))
 const sessions = computed(() => store.sessions.map((session) => ({ id: session.id, title: session.title || '未命名对话', isPrimary: session.is_primary })))
 const composerExpand = computed(() => modelPickerOpen.value || attachedImages.value.length > 0)
 const pendingVisible = computed(() => (!!store.pendingMessage || store.pendingImages.length > 0) && !turns.value.some((turn) => turn.input_text === store.pendingMessage && isActiveStatus(turn.status)))
-
-const welcomeSuggestions = [
-  { label: '总结今日重要订阅', prompt: '请总结今日订阅源中最重要的更新与要点。' },
-  { label: '按主题梳理近3天热点', prompt: '请按主题梳理最近 3 天各订阅源的主要动向与热点。' },
-  { label: '查看最近任务进展', prompt: '查看当前任务的执行情况与历史安排。' },
-  { label: '回顾重点收藏内容', prompt: '结合我近期的关注方向，帮我整理重要资讯线索。' },
-]
 
 const attachedItemPrompts = [
   '总结核心要点',
@@ -573,12 +567,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
       <div ref="messageList" class="assistant-message-list" :class="{ 'assistant-message-list--loading': store.loading && !turns.length }" aria-label="对话消息" @scroll.passive="handleMessageListScroll">
         <AgentLoadingState v-if="(store.loading || !store.sessionsLoaded) && !turns.length" title="正在读取对话" subtitle="载入最近的对话内容与执行记录" />
         <div v-else-if="!turns.length && !store.pendingMessage" class="assistant-welcome">
-          <span class="assistant-welcome-symbol"><Code2 /></span>
-          <h1>有什么需要处理？</h1>
-          <p>继续已有对话，或者开始新的任务。<br />执行步骤随回答实时显示，子代理详情可在右侧查看。</p>
-          <div class="assistant-suggestions">
-            <button v-for="item in welcomeSuggestions" :key="item.label" type="button" @click="draft = item.prompt; composer?.focus()">{{ item.label }}</button>
-          </div>
+          <FluidLoader :size="88" />
         </div>
         <div v-if="store.workspace?.has_more" class="assistant-load-older"><button type="button" :disabled="loadingOlder" @click="loadOlder">{{ loadingOlder ? '正在读取…' : '读取更早的对话' }}</button></div>
         <div class="assistant-message-column">
@@ -712,13 +701,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-error-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .assistant-retry-stream { border: 1px solid var(--mf-danger-border); background: transparent; color: inherit; border-radius: 6px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
 .assistant-error { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; color: var(--mf-danger); background: var(--mf-danger-bg); border-bottom: 1px solid var(--mf-danger-border); font-size: 13px; overflow-wrap: anywhere; }
-.assistant-welcome { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 90%; text-align: center; padding: 24px 0; }
-.assistant-welcome-symbol { display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid var(--mf-border); border-radius: 14px; font-size: 23px; margin-bottom: 20px; }
-.assistant-welcome h1 { font-size: clamp(20px, 2vw, 28px); font-weight: 550; letter-spacing: -.5px; margin: 0 0 15px; }
-.assistant-welcome p { font-size: 14px; color: var(--mf-text-muted); line-height: 1.8; margin: 0; }
-.assistant-suggestions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 24px; max-width: 620px; }
-.assistant-suggestions button { border: 1px solid var(--mf-border); background: transparent; color: var(--mf-text-muted); padding: 8px 14px; border-radius: 8px; font-size: 13px; cursor: pointer; transition: background 140ms ease, color 140ms ease, border-color 140ms ease; }
-.assistant-suggestions button:hover { background: var(--mf-surface-muted); color: var(--mf-text); border-color: var(--mf-border-strong); }
+.assistant-welcome { display: flex; align-items: center; justify-content: center; min-height: 90%; padding: 24px 0; }
 .assistant-composer-area { position: absolute; left: 0; right: 0; bottom: 18px; z-index: 25; width: min(100%, 748px); margin: 0 auto; padding: 8px 28px; border: 0; background: transparent; pointer-events: none; }
 .assistant-composer-area > * { pointer-events: auto; }
 .assistant-attached-card { display: grid; gap: 8px; margin-bottom: 10px; padding: 11px 14px; border: 1px solid var(--mf-accent-border, var(--mf-border)); border-radius: 14px; background: color-mix(in oklab, var(--mf-accent-soft) 55%, var(--mf-surface)); font-size: 13px; }

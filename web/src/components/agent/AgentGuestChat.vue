@@ -9,6 +9,7 @@ import AgentModelSelect from '@/components/agent/AgentModelSelect.vue'
 import AgentReasoningStream from '@/components/agent/AgentReasoningStream.vue'
 import AgentComposer from '@/components/agent/AgentComposer.vue'
 import AgentWorkspaceShell from '@/components/agent/AgentWorkspaceShell.vue'
+import FluidLoader from '@/components/FluidLoader.vue'
 import AgentTurnTelemetryWhisper from '@/components/agent/AgentTurnTelemetryWhisper.vue'
 import { useAgentScroll } from '@/composables/useAgentScroll'
 
@@ -148,9 +149,10 @@ onBeforeUnmount(() => { controller?.abort(); if (copyTimer) clearTimeout(copyTim
     <template #sessions-footer><router-link :to="{ name: 'login', query: { redirect: '/agent' } }"><User aria-hidden="true" />登录</router-link></template>
     <div ref="scrollArea" class="guest-messages" aria-label="对话消息" @scroll.passive="handleScroll">
       <div class="guest-reading-column">
-      <div v-if="!messages.length" class="guest-welcome">
-        <h2>{{ loading ? '正在读取模型' : models.length ? '有什么需要处理？' : '游客模型暂未开放' }}</h2>
-        <router-link v-if="!loading && !models.length" :to="{ name: 'login', query: { redirect: '/agent' } }">登录使用助理</router-link>
+      <div v-if="loading && !messages.length" class="guest-welcome"><FluidLoader :size="68" /></div>
+      <div v-else-if="!messages.length" class="guest-welcome">
+        <h2>{{ models.length ? '有什么需要处理？' : '游客模型暂未开放' }}</h2>
+        <router-link v-if="!models.length" :to="{ name: 'login', query: { redirect: '/agent' } }">登录使用助理</router-link>
         <small v-if="history">同一公网 IP 的历史记录保留 {{ history.retention_days }} 天。每个 IP 每日最多 {{ history.client_daily_limit }} 次，全部游客每日合计最多 {{ history.total_daily_limit }} 次。</small>
       </div>
       <article v-for="(message, index) in messages" :key="message.id" :class="['guest-message', message.role]">

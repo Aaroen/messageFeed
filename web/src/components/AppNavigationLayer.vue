@@ -68,6 +68,11 @@ watch(() => props.navigationVisible, async (visible) => {
   else opener.value?.focus({ preventScroll: true })
 })
 
+function handleOpenButton() {
+  if (props.detailChromeVisible) emit('reader-back')
+  else emit('corner-click')
+}
+
 function keepFocusInPanel(event: KeyboardEvent) {
   const controls = panel.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
   if (!controls?.length) return
@@ -89,23 +94,21 @@ function keepFocusInPanel(event: KeyboardEvent) {
     v-if="!navigationVisible"
     ref="opener"
     class="nav-open-button"
-    :class="{
-      'nav-open-button--detail': detailChromeVisible,
-      'nav-open-button--has-reader-back': readerBackLabel,
-    }"
+    :class="{ 'nav-open-button--detail': detailChromeVisible }"
     :style="navOpenButtonStyle"
     type="button"
-    :aria-label="cornerButtonLabel"
-    :title="cornerButtonLabel"
-    :aria-expanded="navigationVisible"
-    aria-controls="main-navigation-panel"
+    :aria-label="detailChromeVisible ? readerBackLabel || '返回' : cornerButtonLabel"
+    :title="detailChromeVisible ? readerBackLabel || '返回' : cornerButtonLabel"
+    :aria-expanded="detailChromeVisible ? undefined : navigationVisible"
+    :aria-controls="detailChromeVisible ? undefined : 'main-navigation-panel'"
     :aria-hidden="!navOpenButtonInteractive ? 'true' : undefined"
     :tabindex="!navOpenButtonInteractive ? -1 : undefined"
     @pointerdown.stop
     @touchstart.stop
-    @click="emit('corner-click')"
+    @click="handleOpenButton"
   >
-    <PanelLeftOpen aria-hidden="true" />
+    <ArrowLeft v-if="detailChromeVisible" aria-hidden="true" />
+    <PanelLeftOpen v-else aria-hidden="true" />
   </button>
 
   <button
@@ -122,19 +125,6 @@ function keepFocusInPanel(event: KeyboardEvent) {
     @click="emit('agent-toggle-sessions')"
   >
     <MessageSquare aria-hidden="true" />
-  </button>
-
-  <button
-    v-if="readerBackLabel && !navigationVisible"
-    class="nav-open-button nav-open-button--reader-back"
-    type="button"
-    :aria-label="readerBackLabel"
-    :title="readerBackLabel"
-    @pointerdown.stop
-    @touchstart.stop
-    @click="emit('reader-back')"
-  >
-    <ArrowLeft aria-hidden="true" />
   </button>
 
   <button
@@ -222,13 +212,3 @@ function keepFocusInPanel(event: KeyboardEvent) {
     </div>
   </aside>
 </template>
-
-<style scoped>
-.nav-open-button--reader-back { top: max(8px, env(safe-area-inset-top)); z-index: 150; background: var(--mf-surface); }
-@media (min-width: 800px) and (pointer: fine) {
-  .nav-open-button--has-reader-back { display: none; }
-}
-@media (max-width: 799px), (pointer: coarse), (pointer: none) {
-  .nav-open-button--reader-back { display: none; }
-}
-</style>

@@ -13,6 +13,7 @@ import {
   setItemRead,
 } from '@/api/feed'
 import ActionBar from '@/components/ActionBar.vue'
+import FluidLoader from '@/components/FluidLoader.vue'
 import FeedItemTime from '@/components/FeedItemTime.vue'
 import { useThemeState } from '@/composables/useThemeState'
 import { useFeedListCacheStore } from '@/stores/feedListCache'
@@ -236,9 +237,12 @@ watch(itemID, loadItem)
       <iframe class="item-detail-page__frame" title="条目正文" sandbox="allow-popups" :srcdoc="detailSrcdoc" />
     </section>
     <section v-else class="empty-surface">
-      <div class="empty-surface__mark">读</div>
-      <h2>{{ loading ? '正在加载条目' : '未找到条目' }}</h2>
-      <p>{{ error || '请稍候。' }}</p>
+      <FluidLoader v-if="loading" :size="68" />
+      <template v-else>
+        <div class="empty-surface__mark">读</div>
+        <h2>未找到条目</h2>
+        <p>{{ error || '请稍候。' }}</p>
+      </template>
     </section>
   </main>
 </template>

@@ -198,12 +198,28 @@ defineExpose({ closePanels })
 .assistant-shell-foot :slotted(a) { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; border-radius: 6px; padding-inline: 6px; margin-inline-start: -6px; color: inherit; text-decoration: none; }
 .assistant-shell-dialog { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; overflow: clip; }
 .assistant-shell-dialog::backdrop { background: rgb(0 0 0 / 28%); }
-.assistant-shell-dialog > .assistant-shell-sidebar { width: min(328px, calc(100% - 36px)); transform: translateX(0); box-shadow: var(--mf-panel-shadow); }
+.assistant-shell-dialog > .assistant-shell-sidebar { width: min(328px, 50vw); transform: translateX(0); box-shadow: var(--mf-panel-shadow); }
 .assistant-shell-dialog .assistant-shell-sidebar-header { padding-top: max(12px, env(safe-area-inset-top)); }
 @media (max-width: 799px) {
   .app-main--agent-mobile .assistant-shell { height: 100%; overflow: hidden; }
   .app-main--agent-mobile .assistant-shell-conversation { position: relative; height: 100%; overflow: hidden; container-type: normal; }
   .app-main--agent-mobile .assistant-bottom-progressive-blur { position: fixed; bottom: var(--agent-keyboard-offset, 0px); z-index: 40; height: calc(env(safe-area-inset-bottom, 0px) + 104px); }
+  .assistant-shell-dialog > .assistant-shell-sidebar { width: 50vw; min-width: 184px; max-width: 50vw; }
+  .assistant-shell-dialog .assistant-shell-sidebar-header { gap: 8px; padding-inline: 12px; }
+  .assistant-shell-dialog .assistant-shell-mark { width: 28px; height: 28px; font-size: 16px; }
+  .assistant-shell-dialog .assistant-shell-brand strong { font-size: 14px; }
+  .assistant-shell-dialog .assistant-shell-brand > span { font-size: 11px; }
+  .assistant-shell-dialog .assistant-shell-new-session { gap: 6px; margin-inline: 8px; padding-inline: 8px; }
+  .assistant-shell-dialog .assistant-shell-section-label { margin-top: 18px; padding-inline: 12px; }
+  .assistant-shell-dialog .assistant-shell-history { padding-inline: 6px; }
+  .assistant-shell-dialog .assistant-shell-session { gap: 6px; padding-inline: 6px; font-size: 13px; }
+  .assistant-shell-dialog .assistant-shell-session svg { width: 15px; height: 15px; }
+  .assistant-shell-dialog .assistant-shell-session-ops { gap: 0; padding-inline-end: 2px; }
+  .assistant-shell-dialog .assistant-shell-session-op { width: 26px; height: 26px; }
+  .assistant-shell-dialog .assistant-shell-session-confirm { padding-inline: 5px; font-size: 11px; }
+  .assistant-shell-dialog .assistant-shell-rename-input { height: 28px; padding-inline: 6px; font-size: 12px; }
+  .assistant-shell-dialog .assistant-shell-empty,
+  .assistant-shell-dialog .assistant-shell-foot { padding-inline: 12px; }
 }
 @media (max-width: 799px), (pointer: coarse) {
   .assistant-shell-button { min-width: 44px; min-height: 44px; }

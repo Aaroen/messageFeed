@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AppAlert from '@/components/AppAlert.vue'
+import FluidLoader from '@/components/FluidLoader.vue'
 import { inject, type ComponentPublicInstance, type StyleValue } from 'vue'
 import { useRouter } from 'vue-router'
 import { Sparkles } from '@lucide/vue'
@@ -91,8 +92,10 @@ function setFrameRef(value: Element | ComponentPublicInstance | null) {
     </div>
   </section>
   <section v-else class="empty-surface">
-    <div class="empty-surface__mark">读</div>
-    <h2>{{ loading ? '正在加载条目' : '暂无条目内容' }}</h2>
-    <p>请稍候。</p>
+    <FluidLoader v-if="loading" :size="68" />
+    <template v-else>
+      <div class="empty-surface__mark">读</div>
+      <h2>暂无条目内容</h2>
+    </template>
   </section>
 </template>
