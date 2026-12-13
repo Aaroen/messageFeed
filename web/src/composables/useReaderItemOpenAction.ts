@@ -12,7 +12,6 @@ type ReadableRef<T> = {
 type OpenItemReaderTransitionOptions = {
   openedFromSourceReader: boolean
   originRect: RectSnapshot | null
-  headerSwapDelay: number
   detailEntryDelay: number
   afterBegin?: () => void
   afterEntry?: () => void
@@ -23,7 +22,6 @@ type ReaderItemOpenActionOptions = {
   detailSourceKind: ReadableRef<FeedSourceKind>
   sourceReaderOpen: ReadableRef<boolean>
   readerSource: ReadableRef<ReaderSource | null>
-  headerSwapDuration: number
   detailEntryDuration: number
   resolveDelay: (duration: number) => number
   openItemReaderWithTransition: (
@@ -65,7 +63,6 @@ export function useReaderItemOpenAction(options: ReaderItemOpenActionOptions) {
     options.openItemReaderWithTransition(item, sourceKind, {
       openedFromSourceReader,
       originRect: snapshotRect(originRect),
-      headerSwapDelay: options.resolveDelay(options.headerSwapDuration),
       detailEntryDelay: options.resolveDelay(options.detailEntryDuration),
       afterBegin: () => {
         options.setChromeStableVisible()

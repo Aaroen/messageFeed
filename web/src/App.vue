@@ -99,7 +99,6 @@ const {
   morphingHeightLockItemId,
   morphingItemHeight,
   detailOpenedFromSourceReader,
-  detailHeaderPreviousTitle,
   detailSourceExitProgress,
   detailReturningToFeed,
   detailListReturnCommitted,
@@ -123,7 +122,11 @@ const {
   feedItemPreviewProgress,
   detailFeedHeaderReturnProgress,
   detailParkedBehindSource,
-  detailChromeVisible,
+  detailActionBusy,
+  detailActionError,
+  toggleDetailRead,
+  toggleDetailFavorite,
+  toggleDetailHidden,
   detailCommittedListReturn,
   hasDetailParkedBehindSource,
   hasParkedDetailSourceState,
@@ -301,7 +304,6 @@ const clickSuppressionDuration = motionTimings.clickSuppressionDuration
 const motionQuickDuration = motionTimings.quickDuration
 const motionNormalDuration = motionTimings.normalDuration
 const motionStretchAnchorClearDuration = motionTimings.stretchAnchorClearDuration
-const motionHeaderSwapDuration = motionTimings.headerSwapDuration
 const motionReaderDuration = motionTimings.readerDuration
 const topChromeSettleDuration = motionTimings.topChromeSettleDuration
 const topRefreshSettleDuration = motionTimings.topRefreshSettleDuration
@@ -502,10 +504,8 @@ const chromeRuntime = useAppChromeRuntime({
     },
     visibility: {
       isFeedRoute,
-      topChromeProgress,
-      detailReaderOpen,
       sourceReaderOpen,
-      detailChromeVisible,
+      detailReaderOpen,
     },
   },
   feedPull: feedPullInteraction,
@@ -562,7 +562,6 @@ const feedHeaderReturnProgress = chromeRuntime.feedHeaderReturnProgress
 const mainStyle = chromeRuntime.mainStyle
 const feedContentStyle = chromeRuntime.feedContentStyle
 const pageContentStyle = chromeRuntime.pageContentStyle
-const detailHeaderVisible = chromeRuntime.detailHeaderVisible
 const pullStatusText = chromeRuntime.pullStatusText
 const pullStatusMeta = chromeRuntime.pullStatusMeta
 const pullStatusStyle = chromeRuntime.pullStatusStyle
@@ -573,10 +572,8 @@ const feedTabsLayerStyle = chromeRuntime.feedTabsLayerStyle
 const sourcePullStatusStyle = chromeRuntime.sourcePullStatusStyle
 const sourcePullIconStyle = chromeRuntime.sourcePullIconStyle
 const sourceHeaderStyle = chromeRuntime.sourceHeaderStyle
-const detailHeaderLayerStyle = chromeRuntime.detailHeaderLayerStyle
 const pageTitleLayerStyle = chromeRuntime.pageTitleLayerStyle
 const sourceMainLayerStyle = chromeRuntime.sourceMainLayerStyle
-const headerClass = chromeRuntime.headerClass
 const headerStyle = chromeRuntime.headerStyle
 const topChromeInteractive = computed(() => chromeStyleIsInteractive(headerStyle.value))
 const navOpenButtonStyle = chromeRuntime.navOpenButtonStyle
@@ -645,8 +642,6 @@ const readerPresentationRuntime = useAppReaderPresentationRuntime({
     topChromeProgress,
     feedContentCollapsed,
     feedChromeSettling,
-    detailHeaderVisible,
-    detailHeaderLayerStyle,
   },
   theme: {
     darkTheme,
@@ -663,7 +658,7 @@ const readerPresentationRuntime = useAppReaderPresentationRuntime({
 const readerMotionState = readerPresentationRuntime.readerMotion
 const detailFrameId = readerMotionState.detailFrameId
 const readerMorphVisibilityState = readerPresentationRuntime.readerMorph
-const readerDetailHeaderState = readerPresentationRuntime.readerDetailHeader
+const detailChromeState = readerPresentationRuntime.readerDetailHeader
 
 const {
   managementItems,
@@ -805,7 +800,6 @@ const readerNavigationRuntime = useAppReaderNavigationRuntime({
       detailSourceKind,
       sourceReaderOpen,
       readerSource,
-      headerSwapDuration: motionHeaderSwapDuration,
       detailEntryDuration: readerMorphDuration,
       resolveDelay: motionDelay,
       openItemReaderWithTransition,
@@ -895,12 +889,8 @@ const closeSourceReader = readerNavigationRuntime.closeSourceReader
 const finishCommittedListReturnForGesture = readerNavigationRuntime.finishCommittedListReturnForGesture
 const closeItemReader = readerNavigationRuntime.closeItemReader
 const collapseItemReader = readerNavigationRuntime.collapseItemReader
-const readerBackLabel = computed(() => {
-  if (!detailReaderOpen.value && !sourceReaderOpen.value) return undefined
-  if (detailReaderOpen.value && detailOpenedFromSourceReader.value) return '返回来源'
-  if (sourceReaderShouldReturnToDetail()) return '返回文章'
-  if (route.name === 'subscriptions') return '返回订阅'
-  if (route.name === 'recommendations') return '返回推荐'
+const detailCloseLabel = computed(() => {
+  if (detailOpenedFromSourceReader.value) return '返回来源'
   return '返回列表'
 })
 
@@ -1271,6 +1261,15 @@ const readerStackOutletRuntime = useAppReaderStackOutletRuntime({
     detailError,
     detailProgressVisible,
     detailReadingProgress,
+    detailChromeVisible: detailChromeState.chromeVisible,
+    detailCloseLabel,
+    detailActionBusy,
+    detailActionError,
+    closeDetail: () => virtualBackGuard.runVirtualBackAnimation(),
+    openDetailSource: () => completeDetailToSourceReader(),
+    toggleDetailRead,
+    toggleDetailFavorite,
+    toggleDetailHidden,
     setSourceReaderContentElement,
     handleSourceReaderScroll,
     closeSourceReader,
@@ -1318,10 +1317,8 @@ const mainOutletRuntime = useAppMainOutletRuntime({
     phase: topChromePhase,
     progress: feedHeaderProgress,
     interactive: topChromeInteractive,
-    rootClass: headerClass,
     rootStyle: headerStyle,
     isFeedRoute,
-    readerDetailHeader: readerDetailHeaderState,
     feedTabs,
     activeKey: () => activeTopTabKey.value,
     visualActiveKey: feedVisualActiveKey,
@@ -1740,10 +1737,8 @@ useAppRuntimeEffects({
     <BackendMaintenanceBanner />
     <AppNavigationLayer
       :navigation-visible="navigationVisible"
-      :detail-chrome-visible="detailChromeVisible"
       :nav-open-button-style="navOpenButtonStyle"
       :nav-open-button-interactive="navOpenButtonInteractive"
-      :reader-back-label="readerBackLabel"
       :corner-button-label="cornerButtonLabel"
       :navigation-scrim-style="navigationScrimStyle"
       :navigation-panel-style="navigationPanelStyle"
@@ -1754,7 +1749,6 @@ useAppRuntimeEffects({
       :agent-route-active="agentRouteActive"
       @corner-click="handleCornerButtonClick"
       @agent-toggle-sessions="triggerAgentToggleSessions"
-      @reader-back="virtualBackGuard.runVirtualBackAnimation()"
       @close-navigation="closeNavigation"
       @go-home="goHome({ closePanel: true })"
       @menu-click="handleMenuClick"

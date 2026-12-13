@@ -3,6 +3,7 @@ import type { StyleValue } from 'vue'
 
 import type { FeedItem } from '@/api/feed'
 import ReaderDetailOverlayContent from '@/components/ReaderDetailOverlayContent.vue'
+import type { ItemStateKey } from '@/composables/useItemStateActions'
 
 withDefaults(
   defineProps<{
@@ -30,6 +31,10 @@ withDefaults(
     detailProgressStyle?: StyleValue
     detailProgressFillStyle?: StyleValue
     detailProgressThumbStyle?: StyleValue
+    detailChromeVisible?: boolean
+    detailCloseLabel?: string
+    detailActionBusy?: ItemStateKey | ''
+    detailActionError?: string
   }>(),
   {
     detailTransitionStyle: undefined,
@@ -56,6 +61,10 @@ withDefaults(
     detailProgressStyle: undefined,
     detailProgressFillStyle: undefined,
     detailProgressThumbStyle: undefined,
+    detailChromeVisible: false,
+    detailCloseLabel: '返回',
+    detailActionBusy: '',
+    detailActionError: '',
   },
 )
 
@@ -68,6 +77,11 @@ const emit = defineEmits<{
   (event: 'detail-progress-drag-start'): void
   (event: 'detail-progress-drag-end'): void
   (event: 'detail-progress-change', progress: number): void
+  (event: 'detail-close'): void
+  (event: 'detail-open-source'): void
+  (event: 'detail-toggle-read'): void
+  (event: 'detail-toggle-favorite'): void
+  (event: 'detail-toggle-hidden'): void
 }>()
 </script>
 
@@ -97,6 +111,10 @@ const emit = defineEmits<{
     :progress-style="detailProgressStyle"
     :progress-fill-style="detailProgressFillStyle"
     :progress-thumb-style="detailProgressThumbStyle"
+    :chrome-visible="detailChromeVisible"
+    :close-label="detailCloseLabel"
+    :action-busy="detailActionBusy"
+    :action-error="detailActionError"
     @content-ref="(element) => emit('detail-content-ref', element)"
     @content-scroll="(event) => emit('detail-content-scroll', event)"
     @inline-source-ref="(element) => emit('detail-inline-source-ref', element)"
@@ -105,5 +123,10 @@ const emit = defineEmits<{
     @progress-drag-start="emit('detail-progress-drag-start')"
     @progress-drag-end="emit('detail-progress-drag-end')"
     @progress-change="(progress) => emit('detail-progress-change', progress)"
+    @close="emit('detail-close')"
+    @open-source="emit('detail-open-source')"
+    @toggle-read="emit('detail-toggle-read')"
+    @toggle-favorite="emit('detail-toggle-favorite')"
+    @toggle-hidden="emit('detail-toggle-hidden')"
   />
 </template>

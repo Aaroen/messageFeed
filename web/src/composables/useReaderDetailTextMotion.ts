@@ -4,11 +4,6 @@ import { clampProgress } from '@/composables/feedChromeMetrics'
 
 type ReaderDetailTextMotionOptions = {
   surfaceProgress: Ref<number>
-  sourceListTitleProgress: Ref<number>
-  headerFeedTitleProgress: Ref<number>
-  feedHeaderReturnProgress: Ref<number>
-  headerTitleSwapping: Ref<boolean>
-  headerSwapProgress: Ref<number>
   sourceLabelOpacity: Ref<number>
   sourceLabelBlur: Ref<number>
   readerBackDragging: Ref<boolean>
@@ -67,45 +62,6 @@ export function useReaderDetailTextMotion(options: ReaderDetailTextMotionOptions
     opacity: morphState.value.summaryOpacity.toFixed(3),
   }))
 
-  const headerTitleStyle = computed(() => {
-    const sourceListTitleProgress = clampProgress(options.sourceListTitleProgress.value)
-    const opacity =
-      sourceListTitleProgress > 0
-        ? sourceListTitleProgress
-        : clampProgress(options.headerFeedTitleProgress.value) *
-          (1 - clampProgress(options.feedHeaderReturnProgress.value))
-    return {
-      opacity: opacity.toFixed(3),
-      transform: cssTranslate3d(0, (1 - opacity) * 8),
-      filter: `blur(${((1 - opacity) * 3.2).toFixed(2)}px)`,
-      transition: options.readerBackDragging.value ? 'none' : undefined,
-    }
-  })
-
-  const headerCurrentTextStyle = computed(() => {
-    const progress = options.headerTitleSwapping.value ? clampProgress(options.headerSwapProgress.value) : 1
-    return {
-      opacity: progress.toFixed(3),
-      filter: `blur(${((1 - progress) * 2.8).toFixed(2)}px)`,
-      transform: cssTranslate3d(0, (1 - progress) * 6),
-      transition: options.readerBackDragging.value
-        ? 'none'
-        : 'opacity var(--motion-normal) var(--ease-standard), filter var(--motion-normal) var(--ease-standard), transform var(--motion-normal) var(--ease-emphasized)',
-    }
-  })
-
-  const headerPreviousTextStyle = computed(() => {
-    const progress = clampProgress(options.headerSwapProgress.value)
-    return {
-      opacity: (1 - progress).toFixed(3),
-      filter: `blur(${(progress * 3.2).toFixed(2)}px)`,
-      transform: cssTranslate3d(0, progress * -6),
-      transition: options.readerBackDragging.value
-        ? 'none'
-        : 'opacity var(--motion-short) var(--ease-standard), filter var(--motion-normal) var(--ease-standard), transform var(--motion-normal) var(--ease-emphasized)',
-    }
-  })
-
   const inlineSourceStyle = computed(() => ({
     opacity: clampProgress(options.sourceLabelOpacity.value).toFixed(3),
     filter: `blur(${cssNumber(Math.max(0, options.sourceLabelBlur.value))}px)`,
@@ -129,9 +85,6 @@ export function useReaderDetailTextMotion(options: ReaderDetailTextMotionOptions
     morphMetaStyle,
     morphTitleStyle,
     morphSummaryStyle,
-    headerTitleStyle,
-    headerCurrentTextStyle,
-    headerPreviousTextStyle,
     inlineSourceStyle,
     morphSourceLabelStyle,
   }

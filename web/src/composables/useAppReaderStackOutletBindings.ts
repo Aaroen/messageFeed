@@ -7,6 +7,7 @@ import type { AppReaderMorphVisibilityState } from '@/composables/useAppReaderMo
 import type { AppReaderMotionState } from '@/composables/useAppReaderMotionState'
 import type { ChromePhase } from '@/composables/useChromeState'
 import type { FeedSourceKind, ReaderSource } from '@/composables/useReaderSession'
+import type { ItemStateKey } from '@/composables/useItemStateActions'
 
 type ReadableRef<T> = {
   readonly value: T
@@ -53,6 +54,10 @@ type AppReaderStackOutletBindingOptions = {
   detailError: ReadableRef<string>
   detailProgressVisible: ReadableRef<boolean>
   detailReadingProgress: ReadableRef<number>
+  detailChromeVisible: ReadableRef<boolean>
+  detailCloseLabel: ReadableRef<string>
+  detailActionBusy: ReadableRef<ItemStateKey | ''>
+  detailActionError: ReadableRef<string>
   setSourceReaderContentElement: (element: HTMLElement | null) => void
   handleSourceReaderScroll: (event: Event) => void
   closeSourceReader: () => void
@@ -69,6 +74,11 @@ type AppReaderStackOutletBindingOptions = {
   handleDetailProgressDragStart: () => void
   handleDetailProgressDragEnd: () => void
   handleDetailProgressChange: (progress: number) => void
+  closeDetail: () => void
+  openDetailSource: () => void
+  toggleDetailRead: () => void
+  toggleDetailFavorite: () => void
+  toggleDetailHidden: () => void
 }
 
 export function useAppReaderStackOutletBindings(options: AppReaderStackOutletBindingOptions) {
@@ -150,6 +160,10 @@ export function useAppReaderStackOutletBindings(options: AppReaderStackOutletBin
       detailProgressStyle: readerMotion.detailProgressStyle.value,
       detailProgressFillStyle: readerMotion.detailProgressFillStyle.value,
       detailProgressThumbStyle: readerMotion.detailProgressThumbStyle.value,
+      detailChromeVisible: options.detailChromeVisible.value,
+      detailCloseLabel: options.detailCloseLabel.value,
+      detailActionBusy: options.detailActionBusy.value,
+      detailActionError: options.detailActionError.value,
     }
   })
 
@@ -170,6 +184,11 @@ export function useAppReaderStackOutletBindings(options: AppReaderStackOutletBin
     'detail-progress-drag-start': options.handleDetailProgressDragStart,
     'detail-progress-drag-end': options.handleDetailProgressDragEnd,
     'detail-progress-change': options.handleDetailProgressChange,
+    'detail-close': options.closeDetail,
+    'detail-open-source': options.openDetailSource,
+    'detail-toggle-read': options.toggleDetailRead,
+    'detail-toggle-favorite': options.toggleDetailFavorite,
+    'detail-toggle-hidden': options.toggleDetailHidden,
   }
 
   return {

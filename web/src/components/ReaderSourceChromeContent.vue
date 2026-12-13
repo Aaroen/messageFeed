@@ -11,9 +11,6 @@ withDefaults(
     titleLayerStyle?: StyleValue
     mainLayerStyle?: StyleValue
     mainHidden?: boolean
-    toggleActive?: boolean
-    toggleLabel?: string
-    toggleDisabled?: boolean
   }>(),
   {
     sourceName: '',
@@ -22,42 +19,23 @@ withDefaults(
     titleLayerStyle: undefined,
     mainLayerStyle: undefined,
     mainHidden: false,
-    toggleActive: false,
-    toggleLabel: '',
-    toggleDisabled: false,
   },
 )
-
-const emit = defineEmits<{
-  (event: 'toggle-subscription'): void
-}>()
 </script>
 
 <template>
-  <div class="reader-overlay__source-stack">
-    <div
-      class="reader-source-layer"
-      :style="mainLayerStyle"
-      :aria-hidden="mainHidden ? 'true' : undefined"
-    >
-      <div class="reader-overlay__title" :style="titleLayerStyle">
-        <button class="reader-source-name" type="button" :popovertarget="titleID" :tabindex="mainHidden ? -1 : undefined" :style="titleTextStyle">
-          {{ sourceName }}
-        </button>
-        <small>{{ sourceMeta }}</small>
-      </div>
+  <div class="reader-source-capsule" :style="mainLayerStyle" :aria-hidden="mainHidden ? 'true' : undefined">
+    <div class="reader-overlay__title" :style="titleLayerStyle">
       <button
-        class="sources-button reader-source-toggle"
-        :class="{ 'sources-button--active': toggleActive }"
+        class="reader-source-name"
         type="button"
-        :disabled="toggleDisabled"
+        :popovertarget="titleID"
         :tabindex="mainHidden ? -1 : undefined"
-        @pointerdown.stop
-        @touchstart.stop
-        @click="emit('toggle-subscription')"
+        :style="titleTextStyle"
       >
-        {{ toggleLabel }}
+        {{ sourceName }}
       </button>
+      <small>{{ sourceMeta }}</small>
     </div>
   </div>
   <div :id="titleID" class="reader-source-name-popover" popover>{{ sourceName }}</div>

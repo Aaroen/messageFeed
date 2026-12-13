@@ -23,7 +23,6 @@ export function useMotionTimings() {
   const navigationDrawerSettleDuration = shortDuration
   const hiddenSourceCleanupDelay = quickDuration
   const sourceReaderCloseCleanupDelay = 340
-  const detailHeaderSwapDelay = headerSwapDuration
   const morphingItemContentUnlockDelay = quickDuration
   const readerMotionSettleDelay = normalDuration
   const detailFrameMetricsInitialDelay = quickDuration
@@ -53,7 +52,6 @@ export function useMotionTimings() {
     shortDuration,
     normalDuration,
     stretchAnchorClearDuration,
-    headerSwapDuration,
     readerDuration,
     slowDuration,
     chromeDuration,
@@ -70,7 +68,6 @@ export function useMotionTimings() {
     navigationDrawerSettleDuration,
     hiddenSourceCleanupDelay,
     sourceReaderCloseCleanupDelay,
-    detailHeaderSwapDelay,
     morphingItemContentUnlockDelay,
     readerMotionSettleDelay,
     motionCleanupBuffer,

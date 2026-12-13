@@ -17,7 +17,6 @@ type HeaderStylePayload = {
   progress: number
   headerHeight: number
   refreshing?: boolean
-  elevated?: boolean
   inactive?: boolean
 }
 
@@ -54,7 +53,6 @@ export function useChromeLayerMotion(options: ChromeLayerMotionOptions = {}) {
         ? `transform ${transitionDuration} var(--ease-emphasized), opacity ${transitionDuration} var(--ease-standard)`
         : undefined,
       visibility: payload.inactive ? ('hidden' as const) : undefined,
-      zIndex: payload.elevated ? 130 : undefined,
     }
   }
 

@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import type { ComponentPublicInstance, StyleValue } from 'vue'
+import { computed, type ComponentPublicInstance, type StyleValue } from 'vue'
 
 import type { FeedItem } from '@/api/feed'
+import ReaderDetailActionBar from '@/components/ReaderDetailActionBar.vue'
 import ReaderDetailContentInner from '@/components/ReaderDetailContentInner.vue'
 import ReaderDetailMorphText from '@/components/ReaderDetailMorphText.vue'
 import ReaderDetailProgress from '@/components/ReaderDetailProgress.vue'
+import ReaderDetailTopBar from '@/components/ReaderDetailTopBar.vue'
 import ReaderDetailTransitionSurface from '@/components/ReaderDetailTransitionSurface.vue'
+import type { ItemStateKey } from '@/composables/useItemStateActions'
+import { useReaderDetailTopBarState } from '@/composables/useReaderDetailTopBarState'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     transitionStyle?: StyleValue
     item?: FeedItem | null
@@ -33,6 +37,10 @@ withDefaults(
     progressStyle?: StyleValue
     progressFillStyle?: StyleValue
     progressThumbStyle?: StyleValue
+    chromeVisible?: boolean
+    closeLabel?: string
+    actionBusy?: ItemStateKey | ''
+    actionError?: string
   }>(),
   {
     transitionStyle: undefined,
@@ -59,6 +67,10 @@ withDefaults(
     progressStyle: undefined,
     progressFillStyle: undefined,
     progressThumbStyle: undefined,
+    chromeVisible: false,
+    closeLabel: '返回',
+    actionBusy: '',
+    actionError: '',
   },
 )
 
@@ -71,7 +83,17 @@ const emit = defineEmits<{
   (event: 'progress-drag-start'): void
   (event: 'progress-drag-end'): void
   (event: 'progress-change', progress: number): void
+  (event: 'close'): void
+  (event: 'open-source'): void
+  (event: 'toggle-read'): void
+  (event: 'toggle-favorite'): void
+  (event: 'toggle-hidden'): void
 }>()
+
+const { titleVisible, syncScrollTop } = useReaderDetailTopBarState({
+  item: computed(() => props.item),
+  chromeVisible: computed(() => props.chromeVisible),
+})
 
 function domElement(value: Element | ComponentPublicInstance | null) {
   return value instanceof HTMLElement ? value : null
@@ -80,9 +102,25 @@ function domElement(value: Element | ComponentPublicInstance | null) {
 function setContentRef(value: Element | ComponentPublicInstance | null) {
   emit('content-ref', domElement(value))
 }
+
+function handleContentScroll(event: Event) {
+  const target = event.target
+  if (target instanceof HTMLElement) {
+    syncScrollTop(target.scrollTop)
+  }
+  emit('content-scroll', event)
+}
 </script>
 
 <template>
+  <ReaderDetailTopBar
+    :title="item?.title || ''"
+    :url="item?.url || ''"
+    :close-label="closeLabel"
+    :visible="chromeVisible"
+    :title-visible="titleVisible"
+    @close="emit('close')"
+  />
   <ReaderDetailTransitionSurface
     :root-style="transitionStyle"
   >
@@ -102,7 +140,7 @@ function setContentRef(value: Element | ComponentPublicInstance | null) {
       :ref="setContentRef"
       class="reader-overlay__content reader-detail"
       :style="contentStyle"
-      @scroll.passive="(event) => emit('content-scroll', event)"
+      @scroll.passive="handleContentScroll"
     >
       <ReaderDetailContentInner
         :item="item"
@@ -113,13 +151,29 @@ function setContentRef(value: Element | ComponentPublicInstance | null) {
         :inline-meta-style="inlineMetaStyle"
         :inline-source-style="inlineSourceStyle"
         :frame-style="frameStyle"
-        :actions-style="actionsStyle"
         @inline-source-ref="(element) => emit('inline-source-ref', element)"
         @frame-ref="(element) => emit('frame-ref', element)"
         @frame-load="emit('frame-load')"
+        @open-source="emit('open-source')"
       />
     </div>
   </ReaderDetailTransitionSurface>
+  <ReaderDetailActionBar
+    v-if="chromeVisible"
+    :item="item"
+    :busy-key="actionBusy"
+    :style="actionsStyle"
+    @toggle-read="emit('toggle-read')"
+    @toggle-favorite="emit('toggle-favorite')"
+    @toggle-hidden="emit('toggle-hidden')"
+  />
+  <p
+    v-if="actionError"
+    class="reader-detail__action-alert"
+    role="alert"
+  >
+    {{ actionError }}
+  </p>
   <ReaderDetailProgress
     :visible="progressVisible"
     :progress="readingProgress"

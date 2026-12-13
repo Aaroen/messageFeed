@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, type Component, type StyleValue } from 'vue'
-import { ArrowLeft, MessageSquare, PanelLeftOpen, Moon, Settings, Sun } from '@lucide/vue'
+import { MessageSquare, PanelLeftOpen, Moon, Settings, Sun } from '@lucide/vue'
 
 type ManagementItem = {
   key: string
@@ -12,10 +12,8 @@ type ManagementItem = {
 const props = withDefaults(
   defineProps<{
     navigationVisible?: boolean
-    detailChromeVisible?: boolean
     navOpenButtonStyle?: StyleValue
     navOpenButtonInteractive?: boolean
-    readerBackLabel?: string
     cornerButtonLabel?: string
     navigationScrimStyle?: StyleValue
     navigationPanelStyle?: StyleValue
@@ -27,7 +25,6 @@ const props = withDefaults(
   }>(),
   {
     navigationVisible: false,
-    detailChromeVisible: false,
     navOpenButtonStyle: undefined,
     navOpenButtonInteractive: true,
     cornerButtonLabel: '打开导航',
@@ -43,7 +40,6 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (event: 'corner-click'): void
-  (event: 'reader-back'): void
   (event: 'close-navigation'): void
   (event: 'go-home'): void
   (event: 'menu-click', key: string): void
@@ -69,8 +65,7 @@ watch(() => props.navigationVisible, async (visible) => {
 })
 
 function handleOpenButton() {
-  if (props.detailChromeVisible) emit('reader-back')
-  else emit('corner-click')
+  emit('corner-click')
 }
 
 function keepFocusInPanel(event: KeyboardEvent) {
@@ -94,25 +89,23 @@ function keepFocusInPanel(event: KeyboardEvent) {
     v-if="!navigationVisible"
     ref="opener"
     class="nav-open-button"
-    :class="{ 'nav-open-button--detail': detailChromeVisible }"
     :style="navOpenButtonStyle"
     type="button"
-    :aria-label="detailChromeVisible ? readerBackLabel || '返回' : cornerButtonLabel"
-    :title="detailChromeVisible ? readerBackLabel || '返回' : cornerButtonLabel"
-    :aria-expanded="detailChromeVisible ? undefined : navigationVisible"
-    :aria-controls="detailChromeVisible ? undefined : 'main-navigation-panel'"
+    :aria-label="cornerButtonLabel"
+    :title="cornerButtonLabel"
+    :aria-expanded="navigationVisible"
+    aria-controls="main-navigation-panel"
     :aria-hidden="!navOpenButtonInteractive ? 'true' : undefined"
     :tabindex="!navOpenButtonInteractive ? -1 : undefined"
     @pointerdown.stop
     @touchstart.stop
     @click="handleOpenButton"
   >
-    <ArrowLeft v-if="detailChromeVisible" aria-hidden="true" />
-    <PanelLeftOpen v-else aria-hidden="true" />
+    <PanelLeftOpen aria-hidden="true" />
   </button>
 
   <button
-    v-if="!navigationVisible && !detailChromeVisible"
+    v-if="!navigationVisible"
     class="agent-top-right-button"
     :class="{ 'is-empty': !agentRouteActive }"
     type="button"

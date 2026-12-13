@@ -293,10 +293,6 @@ body[data-theme='dark'] .nav-item--active:hover {
   margin: 0 auto;
 }
 
-.app-header--detail .app-header-slot--feed {
-  width: min(760px, calc(100vw - 104px));
-}
-
 .app-header-feed-stack {
   position: relative;
   width: 100%;
@@ -316,11 +312,5 @@ body[data-theme='dark'] .nav-item--active:hover {
   align-items: center;
   min-width: 0;
   will-change: opacity, transform;
-}
-
-.feed-header-layer--detail {
-  display: flex;
-  justify-content: flex-start;
-  width: min(760px, calc(100vw - 104px));
 }
 

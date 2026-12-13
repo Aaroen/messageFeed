@@ -9,31 +9,23 @@ import type { PageViewExpose } from '@/composables/usePageOutletState'
 import type { ChromePhase } from '@/composables/useChromeState'
 import type { FeedSourceKind, ReaderSource } from '@/composables/useReaderSession'
 
-type ClassValue = string | Record<string, boolean> | Array<string | Record<string, boolean>>
-
 type FeedTab = {
   key: string
   label: string
   path: string
 }
 
+type ClassValue = string | Record<string, boolean> | Array<string | Record<string, boolean>>
+
 type TopChromeChromeProps = {
   phase?: ChromePhase
   progress?: number
   interactive?: boolean
-  rootClass?: ClassValue
   rootStyle?: StyleValue
 }
 
 type TopChromeFeedProps = {
   active?: boolean
-  detailReaderOpen?: boolean
-  detailHeaderLayerStyle?: StyleValue
-  detailTitle?: string
-  detailHeaderTitleStyle?: StyleValue
-  detailHeaderPreviousTitle?: string
-  detailHeaderPreviousTextStyle?: StyleValue
-  detailHeaderCurrentTextStyle?: StyleValue
   isFeedRoute?: boolean
   feedTabs?: FeedTab[]
   activeKey?: string | symbol | null
@@ -157,7 +149,6 @@ const emit = defineEmits<{
     <AppFeedOutlet
       v-if="topChrome.feed?.isFeedRoute"
       :active-key="topChrome.feed?.activeKey"
-      :detail-reader-open="topChrome.feed?.detailReaderOpen"
       :source-reader-open="sourceReaderOpen"
       :content-style="feedContentStyle"
       :feed-track-style="feedTrackStyle"

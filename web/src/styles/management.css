@@ -12,11 +12,6 @@ body[data-theme='dark'] {
   --mf-control-focus: #d4d4d4;
 }
 
-.reader-overlay__header--source {
-  padding-block: 0;
-  border-bottom: 0;
-}
-
 .reader-overlay__title .reader-source-name {
   min-inline-size: 0;
   inline-size: 100%;

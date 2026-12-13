@@ -12,7 +12,7 @@ type AppFeedChromeStateOptions = {
   shellMotion: Omit<Parameters<typeof useAppShellMotion>[0], 'feedHeaderHeight' | 'feedContentSpace'>
   visibility: Omit<
     Parameters<typeof useFeedChromeVisibilityState>[0],
-    'feedHeaderProgress' | 'feedPullActive' | 'feedHeaderReturnProgress'
+    'feedHeaderProgress' | 'feedPullActive'
   >
 }
 
@@ -33,7 +33,6 @@ export function useAppFeedChromeState(options: AppFeedChromeStateOptions) {
     ...options.visibility,
     feedHeaderProgress: layout.headerProgress,
     feedPullActive: pullActivity.feedActive,
-    feedHeaderReturnProgress: layout.headerReturnProgress,
   })
 
   return {
@@ -51,7 +50,5 @@ export function useAppFeedChromeState(options: AppFeedChromeStateOptions) {
     feedContentStyle: shellMotion.feedContentStyle,
     pageContentStyle: shellMotion.pageContentStyle,
     feedCornerHidden: visibility.feedCornerHidden,
-    detailHeaderVisible: visibility.detailHeaderVisible,
-    headerDetailLayoutActive: visibility.headerDetailLayoutActive,
   }
 }

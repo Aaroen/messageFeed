@@ -24,51 +24,6 @@
   background: var(--mf-tab-active-bg);
 }
 
-.detail-header-title {
-  position: relative;
-  display: grid;
-  min-width: 0;
-  gap: 2px;
-  pointer-events: auto;
-}
-
-.detail-header-title__text {
-  grid-area: 1 / 1;
-  overflow: hidden;
-  color: var(--mf-text);
-  font-size: 18px;
-  font-weight: 780;
-  line-height: 1.24;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  will-change: opacity, filter, transform;
-}
-
-.detail-header-title__text--previous {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.detail-header-title__source {
-  width: max-content;
-  max-width: 100%;
-  min-height: 18px;
-  padding: 0;
-  overflow: hidden;
-  border: 0;
-  background: transparent;
-  color: var(--mf-primary-strong);
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 760;
-  line-height: 1.25;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .feed-header-layer--tabs {
   justify-content: center;
   width: 100%;

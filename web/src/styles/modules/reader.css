@@ -61,57 +61,94 @@
   will-change: transform, width, height, opacity, border-radius;
 }
 
-.reader-overlay__header {
+/* ReaderStack 覆层自带的悬浮液态玻璃顶栏，详情与订阅源共用 */
+.reader-glass-button {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  min-height: var(--feed-header-height, 86px);
-  max-height: var(--feed-header-height, 86px);
-  padding: 18px 24px 14px;
-  overflow: hidden;
-  border-bottom: 1px solid rgba(117, 132, 153, 0.16);
-  background: var(--mf-header-bg);
-  box-shadow: var(--mf-header-shadow);
-  backdrop-filter: blur(16px) saturate(1.1);
+  flex: none;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid color-mix(in oklab, #fff 72%, var(--mf-border));
+  border-radius: 50%;
+  background: var(--lg-tint);
+  color: var(--mf-text);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
+  box-shadow: var(--lg-shadow);
+  transition:
+    transform var(--motion-fast) var(--ease-standard),
+    background var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard);
 }
 
-.reader-overlay__header--source {
-  --reader-source-nav-size: 44px;
-  --reader-source-nav-gap: 12px;
+body[data-theme='dark'] .reader-glass-button {
+  border-color: color-mix(in oklab, #fff 16%, transparent);
+}
 
+.reader-glass-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+.reader-glass-button:hover {
+  background: var(--lg-tint-hover);
+}
+
+.reader-glass-button:active {
+  transform: scale(0.94);
+}
+
+.reader-glass-button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.reader-glass-button svg.is-spinning {
+  animation: refresh-spin var(--motion-refresh-spin) var(--ease-linear) infinite;
+}
+
+.reader-source-bar {
   position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
-  z-index: 4;
-  grid-template-columns: var(--reader-source-nav-size) minmax(0, 1fr);
-  gap: var(--reader-source-nav-gap);
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  right: 10px;
+  left: 10px;
+  z-index: 6;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  pointer-events: none;
   will-change: transform, opacity;
 }
 
-.reader-back-button {
-  grid-row: 1;
-  grid-column: 1;
-  z-index: 1;
+.reader-source-capsule {
   display: grid;
-  width: 42px;
-  height: 42px;
-  place-items: center;
-  border: 1px solid var(--mf-border);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.62);
-  color: var(--mf-text);
-  cursor: pointer;
+  min-width: 0;
+  max-width: min(460px, 100%);
+  justify-self: center;
+  padding: 6px 16px;
+  border: 1px solid color-mix(in oklab, #fff 66%, var(--mf-border));
+  border-radius: 999px;
+  background: var(--lg-tint);
+  text-align: center;
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
+  box-shadow: var(--lg-shadow);
 }
 
-body[data-theme='dark'] .reader-back-button {
-  background: rgba(32, 43, 61, 0.72);
+body[data-theme='dark'] .reader-source-capsule {
+  border-color: color-mix(in oklab, #fff 14%, transparent);
 }
 
-.reader-back-button svg {
-  width: 18px;
-  height: 18px;
+.reader-source-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: end;
 }
 
 .reader-overlay__title {
@@ -120,57 +157,31 @@ body[data-theme='dark'] .reader-back-button {
   gap: 2px;
 }
 
-.reader-overlay__title span,
 .reader-overlay__title small {
   overflow: hidden;
+  color: var(--mf-text-muted);
+  font-size: 12px;
+  line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.reader-overlay__title span {
-  color: var(--mf-text);
-  font-size: 18px;
-  font-weight: 780;
-  line-height: 1.25;
-}
-
-.reader-overlay__title small {
-  color: var(--mf-text-muted);
-  font-size: 12px;
-  line-height: 1.3;
-}
-
-.reader-overlay__source-stack {
-  position: relative;
-  grid-row: 1;
-  grid-column: 2;
-  min-width: 0;
-  min-height: 44px;
-}
-
-.reader-source-layer {
+.reader-source-refresh-layer {
   position: absolute;
   inset: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-}
-
-.reader-source-refresh-layer {
-  grid-row: 1;
-  grid-column: 1 / -1;
   z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 44px;
+  pointer-events: none;
   text-align: center;
 }
 
 .reader-source-toggle {
   min-width: 64px;
+  min-height: 44px;
+  border-radius: 999px;
 }
 
 .reader-overlay__content {
@@ -265,7 +276,7 @@ body[data-theme='dark'] .reader-back-button {
   display: grid;
   justify-items: center;
   overflow-y: auto;
-  padding: 18px 20px 26px;
+  padding: calc(env(safe-area-inset-top, 0px) + 64px) 20px calc(96px + env(safe-area-inset-bottom, 0px));
   scrollbar-width: none;
   touch-action: pan-y;
 }
@@ -298,39 +309,48 @@ body[data-theme='dark'] .reader-back-button {
 }
 
 .reader-detail__inline-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   justify-self: start;
   min-width: 0;
   max-width: 100%;
+  min-height: 26px;
+  padding: 2px 8px 2px 10px;
   overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--mf-primary) 22%, transparent);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--mf-primary) 8%, transparent);
   color: var(--mf-primary-strong);
   font-size: 13px;
   font-weight: 780;
   line-height: 1.35;
   text-align: left;
-  text-overflow: ellipsis;
+  cursor: pointer;
   transform-origin: left center;
   white-space: nowrap;
   will-change: opacity, transform;
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
 }
 
-.reader-detail__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  color: var(--mf-text-muted);
-  font-size: 12px;
+.reader-detail__inline-source span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.reader-detail__source {
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--mf-primary-strong);
-  cursor: pointer;
-  font: inherit;
-  font-weight: 760;
+.reader-detail__inline-source svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  opacity: 0.72;
+}
+
+.reader-detail__inline-source:hover {
+  border-color: color-mix(in oklab, var(--mf-primary) 34%, transparent);
+  background: color-mix(in oklab, var(--mf-primary) 14%, transparent);
 }
 
 .reader-detail__surface h1 {
@@ -401,18 +421,247 @@ body[data-theme='dark'] .reader-detail-progress__thumb {
   display: none;
 }
 
-.reader-detail__actions {
-  display: flex;
+.reader-detail-chrome {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  right: 10px;
+  left: 10px;
+  z-index: 6;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
   align-items: center;
-  gap: 12px;
-  justify-content: flex-end;
+  gap: 10px;
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity var(--motion-chrome) var(--ease-standard),
+    visibility var(--motion-chrome) var(--ease-standard);
 }
 
-.reader-detail__actions a {
-  color: var(--mf-primary-strong);
+.reader-detail-chrome--visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.reader-detail-chrome__back,
+.reader-detail-chrome__origin {
+  pointer-events: auto;
+}
+
+.reader-detail-chrome__title {
+  display: grid;
+  min-width: 0;
+  max-width: min(560px, 100%);
+  min-height: 40px;
+  align-content: center;
+  justify-self: center;
+  padding: 6px 18px;
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, #fff 66%, var(--mf-border));
+  border-radius: 999px;
+  background: var(--lg-tint);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
+  box-shadow: var(--lg-shadow);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, -6px, 0);
+  transition:
+    opacity var(--motion-chrome) var(--ease-standard),
+    transform var(--motion-chrome) var(--ease-emphasized);
+}
+
+body[data-theme='dark'] .reader-detail-chrome__title {
+  border-color: color-mix(in oklab, #fff 14%, transparent);
+}
+
+.reader-detail-chrome.is-title-visible .reader-detail-chrome__title {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.reader-detail-chrome__title span {
+  overflow: hidden;
+  color: var(--mf-text);
   font-size: 14px;
-  font-weight: 760;
+  font-weight: 720;
+  line-height: 1.3;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-detail-chrome__origin,
+.reader-detail-chrome__spacer {
+  justify-self: end;
+}
+
+.reader-detail-chrome__spacer {
+  width: 44px;
+  height: 44px;
+  pointer-events: none;
+}
+
+.reader-detail-action-bar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid color-mix(in oklab, #fff 70%, var(--mf-border));
+  border-radius: 999px;
+  background: var(--lg-tint);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  backdrop-filter: blur(24px) saturate(185%);
+  box-shadow: var(--lg-shadow);
+}
+
+body[data-theme='dark'] .reader-detail-action-bar {
+  border-color: color-mix(in oklab, #fff 14%, transparent);
+}
+
+.reader-detail-action-bar--floating {
+  position: absolute;
+  right: 12px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  left: 12px;
+  z-index: 6;
+  justify-content: center;
+  width: fit-content;
+  margin: 0 auto;
+  max-width: calc(100vw - 24px);
+}
+
+.reader-detail-action-bar__ask {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mf-primary);
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition:
+    transform var(--motion-fast) var(--ease-standard),
+    background var(--motion-fast) var(--ease-standard);
+}
+
+.reader-detail-action-bar__ask svg {
+  width: 16px;
+  height: 16px;
+}
+
+.reader-detail-action-bar__ask:hover {
+  background: var(--mf-primary-strong);
+}
+
+.reader-detail-action-bar__ask:active {
+  transform: scale(0.96);
+}
+
+.reader-detail-action-bar__ask:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.reader-detail-action-bar .item-action-bar {
+  flex: none;
+  gap: 2px;
+}
+
+.reader-detail-action-bar .item-action-bar.item-action-bar--compact .item-action-bar__button {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.reader-detail-action-bar .item-action-bar.item-action-bar--compact .item-action-bar__button:hover,
+.reader-detail-action-bar .item-action-bar.item-action-bar--compact .item-action-bar__button--active {
+  border: 0;
+  background: var(--lg-tint-hover);
+}
+
+.reader-detail-action-bar__origin {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid color-mix(in oklab, var(--mf-primary) 24%, transparent);
+  border-radius: 999px;
+  color: var(--mf-primary-strong);
+  font-size: 13px;
+  font-weight: 700;
   text-decoration: none;
+}
+
+.reader-detail-action-bar__origin svg {
+  width: 16px;
+  height: 16px;
+}
+
+.reader-detail__action-alert {
+  position: absolute;
+  right: 16px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+  left: 16px;
+  z-index: 7;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: calc(100vw - 32px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--mf-warning-bg);
+  color: var(--mf-warning);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+@media (max-width: 799px) {
+  .reader-detail-chrome__title {
+    max-width: 100%;
+    padding: 6px 14px;
+  }
+
+  .reader-detail-action-bar--floating {
+    right: 10px;
+    left: 10px;
+    gap: 6px;
+    padding: 5px;
+  }
+
+  .reader-detail-action-bar__ask {
+    min-height: 42px;
+    padding: 0 14px;
+  }
+
+  .reader-detail-action-bar .item-action-bar.item-action-bar--compact .item-action-bar__button {
+    width: 42px;
+    height: 42px;
+  }
+
+  .reader-detail-action-bar__origin span {
+    display: none;
+  }
+
+  .reader-detail-action-bar__origin {
+    width: 42px;
+    min-height: 42px;
+    padding: 0;
+    justify-content: center;
+  }
 }
 
 .item-detail-page {
@@ -446,21 +695,6 @@ body[data-theme='dark'] .reader-detail-progress__thumb {
   color: var(--mf-text);
   font-size: 28px;
   line-height: 1.32;
-}
-
-.item-detail-page__toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.item-detail-page__toolbar a {
-  color: var(--mf-primary-strong);
-  font-size: 14px;
-  font-weight: 760;
-  text-decoration: none;
 }
 
 .item-detail-page__frame {

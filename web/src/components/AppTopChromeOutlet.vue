@@ -6,8 +6,6 @@ import AppPageHeaderContent from '@/components/AppPageHeaderContent.vue'
 import TopChrome from '@/components/TopChrome.vue'
 import type { ChromePhase } from '@/composables/useChromeState'
 
-type ClassValue = string | Record<string, boolean> | Array<string | Record<string, boolean>>
-
 type FeedTab = {
   key: string
   label: string
@@ -18,19 +16,11 @@ type TopChromeChromeProps = {
   phase?: ChromePhase
   progress?: number
   interactive?: boolean
-  rootClass?: ClassValue
   rootStyle?: StyleValue
 }
 
 type TopChromeFeedProps = {
   active?: boolean
-  detailReaderOpen?: boolean
-  detailHeaderLayerStyle?: StyleValue
-  detailTitle?: string
-  detailHeaderTitleStyle?: StyleValue
-  detailHeaderPreviousTitle?: string
-  detailHeaderPreviousTextStyle?: StyleValue
-  detailHeaderCurrentTextStyle?: StyleValue
   isFeedRoute?: boolean
   feedTabs?: FeedTab[]
   activeKey?: string | symbol | null
@@ -76,22 +66,13 @@ const emit = defineEmits<{
 
 <template>
   <TopChrome
-    variant="app"
     :phase="chrome.phase"
     :progress="chrome.progress"
-    :root-class="chrome.rootClass"
     :root-style="chrome.rootStyle"
   >
     <div class="app-header-slot" :class="{ 'app-header-slot--feed': feed.active }">
       <AppFeedHeaderContent
         v-if="feed.active"
-        :detail-reader-open="feed.detailReaderOpen"
-        :detail-header-layer-style="feed.detailHeaderLayerStyle"
-        :detail-title="feed.detailTitle"
-        :detail-header-title-style="feed.detailHeaderTitleStyle"
-        :detail-header-previous-title="feed.detailHeaderPreviousTitle"
-        :detail-header-previous-text-style="feed.detailHeaderPreviousTextStyle"
-        :detail-header-current-text-style="feed.detailHeaderCurrentTextStyle"
         :chrome-interactive="chrome.interactive"
         :is-feed-route="feed.isFeedRoute"
         :feed-tabs="feed.feedTabs"

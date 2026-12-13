@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { ComponentPublicInstance, StyleValue } from 'vue'
-import { ArrowLeft } from '@lucide/vue'
+import { computed, ref, type ComponentPublicInstance, type StyleValue } from 'vue'
+import { ArrowLeft, RefreshCw } from '@lucide/vue'
 
 import type { FeedItem } from '@/api/feed'
 import type { ChromePhase } from '@/composables/useChromeState'
@@ -9,14 +9,18 @@ import RefreshStatusLayer from '@/components/RefreshStatusLayer.vue'
 import ReaderSourceChromeContent from '@/components/ReaderSourceChromeContent.vue'
 import ReaderSourceFeed from '@/components/ReaderSourceFeed.vue'
 import ReaderSourceNotice from '@/components/ReaderSourceNotice.vue'
-import TopChrome from '@/components/TopChrome.vue'
 
 type SourceNotice = {
   type: 'running' | 'success' | 'warning'
   message: string
 }
 
-withDefaults(
+type SourceFeedExpose = {
+  refresh?: () => void
+  refreshing?: boolean
+}
+
+const props = withDefaults(
   defineProps<{
     notice?: SourceNotice | null
     topChromePhase?: ChromePhase
@@ -94,6 +98,15 @@ const emit = defineEmits<{
   (event: 'open-item', item: FeedItem, sourceKind: FeedSourceKind, originRect?: DOMRect): void
 }>()
 
+const sourceFeedRef = ref<SourceFeedExpose | null>(null)
+const sourceRefreshing = computed(
+  () => Boolean(props.readerSource) && Boolean(sourceFeedRef.value?.refreshing),
+)
+const refreshDisabled = computed(
+  () => !props.chromeInteractive || props.backgroundRefresh || sourceRefreshing.value,
+)
+const mainHidden = computed(() => !props.chromeInteractive || props.pullActive)
+
 function domElement(value: Element | ComponentPublicInstance | null) {
   return value instanceof HTMLElement ? value : null
 }
@@ -101,25 +114,34 @@ function domElement(value: Element | ComponentPublicInstance | null) {
 function setContentRef(value: Element | ComponentPublicInstance | null) {
   emit('content-ref', domElement(value))
 }
+
+function refreshSource() {
+  if (refreshDisabled.value) {
+    return
+  }
+  sourceFeedRef.value?.refresh?.()
+}
 </script>
 
 <template>
   <ReaderSourceNotice :notice="notice" />
-  <TopChrome
-    variant="source"
-    :phase="topChromePhase"
-    :progress="topChromeProgress"
-    :root-style="headerStyle"
+  <header
+    class="reader-source-bar"
+    :style="headerStyle"
+    :data-chrome-phase="topChromePhase"
+    :data-chrome-progress="topChromeProgress.toFixed(3)"
   >
     <button
-      class="reader-back-button"
+      class="reader-glass-button reader-source-bar__back"
       type="button"
       aria-label="返回"
       :aria-hidden="chromeInteractive ? undefined : 'true'"
       :tabindex="chromeInteractive ? undefined : -1"
+      @pointerdown.stop
+      @touchstart.stop
       @click="emit('close-source')"
     >
-      <ArrowLeft />
+      <ArrowLeft aria-hidden="true" />
     </button>
     <ReaderSourceChromeContent
       :source-name="sourceName"
@@ -127,12 +149,36 @@ function setContentRef(value: Element | ComponentPublicInstance | null) {
       :title-text-style="titleTextStyle"
       :title-layer-style="titleLayerStyle"
       :main-layer-style="mainLayerStyle"
-      :main-hidden="!chromeInteractive || pullActive"
-      :toggle-active="toggleActive"
-      :toggle-label="toggleLabel"
-      :toggle-disabled="toggleDisabled"
-      @toggle-subscription="emit('toggle-subscription')"
+      :main-hidden="mainHidden"
     />
+    <div class="reader-source-bar__actions" :style="mainLayerStyle" :aria-hidden="mainHidden ? 'true' : undefined">
+      <button
+        class="reader-glass-button reader-source-refresh"
+        type="button"
+        :aria-label="sourceRefreshing ? '正在刷新来源' : '刷新来源'"
+        :title="sourceRefreshing ? '正在刷新来源' : '刷新来源'"
+        :aria-busy="sourceRefreshing ? 'true' : undefined"
+        :disabled="refreshDisabled"
+        :tabindex="mainHidden ? -1 : undefined"
+        @pointerdown.stop
+        @touchstart.stop
+        @click="refreshSource"
+      >
+        <RefreshCw :class="{ 'is-spinning': sourceRefreshing }" aria-hidden="true" />
+      </button>
+      <button
+        class="sources-button reader-source-toggle"
+        :class="{ 'sources-button--active': toggleActive }"
+        type="button"
+        :disabled="toggleDisabled"
+        :tabindex="mainHidden ? -1 : undefined"
+        @pointerdown.stop
+        @touchstart.stop
+        @click="emit('toggle-subscription')"
+      >
+        {{ toggleLabel }}
+      </button>
+    </div>
     <RefreshStatusLayer
       root-class="reader-source-refresh-layer"
       :hidden="!chromeInteractive || !pullActive"
@@ -142,7 +188,7 @@ function setContentRef(value: Element | ComponentPublicInstance | null) {
       :title="pullStatusText"
       :meta="pullStatusMeta"
     />
-  </TopChrome>
+  </header>
   <div
     :ref="setContentRef"
     class="reader-overlay__content reader-overlay__content--source"
@@ -150,6 +196,7 @@ function setContentRef(value: Element | ComponentPublicInstance | null) {
     @scroll.passive="(event) => emit('content-scroll', event)"
   >
     <ReaderSourceFeed
+      ref="sourceFeedRef"
       :reader-source="readerSource"
       :source-timeline-id="sourceTimelineId"
       :scroll-top="scrollTop"

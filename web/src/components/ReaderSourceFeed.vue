@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
+
 import type { FeedItem } from '@/api/feed'
 import type { FeedSourceKind, ReaderSource } from '@/composables/useReaderSession'
 import SubscriptionFeedView from '@/views/SubscriptionFeedView.vue'
@@ -38,11 +40,24 @@ const emit = defineEmits<{
   'top-pull-end': [shouldRefresh: boolean]
   'open-item': [item: FeedItem, sourceKind: FeedSourceKind, originRect?: DOMRect]
 }>()
+
+type SourceFeedViewExpose = {
+  refreshSource?: () => void
+  sourceRefreshing?: boolean
+}
+
+const viewRef = ref<SourceFeedViewExpose | null>(null)
+
+defineExpose({
+  refresh: () => viewRef.value?.refreshSource?.(),
+  refreshing: computed(() => Boolean(viewRef.value?.sourceRefreshing)),
+})
 </script>
 
 <template>
   <SubscriptionFeedView
     v-if="readerSource"
+    ref="viewRef"
     mode="source"
     :source-kind="readerSource.kind"
     :source-id="readerSource.id"

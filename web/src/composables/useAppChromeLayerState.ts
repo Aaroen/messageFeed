@@ -27,8 +27,6 @@ type AppChromeLayerStateOptions = {
   feedRefreshSettling: ReadableRef<boolean>
   feedTopPulling: ReadableRef<boolean>
   feedCornerHidden: ReadableRef<boolean>
-  detailHeaderVisible: ReadableRef<boolean>
-  headerDetailLayoutActive: ReadableRef<boolean>
 }
 
 export function useAppChromeLayerState(options: AppChromeLayerStateOptions) {
@@ -73,9 +71,6 @@ export function useAppChromeLayerState(options: AppChromeLayerStateOptions) {
       options.feedChromeSettling.value && !options.readerBackDragging.value,
     ),
   )
-  const detailHeaderLayerStyle = computed(() =>
-    chromeLayerMotion.layerStyle(options.detailHeaderVisible.value, options.topChromeProgress.value),
-  )
   const pageTitleLayerStyle = computed(() =>
     chromeLayerMotion.layerStyle(!options.pagePullActive.value, options.feedHeaderProgress.value),
   )
@@ -88,15 +83,11 @@ export function useAppChromeLayerState(options: AppChromeLayerStateOptions) {
       !options.feedChromeSettling.value &&
       !options.feedTopPulling.value,
   )
-  const headerClass = computed(() => ({
-    'app-header--detail': options.headerDetailLayoutActive.value,
-  }))
   const headerStyle = computed(() =>
     chromeLayerMotion.headerStyle({
       progress: options.feedHeaderProgress.value,
       headerHeight: options.feedHeaderHeight.value,
       refreshing: options.feedPullActive.value || options.pagePullActive.value,
-      elevated: options.headerDetailLayoutActive.value,
       inactive: headerInactive.value,
     }),
   )
@@ -117,10 +108,8 @@ export function useAppChromeLayerState(options: AppChromeLayerStateOptions) {
     sourcePullStatusStyle,
     sourcePullIconStyle,
     sourceHeaderStyle,
-    detailHeaderLayerStyle,
     pageTitleLayerStyle,
     sourceMainLayerStyle,
-    headerClass,
     headerStyle,
     navOpenButtonStyle,
   }

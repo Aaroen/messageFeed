@@ -14,13 +14,6 @@ const tabIcons = { subscriptions: BookOpen, recommendations: Compass, agent: Lay
 
 const props = withDefaults(
   defineProps<{
-    detailReaderOpen?: boolean
-    detailHeaderLayerStyle?: StyleValue
-    detailTitle?: string
-    detailHeaderTitleStyle?: StyleValue
-    detailHeaderPreviousTitle?: string
-    detailHeaderPreviousTextStyle?: StyleValue
-    detailHeaderCurrentTextStyle?: StyleValue
     chromeInteractive?: boolean
     isFeedRoute?: boolean
     feedTabs?: FeedTab[]
@@ -36,13 +29,6 @@ const props = withDefaults(
     pullStatusMeta?: string
   }>(),
   {
-    detailReaderOpen: false,
-    detailHeaderLayerStyle: undefined,
-    detailTitle: '',
-    detailHeaderTitleStyle: undefined,
-    detailHeaderPreviousTitle: '',
-    detailHeaderPreviousTextStyle: undefined,
-    detailHeaderCurrentTextStyle: undefined,
     chromeInteractive: true,
     isFeedRoute: false,
     feedTabs: () => [],
@@ -77,32 +63,12 @@ const resolvedTabLensStyle = computed<StyleValue>(() => {
 <template>
   <div class="app-header-feed-stack">
     <div
-      v-if="detailReaderOpen"
-      class="feed-header-layer feed-header-layer--detail"
-      :style="detailHeaderLayerStyle"
-      :aria-hidden="chromeInteractive ? undefined : 'true'"
-    >
-      <div v-if="detailTitle" class="detail-header-title" :style="detailHeaderTitleStyle">
-        <span
-          v-if="detailHeaderPreviousTitle"
-          class="detail-header-title__text detail-header-title__text--previous"
-          :style="detailHeaderPreviousTextStyle"
-          aria-hidden="true"
-        >
-          {{ detailHeaderPreviousTitle }}
-        </span>
-        <span class="detail-header-title__text" :style="detailHeaderCurrentTextStyle">
-          {{ detailTitle }}
-        </span>
-      </div>
-    </div>
-    <div
       v-if="isFeedRoute"
       class="feed-header-layer feed-header-layer--tabs"
       :style="feedTabsLayerStyle"
-      :aria-hidden="!chromeInteractive || detailReaderOpen || feedPullActive ? 'true' : undefined"
+      :aria-hidden="!chromeInteractive || feedPullActive ? 'true' : undefined"
     >
-      <button class="feed-header-brand" type="button" aria-label="MessageFeed 推荐" :tabindex="!chromeInteractive || detailReaderOpen || feedPullActive ? -1 : undefined" @pointerdown.stop @click="emit('navigate', '/recommendations')">
+      <button class="feed-header-brand" type="button" aria-label="MessageFeed 推荐" :tabindex="!chromeInteractive || feedPullActive ? -1 : undefined" @pointerdown.stop @click="emit('navigate', '/recommendations')">
         <LayoutGrid aria-hidden="true" /> MessageFeed
       </button>
       <div class="feed-tabs" role="tablist" aria-label="阅读视图">
@@ -115,7 +81,7 @@ const resolvedTabLensStyle = computed<StyleValue>(() => {
           type="button"
           role="tab"
           :aria-selected="effectiveActiveKey === tab.key"
-          :tabindex="!chromeInteractive || detailReaderOpen || feedPullActive ? -1 : undefined"
+          :tabindex="!chromeInteractive || feedPullActive ? -1 : undefined"
           @pointerdown.stop
           @click="emit('navigate', tab.path)"
         >
@@ -127,7 +93,7 @@ const resolvedTabLensStyle = computed<StyleValue>(() => {
     <RefreshStatusLayer
       v-if="isFeedRoute"
       root-class="feed-header-layer feed-header-layer--refresh"
-      :hidden="detailReaderOpen || !feedPullActive"
+      :hidden="!feedPullActive"
       :root-style="pullStatusStyle"
       :refreshing="pullRefreshing"
       :icon-style="pullIconStyle"

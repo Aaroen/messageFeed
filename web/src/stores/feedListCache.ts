@@ -116,5 +116,15 @@ export const useFeedListCacheStore = defineStore('feedListCache', {
       }
       return null
     },
+    updateItem(item: FeedItem) {
+      let changed = false
+      for (const entry of Object.values(this.entries)) {
+        const index = entry.items.findIndex((cached) => cached.id === item.id)
+        if (index < 0) continue
+        entry.items[index] = { ...item }
+        changed = true
+      }
+      if (changed) writePersistedEntries(this.entries)
+    },
   },
 })

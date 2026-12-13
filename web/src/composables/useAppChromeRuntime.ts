@@ -53,8 +53,6 @@ type AppChromeRuntimeOptions = {
     | 'feedHeaderReturnProgress'
     | 'feedHeaderHeight'
     | 'feedCornerHidden'
-    | 'detailHeaderVisible'
-    | 'headerDetailLayoutActive'
     | 'feedRefreshSettling'
     | 'feedTopPulling'
   > & {
@@ -151,8 +149,6 @@ export function useAppChromeRuntime(options: AppChromeRuntimeOptions) {
       feedRefreshSettling: feedRefreshCompletion.feedRefreshSettling,
       feedTopPulling: options.feedPull.topPulling,
       feedCornerHidden: feedChrome.feedCornerHidden,
-      detailHeaderVisible: feedChrome.detailHeaderVisible,
-      headerDetailLayoutActive: feedChrome.headerDetailLayoutActive,
     },
     mainClass: options.mainClass,
   })
@@ -173,7 +169,6 @@ export function useAppChromeRuntime(options: AppChromeRuntimeOptions) {
     mainStyle: feedChrome.mainStyle,
     feedContentStyle: feedChrome.feedContentStyle,
     pageContentStyle: feedChrome.pageContentStyle,
-    detailHeaderVisible: feedChrome.detailHeaderVisible,
     pullStatusText: options.feedPull.pullStatusText,
     pullStatusMeta: options.feedPull.pullStatusMeta,
     pullStatusStyle: chromeVisual.pullStatusStyle,
@@ -184,10 +179,8 @@ export function useAppChromeRuntime(options: AppChromeRuntimeOptions) {
     sourcePullStatusStyle: chromeVisual.sourcePullStatusStyle,
     sourcePullIconStyle: chromeVisual.sourcePullIconStyle,
     sourceHeaderStyle: chromeVisual.sourceHeaderStyle,
-    detailHeaderLayerStyle: chromeVisual.detailHeaderLayerStyle,
     pageTitleLayerStyle: chromeVisual.pageTitleLayerStyle,
     sourceMainLayerStyle: chromeVisual.sourceMainLayerStyle,
-    headerClass: chromeVisual.headerClass,
     headerStyle: chromeVisual.headerStyle,
     navOpenButtonStyle: chromeVisual.navOpenButtonStyle,
     mainClass: chromeVisual.mainClass,

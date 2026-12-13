@@ -1,6 +1,7 @@
 import { watch } from 'vue'
 
 import { useAppReaderSourceSubscription } from '@/composables/useAppReaderSourceSubscription'
+import { useItemStateActions } from '@/composables/useItemStateActions'
 import { useReaderStackState } from '@/composables/useReaderStackState'
 import { useFeedListCacheStore } from '@/stores/feedListCache'
 
@@ -29,6 +30,11 @@ export function useAppReaderStackRuntime() {
     onSubscriptionContentChanged: invalidateSubscriptionFeedCaches,
   })
 
+  const detailItemActions = useItemStateActions({
+    item: readerStackState.detailItem,
+    setItem: readerStackState.setDetailItemState,
+  })
+
   watch(
     () => readerStackState.sourceReaderVisible.value && !readerStackState.sourceReaderUnderDetail.value,
     (sourceInteractive) => {
@@ -41,6 +47,11 @@ export function useAppReaderStackRuntime() {
   return {
     ...readerStackState,
     ...sourceSubscriptionControls,
+    detailActionBusy: detailItemActions.busyKey,
+    detailActionError: detailItemActions.error,
+    toggleDetailRead: detailItemActions.toggleRead,
+    toggleDetailFavorite: detailItemActions.toggleFavorite,
+    toggleDetailHidden: detailItemActions.toggleHidden,
   }
 }
 

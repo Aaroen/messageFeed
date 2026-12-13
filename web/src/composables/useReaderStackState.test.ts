@@ -30,7 +30,6 @@ function openDetailPage(stack: ReturnType<typeof useReaderStackState>) {
     openedFromSourceReader: false,
     originRect: null,
     detailEntryDelay: 0,
-    headerSwapDelay: 0,
   })
   stack.beginReaderBackSwipeCandidateState('detail')
 }
@@ -144,8 +143,7 @@ describe('useReaderStackState 订阅源页右滑返回', () => {
       openedFromSourceReader: false,
       originRect: null,
       detailEntryDelay: 0,
-      headerSwapDelay: 0,
-    })
+      })
     stack.openSourceReaderState(readerSourceForItem(readerStackItem, 'subscriptions')!, {
       visible: true,
     })

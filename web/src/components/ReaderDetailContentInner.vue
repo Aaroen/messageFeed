@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import AppAlert from '@/components/AppAlert.vue'
-import FluidLoader from '@/components/FluidLoader.vue'
-import { inject, type ComponentPublicInstance, type StyleValue } from 'vue'
-import { useRouter } from 'vue-router'
-import { Sparkles } from '@lucide/vue'
-import { appAskAgentKey } from '@/composables/useAppNavigationActions'
+import { type ComponentPublicInstance, type StyleValue } from 'vue'
+import { ChevronRight } from '@lucide/vue'
 
 import type { FeedItem } from '@/api/feed'
+import AppAlert from '@/components/AppAlert.vue'
+import FluidLoader from '@/components/FluidLoader.vue'
 
 withDefaults(
   defineProps<{
@@ -18,7 +16,6 @@ withDefaults(
     inlineMetaStyle?: StyleValue
     inlineSourceStyle?: StyleValue
     frameStyle?: StyleValue
-    actionsStyle?: StyleValue
   }>(),
   {
     item: null,
@@ -29,25 +26,14 @@ withDefaults(
     inlineMetaStyle: undefined,
     inlineSourceStyle: undefined,
     frameStyle: undefined,
-    actionsStyle: undefined,
   },
 )
-
-const router = useRouter()
-const appAskAgent = inject(appAskAgentKey, undefined)
-
-function askAgent(itemID: number) {
-  if (appAskAgent) {
-    appAskAgent(itemID)
-    return
-  }
-  void router.push({ name: 'agent', query: { feed_item: String(itemID) } })
-}
 
 const emit = defineEmits<{
   (event: 'inline-source-ref', element: HTMLElement | null): void
   (event: 'frame-ref', element: HTMLIFrameElement | null): void
   (event: 'frame-load'): void
+  (event: 'open-source'): void
 }>()
 
 function domElement(value: Element | ComponentPublicInstance | null) {
@@ -68,13 +54,19 @@ function setFrameRef(value: Element | ComponentPublicInstance | null) {
   <AppAlert v-if="error" type="warning" show-icon :content="error" />
   <section v-if="item" class="reader-detail__surface">
     <div class="reader-detail__inline-meta" :style="inlineMetaStyle">
-      <span
+      <button
         :ref="setInlineSourceRef"
         class="reader-detail__inline-source"
         :style="inlineSourceStyle"
+        type="button"
+        :title="`查看来源：${item.source_name || '未知来源'}`"
+        @pointerdown.stop
+        @touchstart.stop
+        @click="emit('open-source')"
       >
-        {{ item.source_name || '未知来源' }}
-      </span>
+        <span>{{ item.source_name || '未知来源' }}</span>
+        <ChevronRight aria-hidden="true" />
+      </button>
       <span>{{ displayDate }}</span>
     </div>
     <iframe
@@ -86,10 +78,6 @@ function setFrameRef(value: Element | ComponentPublicInstance | null) {
       :srcdoc="srcdoc"
       @load="emit('frame-load')"
     />
-    <div class="reader-detail__actions" :style="actionsStyle">
-      <button class="reader-detail__ask-button" type="button" @click="askAgent(item.id)"><Sparkles aria-hidden="true" />问助理</button>
-      <a :href="item.url" target="_blank" rel="noreferrer">阅读原文</a>
-    </div>
   </section>
   <section v-else class="empty-surface">
     <FluidLoader v-if="loading" :size="68" />

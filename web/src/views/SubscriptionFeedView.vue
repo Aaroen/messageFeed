@@ -1243,6 +1243,12 @@ watch(
   },
   { immediate: true },
 )
+
+// 供订阅源覆层顶栏的刷新按钮复用列表自身的刷新链路
+defineExpose({
+  refreshSource: () => loadItems({ refresh: true, fromButton: true }),
+  sourceRefreshing: computed(() => buttonRefreshing.value || refreshing.value),
+})
 </script>
 
 <template>

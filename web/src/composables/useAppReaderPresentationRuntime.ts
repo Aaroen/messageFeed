@@ -1,5 +1,5 @@
 import { computed } from 'vue'
-import type { Ref, StyleValue } from 'vue'
+import type { Ref } from 'vue'
 
 import { useAppReaderDetailHeaderState } from '@/composables/useAppReaderDetailHeaderState'
 import { useAppReaderMorphVisibilityState } from '@/composables/useAppReaderMorphVisibilityState'
@@ -19,8 +19,6 @@ type AppReaderPresentationRuntimeOptions = {
     topChromeProgress: Ref<number>
     feedContentCollapsed: Ref<boolean>
     feedChromeSettling: Ref<boolean>
-    detailHeaderVisible: Ref<boolean>
-    detailHeaderLayerStyle: Ref<StyleValue>
   }
   theme: {
     darkTheme: Ref<boolean>
@@ -96,11 +94,6 @@ export function useAppReaderPresentationRuntime(options: AppReaderPresentationRu
     },
     detailText: {
       surfaceProgress: readerStack.detailSurfaceProgress,
-      sourceListTitleProgress: readerStack.detailSourceListTitleProgress,
-      headerFeedTitleProgress: readerStack.detailHeaderFeedTitleProgress,
-      feedHeaderReturnProgress: readerStack.detailFeedHeaderReturnProgress,
-      headerTitleSwapping: readerStack.detailHeaderTitleSwapping,
-      headerSwapProgress: readerStack.detailHeaderSwapProgress,
       sourceLabelOpacity: readerStack.sourceNameMorphLabelOpacity,
       sourceLabelBlur: readerStack.sourceNameMorphLabelBlur,
       readerBackDragging: readerStack.readerBackDragging,
@@ -154,19 +147,12 @@ export function useAppReaderPresentationRuntime(options: AppReaderPresentationRu
     detailMorphSummaryVisible: readerStack.detailMorphSummaryVisible,
   })
 
-  const readerDetailHeader = useAppReaderDetailHeaderState({
-    chromeVisible: readerStack.detailChromeVisible,
-    readerOpen: readerStack.detailReaderOpen,
-    visible: options.chrome.detailHeaderVisible,
-    layerStyle: options.chrome.detailHeaderLayerStyle,
-    item: readerStack.detailItem,
-    readerMotion,
-    previousTitle: readerStack.detailHeaderPreviousTitle,
-  })
-
   return {
     readerMotion,
     readerMorph,
-    readerDetailHeader,
+    readerDetailHeader: useAppReaderDetailHeaderState({
+      chromeVisible: readerStack.detailChromeVisible,
+      item: readerStack.detailItem,
+    }),
   }
 }

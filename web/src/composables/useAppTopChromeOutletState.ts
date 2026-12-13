@@ -1,14 +1,11 @@
 import { computed } from 'vue'
 import type { StyleValue } from 'vue'
 
-import type { AppReaderDetailHeaderState } from '@/composables/useAppReaderDetailHeaderState'
 import type { ChromePhase } from '@/composables/useChromeState'
 
 type ReadableRef<T> = {
   readonly value: T
 }
-
-type ClassValue = string | Record<string, boolean> | Array<string | Record<string, boolean>>
 
 type FeedTab = {
   key: string
@@ -20,10 +17,8 @@ type AppTopChromeOutletStateOptions = {
   phase: ReadableRef<ChromePhase>
   progress: ReadableRef<number>
   interactive: ReadableRef<boolean>
-  rootClass: ReadableRef<ClassValue>
   rootStyle: ReadableRef<StyleValue>
   isFeedRoute: ReadableRef<boolean>
-  readerDetailHeader: AppReaderDetailHeaderState
   feedTabs: FeedTab[]
   activeKey: () => string | symbol | null | undefined
   visualActiveKey?: ReadableRef<string | symbol | null>
@@ -50,18 +45,10 @@ export type AppTopChromeOutletState = {
     phase: ReadableRef<ChromePhase>
     progress: ReadableRef<number>
     interactive: ReadableRef<boolean>
-    rootClass: ReadableRef<ClassValue>
     rootStyle: ReadableRef<StyleValue>
   }
   feed: {
     active: ReadableRef<boolean>
-    detailReaderOpen: ReadableRef<boolean>
-    detailHeaderLayerStyle: ReadableRef<StyleValue>
-    detailTitle: ReadableRef<string>
-    detailHeaderTitleStyle: ReadableRef<StyleValue>
-    detailHeaderPreviousTitle: ReadableRef<string>
-    detailHeaderPreviousTextStyle: ReadableRef<StyleValue>
-    detailHeaderCurrentTextStyle: ReadableRef<StyleValue>
     isFeedRoute: ReadableRef<boolean>
     feedTabs: FeedTab[]
     activeKey: ReadableRef<string | symbol | null>
@@ -90,10 +77,6 @@ export type AppTopChromeOutletState = {
 export function useAppTopChromeOutletState(
   options: AppTopChromeOutletStateOptions,
 ): AppTopChromeOutletState {
-  const readerDetailHeader = options.readerDetailHeader
-  const feedHeaderActive = computed(
-    () => options.isFeedRoute.value || readerDetailHeader.chromeVisible.value,
-  )
   const activeKey = computed(() => options.activeKey() ?? null)
   const visualActiveKey = computed(() => options.visualActiveKey?.value ?? activeKey.value)
   const tabLensStyle = computed<StyleValue>(() => options.tabLensStyle?.value)
@@ -103,18 +86,10 @@ export function useAppTopChromeOutletState(
       phase: options.phase,
       progress: options.progress,
       interactive: options.interactive,
-      rootClass: options.rootClass,
       rootStyle: options.rootStyle,
     },
     feed: {
-      active: feedHeaderActive,
-      detailReaderOpen: readerDetailHeader.readerOpen,
-      detailHeaderLayerStyle: readerDetailHeader.layerStyle,
-      detailTitle: readerDetailHeader.title,
-      detailHeaderTitleStyle: readerDetailHeader.titleStyle,
-      detailHeaderPreviousTitle: readerDetailHeader.previousTitle,
-      detailHeaderPreviousTextStyle: readerDetailHeader.previousTextStyle,
-      detailHeaderCurrentTextStyle: readerDetailHeader.currentTextStyle,
+      active: options.isFeedRoute,
       isFeedRoute: options.isFeedRoute,
       feedTabs: options.feedTabs,
       activeKey,

@@ -68,4 +68,36 @@ describe('feedListCache persistence', () => {
     expect(store.get('recommendations:all')).toBeNull()
     expect(store.findItemByID(1)).toBeNull()
   })
+
+  it('条目状态变更回写到包含该条目的所有列表', () => {
+    const store = useFeedListCacheStore()
+    const shared = makeItem(5)
+    const other = makeItem(6)
+    store.set('subscriptions:all', {
+      items: [shared, other],
+      total: 2,
+      nextOffset: 2,
+      reachedEnd: true,
+      lastUpdatedAt: '10:00:00',
+      cachedAt: 2,
+    })
+    store.set('source:subscriptions:1:0', {
+      items: [{ ...shared }],
+      total: 1,
+      nextOffset: 1,
+      reachedEnd: true,
+      lastUpdatedAt: '10:00:00',
+      cachedAt: 1,
+    })
+
+    store.updateItem({ ...shared, is_read: true, is_favorite: true })
+
+    for (const key of ['subscriptions:all', 'source:subscriptions:1:0']) {
+      const entry = store.get(key)
+      const updated = entry?.items.find((item) => item.id === 5)
+      expect(updated?.is_read).toBe(true)
+      expect(updated?.is_favorite).toBe(true)
+    }
+    expect(store.findItemByID(6)?.is_read).toBe(false)
+  })
 })

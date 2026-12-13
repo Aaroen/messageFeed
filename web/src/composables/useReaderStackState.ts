@@ -11,7 +11,6 @@ import type {
 import { readerSourceForItem } from '@/composables/useReaderSession'
 import { clampProgress } from '@/composables/feedChromeMetrics'
 import { useMotionTimings } from '@/composables/useMotionTimings'
-import { useDetailHeaderTitleSwap } from '@/composables/useDetailHeaderTitleSwap'
 
 type RestoreParkedDetailOptions = {
   onDetailScrollTop?: (scrollTop: number) => void
@@ -50,7 +49,6 @@ type BeginOpenItemReaderStateOptions = {
 
 type OpenItemReaderTransitionOptions = BeginOpenItemReaderStateOptions & {
   detailEntryDelay: number
-  headerSwapDelay: number
   afterBegin?: () => void
   afterEntry?: () => void
 }
@@ -293,7 +291,6 @@ function updateStretchAnchor(anchorRef: { value: 'left' | 'right' | null }, stre
 export function useReaderStackState() {
   const motionTimings = useMotionTimings()
   const hiddenSourceCleanupDelay = motionTimings.hiddenSourceCleanupDelay
-  const detailHeaderSwapDelay = motionTimings.detailHeaderSwapDelay
   const morphingItemContentUnlockDelay = motionTimings.morphingItemContentUnlockDelay
   const readerMotionSettleDelay = motionTimings.readerMotionSettleDelay
 
@@ -308,7 +305,6 @@ export function useReaderStackState() {
   let detailEntrySecondFrame = 0
   let detailEntryTimerToken = 0
   let detailEntryFrameToken = 0
-  const detailHeaderTitleSwap = useDetailHeaderTitleSwap()
 
   const sourceReaderContentRef = ref<HTMLElement | null>(null)
   const detailContentRef = ref<HTMLElement | null>(null)
@@ -345,8 +341,6 @@ export function useReaderStackState() {
   const detailOpenedFromSourceReader = ref(false)
   const detailEntryProgress = ref(1)
   const detailEntrySettling = ref(false)
-  const detailHeaderPreviousTitle = detailHeaderTitleSwap.previousTitle
-  const detailHeaderSwapProgress = detailHeaderTitleSwap.progress
   const detailBackExitProgress = ref(0)
   const detailSourceExitProgress = ref(0)
   const detailReturningToFeed = ref(false)
@@ -502,17 +496,6 @@ export function useReaderStackState() {
       detailSourceExitProgress.value > 0.001
     )
   })
-  const detailHeaderTitleSwapping = computed(() =>
-    Boolean(detailHeaderPreviousTitle.value) && detailHeaderSwapProgress.value < 0.999,
-  )
-  const detailSourceListTitleProgress = computed(() =>
-    sourceReaderVisible.value && !detailReturningToFeed.value
-      ? clampProgress((1 - sourceNameMorphProgress.value) / 0.52)
-      : 0,
-  )
-  const detailHeaderFeedTitleProgress = computed(() =>
-    clampProgress((detailSurfaceProgress.value - 0.58) / 0.22),
-  )
   const sourceNameMorphLabelOpacity = computed(() => {
     const progress = sourceNameMorphProgress.value
     return sourceNameMorphActive.value ? clampProgress((0.2 - progress) / 0.2) : 1 - progress
@@ -698,7 +681,6 @@ export function useReaderStackState() {
     snapshot: ReaderSessionSnapshot,
     options: ApplyReaderStackSessionOptions = {},
   ) {
-    resetDetailHeaderTitleSwapState()
     const restoredDetailItem = snapshot.detailItem ? { ...snapshot.detailItem } : null
     const restoredDetailSourceKind = snapshot.detailSourceKind || 'subscriptions'
     const restoredReaderSource =
@@ -794,7 +776,6 @@ export function useReaderStackState() {
     }
 
     const restoredSnapshot = cloneParkedDetailSnapshot(snapshot)
-    resetDetailHeaderTitleSwapState()
     detailItem.value = restoredSnapshot.item
     detailError.value = ''
     detailLoading.value = false
@@ -1171,18 +1152,6 @@ export function useReaderStackState() {
     completeOpenItemReaderLoadState(options.item)
   }
 
-  function resetDetailHeaderTitleSwapState() {
-    detailHeaderTitleSwap.reset()
-  }
-
-  function clearDetailHeaderSwapTimer() {
-    detailHeaderTitleSwap.clearTimer()
-  }
-
-  function startDetailHeaderTitleSwapWithDelay(nextItem: FeedItem, delay = detailHeaderSwapDelay) {
-    detailHeaderTitleSwap.start(nextItem, detailItem.value, delay)
-  }
-
   function openItemReaderWithTransition(
     item: FeedItem,
     sourceKind: FeedSourceKind,
@@ -1190,7 +1159,6 @@ export function useReaderStackState() {
   ) {
     clearMorphingHeightUnlockTimer()
     clearHiddenSourceCleanupTimer()
-    startDetailHeaderTitleSwapWithDelay(item, options.headerSwapDelay)
     beginOpenItemReaderState(item, sourceKind, {
       openedFromSourceReader: options.openedFromSourceReader,
       originRect: options.originRect,
@@ -1321,7 +1289,6 @@ export function useReaderStackState() {
   function clearReaderStackTimers() {
     clearReaderMotionTimer()
     resetDetailEntryAnimationState()
-    resetDetailHeaderTitleSwapState()
     resetMorphingItemContentState()
     resetReaderBackSwipeDragState()
     detailOriginRect.value = null
@@ -1370,7 +1337,6 @@ export function useReaderStackState() {
     detailItem.value = null
     detailError.value = ''
     detailLoading.value = false
-    resetDetailHeaderTitleSwapState()
     detailOpenedFromSourceReader.value = false
     detailRestoringFromSourceReader.value = false
     detailScrollTop.value = 0
@@ -1399,7 +1365,6 @@ export function useReaderStackState() {
   }
 
   function closeItemReaderWithTransition() {
-    clearDetailHeaderSwapTimer()
     restoreMorphingItemContentWithDelay()
     return closeItemReaderState()
   }
@@ -2354,6 +2319,10 @@ export function useReaderStackState() {
     }
   }
 
+  function setDetailItemState(item: FeedItem) {
+    detailItem.value = item
+  }
+
   function setSourceCatalogEntryState(entry: SourceCatalogEntry | null) {
     sourceCatalogEntry.value = entry
   }
@@ -2404,8 +2373,6 @@ export function useReaderStackState() {
     detailOpenedFromSourceReader,
     detailEntryProgress,
     detailEntrySettling,
-    detailHeaderPreviousTitle,
-    detailHeaderSwapProgress,
     detailBackExitProgress,
     detailSourceExitProgress,
     detailReturningToFeed,
@@ -2445,9 +2412,6 @@ export function useReaderStackState() {
     sourceNameMorphVisible,
     detailMorphSummaryVisible,
     detailMorphTextVisible,
-    detailHeaderTitleSwapping,
-    detailSourceListTitleProgress,
-    detailHeaderFeedTitleProgress,
     sourceNameMorphLabelOpacity,
     sourceNameMorphLabelBlur,
     detailFeedHeaderReturnProgress,
@@ -2520,6 +2484,7 @@ export function useReaderStackState() {
     setSourceTimelinePreloadEnabledState,
     clearReaderStretchAnchorsIfIdle,
     setSourceCatalogEntryState,
+    setDetailItemState,
     setSourceSubscriptionState,
     setSourceSubscriptionLoadingState,
     setSourceNoticeState,

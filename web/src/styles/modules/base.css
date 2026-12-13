@@ -193,10 +193,6 @@ a:active,
   }
 }
 
-.nav-open-button--detail {
-  z-index: 150;
-}
-
 .nav-open-button:hover,
 .theme-icon-button:hover {
   background: var(--mf-tab-active-bg);

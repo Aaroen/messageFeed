@@ -5,6 +5,7 @@ import type { FeedItem } from '@/api/feed'
 import AppReaderStackContent from '@/components/AppReaderStackContent.vue'
 import type { ChromePhase } from '@/composables/useChromeState'
 import type { FeedSourceKind, ReaderSource } from '@/composables/useReaderSession'
+import type { ItemStateKey } from '@/composables/useItemStateActions'
 
 type SourceNotice = {
   type: 'running' | 'success' | 'warning'
@@ -81,6 +82,10 @@ const props = withDefaults(
     detailProgressStyle?: StyleValue
     detailProgressFillStyle?: StyleValue
     detailProgressThumbStyle?: StyleValue
+    detailChromeVisible?: boolean
+    detailCloseLabel?: string
+    detailActionBusy?: ItemStateKey | ''
+    detailActionError?: string
   }>(),
   {
     sourceMounted: false,
@@ -151,6 +156,10 @@ const props = withDefaults(
     detailProgressStyle: undefined,
     detailProgressFillStyle: undefined,
     detailProgressThumbStyle: undefined,
+    detailChromeVisible: false,
+    detailCloseLabel: '返回',
+    detailActionBusy: '',
+    detailActionError: '',
   },
 )
 
@@ -171,6 +180,11 @@ const emit = defineEmits<{
   (event: 'detail-progress-drag-start'): void
   (event: 'detail-progress-drag-end'): void
   (event: 'detail-progress-change', progress: number): void
+  (event: 'detail-close'): void
+  (event: 'detail-open-source'): void
+  (event: 'detail-toggle-read'): void
+  (event: 'detail-toggle-favorite'): void
+  (event: 'detail-toggle-hidden'): void
 }>()
 </script>
 
@@ -193,5 +207,10 @@ const emit = defineEmits<{
     @detail-progress-drag-start="emit('detail-progress-drag-start')"
     @detail-progress-drag-end="emit('detail-progress-drag-end')"
     @detail-progress-change="(progress) => emit('detail-progress-change', progress)"
+    @detail-close="emit('detail-close')"
+    @detail-open-source="emit('detail-open-source')"
+    @detail-toggle-read="emit('detail-toggle-read')"
+    @detail-toggle-favorite="emit('detail-toggle-favorite')"
+    @detail-toggle-hidden="emit('detail-toggle-hidden')"
   />
 </template>
