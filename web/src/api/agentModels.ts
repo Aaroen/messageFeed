@@ -27,10 +27,51 @@ export async function listAssistantModels(guest = false) {
   return response.data.data
 }
 
-export async function getModelReasoningLevels(model: AgentModel, guest: boolean, signal: AbortSignal) {
-  const route = guest ? '/api/v1/public/agent/models/reasoning-levels' : '/api/v1/agent/models/reasoning-levels'
-  const response = await apiClient.get<{ data: string[] }>(route, { params: { config_id: model.config_id, model: model.model }, signal })
-  return response.data.data
+const reasoningLevelsCache = new Map<string, string[]>()
+const reasoningLevelsInFlight = new Map<string, Promise<string[]>>()
+
+export function reasoningLevelsCacheKey(model: Pick<AgentModel, 'config_id' | 'model'>, guest: boolean) {
+  return `${guest ? 'guest' : 'auth'}:${modelSelectionKey(model)}`
+}
+
+export function getCachedModelReasoningLevels(model: Pick<AgentModel, 'config_id' | 'model'>, guest: boolean) {
+  return reasoningLevelsCache.get(reasoningLevelsCacheKey(model, guest))
+}
+
+export async function getModelReasoningLevels(model: AgentModel, guest: boolean, signal?: AbortSignal) {
+  const key = reasoningLevelsCacheKey(model, guest)
+  const cached = reasoningLevelsCache.get(key)
+  if (cached) return cached
+  let pending = reasoningLevelsInFlight.get(key)
+  if (!pending) {
+    const route = guest ? '/api/v1/public/agent/models/reasoning-levels' : '/api/v1/agent/models/reasoning-levels'
+    pending = apiClient
+      .get<{ data: string[] }>(route, { params: { config_id: model.config_id, model: model.model } })
+      .then((response) => {
+        reasoningLevelsCache.set(key, response.data.data)
+        return response.data.data
+      })
+      .finally(() => {
+        reasoningLevelsInFlight.delete(key)
+      })
+    reasoningLevelsInFlight.set(key, pending)
+  }
+  if (!signal) return pending
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+  return await new Promise<string[]>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    pending!.then(
+      (data) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(data)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      },
+    )
+  })
 }
 
 export async function discoverProviderModels(configID: number) {

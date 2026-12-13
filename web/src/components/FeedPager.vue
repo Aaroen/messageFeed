@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, type StyleValue } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type StyleValue } from 'vue'
 import { useRoute } from 'vue-router'
 
 import type { FeedItem } from '@/api/feed'
@@ -56,8 +56,23 @@ const subscriptionsActive = computed(() => props.activeKey === 'subscriptions' &
 const recommendationsActive = computed(() => props.activeKey === 'recommendations' && readerClosed.value)
 const agentActive = computed(() => props.activeKey === 'agent' && readerClosed.value)
 const agentVisited = ref(false)
-const workspaceMounted = computed(() => agentVisited.value && (conversationMode.value || !agentActive.value))
+const agentPreloaded = ref(false)
+let agentPreloadTimer = 0
+const workspaceMounted = computed(() => (agentVisited.value || agentPreloaded.value) && (conversationMode.value || !agentActive.value))
 watch(agentActive, (active) => { if (active) agentVisited.value = true }, { immediate: true })
+onMounted(() => {
+  if (agentVisited.value) return
+  agentPreloadTimer = window.setTimeout(() => {
+    agentPreloadTimer = 0
+    agentPreloaded.value = true
+  }, 120)
+})
+onBeforeUnmount(() => {
+  if (agentPreloadTimer) {
+    window.clearTimeout(agentPreloadTimer)
+    agentPreloadTimer = 0
+  }
+})
 
 function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?: DOMRect) {
   emit('open-item', item, sourceKind, originRect)

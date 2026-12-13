@@ -611,9 +611,16 @@ async function loadWorkspaceData() {
   const routeSession = Number(route.query.session ?? 0)
   const explicitSession = Number.isSafeInteger(routeSession) && routeSession > 0 ? routeSession : 0
   const sessionsReady = store.loadSessions()
-  if (explicitSession) void loadSession(explicitSession)
-  else void sessionsReady.then(() => loadSession(currentRouteSession()))
-  await Promise.all([sessionsReady, store.loadModels(), loadAttachedFeedItem()])
+  const initialSessionPromise = explicitSession
+    ? loadSession(explicitSession)
+    : sessionsReady.then(() => loadSession(currentRouteSession()))
+  void sessionsReady.then(() => {
+    const activeID = explicitSession || currentRouteSession()
+    for (const session of store.sessions.slice(0, 6)) {
+      if (session.id && session.id !== activeID) store.prefetchSession(session.id)
+    }
+  })
+  await Promise.all([sessionsReady, initialSessionPromise, store.loadModels(), loadAttachedFeedItem()])
 }
 
 function refreshWorkspaceOnReturn() {
@@ -632,11 +639,13 @@ async function bootstrap() {
     return
   }
   try {
-    authenticated.value = (await getCurrentAuth()).authenticated
+    authenticated.value = (await getCurrentAuth({ silent: !props.active })).authenticated
     authLoaded.value = true
     if (!authenticated.value) return
     await loadWorkspaceData()
-  } catch (cause) { store.error = formatAPIError(cause) }
+  } catch (cause) {
+    if (props.active) store.error = formatAPIError(cause)
+  }
 }
 
 watch(() => props.active, (active) => {
@@ -757,7 +766,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
       <div v-if="store.reconnecting" class="assistant-reconnect" role="status">连接中断，正在尝试恢复实时对话…</div>
       <div v-if="store.error" class="assistant-error" role="alert"><span>{{ assistantErrorMessage(store.error) }}</span><div class="assistant-error-actions"><button type="button" class="assistant-retry-stream" @click="store.reconnectStream()">重连</button><button class="assistant-icon-button" type="button" aria-label="关闭错误提示" @click="store.error = ''"><X /></button></div></div>
       <div ref="messageList" class="assistant-message-list" :class="{ 'assistant-message-list--loading': store.loading && !turns.length }" aria-label="对话消息" @scroll.passive="handleScroll">
-        <AgentLoadingState v-if="store.loading && !turns.length" title="正在读取对话" subtitle="载入最近的对话内容与执行记录" />
+        <AgentLoadingState v-if="(store.loading || !store.sessionsLoaded) && !turns.length" title="正在读取对话" subtitle="载入最近的对话内容与执行记录" />
         <div v-else-if="!turns.length && !store.pendingMessage" class="assistant-welcome">
           <span class="assistant-welcome-symbol"><Code2 /></span>
           <h1>有什么需要处理？</h1>
@@ -844,7 +853,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
             <button v-else type="submit" class="assistant-send-button" :disabled="(!draft.trim() && !attachedImages.length) || store.sending || !store.selectedModel" aria-label="发送消息"><ArrowUp /></button>
           </template>
         </AgentComposer>
-        <p v-if="!store.models.length" class="assistant-composer-hint"><router-link :to="{ name: 'settings-model' }">前往设置启用模型</router-link></p>
+        <p v-if="store.modelsLoaded && !store.models.length" class="assistant-composer-hint"><router-link :to="{ name: 'settings-model' }">前往设置启用模型</router-link></p>
       </div>
   </AgentWorkspaceShell>
 
@@ -883,7 +892,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-icon-button:disabled { opacity: .45; cursor: default; }
 .assistant-detail-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: var(--mf-text-muted); font-size: 12px; cursor: pointer; white-space: nowrap; }
 .assistant-detail-toggle:hover { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); }
-.assistant-message-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 28px 124px; }
+.assistant-message-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: calc(var(--feed-header-height, 56px) + 14px) 28px 124px; }
 .assistant-message-list--loading { display: flex; flex-direction: column; justify-content: center; }
 .assistant-message-column { width: min(100%, 712px); margin: 0 auto; }
 .assistant-turn { margin-bottom: 30px; }

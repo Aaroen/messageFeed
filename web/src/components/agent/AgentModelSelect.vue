@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
 import { Brain, Check, ChevronDown, X, Zap } from '@lucide/vue'
-import { getModelReasoningLevels, modelSelectionKey, type AgentModel, type AgentModelIcon } from '@/api/agentModels'
+import { getCachedModelReasoningLevels, getModelReasoningLevels, modelSelectionKey, type AgentModel, type AgentModelIcon } from '@/api/agentModels'
 import AgentEffortSlider from './AgentEffortSlider.vue'
 
 const props = defineProps<{ models: AgentModel[]; disabled?: boolean; guest?: boolean }>()
@@ -10,31 +10,66 @@ const effort = defineModel<string>('effort', { required: true })
 const open = defineModel<boolean>('open', { default: false })
 const id = useId()
 const dialog = ref<HTMLDialogElement | null>(null)
-const levels = ref<string[]>([])
-const levelsLoading = ref(false)
-const levelsUnavailable = ref(false)
+const levelsMap = ref<Record<string, string[]>>({})
+const loadingMap = ref<Record<string, boolean>>({})
+const unavailableMap = ref<Record<string, boolean>>({})
 const icons: Record<AgentModelIcon, typeof Zap> = { '': Zap, lightning: Zap, brain: Brain }
 const labels: Record<string, string> = { off: '关闭', none: '关闭', minimal: '极低', low: '低', medium: '中等', high: '高', xhigh: '极高', max: '最高' }
 const selected = computed(() => props.models.find((model) => modelSelectionKey(model) === modelValue.value))
+const selectedKey = computed(() => selected.value ? modelSelectionKey(selected.value) : '')
 const selectedName = computed(() => selected.value ? selected.value.display_name || selected.value.model : '')
 const effortLabel = computed(() => effort.value ? labels[effort.value] || effort.value : '')
+const levels = computed(() => (selectedKey.value ? levelsMap.value[selectedKey.value] || [] : []))
+const levelsLoading = computed(() => (selectedKey.value ? Boolean(loadingMap.value[selectedKey.value]) : false))
+const levelsUnavailable = computed(() => (selectedKey.value ? Boolean(unavailableMap.value[selectedKey.value]) : false))
 const effortOptions = computed(() => ['', ...levels.value])
 
-watch(selected, async (model, _previous, onCleanup) => {
-  levels.value = []
-  effort.value = ''
-  levelsUnavailable.value = false
-  levelsLoading.value = Boolean(model)
-  if (!model) return
-  const request = new AbortController()
-  onCleanup(() => request.abort())
-  try {
-    const result = await getModelReasoningLevels(model, Boolean(props.guest), request.signal)
-    if (!request.signal.aborted) levels.value = result
-  } catch {
-    if (!request.signal.aborted) levelsUnavailable.value = true
-  } finally {
-    if (!request.signal.aborted) levelsLoading.value = false
+function loadModelLevels(model: AgentModel) {
+  const key = modelSelectionKey(model)
+  const guest = Boolean(props.guest)
+  const cached = getCachedModelReasoningLevels(model, guest)
+  if (cached) {
+    levelsMap.value = { ...levelsMap.value, [key]: cached }
+    loadingMap.value = { ...loadingMap.value, [key]: false }
+    unavailableMap.value = { ...unavailableMap.value, [key]: false }
+    return
+  }
+  if (loadingMap.value[key]) return
+  loadingMap.value = { ...loadingMap.value, [key]: true }
+  unavailableMap.value = { ...unavailableMap.value, [key]: false }
+  void getModelReasoningLevels(model, guest)
+    .then((result) => {
+      levelsMap.value = { ...levelsMap.value, [key]: result }
+      unavailableMap.value = { ...unavailableMap.value, [key]: false }
+    })
+    .catch(() => {
+      unavailableMap.value = { ...unavailableMap.value, [key]: true }
+    })
+    .finally(() => {
+      loadingMap.value = { ...loadingMap.value, [key]: false }
+    })
+}
+
+function loadAllModelLevels() {
+  for (const model of props.models) {
+    loadModelLevels(model)
+  }
+}
+
+watch(
+  () => props.models,
+  (models) => {
+    if (models.length) loadAllModelLevels()
+  },
+  { immediate: true },
+)
+
+watch(selected, (model, previous) => {
+  if (previous && model !== previous) {
+    effort.value = ''
+  }
+  if (model) {
+    loadModelLevels(model)
   }
 }, { immediate: true })
 
@@ -42,6 +77,7 @@ watch(() => props.disabled, (disabled) => { if (disabled) dialog.value?.close() 
 
 function show() {
   if (props.disabled || !props.models.length) return
+  loadAllModelLevels()
   dialog.value!.showModal()
   open.value = true
 }

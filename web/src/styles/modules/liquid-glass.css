@@ -337,6 +337,32 @@ body[data-theme='dark'] .feed-tab--active {
   .assistant-shell-float-sessions-compact {
     display: none !important;
   }
+
+  /* Full-bleed desktop Agent canvas so messages scroll underneath the floating Liquid Glass oval pill */
+  .app-content.app-content--feed:has(.feed-stage--assistant) {
+    padding-top: 0 !important;
+    scroll-padding-top: var(--feed-header-height, 56px);
+  }
+
+  .app-main--feed:has(.feed-stage--assistant) .feed-header-brand {
+    display: none !important;
+  }
+
+  .app-main--feed:has(.feed-stage--assistant) .assistant-shell-sessions .assistant-shell-sidebar-header {
+    padding-top: calc(var(--feed-header-height, 56px) + 8px);
+  }
+
+  .app-main--feed:has(.feed-stage--assistant) .assistant-shell-float {
+    top: 11px;
+  }
+
+  .app-main--feed > .app-header:not(.app-header--detail) {
+    pointer-events: none;
+  }
+
+  .app-main--feed > .app-header:not(.app-header--detail) .app-header-slot--feed {
+    pointer-events: auto;
+  }
 }
 
 /* Unified floating oval header + 4-layer progressive top blur across Subscriptions, Recommendations, and Agent (dual platform) */
@@ -365,7 +391,7 @@ body[data-theme='dark'] .app-main--feed > .app-header:not(.app-header--detail) {
   display: block;
   height: calc(env(safe-area-inset-top, 0px) + 74px);
   pointer-events: none;
-  background: linear-gradient(to bottom, color-mix(in oklab, var(--mf-page) 42%, transparent) 0%, transparent 100%);
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--mf-surface) 30%, transparent) 0%, transparent 100%);
 }
 
 .app-header-progressive-blur span {

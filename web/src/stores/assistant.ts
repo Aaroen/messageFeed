@@ -21,6 +21,7 @@ export const useAssistantStore = defineStore('assistant', () => {
   const workspaces = ref<Record<number, AgentWorkspace>>({})
   const loading = ref(false)
   const sessionsLoaded = ref(false)
+  const modelsLoaded = ref(false)
   const sending = ref(false)
   const reconnecting = ref(false)
   const error = ref('')
@@ -60,6 +61,7 @@ export const useAssistantStore = defineStore('assistant', () => {
 
   async function loadModels() {
     models.value = await listAssistantModels()
+    modelsLoaded.value = true
     const preferred = selectedModelKey.value || localStorage.getItem('mf-assistant-selected-model') || ''
     if (models.value.some((model) => modelSelectionKey(model) === preferred)) selectedModelKey.value = preferred
     else if (preferred) selectedModelKey.value = ''
@@ -342,5 +344,6 @@ export const useAssistantStore = defineStore('assistant', () => {
     await refreshWorkspace(id, selectionVersion)
   }
 
-  return { sessions, sessionID, workspace, loading, sessionsLoaded, sending, reconnecting, error, active, pendingMessage, pendingImages, models, selectedModelKey, selectedModel, webSearchMode, setWebSearchMode, loadModels, loadSessions, selectSession, prefetchSession, pauseStream, resumeStream, send, reconnectStream, renameSession, deleteSession, clearContext, loadOlder, reset }
+  return { sessions, sessionID, workspace, loading, sessionsLoaded,
+    modelsLoaded, sending, reconnecting, error, active, pendingMessage, pendingImages, models, selectedModelKey, selectedModel, webSearchMode, setWebSearchMode, loadModels, loadSessions, selectSession, prefetchSession, pauseStream, resumeStream, send, reconnectStream, renameSession, deleteSession, clearContext, loadOlder, reset }
 })
