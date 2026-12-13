@@ -499,6 +499,13 @@ body[data-theme='dark'] .feed-tab--active {
   display: none;
 }
 
+/* Non-Agent views (Subscriptions / Recommendations): blur only inside the floating oval pill, never outside */
+.app-main--feed:not(:has(.feed-stage--assistant)):not(.app-main--agent-mobile)
+  > .app-header:not(.app-header--detail)
+  .app-header-progressive-blur {
+  display: none !important;
+}
+
 .app-main--feed > .app-header:not(.app-header--detail),
 body[data-theme='dark'] .app-main--feed > .app-header:not(.app-header--detail) {
   overflow: visible;
@@ -509,20 +516,6 @@ body[data-theme='dark'] .app-main--feed > .app-header:not(.app-header--detail) {
 
 .app-main--feed > .app-header:not(.app-header--detail)::before {
   display: none !important;
-}
-
-@media (max-width: 799px) {
-  .app-main--feed:not(.app-main--agent-mobile) > .app-header:not(.app-header--detail) .app-header-progressive-blur {
-    position: fixed;
-    top: 0;
-    right: 0;
-    left: 0;
-    z-index: -1;
-    display: block;
-    height: calc(env(safe-area-inset-top, 0px) + 74px);
-    pointer-events: none;
-    background: linear-gradient(to bottom, color-mix(in oklab, var(--mf-surface) 30%, transparent) 0%, transparent 100%);
-  }
 }
 
 .app-header-progressive-blur span {
