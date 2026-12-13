@@ -38,13 +38,19 @@ describe('useFeedPagerTransition resolveDragCommitPath', () => {
   it('rolls back a slow drag that stays under the switch distance', () => {
     const pager = createPager()
     lockHorizontalSwipe(pager)
-    expect(pager.resolveDragCommitPath(-80, true, switchDistance, { velocityX: 0 })).toBeNull()
+    expect(pager.resolveDragCommitPath(-70, true, switchDistance, { velocityX: 0 })).toBeNull()
   })
 
   it('commits a flick when velocity and delta share a direction', () => {
     const pager = createPager()
     lockHorizontalSwipe(pager)
     expect(pager.resolveDragCommitPath(-40, true, switchDistance, { velocityX: -0.5 })).toBe('/agent')
+  })
+
+  it('commits a light 0.15 px/ms flick', () => {
+    const pager = createPager()
+    lockHorizontalSwipe(pager)
+    expect(pager.resolveDragCommitPath(-20, true, switchDistance, { velocityX: -0.15 })).toBe('/agent')
   })
 
   it('commits a one third screen drag finished with a flick', () => {
@@ -62,37 +68,37 @@ describe('useFeedPagerTransition resolveDragCommitPath', () => {
   it('projects a short fast flick past half the stage width', () => {
     const pager = createPager()
     lockHorizontalSwipe(pager)
-    expect(pager.resolveDragCommitPath(-15, true, switchDistance, { velocityX: -1.2 })).toBe('/agent')
+    expect(pager.resolveDragCommitPath(-10, true, switchDistance, { velocityX: -1.2 })).toBe('/agent')
   })
 
   it('rolls back a short flick whose projection stays under half the stage width', () => {
     const pager = createPager()
     lockHorizontalSwipe(pager)
-    expect(pager.resolveDragCommitPath(-15, true, switchDistance, { velocityX: -0.4 })).toBeNull()
+    expect(pager.resolveDragCommitPath(-10, true, switchDistance, { velocityX: -0.4 })).toBeNull()
   })
 
   it('accepts an explicit stage width for the projection threshold', () => {
     const pager = createPager()
     lockHorizontalSwipe(pager)
     expect(
-      pager.resolveDragCommitPath(-55, true, 300, { velocityX: -0.3, stageWidth: 200 }),
+      pager.resolveDragCommitPath(-10, true, 300, { velocityX: -0.3, stageWidth: 200 }),
     ).toBe('/agent')
   })
 })
 
 describe('useFeedPagerTransition settle duration', () => {
-  it('clamps the computed duration between 140ms and 240ms', () => {
-    expect(resolveSwipeSettleDuration(0, 0)).toBe(140)
-    expect(resolveSwipeSettleDuration(400, 0)).toBe(240)
+  it('clamps the computed duration between 130ms and 220ms', () => {
+    expect(resolveSwipeSettleDuration(0, 0)).toBe(130)
+    expect(resolveSwipeSettleDuration(400, 0)).toBe(220)
     expect(resolveSwipeSettleDuration(390, 2)).toBe(195)
-    expect(resolveSwipeSettleDuration(390, 10)).toBe(140)
+    expect(resolveSwipeSettleDuration(390, 10)).toBe(130)
     for (const sample of [
       resolveSwipeSettleDuration(10, 0),
       resolveSwipeSettleDuration(120, 0.8),
       resolveSwipeSettleDuration(300, 2),
     ]) {
-      expect(sample).toBeGreaterThanOrEqual(140)
-      expect(sample).toBeLessThanOrEqual(240)
+      expect(sample).toBeGreaterThanOrEqual(130)
+      expect(sample).toBeLessThanOrEqual(220)
     }
   })
 
@@ -102,11 +108,11 @@ describe('useFeedPagerTransition settle duration', () => {
     pager.resolveDragCommitPath(-130, true, switchDistance, { velocityX: -2 })
     const result = pager.finishSwipeResult('/agent')
     expect(result.committed).toBe(true)
-    expect(pager.trackStyle.value.transition).toBe('transform 195ms cubic-bezier(0.22, 1, 0.36, 1)')
+    expect(pager.trackStyle.value.transition).toBe('transform 195ms cubic-bezier(0.25, 1, 0.5, 1)')
 
     pager.beginProgrammaticNavigation()
     expect(pager.trackStyle.value.transition).toBe(
-      'transform var(--motion-normal) cubic-bezier(0.22, 1, 0.36, 1)',
+      'transform var(--motion-normal) cubic-bezier(0.25, 1, 0.5, 1)',
     )
   })
 })

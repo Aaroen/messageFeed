@@ -275,11 +275,12 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
     }
 
     if (options.viewSwipeCandidateActive.value && !options.viewSwipeActive.value) {
-      if (Math.abs(deltaY) > 12 && Math.abs(deltaY) >= Math.abs(deltaX) * 0.85) {
+      if (Math.abs(deltaY) > 16 && Math.abs(deltaY) > Math.abs(deltaX) * 1.15) {
         options.feedPagerTransition.cancelViewSwipeCandidate()
       } else if (viewHorizontal) {
         const dragStart = options.feedPagerTransition.tryBeginDrag(deltaX)
         if (dragStart.started) {
+          preventDefaultIfCancelable(event)
           options.navigationGesture.cancelCandidates()
           options.showTopChromeForViewSwipe()
           options.beginViewSwipeTransition(deltaX)

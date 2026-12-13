@@ -24,6 +24,7 @@ type FeedViewSwipeFinishResult = {
     isBlocked: boolean
   }
   startedWithHiddenChrome: boolean
+  settleDurationMS: number
 }
 
 type FeedViewSwipeControllerOptions<TSurface extends string> = {
@@ -80,13 +81,14 @@ export function useFeedViewSwipeController<TSurface extends string>(
       })
     }
 
-    const settleDelay = options.resolveDelay(options.motionNormalDuration)
+    const settleDuration = result.settleDurationMS ?? options.motionNormalDuration
+    const settleDelay = options.resolveDelay(settleDuration)
     if (nextPath && result.committed) {
       options.settleFinishedSwipe(settleDelay, () => options.pushRoute(nextPath))
     } else {
       options.settleFinishedSwipe(settleDelay)
     }
-    scheduleSwipeTransitionReset(options.motionNormalDuration)
+    scheduleSwipeTransitionReset(settleDuration)
   }
 
   function showTopChromeForViewSwipe() {

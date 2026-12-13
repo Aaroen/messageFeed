@@ -5,14 +5,14 @@ import { useAppTouchGestureHandlers } from '@/composables/useAppTouchGestureHand
 import { useFeedPagerTransition } from '@/composables/useFeedPagerTransition'
 import { useGestureDirection } from '@/composables/useGestureDirection'
 
-function touchEvent(clientX: number, clientY: number, timeStamp: number) {
+function touchEvent(clientX: number, clientY: number, timeStamp: number, preventDefault: () => void = () => undefined) {
   const touch = { clientX, clientY }
   return {
     touches: [touch],
     changedTouches: [touch],
     cancelable: true,
     timeStamp,
-    preventDefault: () => undefined,
+    preventDefault,
   } as unknown as TouchEvent
 }
 
@@ -140,5 +140,24 @@ describe('useAppTouchGestureHandlers view swipe axis lock', () => {
     handlers.handleTouchEnd(touchEvent(270, 300, 55))
 
     expect(finishViewSwipe).toHaveBeenCalledWith('/agent')
+  })
+
+  it('prevents the native scroll on the frame the swipe activates', () => {
+    const { handlers } = setup()
+
+    handlers.handleTouchStart(touchEvent(300, 300, 0))
+    const preventDefault = vi.fn()
+    handlers.handleTouchMove(touchEvent(280, 300, 20, preventDefault))
+
+    expect(preventDefault).toHaveBeenCalled()
+  })
+
+  it('keeps an angled fast flick alive instead of cancelling it as vertical', () => {
+    const { handlers, pager } = setup()
+
+    handlers.handleTouchStart(touchEvent(300, 300, 0))
+    handlers.handleTouchMove(touchEvent(280, 318, 20))
+
+    expect(pager.viewSwipeActive.value).toBe(true)
   })
 })
