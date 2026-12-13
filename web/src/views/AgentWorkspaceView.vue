@@ -39,8 +39,6 @@ const messageList = ref<HTMLElement | null>(null)
 const composer = ref<InstanceType<typeof AgentComposer> | null>(null)
 const stopping = ref(false)
 const loadingOlder = ref(false)
-const workspaceRefreshTTLMS = 5 * 60 * 1000
-let lastWorkspaceSyncAt = 0
 const { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollTop, saveScrollPosition, savedScrollPosition, restoreScrollPosition } = useAgentScroll(messageList, { isActive: () => props.active })
 const mobileViewport = window.matchMedia('(max-width: 799px)')
 const keyboardOpen = ref(false)
@@ -457,7 +455,6 @@ function detachWindowListeners() {
 }
 
 async function loadWorkspaceData() {
-  lastWorkspaceSyncAt = Date.now()
   const routeSession = Number(route.query.session ?? 0)
   const explicitSession = Number.isSafeInteger(routeSession) && routeSession > 0 ? routeSession : 0
   const sessionsReady = store.loadSessions()
@@ -475,8 +472,7 @@ async function loadWorkspaceData() {
 
 function refreshWorkspaceOnReturn() {
   if (!authLoaded.value || !authenticated.value || store.sending) return
-  if (store.sessionsLoaded && store.workspace && Date.now() - lastWorkspaceSyncAt <= workspaceRefreshTTLMS) return
-  lastWorkspaceSyncAt = Date.now()
+  if (store.sessionsLoaded && store.workspace) return
   void store.loadSessions().catch((cause) => { store.error = formatAPIError(cause) })
   if (!store.active && store.sessionID) void store.selectSession(store.sessionID)
 }

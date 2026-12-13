@@ -717,9 +717,14 @@ onMounted(() => {
   void refreshNavigationAuth()
 })
 
+const feedTabKeys = new Set(['subscriptions', 'recommendations', 'agent'])
+
 watch(
   () => route.name,
-  () => {
+  (name, previousName) => {
+    if (feedTabKeys.has(String(name)) && feedTabKeys.has(String(previousName))) {
+      return
+    }
     void refreshNavigationAuth()
   },
 )
@@ -1377,7 +1382,8 @@ const {
   setAgentHeaderHidden,
   triggerAgentToggleSessions,
 } = useAgentTopBarBridge()
-const agentRouteActive = computed(() => feedVisualActiveKey.value === 'agent' && isFeedRoute.value)
+// 依据已落地的路由判定助理页，横滑过程中不切换主导航布局的类名
+const agentRouteActive = computed(() => activeTopTabKey.value === 'agent')
 
 function handleTopTabNavigate(path: string) {
   if (

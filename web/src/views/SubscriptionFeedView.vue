@@ -937,13 +937,20 @@ function notifyTopPullStart() {
 }
 
 function resetTransientLoadState(
-  options: { clearList?: boolean; clearNotice?: boolean; pullOwnerViewKey?: string } = {},
+  options: {
+    clearList?: boolean
+    clearNotice?: boolean
+    pullOwnerViewKey?: string
+    keepLoadRequests?: boolean
+  } = {},
 ) {
   notifyTopPullEndIfStarted()
-  invalidateLoadRequests()
-  loading.value = false
-  loadingMore.value = false
-  buttonRefreshing.value = false
+  if (!options.keepLoadRequests) {
+    invalidateLoadRequests()
+    loading.value = false
+    loadingMore.value = false
+    buttonRefreshing.value = false
+  }
   error.value = ''
   pullRefresh.reset()
   refreshLayoutFreeze.release()
@@ -1131,19 +1138,25 @@ watch(
   () => props.active,
   (active) => {
     if (!active) {
-      resetTransientLoadState({ clearNotice: true })
+      // 主三列切走时保留进行中的加载与预加载，只清理瞬态交互状态
+      resetTransientLoadState({ clearNotice: true, keepLoadRequests: isMainFeed.value })
       return
     }
-    const restored = hasItems.value ? feedListCache.get(viewKey.value) : restoreItemsFromCache()
+    if (!hasItems.value) {
+      restoreItemsFromCache()
+    }
     if (!hasItems.value && !loading.value) {
       void loadItems()
+      return
+    }
+    if (isMainFeed.value) {
       return
     }
     if (shouldRefreshVisibleSource.value) {
       void loadItems({ background: true })
       return
     }
-    if (shouldRefreshCache(restored)) {
+    if (shouldRefreshCache(feedListCache.get(viewKey.value))) {
       void loadItems({ refresh: true, background: true })
     }
   },

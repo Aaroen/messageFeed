@@ -555,8 +555,10 @@ body[data-theme='dark'] .feed-tab--active {
     overflow: visible;
   }
 
-  /* 停放的列表页与助理页收紧为一屏，避免撑高文档滚动高度 */
+  /* 停放的列表页与助理页收紧为一屏，并贴齐当前视口顶部，避免横滑时先露出空白 */
   .app-main--feed:not(.app-main--agent-mobile) .feed-pane[aria-hidden='true'] {
+    position: sticky;
+    top: 0;
     height: var(--mf-viewport-height);
     overflow: hidden;
     align-self: start;
