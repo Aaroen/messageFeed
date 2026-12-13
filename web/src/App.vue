@@ -1148,6 +1148,10 @@ const feedHeadroom = createShellHeadroom({
 })
 
 function resetDesktopFeedHeadroom() {
+  if (isMobileDocumentScrollViewport() && !agentRouteActive.value) {
+    feedHeadroom.reset(typeof window !== 'undefined' ? window.scrollY : 0)
+    return
+  }
   const activeTab = route.name === 'subscriptions' ? 'subscriptions' : route.name === 'recommendations' ? 'recommendations' : null
   feedHeadroom.reset(activeTab ? paneScrollPositions[activeTab] : 0)
 }
@@ -1156,6 +1160,7 @@ function handlePaneScrollEvent(event: Event) {
   const detail = (event as CustomEvent<{ tab?: 'subscriptions' | 'recommendations'; scrollTop?: number }>).detail
   if (!detail?.tab || typeof detail.scrollTop !== 'number') return
   paneScrollPositions[detail.tab] = detail.scrollTop
+  if (isMobileDocumentScrollViewport()) return
   if (
     !isFeedRoute.value ||
     agentRouteActive.value ||
@@ -1463,45 +1468,33 @@ function flushMobileWindowScroll() {
     }
     syncFeedScrollTop(y)
     if (feedPullActive.value) {
-      resetMobileHeadroomBaseline()
-      setFeedHeaderHidden(false)
+      feedHeadroom.reset(y)
       return
     }
-  } else {
-    setFeedHeaderHidden(false)
+    feedHeadroom.onScroll(y)
+    return
   }
 
+  setFeedHeaderHidden(false)
   const delta = y - mobileHeadroomLastY
   mobileHeadroomLastY = y
   if (y <= 48) {
     mobileHeadroomUp = 0
     mobileHeadroomDown = 0
-    if (isAgent) {
-      setMobileAgentHeaderHidden(false)
-    } else {
-      setFeedHeaderHidden(false)
-    }
+    setMobileAgentHeaderHidden(false)
     return
   }
   if (delta > 0) {
     mobileHeadroomUp = 0
     mobileHeadroomDown += delta
     if (mobileHeadroomDown >= 8) {
-      if (isAgent) {
-        setMobileAgentHeaderHidden(true)
-      } else {
-        setFeedHeaderHidden(true)
-      }
+      setMobileAgentHeaderHidden(true)
     }
   } else if (delta < 0) {
     mobileHeadroomDown = 0
     mobileHeadroomUp -= delta
     if (mobileHeadroomUp >= 10) {
-      if (isAgent) {
-        setMobileAgentHeaderHidden(false)
-      } else {
-        setFeedHeaderHidden(false)
-      }
+      setMobileAgentHeaderHidden(false)
     }
   }
 }
@@ -1536,10 +1529,25 @@ watch(
     setMobileAgentHeaderHidden(false)
     resetMobileHeadroomBaseline()
     const nextFeedTab = asMobileFeedTabKey(nextName)
-    if (nextFeedTab && !detailReaderOpen.value && !sourceReaderOpen.value) {
-      syncFeedScrollTop(paneScrollPositions[nextFeedTab])
+    if (!isMobileDocumentScrollViewport()) {
+      if (nextFeedTab && !detailReaderOpen.value && !sourceReaderOpen.value) {
+        syncFeedScrollTop(paneScrollPositions[nextFeedTab])
+      }
+      endMobileTabSwitchSoon()
+      return
     }
-    endMobileTabSwitchSoon()
+    if (nextFeedTab && !detailReaderOpen.value && !sourceReaderOpen.value) {
+      void nextTick(() => {
+        const targetY = getMobileFeedTabScroll(nextFeedTab)
+        scrollWindowInstant(targetY)
+        resetMobileHeadroomBaseline()
+        syncFeedScrollTop(typeof window !== 'undefined' ? window.scrollY : targetY)
+      })
+      return
+    }
+    if (nextName !== 'agent') {
+      endMobileTabSwitchSoon()
+    }
   },
 )
 
@@ -1554,6 +1562,7 @@ watch(
 
 watch(feedPullActive, (pulling) => {
   if (pulling) {
+    feedHeadroom.show()
     setFeedHeaderHidden(false)
   }
 })
@@ -1561,6 +1570,7 @@ watch(feedPullActive, (pulling) => {
 onMounted(() => {
   if (typeof window !== 'undefined') {
     resetMobileHeadroomBaseline()
+    window.addEventListener('scroll', handleMobileWindowScroll, { passive: true })
     window.addEventListener('mf:pane-scroll', handlePaneScrollEvent as EventListener)
   }
 })
@@ -1572,8 +1582,10 @@ onBeforeUnmount(() => {
       window.cancelAnimationFrame(mobileScrollRaf)
       mobileScrollRaf = 0
     }
+    window.removeEventListener('scroll', handleMobileWindowScroll)
     window.removeEventListener('mf:pane-scroll', handlePaneScrollEvent as EventListener)
   }
+  feedHeadroom.dispose()
   setFeedHeaderHidden(false)
   setMobileAgentHeaderHidden(false)
 })

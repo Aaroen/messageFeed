@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { LayoutGrid, Clock, X, PanelLeftClose, MessageSquare, Plus, Pencil, Trash2, Check } from '@lucide/vue'
+import { LayoutGrid, Clock, X, MessageSquare, Plus, Pencil, Trash2, Check } from '@lucide/vue'
 import { registerAgentTopBarHandlers, syncAgentPanelStates } from '@/composables/useAgentTopBarBridge'
 
 defineProps<{
@@ -110,12 +110,6 @@ defineExpose({ closePanels })
 <template>
   <section class="assistant-shell" :class="{ 'has-sessions': leftDocked && sessionsOpen }" aria-label="助理工作区">
     <section class="assistant-shell-conversation" aria-label="当前对话">
-      <div class="assistant-shell-float">
-        <button type="button" class="assistant-shell-float-button assistant-shell-float-sessions" :aria-label="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :title="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :aria-expanded="leftDocked ? sessionsOpen : drawer === 'sessions'" :aria-controls="sessionsID" @click="toggleSessions"><PanelLeftClose aria-hidden="true" /></button>
-        <div class="assistant-shell-float-end">
-          <button type="button" class="assistant-shell-float-button assistant-shell-float-sessions-compact" :aria-label="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :title="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :aria-expanded="leftDocked ? sessionsOpen : drawer === 'sessions'" :aria-controls="sessionsID" @click="toggleSessions"><MessageSquare aria-hidden="true" /></button>
-        </div>
-      </div>
       <slot />
       <div class="assistant-bottom-progressive-blur" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
     </section>
@@ -160,19 +154,12 @@ defineExpose({ closePanels })
 .assistant-shell { --assistant-left: 0px; --assistant-right: 0px; --assistant-panel-motion: 190ms cubic-bezier(.2, .75, .25, 1); position: relative; isolation: isolate; display: grid; grid-template-columns: var(--assistant-left) minmax(0, 1fr) var(--assistant-right); flex: 1; min-height: 0; height: 100%; overflow: clip; background: var(--mf-surface); color: var(--mf-text); font: 14px/1.5 var(--mf-font-family); }
 .has-sessions { --assistant-left: 248px; }
 .assistant-shell-conversation { position: relative; display: flex; flex-direction: column; grid-column: 2; min-width: 0; min-height: 0; container-type: inline-size; }
-.assistant-shell-float { position: sticky; top: 8px; z-index: 22; display: flex; align-items: flex-start; justify-content: space-between; flex: none; height: 0; padding-inline: 10px; overflow: visible; pointer-events: none; }
-.assistant-shell-float-end { display: flex; align-items: flex-start; gap: 8px; }
 .assistant-bottom-progressive-blur { position: absolute; right: 0; bottom: 0; left: 0; z-index: 20; height: 96px; pointer-events: none; background: linear-gradient(to top, color-mix(in oklab, var(--mf-page) 46%, transparent) 0%, transparent 100%); }
 .assistant-bottom-progressive-blur span { position: absolute; inset: 0; }
 .assistant-bottom-progressive-blur span:nth-child(1) { -webkit-backdrop-filter: blur(2px) saturate(140%); backdrop-filter: blur(2px) saturate(140%); -webkit-mask-image: linear-gradient(to top, #000 0%, #000 45%, transparent 100%); mask-image: linear-gradient(to top, #000 0%, #000 45%, transparent 100%); }
 .assistant-bottom-progressive-blur span:nth-child(2) { -webkit-backdrop-filter: blur(6px) saturate(160%); backdrop-filter: blur(6px) saturate(160%); -webkit-mask-image: linear-gradient(to top, #000 0%, #000 32%, transparent 78%); mask-image: linear-gradient(to top, #000 0%, #000 32%, transparent 78%); }
 .assistant-bottom-progressive-blur span:nth-child(3) { -webkit-backdrop-filter: blur(12px) saturate(180%); backdrop-filter: blur(12px) saturate(180%); -webkit-mask-image: linear-gradient(to top, #000 0%, #000 18%, transparent 56%); mask-image: linear-gradient(to top, #000 0%, #000 18%, transparent 56%); }
 .assistant-bottom-progressive-blur span:nth-child(4) { -webkit-backdrop-filter: blur(20px) saturate(200%); backdrop-filter: blur(20px) saturate(200%); -webkit-mask-image: linear-gradient(to top, #000 0%, #000 6%, transparent 34%); mask-image: linear-gradient(to top, #000 0%, #000 6%, transparent 34%); }
-.assistant-shell-float-sessions-compact { display: none; }
-.assistant-shell-float-button { pointer-events: auto; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid color-mix(in oklab, #fff 74%, var(--mf-border-strong, var(--mf-border))); border-radius: 50%; background: color-mix(in oklab, var(--mf-surface) 60%, transparent); -webkit-backdrop-filter: blur(24px) saturate(210%); backdrop-filter: blur(24px) saturate(210%); color: var(--mf-text-muted); box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 90%), inset 0 -1px 0 rgb(255 255 255 / 26%), 0 6px 20px rgb(0 0 0 / 12%), 0 2px 6px rgb(0 0 0 / 6%); cursor: pointer; transition: opacity 180ms ease, transform 180ms ease, visibility 0s linear 0s, color 140ms ease, background 140ms ease; }
-.assistant-shell-float-button:hover { color: var(--mf-text); background: color-mix(in oklab, var(--mf-surface) 76%, transparent); }
-:global(body[data-theme='dark']) .assistant-shell-float-button { border-color: rgb(255 255 255 / 22%); background: linear-gradient(rgb(255 255 255 / 12%), rgb(255 255 255 / 7%)); box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 26%), inset 0 -1px 0 rgb(255 255 255 / 8%), 0 8px 24px rgb(0 0 0 / 46%), 0 2px 8px rgb(0 0 0 / 32%); }
-.assistant-shell-float-button svg { width: 17px; height: 17px; }
 .assistant-shell-button, .assistant-shell-session, .assistant-shell-new-session { padding: 0; border: 0; background: transparent; color: var(--mf-text-muted); font: inherit; cursor: pointer; }
 .assistant-shell-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; min-width: 34px; min-height: 34px; border-radius: 6px; }
 .assistant-shell-button svg { width: 17px; height: 17px; }
@@ -216,11 +203,6 @@ defineExpose({ closePanels })
 @media (max-width: 799px) {
   .app-main--agent-mobile .assistant-shell { height: 100%; overflow: hidden; }
   .app-main--agent-mobile .assistant-shell-conversation { position: relative; height: 100%; overflow: hidden; container-type: normal; }
-  .assistant-shell-float { padding-inline: 8px; top: calc(var(--feed-header-height, 56px) + 6px); transition: top var(--motion-short) var(--ease-emphasized); }
-  html:not(.agent-header-hidden) .app-main--agent-mobile .assistant-shell-float-sessions { opacity: 0; visibility: hidden; pointer-events: none; transform: scale(.85); transition-delay: 0s, 0s, 180ms, 0s, 0s; }
-  html:not(.agent-header-hidden) .app-main--agent-mobile .assistant-shell-float-sessions-compact { display: grid; }
-  html.agent-header-hidden .app-main--agent-mobile .assistant-shell-float-sessions-compact { display: none; }
-  html.agent-header-hidden .app-main--agent-mobile .assistant-shell-float { top: max(8px, env(safe-area-inset-top)); }
   .app-main--agent-mobile .assistant-bottom-progressive-blur { position: fixed; bottom: var(--agent-keyboard-offset, 0px); z-index: 40; height: calc(env(safe-area-inset-bottom, 0px) + 104px); }
 }
 @media (max-width: 799px), (pointer: coarse) {

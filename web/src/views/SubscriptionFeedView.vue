@@ -520,6 +520,12 @@ function shouldMarkReachedEnd(nextItems: FeedItem[], nextOffsetValue: number, re
 }
 
 function scrollRefreshContainerToTop() {
+  if (isMobileNativeFeedScroll()) {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: feedVisibleContentTopOffset(props.headerHeight), behavior: 'auto' })
+    }
+    return
+  }
   const root = feedPageRef.value?.closest('.app-content, .reader-overlay__content')
   if (root instanceof HTMLElement) {
     root.scrollTo({ top: feedVisibleContentTopOffset(props.headerHeight), behavior: 'auto' })
@@ -800,6 +806,9 @@ async function updateItemState(item: FeedItem, key: ItemStateKey) {
 }
 
 function loadMoreRoot() {
+  if (isMobileNativeFeedScroll()) {
+    return null
+  }
   const root = feedPageRef.value?.closest('.app-content, .reader-overlay__content')
   return root instanceof HTMLElement ? root : null
 }
@@ -953,6 +962,9 @@ function resetTransientLoadState(
 let pendingTopLatch = false
 
 function readLivePaneScrollTop() {
+  if (isMobileNativeFeedScroll()) {
+    return typeof window !== 'undefined' ? window.scrollY : 0
+  }
   const pane = feedPageRef.value?.closest('.feed-pane--scroll')
   if (pane instanceof HTMLElement) {
     return pane.scrollTop

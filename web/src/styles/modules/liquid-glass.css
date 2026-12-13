@@ -48,7 +48,6 @@ body[data-theme='dark'] {
 .feed-tabs::after,
 .app-shell:has(.feed-tabs) .nav-open-button::after,
 .agent-top-right-button::after,
-.assistant-shell-float-button::after,
 .assistant-jump-button::after,
 .agent-composer::after {
   content: '';
@@ -95,9 +94,7 @@ body[data-theme='dark'] .agent-composer {
 .app-shell:has(.feed-tabs) .nav-open-button,
 body[data-theme='dark'] .app-shell:has(.feed-tabs) .nav-open-button,
 .agent-top-right-button,
-body[data-theme='dark'] .agent-top-right-button,
-.assistant-shell-float-button,
-body[data-theme='dark'] .assistant-shell-float-button {
+body[data-theme='dark'] .agent-top-right-button {
   border: 0;
   border-radius: 50%;
   background: var(--lg-tint);
@@ -110,23 +107,19 @@ body[data-theme='dark'] .assistant-shell-float-button {
   .app-shell:has(.feed-tabs) .nav-open-button,
   body[data-theme='dark'] .app-shell:has(.feed-tabs) .nav-open-button,
   .agent-top-right-button,
-  body[data-theme='dark'] .agent-top-right-button,
-  .assistant-shell-float-button,
-  body[data-theme='dark'] .assistant-shell-float-button {
+  body[data-theme='dark'] .agent-top-right-button {
     backdrop-filter: blur(14px) saturate(190%);
   }
 }
 
 .app-shell:has(.feed-tabs) .nav-open-button:hover,
 .agent-top-right-button:hover,
-.assistant-shell-float-button:hover,
 .assistant-jump-button:hover {
   background: var(--lg-tint-hover);
 }
 
 .app-shell:has(.feed-tabs) .nav-open-button:active,
 .agent-top-right-button:active,
-.assistant-shell-float-button:active,
 .assistant-jump-button:active {
   transform: scale(1.06);
 }
@@ -248,12 +241,6 @@ body[data-theme='dark'] .feed-tab--active {
     padding: calc(var(--feed-header-height, 56px) + 2px) 12px calc(24px + env(safe-area-inset-bottom, 0px));
   }
 
-  /* Remove the redundant second row of floating buttons on mobile Agent and keep preloaded assistant top blur hidden on all tabs */
-  .app-main--agent-mobile .assistant-shell-float-button,
-  .assistant-top-progressive-blur {
-    display: none !important;
-  }
-
   /* Unified mobile header: pinned without Backdrop Root triggers so real-time blur works across all 3 tabs */
   .app-main--feed > .app-header:not(.app-header--detail),
   body[data-theme='dark'] .app-main--feed > .app-header:not(.app-header--detail) {
@@ -337,11 +324,6 @@ body[data-theme='dark'] .feed-tab--active {
 }
 
 @media (min-width: 800px) {
-  .assistant-shell-float-sessions-compact,
-  .assistant-shell-float-button {
-    display: none !important;
-  }
-
   body[data-theme='dark'] .assistant-bottom-progressive-blur {
     display: none !important;
   }

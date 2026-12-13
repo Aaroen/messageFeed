@@ -519,3 +519,41 @@ body[data-theme='dark'] .feed-tab--active {
   pointer-events: none;
 }
 
+/* 移动端订阅/推荐页恢复主文档滚动，使 Chrome 可在下滑时收起地址栏 */
+@media (max-width: 799px) {
+  .app-main--feed:not(.app-main--agent-mobile) {
+    height: auto;
+    min-height: var(--mf-viewport-height);
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  .app-main--feed:not(.app-main--agent-mobile) .app-content.app-content--feed {
+    height: auto;
+    min-height: var(--mf-viewport-height);
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  .app-main--feed:not(.app-main--agent-mobile) .feed-stage,
+  .app-main--feed:not(.app-main--agent-mobile) .feed-track {
+    height: auto;
+    min-height: var(--mf-viewport-height);
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  /* 激活列表随文档自然延伸 */
+  .app-main--feed:not(.app-main--agent-mobile) .feed-pane--scroll:not([aria-hidden='true']) {
+    height: auto;
+    overflow: visible;
+  }
+
+  /* 停放的列表页与助理页收紧为一屏，避免撑高文档滚动高度 */
+  .app-main--feed:not(.app-main--agent-mobile) .feed-pane[aria-hidden='true'] {
+    height: var(--mf-viewport-height);
+    overflow: hidden;
+    align-self: start;
+  }
+}
+
