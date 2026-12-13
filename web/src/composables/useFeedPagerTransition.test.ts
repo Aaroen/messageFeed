@@ -23,6 +23,29 @@ function lockHorizontalSwipe(pager: ReturnType<typeof createPager>) {
   expect(result.started).toBe(true)
 }
 
+describe('useFeedPagerTransition drag threshold', () => {
+  it('exposes the 12px horizontal drag threshold', () => {
+    const pager = createPager()
+    expect(pager.dragThreshold).toBe(12)
+  })
+
+  it('keeps a sub threshold horizontal drag from starting a view swipe', () => {
+    const pager = createPager()
+    pager.beginViewSwipeCandidate()
+
+    expect(pager.tryBeginDrag(-10).started).toBe(false)
+    expect(pager.viewSwipeActive.value).toBe(false)
+  })
+
+  it('starts a view swipe once the drag passes the threshold', () => {
+    const pager = createPager()
+    pager.beginViewSwipeCandidate()
+
+    expect(pager.tryBeginDrag(-20).started).toBe(true)
+    expect(pager.viewSwipeActive.value).toBe(true)
+  })
+})
+
 describe('useFeedPagerTransition subscriptions left edge', () => {
   it('does not begin a view swipe for a rightward drag on the subscriptions page', () => {
     const pager = createPager('subscriptions')

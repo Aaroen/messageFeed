@@ -278,7 +278,7 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
     }
 
     if (options.viewSwipeCandidateActive.value && !options.viewSwipeActive.value) {
-      if (Math.abs(deltaY) > 16 && Math.abs(deltaY) > Math.abs(deltaX) * 1.15) {
+      if (Math.abs(deltaY) > 10 && Math.abs(deltaY) >= Math.abs(deltaX) * 0.9) {
         options.feedPagerTransition.cancelViewSwipeCandidate()
       } else if (viewHorizontal) {
         if (options.isScrollableSwipeTarget?.(touchGestureTarget, deltaX)) {

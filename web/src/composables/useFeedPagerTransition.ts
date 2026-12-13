@@ -74,7 +74,7 @@ export function resolveSwipeSettleDuration(remainingDistance: number, velocityX:
 }
 
 export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
-  const dragThreshold = options.dragThreshold ?? 6
+  const dragThreshold = options.dragThreshold ?? 12
   const dragOffset = ref(0)
   const settling = ref(false)
   const settlingDurationMS = ref<number | null>(null)

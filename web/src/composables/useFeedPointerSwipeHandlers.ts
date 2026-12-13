@@ -92,7 +92,7 @@ export function useFeedPointerSwipeHandlers(options: FeedPointerSwipeHandlersOpt
     velocityTracker.record(event.clientX, event.timeStamp)
 
     if (options.viewSwipeCandidateActive.value && !options.viewSwipeActive.value) {
-      if (Math.abs(deltaY) > 12 && Math.abs(deltaY) >= Math.abs(deltaX) * 0.85) {
+      if (Math.abs(deltaY) > 10 && Math.abs(deltaY) >= Math.abs(deltaX) * 0.9) {
         options.feedPagerTransition.cancelPointerCandidate()
         return
       }

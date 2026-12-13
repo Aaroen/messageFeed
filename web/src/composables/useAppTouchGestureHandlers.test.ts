@@ -152,11 +152,30 @@ describe('useAppTouchGestureHandlers view swipe axis lock', () => {
     expect(preventDefault).toHaveBeenCalled()
   })
 
-  it('keeps an angled fast flick alive instead of cancelling it as vertical', () => {
+  it('cancels the pending view swipe when a vertical scroll takes over', () => {
     const { handlers, pager } = setup()
 
     handlers.handleTouchStart(touchEvent(300, 300, 0))
-    handlers.handleTouchMove(touchEvent(280, 318, 20))
+    handlers.handleTouchMove(touchEvent(280, 330, 20))
+
+    expect(pager.viewSwipeCandidateActive.value).toBe(false)
+    expect(pager.viewSwipeActive.value).toBe(false)
+  })
+
+  it('does not start a view swipe for a diagonal drag past the view axis lock', () => {
+    const { handlers, pager } = setup()
+
+    handlers.handleTouchStart(touchEvent(300, 300, 0))
+    handlers.handleTouchMove(touchEvent(260, 328, 20))
+
+    expect(pager.viewSwipeActive.value).toBe(false)
+  })
+
+  it('starts a view swipe for a flat horizontal drag', () => {
+    const { handlers, pager } = setup()
+
+    handlers.handleTouchStart(touchEvent(300, 300, 0))
+    handlers.handleTouchMove(touchEvent(280, 300, 20))
 
     expect(pager.viewSwipeActive.value).toBe(true)
   })
