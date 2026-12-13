@@ -56,17 +56,6 @@ function cssPx(value: number) {
   return `${(Number.isFinite(value) ? value : 0).toFixed(2)}px`
 }
 
-function blockedDragOffset(deltaX: number, windowWidth: number) {
-  if (!Number.isFinite(deltaX) || deltaX === 0) {
-    return 0
-  }
-
-  const distance = Math.abs(deltaX)
-  const maxOffset = Math.min(Math.max(windowWidth * 0.1, 22), 36)
-  const offset = Math.min(maxOffset, Math.log1p(distance) * 8)
-  return deltaX > 0 ? offset : -offset
-}
-
 const feedPagerFlickVelocity = 0.14
 const feedPagerFlickMinimumDistance = 12
 const feedPagerReversalVelocity = 0.28
@@ -149,13 +138,13 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
     return null
   }
 
-  function isLeftEdgeBlocked(deltaX: number) {
-    return dragBaseIndex.value === 0 && deltaX > 0
+  function isEdgeBlocked(deltaX: number) {
+    return (dragBaseIndex.value === 0 && deltaX > 0)
+      || (dragBaseIndex.value === lastFeedPagerIndex && deltaX < 0)
   }
 
   function isBlockedDragDirection(deltaX: number) {
-    const baseIndex = dragBaseIndex.value
-    return isLeftEdgeBlocked(deltaX) || (baseIndex === lastFeedPagerIndex && deltaX < 0)
+    return isEdgeBlocked(deltaX)
   }
 
   function canStartDrag(deltaX: number) {
@@ -387,19 +376,9 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
   }
 
   function tryBeginDrag(deltaX: number): FeedPagerDragStartResult {
-    if (isLeftEdgeBlocked(deltaX)) {
+    if (isEdgeBlocked(deltaX)) {
       return {
         started: false,
-        blocked: true,
-      }
-    }
-
-    const blocked = isBlockedDragDirection(deltaX)
-    if (blocked) {
-      beginViewSwipe()
-      setDragDelta(deltaX)
-      return {
-        started: true,
         blocked: true,
       }
     }
@@ -580,8 +559,8 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
       return
     }
 
-    if (isBlockedDragDirection(deltaX)) {
-      setDragOffset(blockedDragOffset(compensated, options.getWindowWidth()))
+    if (isEdgeBlocked(deltaX)) {
+      setDragOffset(0)
       return
     }
 

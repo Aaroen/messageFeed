@@ -462,6 +462,7 @@ const {
   shouldWaitForTopPull,
   canStartViewSwipe,
   canStartNavigationOpen,
+  isScrollableSwipeTarget,
 } = useAppSwipeGestureRuntime<SwipeSurface>({
   getActiveKey: () => activeTopTabKey.value,
   windowWidth,
@@ -1027,6 +1028,7 @@ const gestureInteractionRuntime = useAppGestureInteractionRuntime<SwipeSurface, 
       resetReaderBackSwipeCandidateState,
       canStartNavigationOpen,
       canStartViewSwipe,
+      isScrollableSwipeTarget,
       isHorizontalSwipe,
       isViewHorizontalSwipe,
       isNavigationDrag,
@@ -1367,10 +1369,8 @@ const mainOutletRuntime = useAppMainOutletRuntime({
   },
 })
 const {
-  agentHeaderHidden,
   setAgentHeaderHidden,
   triggerAgentToggleSessions,
-  triggerAgentToggleDetails,
 } = useAgentTopBarBridge()
 const agentRouteActive = computed(() => feedVisualActiveKey.value === 'agent' && isFeedRoute.value)
 
@@ -1726,10 +1726,8 @@ useAppRuntimeEffects({
       :dark-theme="darkTheme"
       :settings-active="route.meta.section === 'settings'"
       :agent-route-active="agentRouteActive"
-      :agent-header-hidden="agentHeaderHidden"
       @corner-click="handleCornerButtonClick"
       @agent-toggle-sessions="triggerAgentToggleSessions"
-      @agent-toggle-details="triggerAgentToggleDetails"
       @reader-back="virtualBackGuard.runVirtualBackAnimation()"
       @close-navigation="closeNavigation"
       @go-home="goHome({ closePanel: true })"

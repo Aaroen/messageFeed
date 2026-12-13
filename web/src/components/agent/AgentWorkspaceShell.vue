@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { LayoutGrid, GitBranch, Clock, X, PanelLeftClose, MessageSquare, Plus, Pencil, Trash2, Check } from '@lucide/vue'
+import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { LayoutGrid, Clock, X, PanelLeftClose, MessageSquare, Plus, Pencil, Trash2, Check } from '@lucide/vue'
 import { registerAgentTopBarHandlers, syncAgentPanelStates } from '@/composables/useAgentTopBarBridge'
 
 defineProps<{
@@ -8,27 +8,19 @@ defineProps<{
   activeID: number
   sessionBusy?: boolean
   canManageSessions?: boolean
-  detailsLabel?: string
 }>()
 const emit = defineEmits<{
   selectSession: [id: number]
   prefetchSession: [id: number]
-  toggleDetails: []
   renameSession: [id: number, title: string]
   deleteSession: [id: number]
 }>()
 const sessionsID = useId()
-const detailsID = useId()
 const leftMedia = window.matchMedia('(min-width: 800px)')
-const rightMedia = window.matchMedia('(min-width: 1190px)')
 const leftDocked = ref(leftMedia.matches)
-const rightDocked = ref(rightMedia.matches)
 const sessionsOpen = ref(true)
-const detailsOpen = ref(true)
-const drawer = ref<'sessions' | 'details' | null>(null)
+const drawer = ref<'sessions' | null>(null)
 const sessionsDialog = ref<HTMLDialogElement | null>(null)
-const detailsDialog = ref<HTMLDialogElement | null>(null)
-const detailsToggle = ref<HTMLButtonElement | null>(null)
 
 const editingSessionID = ref(0)
 const editingTitle = ref('')
@@ -63,12 +55,10 @@ function requestDelete(id: number) {
 
 function syncViewport() {
   if (leftMedia.matches) sessionsDialog.value?.close()
-  if (rightMedia.matches) detailsDialog.value?.close()
   leftDocked.value = leftMedia.matches
-  rightDocked.value = rightMedia.matches
 }
 
-function openDrawer(side: 'sessions' | 'details', dialog: HTMLDialogElement | null) {
+function openDrawer(side: 'sessions', dialog: HTMLDialogElement | null) {
   if (!dialog) return
   dialog.showModal()
   drawer.value = side
@@ -79,30 +69,8 @@ function toggleSessions() {
   else openDrawer('sessions', sessionsDialog.value)
 }
 
-function openDetails() {
-  if (rightDocked.value) detailsOpen.value = true
-  else openDrawer('details', detailsDialog.value)
-}
-
-function toggleDetails() {
-  if (rightDocked.value && detailsOpen.value) detailsOpen.value = false
-  else {
-    emit('toggleDetails')
-    openDetails()
-  }
-}
-
-function closeDetails() {
-  if (!rightDocked.value) detailsDialog.value?.close()
-  else {
-    detailsOpen.value = false
-    nextTick(() => detailsToggle.value?.focus())
-  }
-}
-
 function closePanels() {
   sessionsDialog.value?.close()
-  detailsDialog.value?.close()
   drawer.value = null
 }
 
@@ -119,20 +87,15 @@ function selectSession(id: number) {
 
 let unregisterTopBarHandlers: (() => void) | null = null
 
-watch([sessionsOpen, detailsOpen, drawer], () => {
-  syncAgentPanelStates(
-    leftDocked.value ? sessionsOpen.value : drawer.value === 'sessions',
-    rightDocked.value ? detailsOpen.value : drawer.value === 'details',
-  )
+watch([sessionsOpen, drawer], () => {
+  syncAgentPanelStates(leftDocked.value ? sessionsOpen.value : drawer.value === 'sessions')
 }, { immediate: true })
 
 onMounted(() => {
   leftMedia.addEventListener('change', syncViewport)
-  rightMedia.addEventListener('change', syncViewport)
   syncViewport()
   unregisterTopBarHandlers = registerAgentTopBarHandlers({
     toggleSessions,
-    toggleDetails,
   })
 })
 onBeforeUnmount(() => {
@@ -140,20 +103,17 @@ onBeforeUnmount(() => {
   unregisterTopBarHandlers = null
   closePanels()
   leftMedia.removeEventListener('change', syncViewport)
-  rightMedia.removeEventListener('change', syncViewport)
 })
-defineExpose({ openDetails, closePanels })
+defineExpose({ closePanels })
 </script>
 
 <template>
-  <section class="assistant-shell" :class="{ 'has-sessions': leftDocked && sessionsOpen, 'has-details': rightDocked && detailsOpen }" aria-label="助理工作区" @touchstart.stop @touchmove.stop @touchend.stop @pointerdown.stop>
+  <section class="assistant-shell" :class="{ 'has-sessions': leftDocked && sessionsOpen }" aria-label="助理工作区">
     <section class="assistant-shell-conversation" aria-label="当前对话">
       <div class="assistant-shell-float">
-        <div class="assistant-top-progressive-blur" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
         <button type="button" class="assistant-shell-float-button assistant-shell-float-sessions" :aria-label="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :title="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :aria-expanded="leftDocked ? sessionsOpen : drawer === 'sessions'" :aria-controls="sessionsID" @click="toggleSessions"><PanelLeftClose aria-hidden="true" /></button>
         <div class="assistant-shell-float-end">
           <button type="button" class="assistant-shell-float-button assistant-shell-float-sessions-compact" :aria-label="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :title="leftDocked && sessionsOpen ? '收起会话侧栏' : '打开会话列表'" :aria-expanded="leftDocked ? sessionsOpen : drawer === 'sessions'" :aria-controls="sessionsID" @click="toggleSessions"><MessageSquare aria-hidden="true" /></button>
-          <button ref="detailsToggle" type="button" class="assistant-shell-float-button" :aria-label="rightDocked && detailsOpen ? '收起右侧检视面板' : '打开右侧检视面板'" :title="rightDocked && detailsOpen ? '收起右侧检视面板' : '打开右侧检视面板'" :aria-expanded="rightDocked ? detailsOpen : drawer === 'details'" :aria-controls="detailsID" @click="toggleDetails"><GitBranch aria-hidden="true" /></button>
         </div>
       </div>
       <slot />
@@ -161,7 +121,6 @@ defineExpose({ openDetails, closePanels })
     </section>
 
     <dialog ref="sessionsDialog" class="assistant-shell-dialog from-left" aria-label="会话列表" @click="dismissOutside" @close="drawer = drawer === 'sessions' ? null : drawer" />
-    <dialog ref="detailsDialog" class="assistant-shell-dialog from-right" aria-label="子代理详情" @click="dismissOutside" @close="drawer = drawer === 'details' ? null : drawer" />
 
     <Teleport :to="sessionsDialog ?? 'body'" :disabled="leftDocked || !sessionsDialog">
       <aside :id="sessionsID" class="assistant-shell-sidebar assistant-shell-sessions" :inert="leftDocked && !sessionsOpen" aria-label="会话列表">
@@ -194,26 +153,15 @@ defineExpose({ openDetails, closePanels })
         <div class="assistant-shell-foot"><slot name="sessions-footer" /></div>
       </aside>
     </Teleport>
-
-    <Teleport :to="detailsDialog ?? 'body'" :disabled="rightDocked || !detailsDialog">
-      <aside :id="detailsID" class="assistant-shell-sidebar assistant-shell-details" :inert="rightDocked && !detailsOpen" aria-label="子代理详情">
-        <header class="assistant-shell-sidebar-header assistant-shell-details-header"><h2><GitBranch aria-hidden="true" />{{ detailsLabel || '检视' }}</h2><button type="button" class="assistant-shell-button" aria-label="关闭右侧检视面板" title="关闭右侧检视面板" :autofocus="!rightDocked" @click="closeDetails"><X aria-hidden="true" /></button></header>
-        <slot name="details" />
-      </aside>
-    </Teleport>
-
-    <slot v-if="rightDocked && detailsOpen" name="resize-handle" />
   </section>
 </template>
 
 <style scoped>
 .assistant-shell { --assistant-left: 0px; --assistant-right: 0px; --assistant-panel-motion: 190ms cubic-bezier(.2, .75, .25, 1); position: relative; isolation: isolate; display: grid; grid-template-columns: var(--assistant-left) minmax(0, 1fr) var(--assistant-right); flex: 1; min-height: 0; height: 100%; overflow: clip; background: var(--mf-surface); color: var(--mf-text); font: 14px/1.5 var(--mf-font-family); }
 .has-sessions { --assistant-left: 248px; }
-.has-details { --assistant-right: var(--assistant-panel-width, 288px); }
 .assistant-shell-conversation { position: relative; display: flex; flex-direction: column; grid-column: 2; min-width: 0; min-height: 0; container-type: inline-size; }
 .assistant-shell-float { position: sticky; top: 8px; z-index: 22; display: flex; align-items: flex-start; justify-content: space-between; flex: none; height: 0; padding-inline: 10px; overflow: visible; pointer-events: none; }
 .assistant-shell-float-end { display: flex; align-items: flex-start; gap: 8px; }
-.assistant-top-progressive-blur { display: none; }
 .assistant-bottom-progressive-blur { position: absolute; right: 0; bottom: 0; left: 0; z-index: 20; height: 96px; pointer-events: none; background: linear-gradient(to top, color-mix(in oklab, var(--mf-page) 46%, transparent) 0%, transparent 100%); }
 .assistant-bottom-progressive-blur span { position: absolute; inset: 0; }
 .assistant-bottom-progressive-blur span:nth-child(1) { -webkit-backdrop-filter: blur(2px) saturate(140%); backdrop-filter: blur(2px) saturate(140%); -webkit-mask-image: linear-gradient(to top, #000 0%, #000 45%, transparent 100%); mask-image: linear-gradient(to top, #000 0%, #000 45%, transparent 100%); }
@@ -231,8 +179,7 @@ defineExpose({ openDetails, closePanels })
 .assistant-shell-button:hover, .assistant-shell-session-row:hover .assistant-shell-session:not(:disabled), .assistant-shell-foot :slotted(a:hover) { background: color-mix(in oklab, var(--mf-text-muted) 12%, var(--mf-surface)); color: var(--mf-text); }
 .assistant-shell-sidebar { position: absolute; z-index: 2; inset-block: 0; display: flex; flex-direction: column; min-height: 0; overflow: clip; background: var(--mf-surface-muted); }
 .assistant-shell-sessions { --assistant-shadow-offset: 4px; inset-inline-start: 0; width: 248px; transform: translateX(-100%); }
-.assistant-shell-details { --assistant-shadow-offset: -4px; inset-inline-end: 0; width: var(--assistant-panel-width, 288px); transform: translateX(100%); }
-.has-sessions > .assistant-shell-sessions, .has-details > .assistant-shell-details { transform: translateX(0); box-shadow: var(--assistant-shadow-offset) 0 12px -6px rgb(0 0 0 / 22%); }
+.has-sessions > .assistant-shell-sessions { transform: translateX(0); box-shadow: var(--assistant-shadow-offset) 0 12px -6px rgb(0 0 0 / 22%); }
 .assistant-shell-sidebar-header { flex: none; display: flex; align-items: center; gap: 10px; min-height: 70px; padding: 12px 17px; }
 .assistant-shell-mark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 7px; color: var(--mf-primary-strong); background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); font-size: 18px; }
 .assistant-shell-brand { flex: 1; display: grid; min-width: 0; }
@@ -262,13 +209,9 @@ defineExpose({ openDetails, closePanels })
 .assistant-shell-empty { margin: 0; padding: 10px 9px; }
 .assistant-shell-foot { min-height: 52px; margin-top: auto; padding-bottom: env(safe-area-inset-bottom, 0px); }
 .assistant-shell-foot :slotted(a) { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; border-radius: 6px; padding-inline: 6px; margin-inline-start: -6px; color: inherit; text-decoration: none; }
-.assistant-shell-details-header { justify-content: space-between; min-height: 63px; padding: 10px 13px 10px 17px; }
-.assistant-shell-details-header h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 650; }
-.assistant-shell-details-header h2 svg { color: var(--mf-primary-strong); }
 .assistant-shell-dialog { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; overflow: clip; }
 .assistant-shell-dialog::backdrop { background: rgb(0 0 0 / 28%); }
 .assistant-shell-dialog > .assistant-shell-sidebar { width: min(328px, calc(100% - 36px)); transform: translateX(0); box-shadow: var(--mf-panel-shadow); }
-.assistant-shell-dialog > .assistant-shell-details { width: min(350px, calc(100% - 32px)); }
 .assistant-shell-dialog .assistant-shell-sidebar-header { padding-top: max(12px, env(safe-area-inset-top)); }
 @media (max-width: 799px) {
   .app-main--agent-mobile .assistant-shell { height: 100%; overflow: hidden; }
@@ -277,12 +220,6 @@ defineExpose({ openDetails, closePanels })
   html:not(.agent-header-hidden) .app-main--agent-mobile .assistant-shell-float-sessions { opacity: 0; visibility: hidden; pointer-events: none; transform: scale(.85); transition-delay: 0s, 0s, 180ms, 0s, 0s; }
   html:not(.agent-header-hidden) .app-main--agent-mobile .assistant-shell-float-sessions-compact { display: grid; }
   html.agent-header-hidden .app-main--agent-mobile .assistant-shell-float-sessions-compact { display: none; }
-  .assistant-top-progressive-blur { position: fixed; top: 0; right: 0; left: 0; z-index: -1; display: block; height: calc(env(safe-area-inset-top, 0px) + 74px); pointer-events: none; background: linear-gradient(to bottom, color-mix(in oklab, var(--mf-page) 42%, transparent) 0%, transparent 100%); }
-  .assistant-top-progressive-blur span { position: absolute; inset: 0; }
-  .assistant-top-progressive-blur span:nth-child(1) { -webkit-backdrop-filter: blur(2px) saturate(140%); backdrop-filter: blur(2px) saturate(140%); -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%); mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%); }
-  .assistant-top-progressive-blur span:nth-child(2) { -webkit-backdrop-filter: blur(6px) saturate(160%); backdrop-filter: blur(6px) saturate(160%); -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 32%, transparent 78%); mask-image: linear-gradient(to bottom, #000 0%, #000 32%, transparent 78%); }
-  .assistant-top-progressive-blur span:nth-child(3) { -webkit-backdrop-filter: blur(12px) saturate(180%); backdrop-filter: blur(12px) saturate(180%); -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 18%, transparent 56%); mask-image: linear-gradient(to bottom, #000 0%, #000 18%, transparent 56%); }
-  .assistant-top-progressive-blur span:nth-child(4) { -webkit-backdrop-filter: blur(20px) saturate(200%); backdrop-filter: blur(20px) saturate(200%); -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 6%, transparent 34%); mask-image: linear-gradient(to bottom, #000 0%, #000 6%, transparent 34%); }
   html.agent-header-hidden .app-main--agent-mobile .assistant-shell-float { top: max(8px, env(safe-area-inset-top)); }
   .app-main--agent-mobile .assistant-bottom-progressive-blur { position: fixed; bottom: var(--agent-keyboard-offset, 0px); z-index: 40; height: calc(env(safe-area-inset-bottom, 0px) + 104px); }
 }

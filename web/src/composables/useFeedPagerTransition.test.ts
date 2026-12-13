@@ -61,6 +61,44 @@ describe('useFeedPagerTransition subscriptions left edge', () => {
   })
 })
 
+describe('useFeedPagerTransition agent right edge', () => {
+  it('does not begin a view swipe for a leftward drag on the agent page', () => {
+    const pager = createPager('agent')
+    pager.beginViewSwipeCandidate()
+
+    const result = pager.tryBeginDrag(-30)
+
+    expect(result).toEqual({ started: false, blocked: true })
+    expect(pager.viewSwipeActive.value).toBe(false)
+    expect(pager.dragOffset.value).toBe(0)
+  })
+
+  it('clamps the offset to zero when an agent drag is pushed back past the right edge', () => {
+    const pager = createPager('agent')
+    pager.beginViewSwipeCandidate()
+    expect(pager.tryBeginDrag(20).started).toBe(true)
+
+    pager.updateDragDelta(120)
+    expect(pager.dragOffset.value).toBe(100)
+
+    pager.updateDragDelta(-30)
+    expect(pager.dragOffset.value).toBe(0)
+  })
+
+  it('still commits a rightward drag back into the recommendations page', () => {
+    const pager = createPager('agent')
+    pager.beginViewSwipeCandidate()
+    const result = pager.tryBeginDrag(20)
+    expect(result).toEqual({ started: true, blocked: false })
+
+    pager.updateDragDelta(120)
+    expect(pager.dragOffset.value).toBe(100)
+    expect(
+      pager.resolveDragCommitPath(120, true, switchDistance, { velocityX: 0.5 }),
+    ).toBe('/recommendations')
+  })
+})
+
 describe('useFeedPagerTransition resolveDragCommitPath', () => {
   it('returns null before the view swipe axis is locked', () => {
     const pager = createPager()

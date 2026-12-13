@@ -43,7 +43,7 @@ type FeedPointerSwipeHandlersOptions = {
   gestureOrigin: GestureOriginController
   navigationGesture: NavigationGestureController
   feedPagerTransition: FeedPagerPointerController
-  canStartViewSwipe: (clientX: number) => boolean
+  canStartViewSwipe: (clientX: number, target?: EventTarget | null) => boolean
   finishCommittedListReturnForGesture: () => void
   isViewHorizontalSwipe: (deltaX: number, deltaY: number) => boolean
   suppressFollowingClick: () => void
@@ -72,7 +72,7 @@ export function useFeedPointerSwipeHandlers(options: FeedPointerSwipeHandlersOpt
 
     options.finishCommittedListReturnForGesture()
 
-    if (!options.canStartViewSwipe(event.clientX)) {
+    if (!options.canStartViewSwipe(event.clientX, event.target)) {
       return
     }
 

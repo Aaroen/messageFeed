@@ -19,5 +19,6 @@ export function useAppGesturePolicy(options: AppGesturePolicyOptions) {
     shouldWaitForTopPull: direction.shouldWaitForTopPull,
     canStartViewSwipe: startGuards.canStartViewSwipe,
     canStartNavigationOpen: startGuards.canStartNavigationOpen,
+    isScrollableSwipeTarget: startGuards.isScrollableSwipeTarget,
   }
 }

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Activity, LayoutGrid, ArrowUp, GitBranch, X, Code2, Copy, History, Square, RotateCcw, Sparkles, Plus } from '@lucide/vue'
-import { getAgentTurnUsage, type AgentContextItemInput, type AgentImagePayload, type AgentTurn, type AgentTurnUsageDetail } from '@/api/agent'
-import { cancelAgentTurn, getAgentActivity, type AgentActivity } from '@/api/assistant'
+import { LayoutGrid, ArrowUp, X, Code2, Copy, History, Square, RotateCcw, Sparkles, Plus } from '@lucide/vue'
+import { type AgentContextItemInput, type AgentImagePayload, type AgentTurn } from '@/api/agent'
+import { cancelAgentTurn } from '@/api/assistant'
 import { formatAPIError } from '@/api/client'
 import { getCurrentAuth } from '@/api/auth'
 import { getFeedItem, type FeedItem } from '@/api/feed'
@@ -13,10 +13,8 @@ import AgentGuestChat from '@/components/agent/AgentGuestChat.vue'
 import AgentComposer from '@/components/agent/AgentComposer.vue'
 import AgentMarkdown from '@/components/agent/AgentMarkdown.vue'
 import AgentWorkspaceShell from '@/components/agent/AgentWorkspaceShell.vue'
-import AgentSubagentList from '@/components/agent/AgentSubagentList.vue'
 import AgentTurnActivity from '@/components/agent/AgentTurnActivity.vue'
 import AgentTurnTelemetryWhisper from '@/components/agent/AgentTurnTelemetryWhisper.vue'
-import AgentContextInspector from '@/components/agent/AgentContextInspector.vue'
 import AgentInlineApprovalCard from '@/components/agent/AgentInlineApprovalCard.vue'
 import AgentLoadingState from '@/components/agent/AgentLoadingState.vue'
 import AgentStatusIndicator from '@/components/agent/AgentStatusIndicator.vue'
@@ -26,7 +24,7 @@ import { setAgentHeaderHidden } from '@/composables/useAgentTopBarBridge'
 import { createShellHeadroom } from '@/composables/useShellHeadroom'
 import { endMobileTabSwitchSoon, isMobileTabSwitching, registerAgentScrollSaveHook } from '@/composables/useMobileTabScroll'
 import { AGENT_IMAGE_ACCEPT, MAX_AGENT_IMAGES, collectImageFiles, prepareAgentImage, type AgentImageDraft } from '@/utils/imageAttach'
-import { assistantErrorMessage, extractApprovalTokens, flattenRuns, isReasoningStreamItem, stripApprovalURLs, formatDuration, groupByTurn, isActiveStatus, liveTurnText, readableActivityText, runLabel, subagentRuns, statusLabel } from '@/utils/assistant'
+import { assistantErrorMessage, extractApprovalTokens, isReasoningStreamItem, stripApprovalURLs, groupByTurn, isActiveStatus, liveTurnText, statusLabel } from '@/utils/assistant'
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 const store = useAssistantStore()
@@ -39,17 +37,6 @@ const reasoningEffort = ref('')
 const drafts = new Map<number, string>()
 const messageList = ref<HTMLElement | null>(null)
 const composer = ref<InstanceType<typeof AgentComposer> | null>(null)
-const shell = ref<InstanceType<typeof AgentWorkspaceShell> | null>(null)
-const selectedRunID = ref(0)
-const selectedTurnID = ref(0)
-const detailTab = ref<'context' | 'subagents'>('context')
-const runDetail = ref<AgentActivity | null>(null)
-const detailLoading = ref(false)
-const detailError = ref('')
-const usageCache = ref<Record<number, AgentTurnUsageDetail>>({})
-const usageLoading = ref(false)
-const usageError = ref('')
-let usageVersion = 0
 const stopping = ref(false)
 const loadingOlder = ref(false)
 const { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollTop, saveScrollPosition, savedScrollPosition, restoreScrollPosition } = useAgentScroll(messageList, { isActive: () => props.active })
@@ -97,7 +84,6 @@ function scheduleKeyboardState() {
   })
 }
 
-const detailWidth = ref(340)
 const copiedTurnID = ref(0)
 const modelPickerOpen = ref(false)
 
@@ -115,8 +101,6 @@ function handleDocumentKeydown(event: KeyboardEvent) {
 const statusNotice = ref('')
 const attachedItem = ref<FeedItem | null>(null)
 const loadingAttachedItem = ref(false)
-let detailVersion = 0
-let resizeCleanup: (() => void) | null = null
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 let noticeTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -124,23 +108,6 @@ const turns = computed(() => store.workspace?.turns || [])
 const latestTurn = computed(() => turns.value[turns.value.length - 1])
 const runsByTurn = computed(() => groupByTurn(store.workspace?.runs || []))
 const itemsByTurn = computed(() => groupByTurn(store.workspace?.items || []))
-const detailRuns = computed(() => subagentRuns(turnRuns(selectedTurnID.value || latestTurn.value?.id || 0)))
-const detailEntries = computed(() => flattenRuns(detailRuns.value).map(({ run, depth }) => ({ id: run.id, title: runLabel(run), status: statusLabel(run.status), complete: run.status === 'succeeded' || run.status === 'completed', depth })))
-const inspectedTurn = computed(() => {
-  const id = selectedTurnID.value || latestTurn.value?.id || 0
-  return turns.value.find((turn) => turn.id === id) || latestTurn.value || null
-})
-const inspectedTurnUsage = computed(() => {
-  const id = inspectedTurn.value?.id || 0
-  return id ? usageCache.value[id] || null : null
-})
-const detailHeading = computed(() => {
-  if (!selectedTurnID.value || selectedTurnID.value === latestTurn.value?.id) return '最新一轮'
-  if (store.workspace?.has_more) return '所选轮次'
-  return `第 ${turns.value.findIndex((turn) => turn.id === selectedTurnID.value) + 1} 轮`
-})
-const selectedRun = computed(() => runDetail.value ?? detailRuns.value.find((run) => run.id === selectedRunID.value))
-const detailResults = computed(() => (runDetail.value?.results || []).map(readableActivityText).filter(Boolean))
 const sessions = computed(() => store.sessions.map((session) => ({ id: session.id, title: session.title || '未命名对话', isPrimary: session.is_primary })))
 const composerExpand = computed(() => modelPickerOpen.value || attachedImages.value.length > 0)
 const pendingVisible = computed(() => (!!store.pendingMessage || store.pendingImages.length > 0) && !turns.value.some((turn) => turn.input_text === store.pendingMessage && isActiveStatus(turn.status)))
@@ -332,12 +299,6 @@ async function loadSession(id: number) {
   saveScrollPosition(store.sessionID)
   drafts.set(store.sessionID, draft.value)
   draft.value = drafts.get(id) || ''
-  selectedRunID.value = 0
-  selectedTurnID.value = 0
-  runDetail.value = null
-  detailError.value = ''
-  detailLoading.value = false
-  ++detailVersion
   const saved = savedScrollPosition(id)
   followBottom.value = saved ? saved.followBottom : true
   await store.selectSession(id)
@@ -370,82 +331,11 @@ async function handleDeleteSession(id: number) {
   }
 }
 
-async function loadDetail(id: number) {
-  const version = ++detailVersion
-  selectedRunID.value = id
-  runDetail.value = null
-  detailError.value = ''
-  detailLoading.value = true
-  try {
-    const detail = await getAgentActivity(id)
-    if (version === detailVersion) runDetail.value = detail
-  } catch (cause) {
-    if (version === detailVersion) detailError.value = formatAPIError(cause)
-  } finally {
-    if (version === detailVersion) detailLoading.value = false
-  }
-}
-
-async function loadTurnUsage(turnID: number, force = false) {
-  if (!turnID) return
-  if (!force && usageCache.value[turnID]) {
-    usageError.value = ''
-    return
-  }
-  const version = ++usageVersion
-  usageLoading.value = true
-  usageError.value = ''
-  try {
-    const detail = await getAgentTurnUsage(turnID)
-    if (version === usageVersion) {
-      usageCache.value = { ...usageCache.value, [turnID]: detail }
-    }
-  } catch (cause) {
-    if (version === usageVersion) usageError.value = formatAPIError(cause)
-  } finally {
-    if (version === usageVersion) usageLoading.value = false
-  }
-}
-
-function showDetails(turnID = 0, openDrawer = true, tab?: 'context' | 'subagents') {
-  if (tab) detailTab.value = tab
-  if (selectedTurnID.value !== turnID) {
-    selectedTurnID.value = turnID
-    selectedRunID.value = 0
-    runDetail.value = null
-    detailLoading.value = false
-    detailError.value = ''
-    ++detailVersion
-  }
-  const targetTurnID = turnID || latestTurn.value?.id || 0
-  if (detailTab.value === 'context' && targetTurnID) {
-    void loadTurnUsage(targetTurnID)
-  }
-  if (openDrawer) shell.value?.openDetails()
-}
-
-function inspectTurnContext(turnID: number) {
-  showDetails(turnID, true, 'context')
-}
-
-function toggleRun(id: number) {
-  if (selectedRunID.value !== id) void loadDetail(id)
-  else {
-    selectedRunID.value = 0
-    runDetail.value = null
-    ++detailVersion
-  }
-}
-
 async function sendText(rawMessage: string, contextItem?: AgentContextItemInput, images?: AgentImagePayload[]) {
   const message = rawMessage.trim()
   if ((!message && !(images && images.length)) || store.sending || store.active) return false
   const startSession = store.sessionID
   const startRouteSession = route.query.session
-  selectedRunID.value = 0
-  selectedTurnID.value = 0
-  runDetail.value = null
-  ++detailVersion
   followBottom.value = true
   const succeeded = await store.send(message, reasoningEffort.value, contextItem, undefined, images)
   if (route.name !== 'agent' || route.query.session !== startRouteSession) {
@@ -529,50 +419,14 @@ async function copyReply(turn: AgentTurn) {
   } catch (cause) { store.error = formatAPIError(cause) }
 }
 
-function beginResize(event: PointerEvent) {
-  if (event.button !== 0) return
-  event.preventDefault()
-  resizeCleanup?.()
-  const start = event.clientX
-  const width = detailWidth.value
-  let frame = 0
-  let nextWidth = width
-  const move = (value: PointerEvent) => {
-    if (value.pointerId !== event.pointerId) return
-    nextWidth = Math.max(280, Math.min(560, width + start - value.clientX))
-    if (!frame) frame = requestAnimationFrame(() => { frame = 0; detailWidth.value = nextWidth })
-  }
-  const stop = () => {
-    cancelAnimationFrame(frame)
-    detailWidth.value = nextWidth
-    window.removeEventListener('pointermove', move)
-    window.removeEventListener('pointerup', stop)
-    window.removeEventListener('pointercancel', stop)
-    resizeCleanup = null
-  }
-  window.addEventListener('pointermove', move)
-  window.addEventListener('pointerup', stop, { once: true })
-  window.addEventListener('pointercancel', stop, { once: true })
-  resizeCleanup = stop
-}
-
 watch(() => `${store.workspace?.cursor}:${latestTurn.value?.status}:${turns.value.length}:${store.pendingMessage}`, async () => { if (!props.active) return; await nextTick(); scrollBottom() })
-watch(() => store.sessionID, () => { resetDesktopAgentHeadroom(); selectedRunID.value = 0; selectedTurnID.value = 0; runDetail.value = null; usageError.value = ''; ++detailVersion; ++usageVersion })
-watch(() => [latestTurn.value?.id, latestTurn.value?.status, detailTab.value] as const, ([turnID, status, tab]) => {
-  if (tab === 'context' && turnID && !selectedTurnID.value && (status === 'succeeded' || status === 'completed')) {
-    void loadTurnUsage(turnID, true)
-  }
-})
+watch(() => store.sessionID, () => { resetDesktopAgentHeadroom() })
 
 watch(() => route.query.session, () => {
   if (authenticated.value && route.name === 'agent') void loadSession(currentRouteSession())
 })
 watch(() => route.query.feed_item, () => {
   if (authenticated.value && route.name === 'agent') void loadAttachedFeedItem()
-})
-watch(() => store.workspace?.runs, (runs) => {
-  const selected = runs?.find((run) => run.id === selectedRunID.value)
-  if (selected && runDetail.value && runDetail.value.updated_at !== selected.updated_at) void loadDetail(selected.id)
 })
 
 function currentRouteSession() {
@@ -689,8 +543,6 @@ onBeforeUnmount(() => {
   unregisterAgentScrollSave?.()
   unregisterAgentScrollSave = null
   releaseInactiveResources()
-  ++detailVersion
-  resizeCleanup?.()
   if (copyTimer) clearTimeout(copyTimer)
   if (noticeTimer) clearTimeout(noticeTimer)
   if (imageNoticeTimer) clearTimeout(imageNoticeTimer)
@@ -703,74 +555,17 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
   <AgentLoadingState v-else-if="!authLoaded" class="assistant-auth-loading" :title="store.error || '正在加载助理'" subtitle="正在确认登录状态与模型配置" />
   <AgentWorkspaceShell
     v-else
-    ref="shell"
     :sessions="sessions"
     :active-i-d="store.sessionID"
     :session-busy="store.sending"
     can-manage-sessions
-    :style="{ '--assistant-panel-width': `${detailWidth}px` }"
     @select-session="selectSession"
     @prefetch-session="store.prefetchSession"
-    @toggle-details="showDetails(0, false)"
     @rename-session="handleRenameSession"
     @delete-session="handleDeleteSession"
   >
 
     <template #sessions-footer><router-link :to="{ name: 'agent-plans' }"><History aria-hidden="true" />任务与执行记录</router-link></template>
-    <template #details>
-      <div class="assistant-details-pane">
-        <div class="assistant-details-tabs" role="tablist" aria-label="检视内容">
-          <button
-            type="button"
-            role="tab"
-            class="assistant-details-tab"
-            :class="{ 'is-active': detailTab === 'context' }"
-            :aria-selected="detailTab === 'context'"
-            @click="showDetails(selectedTurnID, false, 'context')"
-          >
-            <Activity aria-hidden="true" />
-            <span>上下文</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="assistant-details-tab"
-            :class="{ 'is-active': detailTab === 'subagents' }"
-            :aria-selected="detailTab === 'subagents'"
-            @click="showDetails(selectedTurnID, false, 'subagents')"
-          >
-            <GitBranch aria-hidden="true" />
-            <span>子代理</span>
-            <span v-if="detailEntries.length" class="assistant-details-badge">{{ detailEntries.length }}</span>
-          </button>
-        </div>
-
-        <div v-if="detailTab === 'context'" class="assistant-details-body">
-          <div class="assistant-details-meta">
-            <span>{{ detailHeading }}</span>
-            <router-link :to="{ name: 'settings-usage' }" class="assistant-usage-link">全部统计 →</router-link>
-          </div>
-          <AgentContextInspector
-            compact
-            :summary="inspectedTurnUsage?.summary || inspectedTurn?.usage_summary || null"
-            :steps="inspectedTurnUsage?.steps || []"
-            :loading="usageLoading"
-            :error="usageError"
-            :model-label="inspectedTurn?.model ? modelName(inspectedTurn) : undefined"
-          />
-        </div>
-
-        <AgentSubagentList v-else :entries="detailEntries" :selected-i-d="selectedRunID" :heading="detailHeading" @select="toggleRun">
-          <template #result>
-            <p v-if="selectedRun">耗时：{{ formatDuration(selectedRun.started_at, selectedRun.completed_at) }}</p>
-            <p v-if="detailLoading" role="status">正在读取详情…</p>
-            <p v-else-if="detailError" role="alert">{{ assistantErrorMessage(detailError) }}</p>
-            <AgentMarkdown v-for="(result, index) in detailResults" :key="index" :content="result" />
-          </template>
-        </AgentSubagentList>
-      </div>
-    </template>
-    <template #resize-handle><div class="assistant-resizer" role="separator" aria-label="调整子代理侧栏宽度" aria-orientation="vertical" :aria-valuenow="detailWidth" :aria-valuemin="280" :aria-valuemax="560" tabindex="0" @pointerdown="beginResize" @keydown.left.prevent="detailWidth = Math.min(560, detailWidth + 20)" @keydown.right.prevent="detailWidth = Math.max(280, detailWidth - 20)" /></template>
       <div v-if="statusNotice" class="assistant-notice" role="status">{{ statusNotice }}</div>
       <div v-if="store.reconnecting" class="assistant-reconnect" role="status">连接中断，正在尝试恢复实时对话…</div>
       <div v-if="store.error" class="assistant-error" role="alert"><span>{{ assistantErrorMessage(store.error) }}</span><div class="assistant-error-actions"><button type="button" class="assistant-retry-stream" @click="store.reconnectStream()">重连</button><button class="assistant-icon-button" type="button" aria-label="关闭错误提示" @click="store.error = ''"><X /></button></div></div>
@@ -807,15 +602,12 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
               <AgentTurnTelemetryWhisper
                 v-if="!isActiveStatus(turn.status) && turn.usage_summary"
                 :summary="turn.usage_summary"
-                :active="detailTab === 'context' && inspectedTurn?.id === turn.id"
-                @inspect="inspectTurnContext(turn.id)"
               />
               <div class="assistant-answer-footer">
                 <AgentStatusIndicator v-if="isActiveStatus(turn.status) && turnText(turn)" :variant="turn.cancel_requested ? 'pulse' : 'dots'" :label="turn.cancel_requested ? '正在停止' : '回答生成中'" />
                 <span v-else-if="!isActiveStatus(turn.status) && !missingAnswer(turn)">{{ turnState(turn) }}</span>
                 <button v-if="turn.output_text?.trim()" class="assistant-icon-button" type="button" :aria-label="copiedTurnID === turn.id ? '已经复制' : '复制回答'" title="复制回答" @click="copyReply(turn)"><Copy /><span v-if="copiedTurnID === turn.id">已复制</span></button>
                 <button v-if="!isActiveStatus(turn.status)" class="assistant-icon-button" type="button" :disabled="store.sending || store.active" aria-label="重新生成" title="重新生成" @click="regenerateTurn(turn)"><RotateCcw /><span>重新生成</span></button>
-                <button v-if="subagentRuns(turnRuns(turn.id)).length" type="button" class="assistant-detail-toggle" @click="showDetails(turn.id, true, 'subagents')"><GitBranch aria-hidden="true" />查看本次子代理</button>
               </div>
             </div>
           </article>
@@ -899,8 +691,6 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; background: transparent; padding: 6px 8px; border-radius: 6px; color: var(--mf-text-muted); cursor: pointer; font-size: 14px; }
 .assistant-icon-button:hover:not(:disabled) { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); }
 .assistant-icon-button:disabled { opacity: .45; cursor: default; }
-.assistant-detail-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: var(--mf-text-muted); font-size: 12px; cursor: pointer; white-space: nowrap; }
-.assistant-detail-toggle:hover { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); }
 .assistant-message-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: calc(var(--feed-header-height, 56px) + 14px) 28px 124px; }
 .assistant-message-list--loading { display: flex; flex-direction: column; justify-content: center; }
 .assistant-message-column { width: min(100%, 712px); margin: 0 auto; }
@@ -947,21 +737,8 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 body[data-theme='dark'] .assistant-jump-button { border-color: rgb(255 255 255 / 22%); background: linear-gradient(rgb(255 255 255 / 12%), rgb(255 255 255 / 7%)); box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 26%), inset 0 -1px 0 rgb(255 255 255 / 8%), 0 10px 28px rgb(0 0 0 / 48%), 0 2px 8px rgb(0 0 0 / 32%); }
 .assistant-load-older { text-align: center; margin-bottom: 24px; }
 .assistant-load-older button { border: 0; background: transparent; color: var(--mf-text-muted); font-size: 13px; cursor: pointer; padding: 8px; }
-.assistant-resizer { position: absolute; z-index: 3; inset-block: 0; inset-inline-end: calc(var(--assistant-panel-width) - 2px); width: 5px; background: transparent; cursor: col-resize; touch-action: none; }
-.assistant-resizer:hover, .assistant-resizer:focus-visible { background: var(--mf-border); outline: none; }
-.assistant-details-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
-.assistant-details-tabs { display: flex; gap: 4px; padding: 0 12px 10px; border-bottom: 1px solid var(--mf-border); flex: none; }
-.assistant-details-tab { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 7px; padding: 5px 10px; background: transparent; color: var(--mf-text-muted); font-size: 12px; font-weight: 500; cursor: pointer; }
-.assistant-details-tab svg { width: 13px; height: 13px; }
-.assistant-details-tab:hover { background: var(--mf-surface); color: var(--mf-text); }
-.assistant-details-tab.is-active { background: var(--mf-surface); color: var(--mf-text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 8%); }
-.assistant-details-badge { padding: 0 5px; border-radius: 999px; background: color-mix(in oklab, var(--mf-primary) 16%, transparent); color: var(--mf-primary-strong); font-size: 10.5px; }
-.assistant-details-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
-.assistant-details-meta { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--mf-text-muted); }
-.assistant-usage-link { color: var(--mf-primary-strong); text-decoration: none; font-size: 11.5px; font-weight: 500; }
-.assistant-usage-link:hover { text-decoration: underline; }
 @container (max-width: 630px) { .assistant-message-list { padding-inline: 17px; } .assistant-composer-area { padding-inline: 14px; } }
-@media (max-width: 799px), (pointer: coarse) { .assistant-icon-button, .assistant-detail-toggle, .assistant-send-button { min-width: 44px; min-height: 44px; } }
+@media (max-width: 799px), (pointer: coarse) { .assistant-icon-button, .assistant-send-button { min-width: 44px; min-height: 44px; } }
 @media (max-width: 799px) {
   .assistant-message-list { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; padding: calc(var(--feed-header-height, 56px) + 22px) 12px calc(124px + env(safe-area-inset-bottom)); }
   .assistant-turn { margin-bottom: 18px; }

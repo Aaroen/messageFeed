@@ -77,7 +77,8 @@ type AppTouchGestureHandlersOptions = {
   finishBackSwipe: (deltaX: number, deltaY: number) => void
   cancelBackSwipe: () => void
   canStartNavigationOpen: (clientX: number) => boolean
-  canStartViewSwipe: (clientX: number) => boolean
+  canStartViewSwipe: (clientX: number, target?: EventTarget | null) => boolean
+  isScrollableSwipeTarget?: (target: EventTarget | null, deltaX: number) => boolean
   isHorizontalSwipe: (deltaX: number, deltaY: number) => boolean
   isViewHorizontalSwipe: (deltaX: number, deltaY: number) => boolean
   isNavigationDrag: (deltaX: number, deltaY: number) => boolean
@@ -92,6 +93,7 @@ type AppTouchGestureHandlersOptions = {
 
 export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptions) {
   let verticalTopChromeRevealed = false
+  let touchGestureTarget: EventTarget | null = null
   const velocityTracker = createSwipeVelocityTracker()
 
   function preventDefaultIfCancelable(event: TouchEvent) {
@@ -169,6 +171,7 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
     }
 
     const touch = event.touches[0]
+    touchGestureTarget = event.target
     velocityTracker.reset()
     velocityTracker.record(touch.clientX, event.timeStamp)
     options.gestureOrigin.begin(touch.clientX, touch.clientY, options.navigationProgress.value)
@@ -196,7 +199,7 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
       edgeSwipe: options.canStartNavigationOpen(options.gestureOrigin.originX()),
       closeSwipe: options.navigationOpen.value,
     })
-    if (options.canStartViewSwipe(options.gestureOrigin.originX())) {
+    if (options.canStartViewSwipe(options.gestureOrigin.originX(), event.target)) {
       options.feedPagerTransition.beginViewSwipeCandidate()
     } else {
       options.feedPagerTransition.resetViewSwipeTracking()
@@ -278,6 +281,10 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
       if (Math.abs(deltaY) > 16 && Math.abs(deltaY) > Math.abs(deltaX) * 1.15) {
         options.feedPagerTransition.cancelViewSwipeCandidate()
       } else if (viewHorizontal) {
+        if (options.isScrollableSwipeTarget?.(touchGestureTarget, deltaX)) {
+          options.feedPagerTransition.cancelViewSwipeCandidate()
+          return
+        }
         const dragStart = options.feedPagerTransition.tryBeginDrag(deltaX)
         if (dragStart.started) {
           preventDefaultIfCancelable(event)

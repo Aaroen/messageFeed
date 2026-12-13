@@ -405,7 +405,7 @@ export async function runPiTurn(
     let compactionInfo: PiCompactionInfo | undefined;
 
     let stepIndex = 0;
-    let stepStartedAt = Date.now();
+    let stepStartedAt = 0;
     let stepFirstTokenAt = 0;
     let stepFirstTextAt = 0;
     let stepThinkingStartAt = 0;
@@ -414,7 +414,9 @@ export async function runPiTurn(
     let stepToolsUsed: string[] = [];
 
     const resetStepTimers = () => {
-      stepStartedAt = Date.now();
+      if (stepStartedAt === 0) {
+        stepStartedAt = Date.now();
+      }
       stepFirstTokenAt = 0;
       stepFirstTextAt = 0;
       stepThinkingStartAt = 0;
@@ -422,7 +424,11 @@ export async function runPiTurn(
     };
 
     const unsubscribe = session.subscribe((event: AgentSessionEvent) => {
-      if (event.type === "message_start") {
+      if (event.type === "turn_start") {
+        if (stepStartedAt === 0) {
+          stepStartedAt = Date.now();
+        }
+      } else if (event.type === "message_start") {
         const msg = (event as { message?: { role?: string } }).message;
         if (!msg || msg.role === "assistant") {
           resetStepTimers();
@@ -526,7 +532,7 @@ export async function runPiTurn(
           const totalMs = typeof msg.durationMs === "number" && msg.durationMs > 0
             ? Math.round(msg.durationMs)
             : Math.max(1, endMs - stepStartedAt);
-          const ttftMs = stepFirstTokenAt > 0 ? Math.max(0, stepFirstTokenAt - stepStartedAt) : totalMs;
+          const ttftMs = stepFirstTokenAt > 0 ? Math.max(1, stepFirstTokenAt - stepStartedAt) : totalMs;
           const ttctMs = stepFirstTextAt > 0 ? Math.max(0, stepFirstTextAt - stepStartedAt) : ttftMs;
           const genMs = Math.max(1, endMs - (stepFirstTokenAt || stepStartedAt));
           const tokensPerSec = outputTokens > 0 ? Number((outputTokens / (genMs / 1000)).toFixed(1)) : 0;
@@ -579,6 +585,7 @@ export async function runPiTurn(
           usageSteps.push(stepPayload);
           stepToolMs = 0;
           stepToolsUsed = [];
+          stepStartedAt = 0;
           void emit({ type: "usage_step", usage_step: stepPayload });
         }
       }
@@ -590,6 +597,7 @@ export async function runPiTurn(
     abortSignal?.addEventListener("abort", onAbort, { once: true });
 
     try {
+      stepStartedAt = Date.now();
       await session.prompt(resolvePromptText(req), { expandPromptTemplates: true, images: toPiImages(req.images) });
       const finalReply = (textStreamed || lastAssistantText).trim();
       if (!finalReply) {

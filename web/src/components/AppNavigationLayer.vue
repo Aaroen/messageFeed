@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, type Component, type StyleValue } from 'vue'
-import { ArrowLeft, GitBranch, MessageSquare, PanelLeftOpen, Moon, Settings, Sun } from '@lucide/vue'
+import { ArrowLeft, MessageSquare, PanelLeftOpen, Moon, Settings, Sun } from '@lucide/vue'
 
 type ManagementItem = {
   key: string
@@ -24,7 +24,6 @@ const props = withDefaults(
     darkTheme?: boolean
     settingsActive?: boolean
     agentRouteActive?: boolean
-    agentHeaderHidden?: boolean
   }>(),
   {
     navigationVisible: false,
@@ -39,7 +38,6 @@ const props = withDefaults(
     darkTheme: false,
     settingsActive: false,
     agentRouteActive: false,
-    agentHeaderHidden: false,
   },
 )
 
@@ -52,28 +50,7 @@ const emit = defineEmits<{
   (event: 'toggle-theme'): void
   (event: 'open-settings'): void
   (event: 'agent-toggle-sessions'): void
-  (event: 'agent-toggle-details'): void
 }>()
-
-const leftMorphToSessions = computed(
-  () => props.agentRouteActive && props.agentHeaderHidden && !props.detailChromeVisible,
-)
-
-function handleLeftCornerClick() {
-  if (leftMorphToSessions.value) {
-    emit('agent-toggle-sessions')
-    return
-  }
-  emit('corner-click')
-}
-
-function handleAgentRightClick() {
-  if (props.agentHeaderHidden) {
-    emit('agent-toggle-details')
-    return
-  }
-  emit('agent-toggle-sessions')
-}
 
 const panel = ref<HTMLElement | null>(null)
 const opener = ref<HTMLButtonElement | null>(null)
@@ -115,28 +92,20 @@ function keepFocusInPanel(event: KeyboardEvent) {
     :class="{
       'nav-open-button--detail': detailChromeVisible,
       'nav-open-button--has-reader-back': readerBackLabel,
-      'nav-open-button--agent-sessions': leftMorphToSessions,
     }"
     :style="navOpenButtonStyle"
     type="button"
-    :aria-label="leftMorphToSessions ? '打开聊天记录' : cornerButtonLabel"
-    :title="leftMorphToSessions ? '聊天记录' : cornerButtonLabel"
+    :aria-label="cornerButtonLabel"
+    :title="cornerButtonLabel"
     :aria-expanded="navigationVisible"
     aria-controls="main-navigation-panel"
-    :aria-hidden="!leftMorphToSessions && !navOpenButtonInteractive ? 'true' : undefined"
-    :tabindex="!leftMorphToSessions && !navOpenButtonInteractive ? -1 : undefined"
+    :aria-hidden="!navOpenButtonInteractive ? 'true' : undefined"
+    :tabindex="!navOpenButtonInteractive ? -1 : undefined"
     @pointerdown.stop
     @touchstart.stop
-    @click="handleLeftCornerClick"
+    @click="emit('corner-click')"
   >
-    <span class="lg-morph-stack" aria-hidden="true">
-      <span class="lg-morph-icon" :class="leftMorphToSessions ? 'is-hidden' : 'is-visible'">
-        <PanelLeftOpen />
-      </span>
-      <span class="lg-morph-icon" :class="leftMorphToSessions ? 'is-visible' : 'is-hidden'">
-        <MessageSquare />
-      </span>
-    </span>
+    <PanelLeftOpen aria-hidden="true" />
   </button>
 
   <button
@@ -144,22 +113,15 @@ function keepFocusInPanel(event: KeyboardEvent) {
     class="agent-top-right-button"
     :class="{ 'is-empty': !agentRouteActive }"
     type="button"
-    :aria-label="agentHeaderHidden ? '打开检视图' : '打开对话记录'"
-    :title="agentHeaderHidden ? '检视图' : '对话记录'"
+    aria-label="打开对话记录"
+    title="对话记录"
     :aria-hidden="!agentRouteActive ? 'true' : undefined"
     :tabindex="!agentRouteActive ? -1 : undefined"
     @pointerdown.stop
     @touchstart.stop
-    @click="handleAgentRightClick"
+    @click="emit('agent-toggle-sessions')"
   >
-    <span class="lg-morph-stack" aria-hidden="true">
-      <span class="lg-morph-icon" :class="!agentHeaderHidden ? 'is-visible' : 'is-hidden'">
-        <MessageSquare />
-      </span>
-      <span class="lg-morph-icon" :class="agentHeaderHidden ? 'is-visible' : 'is-hidden'">
-        <GitBranch />
-      </span>
-    </span>
+    <MessageSquare aria-hidden="true" />
   </button>
 
   <button
