@@ -72,7 +72,7 @@ export function useAppShellMotion(options: AppShellMotionOptions) {
     return {
       '--feed-content-shift': cssPx(state.feedContentShift),
       '--feed-content-shift-transition': state.feedContentShiftTransition,
-      paddingTop: `calc(${cssPx(state.feedContentSpace)} + ${contentTopGapVar})`,
+      paddingTop: '0px',
       opacity: state.underlayOpacity.toFixed(3),
       transition: underlayTransition,
     }

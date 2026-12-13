@@ -216,7 +216,7 @@ body[data-theme='dark'] .feed-tab--active {
   --app-content-top-offset: 0px;
   height: var(--mf-viewport-height);
   overflow: hidden;
-  padding: 0;
+  padding: 0 !important;
   touch-action: pan-y;
   user-select: none;
   overflow-anchor: none;
