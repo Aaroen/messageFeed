@@ -549,14 +549,14 @@ body[data-theme='dark'] .feed-tab--active {
     overflow: visible;
   }
 
-  /* 激活列表随文档自然延伸 */
-  .app-main--feed:not(.app-main--agent-mobile) .feed-pane--scroll:not([aria-hidden='true']) {
+  /* 布局激活列随文档自然延伸，即使阅读器打开（aria-hidden）也不压缩为一屏 */
+  .app-main--feed:not(.app-main--agent-mobile) .feed-pane--scroll.feed-pane--layout-active {
     height: auto;
     overflow: visible;
   }
 
   /* 停放的列表页与助理页收紧为一屏，并贴齐当前视口顶部，避免横滑时先露出空白 */
-  .app-main--feed:not(.app-main--agent-mobile) .feed-pane[aria-hidden='true'] {
+  .app-main--feed:not(.app-main--agent-mobile) .feed-pane[aria-hidden='true']:not(.feed-pane--layout-active) {
     position: sticky;
     top: 0;
     height: var(--mf-viewport-height);
@@ -565,11 +565,11 @@ body[data-theme='dark'] .feed-tab--active {
   }
 
   /* 停放列直接对准上次阅读位置：横滑过程中可见，落地后由窗口滚动接管同一像素位置 */
-  .app-main--feed .feed-pane--scroll[aria-hidden='true'] {
+  .app-main--feed .feed-pane--scroll[aria-hidden='true']:not(.feed-pane--layout-active) {
     overflow: hidden;
   }
 
-  .app-main--feed .feed-pane--scroll[aria-hidden='true'] > .feed-list-page {
+  .app-main--feed .feed-pane--scroll[aria-hidden='true']:not(.feed-pane--layout-active) > .feed-list-page {
     transform: translate3d(0, calc(-1 * var(--parked-scroll-y, 0px)), 0);
     will-change: transform;
   }

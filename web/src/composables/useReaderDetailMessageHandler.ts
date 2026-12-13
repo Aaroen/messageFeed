@@ -1,3 +1,5 @@
+import { createSwipeVelocityTracker } from '@/utils/swipeVelocity'
+
 type ReadableRef<T> = {
   readonly value: T
 }
@@ -16,6 +18,7 @@ type DetailGesturePayload = {
   x?: number
   dx?: number
   dy?: number
+  t?: number
 }
 
 type DetailScrollPayload = {
@@ -43,7 +46,7 @@ type ReaderDetailMessageHandlerOptions = {
     fromDetailFrame: boolean,
     currentX: number,
   ) => boolean
-  finishBackSwipe: (deltaX: number, deltaY: number) => void
+  finishBackSwipe: (deltaX: number, deltaY: number, velocityX: number) => void
   cancelBackSwipe: () => void
   resetGestureTracking: () => void
   showTopChromeForVerticalSwipe: () => void
@@ -53,6 +56,7 @@ export function useReaderDetailMessageHandler(options: ReaderDetailMessageHandle
   let metricsFrame = 0
   let metricsFrameToken = 0
   let verticalTopChromeRevealed = false
+  const velocityTracker = createSwipeVelocityTracker()
 
   function clearMetricsFrame() {
     metricsFrameToken += 1
@@ -102,9 +106,12 @@ export function useReaderDetailMessageHandler(options: ReaderDetailMessageHandle
     const deltaX = Number(payload.dx ?? 0)
     const deltaY = Number(payload.dy ?? 0)
     const currentX = Number(payload.x ?? Number(payload.startX ?? 0) + deltaX) + frameOffset.left
+    const timeStamp = Number(payload.t ?? 0)
 
     if (payload.phase === 'start') {
       verticalTopChromeRevealed = false
+      velocityTracker.reset()
+      velocityTracker.record(currentX, timeStamp)
       if (options.readerBackSwipeTrackingActive.value) {
         options.cancelBackSwipe()
       }
@@ -124,22 +131,27 @@ export function useReaderDetailMessageHandler(options: ReaderDetailMessageHandle
         options.showTopChromeForVerticalSwipe()
       }
       options.updateBackSwipe(deltaX, deltaY, fromDetailFrame, currentX)
+      velocityTracker.record(currentX, timeStamp)
       return
     }
 
     if (payload.phase === 'end') {
       verticalTopChromeRevealed = false
       if (options.readerBackSwipeTrackingActive.value) {
-        options.finishBackSwipe(deltaX, deltaY)
+        velocityTracker.record(currentX, timeStamp)
+        options.finishBackSwipe(deltaX, deltaY, velocityTracker.velocity(timeStamp))
+        velocityTracker.reset()
         options.resetGestureTracking()
         return
       }
+      velocityTracker.reset()
       options.resetGestureTracking()
       return
     }
 
     if (payload.phase === 'cancel') {
       verticalTopChromeRevealed = false
+      velocityTracker.reset()
       if (options.readerBackSwipeTrackingActive.value) {
         options.cancelBackSwipe()
       }

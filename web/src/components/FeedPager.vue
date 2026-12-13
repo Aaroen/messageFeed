@@ -53,9 +53,12 @@ const emit = defineEmits<{
 const readerClosed = computed(() => !props.detailReaderOpen && !props.sourceReaderOpen)
 const route = useRoute()
 const conversationMode = computed(() => route.name === 'agent' && !['turn_id', 'turnID', 'plan_id', 'planID', 'run_id', 'runID', 'scheduled_task_id', 'task_id'].some((key) => route.query[key]))
-const subscriptionsActive = computed(() => props.activeKey === 'subscriptions' && readerClosed.value)
-const recommendationsActive = computed(() => props.activeKey === 'recommendations' && readerClosed.value)
-const agentActive = computed(() => props.activeKey === 'agent' && readerClosed.value)
+const subscriptionsLayoutActive = computed(() => props.activeKey === 'subscriptions')
+const recommendationsLayoutActive = computed(() => props.activeKey === 'recommendations')
+const subscriptionsActive = computed(() => subscriptionsLayoutActive.value && readerClosed.value)
+const recommendationsActive = computed(() => recommendationsLayoutActive.value && readerClosed.value)
+const agentLayoutActive = computed(() => props.activeKey === 'agent')
+const agentActive = computed(() => agentLayoutActive.value && readerClosed.value)
 const agentVisited = ref(false)
 const agentPreloaded = ref(false)
 let agentPreloadTimer = 0
@@ -82,10 +85,10 @@ const recommendationsScrollTop = ref(0)
 
 // 激活列不读响应式位置，避免滚动时触发重渲染；停放列读位置即时更新
 const subscriptionsParkedStyle = computed<StyleValue>(() =>
-  subscriptionsActive.value ? undefined : { '--parked-scroll-y': `${mobileFeedTabScrollPositions.subscriptions}px` },
+  subscriptionsLayoutActive.value ? undefined : { '--parked-scroll-y': `${mobileFeedTabScrollPositions.subscriptions}px` },
 )
 const recommendationsParkedStyle = computed<StyleValue>(() =>
-  recommendationsActive.value ? undefined : { '--parked-scroll-y': `${mobileFeedTabScrollPositions.recommendations}px` },
+  recommendationsLayoutActive.value ? undefined : { '--parked-scroll-y': `${mobileFeedTabScrollPositions.recommendations}px` },
 )
 
 function handlePaneScroll(tab: FeedSourceKind, event: Event) {
@@ -129,6 +132,7 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
       <section
         ref="subscriptionsPaneRef"
         class="feed-pane feed-pane--scroll"
+        :class="{ 'feed-pane--layout-active': subscriptionsLayoutActive }"
         :style="subscriptionsParkedStyle"
         :aria-hidden="!subscriptionsActive"
         :inert="!subscriptionsActive"
@@ -156,6 +160,7 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
       <section
         ref="recommendationsPaneRef"
         class="feed-pane feed-pane--scroll"
+        :class="{ 'feed-pane--layout-active': recommendationsLayoutActive }"
         :style="recommendationsParkedStyle"
         :aria-hidden="!recommendationsActive"
         :inert="!recommendationsActive"
@@ -180,7 +185,7 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
           @open-item="handleOpenItem"
         />
       </section>
-      <section class="feed-pane feed-pane--agent" :class="{ 'is-parked': !agentActive }" :aria-hidden="!agentActive" :inert="!agentActive">
+      <section class="feed-pane feed-pane--agent" :class="{ 'is-parked': !agentActive, 'feed-pane--layout-active': agentLayoutActive }" :aria-hidden="!agentActive" :inert="!agentActive">
         <AgentWorkspaceView v-if="workspaceMounted" :active="agentActive && conversationMode" />
         <AgentPlanView v-else-if="agentActive" />
       </section>

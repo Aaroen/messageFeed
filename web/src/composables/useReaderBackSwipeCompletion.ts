@@ -5,6 +5,7 @@ type ReaderBackSwipeCompletionAction =
   | 'complete-detail-to-source'
   | 'collapse-detail'
   | 'restore-detail-from-parked-source'
+  | 'dismiss-source-reader'
   | 'return-page'
   | 'reset'
 
@@ -15,6 +16,7 @@ type ReaderBackSwipeCompletionActionHandlers = {
   completeDetailToSource: () => void
   collapseDetail: () => void
   restoreDetailFromParkedSource: () => void
+  dismissSourceReader: () => void
   returnPage: () => void
   reset: () => void
 }
@@ -39,6 +41,7 @@ type ReaderBackSwipeCompletionOptions = ReaderBackSwipeCompletionActionHandlers 
     deltaX: number,
     switchDistance: number,
     fallbackStretch: number,
+    velocityX: number,
   ) => ReaderBackSwipeFinishResult
   cancelResult: (fallbackStretch: number) => ReaderBackSwipeCancelResult
   settleTransition: (committed: boolean, payload: { progress?: number; isBlocked?: boolean }) => void
@@ -58,15 +61,17 @@ export function useReaderBackSwipeCompletion(options: ReaderBackSwipeCompletionO
     completeDetailToSource: options.completeDetailToSource,
     collapseDetail: options.collapseDetail,
     restoreDetailFromParkedSource: options.restoreDetailFromParkedSource,
+    dismissSourceReader: options.dismissSourceReader,
     returnPage: options.returnPage,
     reset: options.reset,
   }
 
-  function finishBackSwipe(deltaX: number, _deltaY?: number) {
+  function finishBackSwipe(deltaX: number, _deltaY?: number, velocityX = 0) {
     const result = options.finishResult(
       deltaX,
       options.switchDistance,
       options.getFallbackStretch(),
+      velocityX,
     )
 
     options.settleTransition(result.committed, {

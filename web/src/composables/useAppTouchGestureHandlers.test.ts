@@ -52,6 +52,8 @@ function setup() {
   }
 
   const finishViewSwipe = vi.fn()
+  const finishBackSwipe = vi.fn()
+  const readerBackTracking = ref(false)
 
   const handlers = useAppTouchGestureHandlers({
     navigationVisible: ref(false),
@@ -64,7 +66,7 @@ function setup() {
     viewDragOffset: pager.dragOffset,
     topChromeRevealThreshold: ref(50),
     readerBackSwipeCandidateActive: ref(false),
-    readerBackSwipeTrackingActive: ref(false),
+    readerBackSwipeTrackingActive: readerBackTracking,
     navigationOpenDistance: 72,
     viewSwitchDistance: 108,
     gestureOrigin,
@@ -78,7 +80,7 @@ function setup() {
     beginReaderBackSwipeCandidateState: vi.fn(),
     resetReaderBackSwipeCandidateState: vi.fn(),
     updateBackSwipe: () => false,
-    finishBackSwipe: vi.fn(),
+    finishBackSwipe,
     cancelBackSwipe: vi.fn(),
     canStartNavigationOpen: () => false,
     canStartViewSwipe: () => true,
@@ -94,7 +96,7 @@ function setup() {
     finishViewSwipe,
   })
 
-  return { handlers, finishViewSwipe, pager }
+  return { handlers, finishViewSwipe, finishBackSwipe, readerBackTracking, pager }
 }
 
 describe('useAppTouchGestureHandlers view swipe axis lock', () => {
@@ -169,6 +171,20 @@ describe('useAppTouchGestureHandlers view swipe axis lock', () => {
     handlers.handleTouchMove(touchEvent(260, 328, 20))
 
     expect(pager.viewSwipeActive.value).toBe(false)
+  })
+
+  it('passes the release velocity of the back swipe to the reader stack', () => {
+    const { handlers, finishBackSwipe, readerBackTracking } = setup()
+    readerBackTracking.value = true
+
+    handlers.handleTouchStart(touchEvent(300, 300, 0))
+    handlers.handleTouchMove(touchEvent(200, 300, 60))
+    handlers.handleTouchMove(touchEvent(190, 300, 80))
+    handlers.handleTouchEnd(touchEvent(190, 300, 95))
+
+    expect(finishBackSwipe).toHaveBeenCalledTimes(1)
+    const [, , velocityX] = finishBackSwipe.mock.calls[0]
+    expect(velocityX).toBeLessThan(0)
   })
 
   it('starts a view swipe for a flat horizontal drag', () => {

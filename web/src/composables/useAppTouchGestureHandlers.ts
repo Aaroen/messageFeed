@@ -74,7 +74,7 @@ type AppTouchGestureHandlersOptions = {
   beginReaderBackSwipeCandidateState: (target: ReaderBackSwipeCandidateTarget) => void
   resetReaderBackSwipeCandidateState: () => void
   updateBackSwipe: (deltaX: number, deltaY: number, fromDetailFrame: boolean, currentX: number) => boolean
-  finishBackSwipe: (deltaX: number, deltaY: number) => void
+  finishBackSwipe: (deltaX: number, deltaY: number, velocityX: number) => void
   cancelBackSwipe: () => void
   canStartNavigationOpen: (clientX: number) => boolean
   canStartViewSwipe: (clientX: number, target?: EventTarget | null) => boolean
@@ -323,7 +323,7 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
     const horizontal = options.isHorizontalSwipe(deltaX, deltaY)
 
     if (options.readerBackSwipeTrackingActive.value) {
-      options.finishBackSwipe(deltaX, deltaY)
+      options.finishBackSwipe(deltaX, deltaY, velocityX)
       options.resetGestureTracking()
       return
     }

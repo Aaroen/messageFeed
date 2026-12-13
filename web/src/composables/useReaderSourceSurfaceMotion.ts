@@ -8,6 +8,7 @@ type ReaderSourceSurfaceMotionOptions = {
   visible: Ref<boolean>
   underDetail: Ref<boolean>
   revealProgress: Ref<number>
+  dismissProgress: Ref<number>
   offset: Ref<number>
   stretch: Ref<number>
   stretchAnchor: Ref<StretchAnchor>
@@ -48,7 +49,7 @@ export function useReaderSourceSurfaceMotion(options: ReaderSourceSurfaceMotionO
         ? '0'
         : options.underDetail.value
           ? (overlayBaseOpacity + options.revealProgress.value * (1 - overlayBaseOpacity)).toFixed(3)
-          : '1',
+          : (1 - options.dismissProgress.value).toFixed(3),
       pointerEvents:
         !options.visible.value || options.blocksGestures() ? ('none' as const) : ('auto' as const),
       transform: `${cssTranslate3d(options.offset.value, 0)} scaleX(${(1 + Math.abs(sourceStretch)).toFixed(4)})`,

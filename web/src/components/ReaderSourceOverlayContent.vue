@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ComponentPublicInstance, StyleValue } from 'vue'
-import { PanelLeftOpen } from '@lucide/vue'
+import { ArrowLeft } from '@lucide/vue'
 
 import type { FeedItem } from '@/api/feed'
 import type { ChromePhase } from '@/composables/useChromeState'
@@ -86,7 +86,7 @@ withDefaults(
 const emit = defineEmits<{
   (event: 'content-ref', element: HTMLElement | null): void
   (event: 'content-scroll', value: Event): void
-  (event: 'open-navigation'): void
+  (event: 'close-source'): void
   (event: 'toggle-subscription'): void
   (event: 'top-pull-start', startedWithVisibleChrome: boolean): void
   (event: 'top-pull-move', distance: number): void
@@ -114,12 +114,12 @@ function setContentRef(value: Element | ComponentPublicInstance | null) {
     <button
       class="reader-back-button"
       type="button"
-      aria-label="打开导航"
+      aria-label="返回"
       :aria-hidden="chromeInteractive ? undefined : 'true'"
       :tabindex="chromeInteractive ? undefined : -1"
-      @click="emit('open-navigation')"
+      @click="emit('close-source')"
     >
-      <PanelLeftOpen />
+      <ArrowLeft />
     </button>
     <ReaderSourceChromeContent
       :source-name="sourceName"

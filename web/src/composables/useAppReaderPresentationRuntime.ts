@@ -53,6 +53,7 @@ export function useAppReaderPresentationRuntime(options: AppReaderPresentationRu
       visible: readerStack.sourceReaderVisible,
       underDetail: readerStack.sourceReaderUnderDetail,
       revealProgress: readerStack.sourceReaderRevealProgress,
+      dismissProgress: readerStack.sourceReaderDismissProgress,
       offset: readerStack.sourceReaderOffset,
       stretch: readerStack.sourceReaderStretch,
       stretchAnchor: readerStack.sourceStretchAnchor,

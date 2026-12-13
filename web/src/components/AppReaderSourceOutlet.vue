@@ -81,7 +81,7 @@ withDefaults(
 const emit = defineEmits<{
   (event: 'source-content-ref', element: HTMLElement | null): void
   (event: 'source-content-scroll', value: Event): void
-  (event: 'open-navigation'): void
+  (event: 'close-source'): void
   (event: 'toggle-source-subscription'): void
   (event: 'top-pull-start', startedWithVisibleChrome: boolean): void
   (event: 'top-pull-move', distance: number): void
@@ -124,7 +124,7 @@ const emit = defineEmits<{
     :background-refresh="sourceBackgroundRefresh"
     @content-ref="(element) => emit('source-content-ref', element)"
     @content-scroll="(event) => emit('source-content-scroll', event)"
-    @open-navigation="emit('open-navigation')"
+    @close-source="emit('close-source')"
     @toggle-subscription="emit('toggle-source-subscription')"
     @top-pull-start="(startedWithVisibleChrome) => emit('top-pull-start', startedWithVisibleChrome)"
     @top-pull-move="(distance) => emit('top-pull-move', distance)"

@@ -217,6 +217,7 @@ ${body.value}
       y: touch.clientY,
       dx: touch.clientX - startX,
       dy: touch.clientY - startY,
+      t: touch.timeStamp,
       source: 'detail-frame'
     }, '*');
   };

@@ -55,7 +55,7 @@ type AppReaderStackOutletBindingOptions = {
   detailReadingProgress: ReadableRef<number>
   setSourceReaderContentElement: (element: HTMLElement | null) => void
   handleSourceReaderScroll: (event: Event) => void
-  openNavigation: () => void
+  closeSourceReader: () => void
   toggleSourceReaderSubscription: () => void
   handleFeedTopPullStart: (startedWithVisibleChrome: boolean) => void
   handleFeedTopPullMove: (distance: number) => void
@@ -156,7 +156,7 @@ export function useAppReaderStackOutletBindings(options: AppReaderStackOutletBin
   const listeners = {
     'source-content-ref': options.setSourceReaderContentElement,
     'source-content-scroll': options.handleSourceReaderScroll,
-    'open-navigation': options.openNavigation,
+    'close-source': options.closeSourceReader,
     'toggle-source-subscription': options.toggleSourceReaderSubscription,
     'top-pull-start': options.handleFeedTopPullStart,
     'top-pull-move': options.handleFeedTopPullMove,

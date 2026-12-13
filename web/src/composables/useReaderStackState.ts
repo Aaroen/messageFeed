@@ -129,6 +129,7 @@ type ReaderBackSwipeFinishAction =
   | 'complete-detail-to-source'
   | 'collapse-detail'
   | 'restore-detail-from-parked-source'
+  | 'dismiss-source-reader'
   | 'return-page'
   | 'reset'
 type ReaderBackSwipeCancelAction =
@@ -155,6 +156,7 @@ type ReaderBackSwipeActionHandlers = {
   completeDetailToSource: () => void
   collapseDetail: () => void
   restoreDetailFromParkedSource: () => void
+  dismissSourceReader: () => void
   returnPage: () => void
   reset: () => void
 }
@@ -228,6 +230,11 @@ type ReaderBackSwipeVisualState =
   | {
       target: 'source-blocked'
       stretch: number
+    }
+  | {
+      target: 'source-dismiss'
+      offset: number
+      width: number
     }
   | {
       target: 'detail-source'
@@ -313,6 +320,7 @@ export function useReaderStackState() {
   const detailReaderStretch = ref(0)
   const sourceReaderOffset = ref(0)
   const sourceReaderStretch = ref(0)
+  const sourceReaderDismissProgress = ref(0)
   const detailStretchAnchor = ref<'left' | 'right' | null>(null)
   const sourceStretchAnchor = ref<'left' | 'right' | null>(null)
   const readerBackSwipeCandidateTracking = ref(false)
@@ -371,7 +379,10 @@ export function useReaderStackState() {
     () => backSwipeTarget.value === 'source' && !sourceReturnTargetReady.value,
   )
   const readerBackSwipeCanCommitRight = computed(
-    () => backSwipeTarget.value === 'detail' || backSwipeTarget.value === 'page',
+    () =>
+      backSwipeTarget.value === 'detail' ||
+      backSwipeTarget.value === 'source' ||
+      backSwipeTarget.value === 'page',
   )
 
   const sourceReaderMounted = computed(() => readerSource.value !== null)
@@ -884,6 +895,7 @@ export function useReaderStackState() {
 
     sourceReaderOffset.value = 0
     sourceReaderStretch.value = 0
+    sourceReaderDismissProgress.value = 0
     readerSource.value = null
     sourceCatalogEntry.value = null
     sourceSubscription.value = null
@@ -965,6 +977,7 @@ export function useReaderStackState() {
     readerBackDragging.value = false
     sourceReaderOffset.value = 0
     sourceReaderStretch.value = 0
+    sourceReaderDismissProgress.value = 0
     sourceReaderVisible.value = false
     sourceReaderReturnMode.value = null
     sourceReaderBackDetail.value = null
@@ -979,6 +992,7 @@ export function useReaderStackState() {
     sourceReaderBackDetail.value = null
     sourceReaderOffset.value = 0
     sourceReaderStretch.value = 0
+    sourceReaderDismissProgress.value = 0
     sourceCatalogEntry.value = null
     sourceSubscription.value = null
     sourceSubscriptionLoading.value = false
@@ -1468,7 +1482,10 @@ export function useReaderStackState() {
 
   function finishRestoreDetailFromSourceSwipeState() {
     detailEntrySettling.value = false
-    sourceReaderVisible.value = false
+    detailSourceExitProgress.value = 0
+    if (!detailOpenedFromSourceReader.value) {
+      sourceReaderVisible.value = false
+    }
     clearDetailSourceTransitionTargetState()
   }
 
@@ -1630,6 +1647,45 @@ export function useReaderStackState() {
     return true
   }
 
+  function beginDismissSourceReaderState() {
+    readerBackDragging.value = false
+    detailEntrySettling.value = true
+    detailSourceExitProgress.value = 0
+    detailRestoringFromSourceReader.value = false
+    detailReturningToFeed.value = false
+    detailListReturnCommitted.value = false
+    sourceReaderOffset.value = Math.max(0, sourceReaderOffset.value)
+  }
+
+  function commitDismissSourceReaderState(width: number) {
+    sourceReaderOffset.value = Math.max(0, width)
+    sourceReaderDismissProgress.value = 1
+  }
+
+  function finishDismissSourceReaderState() {
+    detailEntrySettling.value = false
+    sourceReaderVisible.value = false
+    sourceReaderOffset.value = 0
+    sourceReaderStretch.value = 0
+    sourceReaderDismissProgress.value = 0
+  }
+
+  function dismissSourceReaderWithDelay(
+    delay: number,
+    width: number,
+    afterFinish?: () => void,
+  ) {
+    beginDismissSourceReaderState()
+    clearDetailEntryAsync()
+    scheduleDetailEntryDoubleFrame(() => {
+      commitDismissSourceReaderState(width)
+    })
+    setDetailEntryTimer(() => {
+      finishDismissSourceReaderState()
+      afterFinish?.()
+    }, delay)
+  }
+
   function resetReaderBackSwipeState() {
     const keepDetailParkedBehindSource = hasParkedDetailSourceState()
     readerBackSwipeCandidateTracking.value = false
@@ -1644,6 +1700,7 @@ export function useReaderStackState() {
     detailReaderStretch.value = 0
     sourceReaderStretch.value = 0
     sourceReaderOffset.value = 0
+    sourceReaderDismissProgress.value = 0
     readerBackDragging.value = false
     clearDetailSourceTransitionTargetState()
   }
@@ -1776,12 +1833,31 @@ export function useReaderStackState() {
       return detailSourceExitProgress.value
     }
     if (readerBackSwipeMatches('source', 'back')) {
-      return 1 - detailSourceExitProgress.value
+      return sourceReaderCanReturnToDetail()
+        ? 1 - detailSourceExitProgress.value
+        : sourceReaderDismissProgress.value
     }
     if (readerBackSwipeMatches('detail', 'back')) {
       return detailBackExitProgress.value
     }
     return clampProgress(Math.abs(detailReaderStretch.value || sourceReaderStretch.value || fallbackStretch) / 0.07)
+  }
+
+  function readerBackSwipeIntentProgress() {
+    const target = backSwipeTarget.value
+    const intent = backSwipeIntent.value
+    if (intent === 'source' && target === 'detail') {
+      return detailSourceExitProgress.value
+    }
+    if (intent === 'back' && target === 'detail') {
+      return detailBackExitProgress.value
+    }
+    if (intent === 'back' && target === 'source') {
+      return sourceReaderCanReturnToDetail()
+        ? 1 - detailSourceExitProgress.value
+        : sourceReaderDismissProgress.value
+    }
+    return 0
   }
 
   function readerBackSwipeVisualAction(offset: number, stretch: number, width: number): ReaderBackSwipeVisualAction {
@@ -1799,7 +1875,7 @@ export function useReaderStackState() {
     }
     if (intent === 'back' && target === 'source') {
       const returnOffset = Math.max(0, offset)
-      if (returnOffset > 0 && sourceReaderCanReturnToDetail()) {
+      if (sourceReaderCanReturnToDetail()) {
         return {
           type: 'reader',
           state: {
@@ -1810,7 +1886,7 @@ export function useReaderStackState() {
       }
       return {
         type: 'reader',
-        state: { target: 'source-blocked', stretch },
+        state: { target: 'source-dismiss', offset: returnOffset, width },
       }
     }
     if (intent === 'back' && target === 'page') {
@@ -1843,22 +1919,27 @@ export function useReaderStackState() {
     return { type: 'none' }
   }
 
-  function readerBackSwipeShouldCommit(deltaX: number, switchDistance: number) {
+  function readerBackSwipeShouldCommit(deltaX: number, switchDistance: number, velocityX = 0) {
     const target = backSwipeTarget.value
     const intent = backSwipeIntent.value
-    if (intent === 'back' && target === 'detail') {
-      return deltaX > 0 && (detailBackExitProgress.value >= 0.42 || deltaX >= switchDistance)
+    if (intent === 'blocked' || intent === null) {
+      return false
     }
-    if (intent === 'back' && target === 'source') {
-      return deltaX > 0 && (detailSourceExitProgress.value <= 0.58 || deltaX >= switchDistance)
-    }
-    if (intent === 'source' && target === 'detail') {
-      return deltaX < 0 && (detailSourceExitProgress.value >= 0.42 || Math.abs(deltaX) >= switchDistance)
-    }
-    if (intent === 'back') {
+    if (intent === 'back' && target === 'page') {
       return deltaX > 0 && Math.abs(deltaX) >= switchDistance
     }
-    return false
+
+    const direction = intent === 'source' ? -1 : 1
+    if (deltaX * direction <= 0) {
+      return false
+    }
+    if (velocityX * direction <= -0.25) {
+      return false
+    }
+    if (velocityX * direction >= 0.18 && Math.abs(deltaX) >= 18) {
+      return true
+    }
+    return readerBackSwipeIntentProgress() >= 0.36 || Math.abs(deltaX) >= switchDistance
   }
 
   function readerBackSwipeIsBlocked() {
@@ -1889,7 +1970,7 @@ export function useReaderStackState() {
       return 'collapse-detail'
     }
     if (intent === 'back' && target === 'source') {
-      return sourceReaderCanReturnToDetail() ? 'restore-detail-from-parked-source' : 'reset'
+      return sourceReaderCanReturnToDetail() ? 'restore-detail-from-parked-source' : 'dismiss-source-reader'
     }
     if (intent === 'back' && target === 'page') {
       return 'return-page'
@@ -1901,8 +1982,9 @@ export function useReaderStackState() {
     deltaX: number,
     switchDistance: number,
     fallbackStretch = 0,
+    velocityX = 0,
   ): ReaderBackSwipeFinishResult {
-    const committed = readerBackSwipeShouldCommit(deltaX, switchDistance)
+    const committed = readerBackSwipeShouldCommit(deltaX, switchDistance, velocityX)
     return {
       committed,
       progress: committed ? 1 : readerBackSwipeTransitionProgress(fallbackStretch),
@@ -1960,6 +2042,10 @@ export function useReaderStackState() {
     }
     if (action === 'restore-detail-from-parked-source') {
       handlers.restoreDetailFromParkedSource()
+      return
+    }
+    if (action === 'dismiss-source-reader') {
+      handlers.dismissSourceReader()
       return
     }
     if (action === 'return-page') {
@@ -2118,6 +2204,16 @@ export function useReaderStackState() {
       return
     }
 
+    if (state.target === 'source-dismiss') {
+      detailRestoringFromSourceReader.value = false
+      sourceReturnTargetReady.value = false
+      detailSourceExitProgress.value = 0
+      sourceReaderStretch.value = 0
+      sourceReaderOffset.value = Math.max(0, state.offset)
+      sourceReaderDismissProgress.value = state.width > 0 ? clampProgress(state.offset / state.width) : 0
+      return
+    }
+
     if (state.target === 'detail-source') {
       detailReaderTouchOffset.value = 0
       detailBackExitProgress.value = 0
@@ -2181,7 +2277,10 @@ export function useReaderStackState() {
   ) {
     const offset = readerBackSwipeVisualOffset(deltaX, metrics.width)
     const stretch = readerBackSwipeBlockedStretch(deltaX, metrics)
-    const intentAction = applyReaderBackSwipeIntentState(deltaX, options.intent)
+    // 本次手势的方向意图在起手时锁定，拖动过程中不再改写，只按锁定方向实时跟手
+    const intentAction = readerBackDragging.value
+      ? null
+      : applyReaderBackSwipeIntentState(deltaX, options.intent)
     const visualAction = applyReaderBackSwipeVisualActionState(
       offset,
       stretch,
@@ -2281,6 +2380,7 @@ export function useReaderStackState() {
     detailReaderStretch,
     sourceReaderOffset,
     sourceReaderStretch,
+    sourceReaderDismissProgress,
     detailStretchAnchor,
     sourceStretchAnchor,
     readerBackSwipeCandidateActive,
@@ -2399,6 +2499,7 @@ export function useReaderStackState() {
     completeDetailToSourceReaderWithDelay,
     restoreParkedSourceReaderWithDelay,
     restoreDetailFromParkedSourceWithDelay,
+    dismissSourceReaderWithDelay,
     resetReaderBackSwipeDragState,
     resetReaderBackSwipeCandidateState,
     beginReaderBackSwipeCandidateState,
