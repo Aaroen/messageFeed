@@ -248,9 +248,9 @@ body[data-theme='dark'] .feed-tab--active {
     padding: calc(var(--feed-header-height, 56px) + 2px) 12px calc(24px + env(safe-area-inset-bottom, 0px));
   }
 
-  /* Remove the redundant second row of floating buttons on mobile Agent */
+  /* Remove the redundant second row of floating buttons on mobile Agent and keep preloaded assistant top blur hidden on all tabs */
   .app-main--agent-mobile .assistant-shell-float-button,
-  .app-main--agent-mobile .assistant-top-progressive-blur {
+  .assistant-top-progressive-blur {
     display: none !important;
   }
 
@@ -316,7 +316,7 @@ body[data-theme='dark'] .feed-tab--active {
       opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
   }
 
-  html:not(.feed-header-hidden) .app-main--feed .feed-header-layer--tabs {
+  html:not(.feed-header-hidden) .app-main--feed:not(:has(.feed-list-page--pulling)) .feed-header-layer--tabs {
     opacity: 1 !important;
     transform: none !important;
     pointer-events: auto !important;
@@ -472,7 +472,7 @@ body[data-theme='dark'] .feed-tab--active {
   }
 
   /* Prevent legacy topChromeProgress inline opacity:0 from hiding desktop tabs when feed-header-hidden is false */
-  html:not(.feed-header-hidden) .app-main--feed .feed-header-layer--tabs {
+  html:not(.feed-header-hidden) .app-main--feed:not(:has(.feed-list-page--pulling)) .feed-header-layer--tabs {
     opacity: 1 !important;
     transform: none !important;
     pointer-events: auto !important;

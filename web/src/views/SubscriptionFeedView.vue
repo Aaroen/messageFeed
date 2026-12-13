@@ -22,7 +22,6 @@ import ReaderSourceNotice from '@/components/ReaderSourceNotice.vue'
 import { plainPreviewText } from '@/utils/readerContent'
 import { clampProgress, feedVisibleContentTopOffset } from '@/composables/feedChromeMetrics'
 import { useFeedPullRefreshCompletionAction } from '@/composables/useFeedPullRefreshCompletionAction'
-import { useGestureDirection } from '@/composables/useGestureDirection'
 import { useMotionTimings } from '@/composables/useMotionTimings'
 import { usePullRefresh } from '@/composables/usePullRefresh'
 import { useRefreshLayoutFreeze } from '@/composables/useRefreshLayoutFreeze'
@@ -109,9 +108,9 @@ const feedPageRef = ref<HTMLElement | null>(null)
 const feedBodyRef = ref<HTMLElement | null>(null)
 const itemActionBusy = ref<Record<number, ItemStateKey | ''>>({})
 
-const pullThreshold = 76
-const pullMaxOffset = 116
-const emptyPullMaxOffset = 88
+const pullThreshold = 58
+const pullMaxOffset = 104
+const emptyPullMaxOffset = 84
 const pullRefresh = usePullRefresh({
   threshold: pullThreshold,
   maxOffset: pullMaxOffset,
@@ -124,7 +123,6 @@ const refreshing = pullRefresh.refreshing
 const pullStartedWithVisibleChrome = pullRefresh.startedWithVisibleChrome
 const trackingPullCandidate = pullRefresh.gestureCandidate
 const trackingPull = pullRefresh.gestureTracking
-const topPullGestureDirection = useGestureDirection({ viewDragThreshold: 8 })
 const pageSize = 50
 const loadMorePreloadMargin = 240
 const cacheTTLMS = 60 * 1000
@@ -952,18 +950,24 @@ function resetTransientLoadState(
   }
 }
 
-function touchStartsBelowTopChrome(touch: Touch) {
-  return touch.clientY >= Math.max(0, props.headerHeight)
+let pendingTopLatch = false
+
+function readLivePaneScrollTop() {
+  const pane = feedPageRef.value?.closest('.feed-pane--scroll')
+  if (pane instanceof HTMLElement) {
+    return pane.scrollTop
+  }
+  return props.scrollTop
 }
 
 function feedIsAtPullStart() {
-  return props.scrollTop <= 2
+  return readLivePaneScrollTop() <= 2
 }
 
 function handleTouchStart(event: TouchEvent) {
+  pendingTopLatch = false
   if (
     !props.active ||
-    !feedIsAtPullStart() ||
     event.touches.length !== 1 ||
     loading.value ||
     refreshing.value ||
@@ -975,30 +979,38 @@ function handleTouchStart(event: TouchEvent) {
   }
 
   const touch = event.touches[0]
-  if (!touchStartsBelowTopChrome(touch)) {
-    cancelPullGesture()
+  topPullStartedNotified = false
+  touchStartChromeDistance = 0
+
+  if (!feedIsAtPullStart()) {
+    pendingTopLatch = true
     return
   }
 
-  const mobileNativeFeed = isMobileNativeFeedScroll()
-  const startedWithLayoutChrome = mobileNativeFeed
-    ? true
-    : props.freezeBodyDuringTopRefresh || (!props.topChromeContentCollapsed && safeTopChromeProgress.value > 0.04)
-  topPullStartedNotified = false
-  touchStartChromeDistance = mobileNativeFeed
-    ? 0
-    : startedWithLayoutChrome
-      ? props.headerHeight * safeTopChromeProgress.value
-      : 0
-  pullRefresh.begin(startedWithLayoutChrome)
+  pullRefresh.begin(true)
   pullRefresh.beginGestureCandidate(touch.clientX, touch.clientY)
 }
 
 function handleTouchMove(event: TouchEvent) {
   if (!props.active || event.touches.length !== 1) {
+    pendingTopLatch = false
     if (trackingPullCandidate.value || trackingPull.value) {
       cancelPullGesture()
     }
+    return
+  }
+
+  const touch = event.touches[0]
+
+  if (pendingTopLatch) {
+    if (!feedIsAtPullStart()) {
+      return
+    }
+    pendingTopLatch = false
+    topPullStartedNotified = false
+    touchStartChromeDistance = 0
+    pullRefresh.begin(true)
+    pullRefresh.beginGestureCandidate(touch.clientX, touch.clientY)
     return
   }
 
@@ -1011,16 +1023,19 @@ function handleTouchMove(event: TouchEvent) {
     return
   }
 
-  const touch = event.touches[0]
   const { deltaX, deltaY } = pullRefresh.gestureDelta(touch.clientX, touch.clientY)
 
   if (!trackingPull.value) {
-    if (topPullGestureDirection.shouldCancelTopPull(deltaX, deltaY)) {
+    if (Math.hypot(deltaX, deltaY) < 6) {
+      return
+    }
+
+    if (deltaY < -4 || Math.abs(deltaX) > Math.abs(deltaY) * 1.25) {
       cancelPullGesture()
       return
     }
 
-    if (topPullGestureDirection.shouldWaitForTopPull(deltaX, deltaY)) {
+    if (deltaY < 6 || deltaY < Math.abs(deltaX)) {
       return
     }
 
@@ -1030,21 +1045,22 @@ function handleTouchMove(event: TouchEvent) {
   }
 
   if (trackingPull.value) {
-    if (event.cancelable) {
-      event.preventDefault()
-    }
-    emit('top-pull-move', Math.max(0, deltaY))
-    const refreshDistance = Math.max(0, deltaY - touchStartChromeDistance)
-    if (refreshDistance <= 0) {
+    if (deltaY <= 0) {
       pullRefresh.setGestureOffset(0)
       clearPullState()
       return
     }
+    if (event.cancelable) {
+      event.preventDefault()
+    }
+    emit('top-pull-move', deltaY)
+    const refreshDistance = Math.max(0, deltaY - touchStartChromeDistance)
     pullRefresh.setGestureOffset(pullRefresh.rubberBandDistance(refreshDistance, hasItems.value))
   }
 }
 
 function handleTouchEnd() {
+  pendingTopLatch = false
   if (!trackingPull.value) {
     const shouldNotifyTopPullEnd = topPullStartedNotified
     resetPullGesture()
@@ -1070,6 +1086,7 @@ function handleTouchEnd() {
 }
 
 function handleTouchCancel() {
+  pendingTopLatch = false
   const shouldNotifyTopPullEnd = topPullStartedNotified
   resetPullGesture()
   if (shouldNotifyTopPullEnd) {
