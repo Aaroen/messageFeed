@@ -535,12 +535,18 @@ body[data-theme='dark'] .feed-tab--active {
     overflow-y: visible;
   }
 
-  .app-main--feed:not(.app-main--agent-mobile) .feed-stage,
-  .app-main--feed:not(.app-main--agent-mobile) .feed-track {
+  .app-main--feed:not(.app-main--agent-mobile) .feed-stage {
     height: auto;
     min-height: var(--mf-viewport-height);
     overflow-x: clip;
     overflow-y: visible;
+  }
+
+  /* 轨道承载三列 100% 宽度的横向位移，不能被水平裁切 */
+  .app-main--feed:not(.app-main--agent-mobile) .feed-track {
+    height: auto;
+    min-height: var(--mf-viewport-height);
+    overflow: visible;
   }
 
   /* 激活列表随文档自然延伸 */
