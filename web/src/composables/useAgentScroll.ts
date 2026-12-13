@@ -11,7 +11,7 @@ type UseAgentScrollOptions = {
 }
 
 function documentScrollMode() {
-  return typeof window !== 'undefined' && window.matchMedia(documentScrollQuery).matches
+  return false
 }
 
 function scrollingRoot() {

@@ -957,10 +957,7 @@ function touchStartsBelowTopChrome(touch: Touch) {
 }
 
 function feedIsAtPullStart() {
-  if (isMobileNativeFeedScroll()) {
-    return window.scrollY <= 2
-  }
-  return props.scrollTop <= feedVisibleContentTopOffset(props.headerHeight) + 1
+  return props.scrollTop <= 2
 }
 
 function handleTouchStart(event: TouchEvent) {

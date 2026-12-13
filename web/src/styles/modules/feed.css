@@ -216,14 +216,10 @@ body[data-theme='dark'] .feed-tab--active {
   --app-content-top-offset: 0px;
   height: var(--mf-viewport-height);
   overflow: hidden;
-  overflow-y: auto;
-  padding-top: calc(var(--feed-header-height) + var(--app-content-top-offset));
-  padding-bottom: 0;
-  scroll-padding-top: calc(var(--feed-header-height) + var(--app-content-top-offset));
+  padding: 0;
   touch-action: pan-y;
   user-select: none;
   overflow-anchor: none;
-  -webkit-overflow-scrolling: touch;
 }
 
 .app-content--page {
@@ -243,24 +239,25 @@ body[data-theme='dark'] .feed-tab--active {
 
 .feed-stage {
   overflow: hidden;
-  width: calc(100% + 48px);
-  margin-right: -24px;
-  margin-left: -24px;
-  transform: translate3d(0, var(--feed-content-shift, 0px), 0);
-  transition: var(--feed-content-shift-transition, none);
-  will-change: transform;
+  width: 100%;
+  height: 100%;
+  margin: 0;
 }
 
 .feed-track {
   display: grid;
   grid-template-columns: repeat(3, 100%);
   width: 100%;
+  height: 100%;
   will-change: transform;
 }
 
 .feed-pane {
   min-width: 0;
-  padding: 0 24px;
+  min-height: 0;
+  height: 100%;
+  padding: calc(var(--feed-header-height, 64px) + 8px) 24px 24px;
+  scroll-padding-top: calc(var(--feed-header-height, 64px) + 8px);
 }
 
 .feed-pane:has(> .feed-list-page--reading) { padding-inline: 0; }

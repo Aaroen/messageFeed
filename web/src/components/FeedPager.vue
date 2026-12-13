@@ -74,6 +74,37 @@ onBeforeUnmount(() => {
   }
 })
 
+const subscriptionsPaneRef = ref<HTMLElement | null>(null)
+const recommendationsPaneRef = ref<HTMLElement | null>(null)
+const subscriptionsScrollTop = ref(0)
+const recommendationsScrollTop = ref(0)
+
+function handlePaneScroll(tab: FeedSourceKind, event: Event) {
+  const target = event.currentTarget as HTMLElement | null
+  if (!target) return
+  const y = target.scrollTop
+  if (tab === 'subscriptions') {
+    subscriptionsScrollTop.value = y
+  } else {
+    recommendationsScrollTop.value = y
+  }
+  window.dispatchEvent(new CustomEvent('mf:pane-scroll', { detail: { tab, scrollTop: y } }))
+}
+
+function handleScrollPaneToTopEvent(event: Event) {
+  const tab = (event as CustomEvent<{ tab?: string }>).detail?.tab
+  const pane = tab === 'subscriptions' ? subscriptionsPaneRef.value : tab === 'recommendations' ? recommendationsPaneRef.value : null
+  pane?.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+onMounted(() => {
+  window.addEventListener('mf:scroll-pane-top', handleScrollPaneToTopEvent as EventListener)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('mf:scroll-pane-top', handleScrollPaneToTopEvent as EventListener)
+})
+
 function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?: DOMRect) {
   emit('open-item', item, sourceKind, originRect)
 }
@@ -82,12 +113,18 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
 <template>
   <div class="feed-stage" :class="{ 'feed-stage--assistant': conversationMode }">
     <div class="feed-track" :style="feedTrackStyle">
-      <section class="feed-pane" :aria-hidden="!subscriptionsActive" :inert="!subscriptionsActive">
+      <section
+        ref="subscriptionsPaneRef"
+        class="feed-pane feed-pane--scroll"
+        :aria-hidden="!subscriptionsActive"
+        :inert="!subscriptionsActive"
+        @scroll.passive="(event) => handlePaneScroll('subscriptions', event)"
+      >
         <SubscriptionFeedView
           mode="subscriptions"
           :active="subscriptionsActive"
           preload
-          :scroll-top="feedScrollTop"
+          :scroll-top="subscriptionsScrollTop"
           :top-chrome-progress="topChromeProgress"
           :top-chrome-content-collapsed="topChromeContentCollapsed"
           :header-height="feedHeaderHeight"
@@ -102,12 +139,18 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
           @open-item="handleOpenItem"
         />
       </section>
-      <section class="feed-pane" :aria-hidden="!recommendationsActive" :inert="!recommendationsActive">
+      <section
+        ref="recommendationsPaneRef"
+        class="feed-pane feed-pane--scroll"
+        :aria-hidden="!recommendationsActive"
+        :inert="!recommendationsActive"
+        @scroll.passive="(event) => handlePaneScroll('recommendations', event)"
+      >
         <SubscriptionFeedView
           mode="recommendations"
           :active="recommendationsActive"
           preload
-          :scroll-top="feedScrollTop"
+          :scroll-top="recommendationsScrollTop"
           :top-chrome-progress="topChromeProgress"
           :top-chrome-content-collapsed="topChromeContentCollapsed"
           :header-height="feedHeaderHeight"
@@ -132,21 +175,9 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
 
 <style>
 .app-content--feed:has(.feed-stage--assistant) { --app-content-top-offset: 0px; padding-bottom: 0; }
-.feed-stage--assistant { height: 100%; }
-.feed-stage--assistant .feed-track { height: 100%; grid-template-rows: minmax(0, 1fr); }
-.feed-stage--assistant .feed-pane { height: 100%; min-height: 0; overflow: hidden; }
-.feed-stage--assistant .feed-pane--agent { padding-inline: 0; }
-.feed-stage:not(:has(.feed-track[style*='transition'])) .feed-pane--agent.is-parked { display: none; }
+.feed-stage { height: 100%; }
+.feed-track { height: 100%; grid-template-rows: minmax(0, 1fr); }
+.feed-pane--scroll { height: 100%; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
+.feed-pane--agent { height: 100%; min-height: 0; overflow: hidden; padding: 0 !important; }
 .app-main--feed:has(.feed-stage--assistant) > .app-header { box-shadow: none; }
-
-@media (max-width: 799px) {
-  .app-main--feed .feed-stage:not(:has(.feed-track[style*='translate3d'])),
-  .app-main--agent-mobile .feed-stage:not(:has(.feed-track[style*='translate3d'])),
-  .app-main--agent-mobile .feed-stage--assistant:not(:has(.feed-track[style*='translate3d'])) { height: auto !important; width: 100% !important; margin: 0 !important; overflow: visible !important; transform: none !important; will-change: auto !important; }
-  .app-main--feed .feed-stage:not(:has(.feed-track[style*='translate3d'])) .feed-track,
-  .app-main--agent-mobile .feed-stage--assistant:not(:has(.feed-track[style*='translate3d'])) .feed-track { display: block !important; height: auto !important; transform: none !important; will-change: auto !important; }
-  .app-main--feed .feed-stage:not(:has(.feed-track[style*='translate3d'])) .feed-pane[aria-hidden='true'],
-  .app-main--agent-mobile .feed-stage--assistant:not(:has(.feed-track[style*='translate3d'])) .feed-pane:not(.feed-pane--agent) { display: none !important; }
-  .app-main--agent-mobile .feed-stage--assistant:not(:has(.feed-track[style*='translate3d'])) .feed-pane--agent { height: auto !important; min-height: 0; overflow: visible !important; padding: 0 !important; }
-}
 </style>

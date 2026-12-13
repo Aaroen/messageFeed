@@ -10,6 +10,7 @@ const AppReaderStackOutlet = defineAsyncComponent(() => import('@/components/App
 import BackendMaintenanceBanner from '@/components/BackendMaintenanceBanner.vue'
 import LiquidGlassDefs from '@/components/LiquidGlassDefs.vue'
 import { useAgentTopBarBridge } from '@/composables/useAgentTopBarBridge'
+import { createShellHeadroom } from '@/composables/useShellHeadroom'
 import {
   asMobileFeedTabKey,
   beginMobileTabSwitch,
@@ -1135,51 +1136,46 @@ const feedChromeScrollRuntime = useAppFeedChromeScrollRuntime({
 const handleFeedTopPullStart = feedChromeScrollRuntime.handleFeedTopPullStart
 const handleFeedTopPullMove = feedChromeScrollRuntime.handleFeedTopPullMove
 const handleFeedTopPullEnd = feedChromeScrollRuntime.handleFeedTopPullEnd
-let desktopFeedHeadroomLastY = 0
-let desktopFeedHeadroomUp = 0
-let desktopFeedHeadroomDown = 0
-
-function resetDesktopFeedHeadroom() {
-  desktopFeedHeadroomUp = 0
-  desktopFeedHeadroomDown = 0
-  desktopFeedHeadroomLastY = feedContent.currentScrollTop()
+const paneScrollPositions: Record<'subscriptions' | 'recommendations', number> = {
+  subscriptions: 0,
+  recommendations: 0,
 }
 
-function handleFeedContentScroll(event: Event) {
-  feedChromeScrollRuntime.handleFeedContentScroll(event)
+const feedHeadroom = createShellHeadroom({
+  onChange: (hidden) => setFeedHeaderHidden(hidden),
+})
+
+function resetDesktopFeedHeadroom() {
+  const activeTab = route.name === 'subscriptions' ? 'subscriptions' : route.name === 'recommendations' ? 'recommendations' : null
+  feedHeadroom.reset(activeTab ? paneScrollPositions[activeTab] : 0)
+}
+
+function handlePaneScrollEvent(event: Event) {
+  const detail = (event as CustomEvent<{ tab?: 'subscriptions' | 'recommendations'; scrollTop?: number }>).detail
+  if (!detail?.tab || typeof detail.scrollTop !== 'number') return
+  paneScrollPositions[detail.tab] = detail.scrollTop
   if (
-    windowWidth.value < 800 ||
     !isFeedRoute.value ||
     agentRouteActive.value ||
     detailReaderOpen.value ||
-    sourceReaderOpen.value
+    sourceReaderOpen.value ||
+    route.name !== detail.tab
   ) {
     return
   }
-  const target = event.currentTarget as HTMLElement | null
-  if (!target) return
-  const y = target.scrollTop
-  const delta = y - desktopFeedHeadroomLastY
-  desktopFeedHeadroomLastY = y
-  if (y <= 48) {
-    desktopFeedHeadroomUp = 0
-    desktopFeedHeadroomDown = 0
-    setFeedHeaderHidden(false)
+  syncFeedScrollTop(detail.scrollTop)
+  if (feedPullActive.value) {
+    feedHeadroom.reset(detail.scrollTop)
     return
   }
-  if (delta > 0) {
-    desktopFeedHeadroomUp = 0
-    desktopFeedHeadroomDown += delta
-    if (desktopFeedHeadroomDown >= 10) {
-      setFeedHeaderHidden(true)
-    }
-  } else if (delta < 0) {
-    desktopFeedHeadroomDown = 0
-    desktopFeedHeadroomUp -= delta
-    if (desktopFeedHeadroomUp >= 12) {
-      setFeedHeaderHidden(false)
-    }
+  feedHeadroom.onScroll(detail.scrollTop)
+}
+
+function handleFeedContentScroll(event: Event) {
+  if (isFeedRoute.value && !detailReaderOpen.value && !sourceReaderOpen.value) {
+    return
   }
+  feedChromeScrollRuntime.handleFeedContentScroll(event)
 }
 const handlePageContentScroll = feedChromeScrollRuntime.handlePageContentScroll
 const handleSourceReaderScroll = feedChromeScrollRuntime.handleSourceReaderScroll
@@ -1389,11 +1385,12 @@ function handleTopTabNavigate(path: string) {
     if (activeTab) {
       saveMobileFeedTabScroll(activeTab, 0)
     }
+    feedHeadroom.reset(0)
     setFeedHeaderHidden(false)
     if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+      const tab = path === '/subscriptions' ? 'subscriptions' : 'recommendations'
+      window.dispatchEvent(new CustomEvent('mf:scroll-pane-top', { detail: { tab } }))
     }
-    feedContent.contentElement.value?.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
   navigateTo(path)
@@ -1538,22 +1535,11 @@ watch(
     setFeedHeaderHidden(false)
     setMobileAgentHeaderHidden(false)
     resetMobileHeadroomBaseline()
-    if (!isMobileDocumentScrollViewport()) {
-      return
-    }
     const nextFeedTab = asMobileFeedTabKey(nextName)
     if (nextFeedTab && !detailReaderOpen.value && !sourceReaderOpen.value) {
-      void nextTick(() => {
-        const targetY = getMobileFeedTabScroll(nextFeedTab)
-        scrollWindowInstant(targetY)
-        resetMobileHeadroomBaseline()
-        syncFeedScrollTop(typeof window !== 'undefined' ? window.scrollY : targetY)
-      })
-      return
+      syncFeedScrollTop(paneScrollPositions[nextFeedTab])
     }
-    if (nextName !== 'agent') {
-      endMobileTabSwitchSoon()
-    }
+    endMobileTabSwitchSoon()
   },
 )
 
@@ -1575,7 +1561,7 @@ watch(feedPullActive, (pulling) => {
 onMounted(() => {
   if (typeof window !== 'undefined') {
     resetMobileHeadroomBaseline()
-    window.addEventListener('scroll', handleMobileWindowScroll, { passive: true })
+    window.addEventListener('mf:pane-scroll', handlePaneScrollEvent as EventListener)
   }
 })
 
@@ -1586,7 +1572,7 @@ onBeforeUnmount(() => {
       window.cancelAnimationFrame(mobileScrollRaf)
       mobileScrollRaf = 0
     }
-    window.removeEventListener('scroll', handleMobileWindowScroll)
+    window.removeEventListener('mf:pane-scroll', handlePaneScrollEvent as EventListener)
   }
   setFeedHeaderHidden(false)
   setMobileAgentHeaderHidden(false)

@@ -23,6 +23,7 @@ import AgentStatusIndicator from '@/components/agent/AgentStatusIndicator.vue'
 import { useAssistantStore } from '@/stores/assistant'
 import { useAgentScroll } from '@/composables/useAgentScroll'
 import { setAgentHeaderHidden } from '@/composables/useAgentTopBarBridge'
+import { createShellHeadroom } from '@/composables/useShellHeadroom'
 import { endMobileTabSwitchSoon, isMobileTabSwitching, registerAgentScrollSaveHook } from '@/composables/useMobileTabScroll'
 import { AGENT_IMAGE_ACCEPT, MAX_AGENT_IMAGES, collectImageFiles, prepareAgentImage, type AgentImageDraft } from '@/utils/imageAttach'
 import { assistantErrorMessage, extractApprovalTokens, flattenRuns, isReasoningStreamItem, stripApprovalURLs, formatDuration, groupByTurn, isActiveStatus, liveTurnText, readableActivityText, runLabel, subagentRuns, statusLabel } from '@/utils/assistant'
@@ -55,52 +56,28 @@ const { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollT
 const mobileViewport = window.matchMedia('(max-width: 799px)')
 const keyboardOpen = ref(false)
 let keyboardFrame = 0
-let desktopHeadroomLastY = 0
-let desktopHeadroomUp = 0
-let desktopHeadroomDown = 0
-let desktopHeadroomHidden = false
-
 function setDesktopAgentHeaderHidden(hidden: boolean) {
-  if (desktopHeadroomHidden === hidden && document.documentElement.classList.contains('agent-header-hidden') === hidden) {
-    return
-  }
-  desktopHeadroomHidden = hidden
   document.documentElement.classList.toggle('agent-header-hidden', hidden)
   setAgentHeaderHidden(hidden)
 }
 
+const agentHeadroom = createShellHeadroom({
+  onChange: (hidden) => setDesktopAgentHeaderHidden(hidden),
+})
+
 function resetDesktopAgentHeadroom() {
-  desktopHeadroomUp = 0
-  desktopHeadroomDown = 0
-  desktopHeadroomLastY = messageList.value?.scrollTop ?? 0
+  agentHeadroom.reset(messageList.value?.scrollTop ?? 0)
   setDesktopAgentHeaderHidden(false)
 }
 
 function handleMessageListScroll() {
   handleScroll()
-  if (mobileViewport.matches || !props.active) {
+  if (!props.active) {
     return
   }
   const el = messageList.value
   if (!el) return
-  const y = el.scrollTop
-  const delta = y - desktopHeadroomLastY
-  desktopHeadroomLastY = y
-  if (y <= 48) {
-    desktopHeadroomUp = 0
-    desktopHeadroomDown = 0
-    setDesktopAgentHeaderHidden(false)
-    return
-  }
-  if (delta > 0) {
-    desktopHeadroomUp = 0
-    desktopHeadroomDown += delta
-    if (desktopHeadroomDown >= 10) setDesktopAgentHeaderHidden(true)
-  } else if (delta < 0) {
-    desktopHeadroomDown = 0
-    desktopHeadroomUp -= delta
-    if (desktopHeadroomUp >= 12) setDesktopAgentHeaderHidden(false)
-  }
+  agentHeadroom.onScroll(el.scrollTop)
 }
 
 function syncKeyboardState() {
@@ -986,12 +963,12 @@ body[data-theme='dark'] .assistant-jump-button { border-color: rgb(255 255 255 /
 @container (max-width: 630px) { .assistant-message-list { padding-inline: 17px; } .assistant-composer-area { padding-inline: 14px; } }
 @media (max-width: 799px), (pointer: coarse) { .assistant-icon-button, .assistant-detail-toggle, .assistant-send-button { min-width: 44px; min-height: 44px; } }
 @media (max-width: 799px) {
-  .assistant-message-list { flex: 1 0 auto; overflow: visible !important; padding: calc(var(--feed-header-height, 56px) + 42px) 12px calc(124px + env(safe-area-inset-bottom)); }
+  .assistant-message-list { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; padding: calc(var(--feed-header-height, 56px) + 22px) 12px calc(124px + env(safe-area-inset-bottom)); }
   .assistant-turn { margin-bottom: 18px; }
   .assistant-user-message { margin-bottom: 14px; }
   .assistant-user-message p { max-width: 94%; padding: 9px 13px; }
   .assistant-welcome { min-height: 0; justify-content: flex-start; padding: 12px 0; }
-  .assistant-composer-area { position: fixed; left: 0; right: 0; bottom: calc(max(16px, env(safe-area-inset-bottom, 0px) + 12px) + var(--agent-keyboard-offset, 0px)); z-index: 45; width: auto; margin: 0; padding: 6px 8px 0; border: 0; background: transparent !important; pointer-events: none; }
+  .assistant-composer-area { position: absolute; left: 0; right: 0; bottom: calc(max(14px, env(safe-area-inset-bottom, 0px) + 10px) + var(--agent-keyboard-offset, 0px)); z-index: 25; width: auto; margin: 0; padding: 6px 8px 0; border: 0; background: transparent !important; pointer-events: none; }
   .assistant-composer-area.is-keyboard-open { bottom: calc(6px + var(--agent-keyboard-offset, 0px)); padding-bottom: 6px; }
   .assistant-composer-controls { gap: 4px; }
   .assistant-image-button { width: 28px; height: 28px; }
