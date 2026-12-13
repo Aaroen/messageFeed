@@ -194,7 +194,7 @@ a:active,
 }
 
 .nav-open-button--detail {
-  z-index: 140;
+  z-index: 150;
 }
 
 .nav-open-button:hover,
