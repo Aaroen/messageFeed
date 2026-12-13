@@ -1600,6 +1600,8 @@ routeRuntime.installRouteSessionWatchers({
   feedScrollTop,
   sourceReaderScrollTop,
   detailScrollTop,
+  viewSwipeCandidateActive,
+  viewSwipeActive,
   resetGestureTracking,
   resetBackSwipeOffset,
   resetPageTopPullTracking,

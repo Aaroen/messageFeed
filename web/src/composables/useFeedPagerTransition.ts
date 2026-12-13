@@ -358,6 +358,8 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
   }
 
   function beginViewSwipeCandidate() {
+    clearTimers()
+    setSettling(false)
     lockGestureBaseIndex()
     lastReleaseVelocityX = 0
     dragStartDelta = 0

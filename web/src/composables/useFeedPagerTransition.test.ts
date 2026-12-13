@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   resolveSwipeSettleDuration,
@@ -159,6 +159,27 @@ describe('useFeedPagerTransition resolveDragCommitPath', () => {
     expect(
       pager.resolveDragCommitPath(-10, true, 300, { velocityX: -0.3, stageWidth: 200 }),
     ).toBe('/agent')
+  })
+})
+
+describe('useFeedPagerTransition gesture interruption', () => {
+  it('cancels a pending programmatic commit and releases settling when a view swipe candidate begins', () => {
+    vi.useFakeTimers()
+    try {
+      const pager = createPager('recommendations')
+      expect(pager.beginProgrammaticFeedSwitch('/agent').animated).toBe(true)
+      expect(pager.settling.value).toBe(true)
+      let committed = 0
+      pager.commitProgrammaticNavigation(120, () => { committed += 1 })
+
+      pager.beginViewSwipeCandidate()
+      expect(pager.settling.value).toBe(false)
+
+      vi.advanceTimersByTime(300)
+      expect(committed).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

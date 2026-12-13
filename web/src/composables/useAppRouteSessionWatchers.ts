@@ -27,6 +27,8 @@ type AppRouteSessionWatchersOptions = {
   feedScrollTop: ReadableRef<number>
   sourceReaderScrollTop: ReadableRef<number>
   detailScrollTop: ReadableRef<number>
+  viewSwipeCandidateActive: ReadableRef<boolean>
+  viewSwipeActive: ReadableRef<boolean>
   resetGestureTracking: () => void
   resetBackSwipeOffset: () => void
   resetPageTopPullTracking: () => void
@@ -58,6 +60,10 @@ export function useAppRouteSessionWatchers(options: AppRouteSessionWatchersOptio
     )
   }
 
+  function routeNameIsFeedPagerPage(name: unknown) {
+    return name === 'subscriptions' || name === 'recommendations' || name === 'agent'
+  }
+
   watch(
     () => options.route.name,
     (nextName, previousName) => {
@@ -65,13 +71,20 @@ export function useAppRouteSessionWatchers(options: AppRouteSessionWatchersOptio
       const token = routeChangeToken
       const nextIsFeedRoute = routeNameIsFeed(nextName)
       const previousWasFeedRoute = routeNameIsFeed(previousName)
-      options.resetGestureTracking()
+      const activeSwipeGesture = options.viewSwipeCandidateActive.value || options.viewSwipeActive.value
+      const switchingFeedPagerPages = routeNameIsFeedPagerPage(nextName) && routeNameIsFeedPagerPage(previousName)
+      const keepActiveSwipeGesture = activeSwipeGesture && switchingFeedPagerPages
+      if (!keepActiveSwipeGesture) {
+        options.resetGestureTracking()
+      }
       options.resetBackSwipeOffset()
       options.resetPageTopPullTracking()
       options.finishFeedTopPull()
       options.resetRefreshCompletion()
       options.resetPagePullMotion()
-      options.resetFeedPagerTransition()
+      if (!keepActiveSwipeGesture) {
+        options.resetFeedPagerTransition()
+      }
       options.resetSwipeTransition()
       if (nextIsFeedRoute) {
         if (!previousWasFeedRoute) {

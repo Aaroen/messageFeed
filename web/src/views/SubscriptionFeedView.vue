@@ -125,7 +125,7 @@ const trackingPullCandidate = pullRefresh.gestureCandidate
 const trackingPull = pullRefresh.gestureTracking
 const pageSize = 50
 const loadMorePreloadMargin = 240
-const cacheTTLMS = 60 * 1000
+const cacheTTLMS = 5 * 60 * 1000
 const feedNoticeRuntime = useTimedNotice<FeedNoticeType>({
   duration: motionTimings.noticeDuration,
   canShow: () => !props.backgroundRefresh,
