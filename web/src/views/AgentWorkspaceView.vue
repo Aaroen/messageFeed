@@ -596,7 +596,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
               </div>
             </div>
             <div class="assistant-answer"><div class="assistant-answer-heading"><span class="assistant-avatar"><LayoutGrid aria-hidden="true" /></span><strong>助理</strong><small v-if="turn.model">{{ modelName(turn) }}</small></div>
-              <AgentTurnActivity v-if="turnRuns(turn.id).length || turnItems(turn.id).some(isReasoningStreamItem)" :runs="turnRuns(turn.id)" :items="turnItems(turn.id)" :status="turn.status" :replying="Boolean(turnText(turn))" :started-at="turn.started_at || turn.created_at" :completed-at="turn.finished_at" />
+              <AgentTurnActivity v-if="turnRuns(turn.id).length || turnItems(turn.id).some(isReasoningStreamItem)" :runs="turnRuns(turn.id)" :items="turnItems(turn.id)" :status="turn.status" :replying="Boolean(turnDisplayText(turn))" :started-at="turn.started_at || turn.created_at" :completed-at="turn.finished_at" />
               <AgentMarkdown v-if="turnDisplayText(turn)" :content="turnDisplayText(turn)" :streaming="isActiveStatus(turn.status)" />
               <p v-else-if="missingAnswer(turn) && !turnApprovalTokens(turn).length" class="assistant-turn-error" role="alert">没有收到回答正文，请重试。</p>
               <div v-else-if="isActiveStatus(turn.status)" class="assistant-state-note"><AgentStatusIndicator :variant="turn.cancel_requested ? 'pulse' : 'dots'" :label="turnState(turn)" /></div>
@@ -609,7 +609,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
                 :summary="turn.usage_summary"
               />
               <div class="assistant-answer-footer">
-                <AgentStatusIndicator v-if="isActiveStatus(turn.status) && turnText(turn)" :variant="turn.cancel_requested ? 'pulse' : 'dots'" :label="turn.cancel_requested ? '正在停止' : '回答生成中'" />
+                <AgentStatusIndicator v-if="isActiveStatus(turn.status) && turnDisplayText(turn)" :variant="turn.cancel_requested ? 'pulse' : 'dots'" :label="turn.cancel_requested ? '正在停止' : '回答生成中'" />
                 <span v-else-if="!isActiveStatus(turn.status) && !missingAnswer(turn)">{{ turnState(turn) }}</span>
                 <button v-if="turn.output_text?.trim()" class="assistant-icon-button" type="button" :aria-label="copiedTurnID === turn.id ? '已经复制' : '复制回答'" title="复制回答" @click="copyReply(turn)"><Copy /><span v-if="copiedTurnID === turn.id">已复制</span></button>
                 <button v-if="!isActiveStatus(turn.status)" class="assistant-icon-button" type="button" :disabled="store.sending || store.active" aria-label="重新生成" title="重新生成" @click="regenerateTurn(turn)"><RotateCcw /><span>重新生成</span></button>
