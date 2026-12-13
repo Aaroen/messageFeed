@@ -245,7 +245,7 @@ body[data-theme='dark'] .feed-tab--active {
   }
 
   .app-main--feed .feed-pane--scroll {
-    padding: calc(var(--feed-header-height, 56px) + 12px) 12px calc(24px + env(safe-area-inset-bottom, 0px));
+    padding: calc(var(--feed-header-height, 56px) + 2px) 12px calc(24px + env(safe-area-inset-bottom, 0px));
   }
 
   /* Remove the redundant second row of floating buttons on mobile Agent */
@@ -292,11 +292,20 @@ body[data-theme='dark'] .feed-tab--active {
     opacity: 0;
   }
 
+  /* Keep pill above progressive blur without dropping .nav-open-button out of fixed z-index: 50 */
+  .app-main--feed .app-header-slot--feed {
+    position: relative;
+    z-index: 1;
+  }
+
+  .app-shell:has(> .app-main--feed) .nav-open-button {
+    position: fixed;
+    z-index: 50;
+  }
+
   /* Synchronized GPU hide/show for floating oval pill and left sidebar button across all 3 mobile tabs */
   .app-main--feed .app-header-slot--feed,
   .app-shell:has(> .app-main--feed) .nav-open-button {
-    position: relative;
-    z-index: 1;
     transform: translate3d(0, 0, 0) !important;
     opacity: 1 !important;
     pointer-events: auto;
@@ -438,11 +447,20 @@ body[data-theme='dark'] .feed-tab--active {
     opacity: 0;
   }
 
+  /* Keep desktop pill above progressive blur while preserving fixed z-index: 50 on .nav-open-button */
+  .app-main--feed .app-header-slot--feed {
+    position: relative;
+    z-index: 1;
+  }
+
+  .app-shell:has(> .app-main--feed) .nav-open-button {
+    position: fixed;
+    z-index: 50;
+  }
+
   /* Synchronized GPU hide/show for desktop floating oval pill & left sidebar button (no will-change: opacity so backdrop-filter stays live!) */
   .app-main--feed .app-header-slot--feed,
   .app-shell:has(> .app-main--feed) .nav-open-button {
-    position: relative;
-    z-index: 1;
     transform: translate3d(0, 0, 0) !important;
     opacity: 1 !important;
     pointer-events: auto;
