@@ -567,7 +567,10 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
       <div ref="messageList" class="assistant-message-list" :class="{ 'assistant-message-list--loading': !turns.length && (store.loading || !store.sessionsLoaded || !store.pendingMessage) }" aria-label="对话消息" @scroll.passive="handleMessageListScroll">
         <AgentLoadingState v-if="(store.loading || !store.sessionsLoaded) && !turns.length" title="正在读取对话" subtitle="载入最近的对话内容与执行记录" />
         <div v-else-if="!turns.length && !store.pendingMessage" class="assistant-welcome">
-          <FluidLoader :size="88" />
+          <div class="assistant-welcome-content">
+            <FluidLoader :size="88" />
+            <p class="assistant-welcome-hint">助理随时都在</p>
+          </div>
         </div>
         <div v-if="store.workspace?.has_more" class="assistant-load-older"><button type="button" :disabled="loadingOlder" @click="loadOlder">{{ loadingOlder ? '正在读取…' : '读取更早的对话' }}</button></div>
         <div class="assistant-message-column">
@@ -702,6 +705,8 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-retry-stream { border: 1px solid var(--mf-danger-border); background: transparent; color: inherit; border-radius: 6px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
 .assistant-error { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; color: var(--mf-danger); background: var(--mf-danger-bg); border-bottom: 1px solid var(--mf-danger-border); font-size: 13px; overflow-wrap: anywhere; }
 .assistant-welcome { flex: 1 1 auto; width: 100%; min-height: 100%; display: grid; place-items: center; padding: 0; }
+.assistant-welcome-content { display: flex; flex-direction: column; align-items: center; gap: 14px; transform: translateY(-20px); }
+.assistant-welcome-hint { margin: 0; font-size: 14px; font-weight: 500; letter-spacing: 0.04em; color: var(--mf-text-muted); text-align: center; }
 .assistant-composer-area { position: absolute; left: 0; right: 0; bottom: 18px; z-index: 25; width: min(100%, 748px); margin: 0 auto; padding: 8px 28px; border: 0; background: transparent; pointer-events: none; }
 .assistant-composer-area > * { pointer-events: auto; }
 .assistant-attached-card { display: grid; gap: 8px; margin-bottom: 10px; padding: 11px 14px; border: 1px solid var(--mf-accent-border, var(--mf-border)); border-radius: 14px; background: color-mix(in oklab, var(--mf-accent-soft) 55%, var(--mf-surface)); font-size: 13px; }
