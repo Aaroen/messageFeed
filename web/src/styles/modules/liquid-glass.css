@@ -338,6 +338,10 @@ body[data-theme='dark'] .feed-tab--active {
     display: none !important;
   }
 
+  body[data-theme='dark'] .assistant-bottom-progressive-blur {
+    display: none !important;
+  }
+
   /* Full-bleed desktop Agent canvas so messages scroll underneath the floating Liquid Glass oval pill */
   .app-content.app-content--feed:has(.feed-stage--assistant) {
     padding-top: 0 !important;
