@@ -564,7 +564,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
       <div v-if="statusNotice" class="assistant-notice" role="status">{{ statusNotice }}</div>
       <div v-if="store.reconnecting" class="assistant-reconnect" role="status">连接中断，正在尝试恢复实时对话…</div>
       <div v-if="store.error" class="assistant-error" role="alert"><span>{{ assistantErrorMessage(store.error) }}</span><div class="assistant-error-actions"><button type="button" class="assistant-retry-stream" @click="store.reconnectStream()">重连</button><button class="assistant-icon-button" type="button" aria-label="关闭错误提示" @click="store.error = ''"><X /></button></div></div>
-      <div ref="messageList" class="assistant-message-list" :class="{ 'assistant-message-list--loading': store.loading && !turns.length }" aria-label="对话消息" @scroll.passive="handleMessageListScroll">
+      <div ref="messageList" class="assistant-message-list" :class="{ 'assistant-message-list--loading': !turns.length && (store.loading || !store.sessionsLoaded || !store.pendingMessage) }" aria-label="对话消息" @scroll.passive="handleMessageListScroll">
         <AgentLoadingState v-if="(store.loading || !store.sessionsLoaded) && !turns.length" title="正在读取对话" subtitle="载入最近的对话内容与执行记录" />
         <div v-else-if="!turns.length && !store.pendingMessage" class="assistant-welcome">
           <FluidLoader :size="88" />
@@ -701,7 +701,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-error-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .assistant-retry-stream { border: 1px solid var(--mf-danger-border); background: transparent; color: inherit; border-radius: 6px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
 .assistant-error { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; color: var(--mf-danger); background: var(--mf-danger-bg); border-bottom: 1px solid var(--mf-danger-border); font-size: 13px; overflow-wrap: anywhere; }
-.assistant-welcome { display: flex; align-items: center; justify-content: center; min-height: 90%; padding: 24px 0; }
+.assistant-welcome { flex: 1 1 auto; width: 100%; min-height: 100%; display: grid; place-items: center; padding: 0; }
 .assistant-composer-area { position: absolute; left: 0; right: 0; bottom: 18px; z-index: 25; width: min(100%, 748px); margin: 0 auto; padding: 8px 28px; border: 0; background: transparent; pointer-events: none; }
 .assistant-composer-area > * { pointer-events: auto; }
 .assistant-attached-card { display: grid; gap: 8px; margin-bottom: 10px; padding: 11px 14px; border: 1px solid var(--mf-accent-border, var(--mf-border)); border-radius: 14px; background: color-mix(in oklab, var(--mf-accent-soft) 55%, var(--mf-surface)); font-size: 13px; }
@@ -728,7 +728,6 @@ body[data-theme='dark'] .assistant-jump-button { border-color: rgb(255 255 255 /
   .assistant-turn { margin-bottom: 18px; }
   .assistant-user-message { margin-bottom: 14px; }
   .assistant-user-message p { max-width: 94%; padding: 9px 13px; }
-  .assistant-welcome { min-height: 0; justify-content: flex-start; padding: 12px 0; }
   .assistant-composer-area { position: absolute; left: 0; right: 0; bottom: calc(max(14px, env(safe-area-inset-bottom, 0px) + 10px) + var(--agent-keyboard-offset, 0px)); z-index: 25; width: auto; margin: 0; padding: 6px 8px 0; border: 0; background: transparent !important; pointer-events: none; }
   .assistant-composer-area.is-keyboard-open { bottom: calc(6px + var(--agent-keyboard-offset, 0px)); padding-bottom: 6px; }
   .assistant-composer-controls { gap: 4px; }

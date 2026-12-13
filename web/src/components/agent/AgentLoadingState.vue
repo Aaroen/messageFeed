@@ -18,11 +18,10 @@ withDefaults(defineProps<{ title?: string; subtitle?: string; compact?: boolean 
 
 <style scoped>
 .agent-loading-state {
-  display: flex;
+  display: grid;
   flex: 1 1 auto;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  place-items: center;
+  align-content: center;
   gap: 14px;
   min-height: min(55svh, 360px);
   padding: 32px 24px;

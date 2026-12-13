@@ -182,7 +182,7 @@ onBeforeUnmount(() => { controller?.abort(); if (copyTimer) clearTimeout(copyTim
 .guest-composer button:disabled { opacity: .4; cursor: default; }
 .guest-messages { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .guest-reading-column { width: min(100%, 748px); margin-inline: auto; padding: 44px 28px 16px; }
-.guest-welcome { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; min-height: 200px; gap: 12px; }
+.guest-welcome { display: grid; place-items: center; align-content: center; text-align: center; min-height: min(55svh, 360px); gap: 12px; }
 .guest-welcome h2 { font-size: 20px; font-weight: 500; margin: 0; }
 .guest-welcome p, .guest-welcome small { color: var(--mf-text-muted); margin: 0; font-size: 12px; line-height: 1.8; }
 .guest-message { margin-bottom: 30px; font-size: 14px; line-height: 1.8; }
