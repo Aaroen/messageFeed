@@ -22,6 +22,7 @@ import AgentLoadingState from '@/components/agent/AgentLoadingState.vue'
 import AgentStatusIndicator from '@/components/agent/AgentStatusIndicator.vue'
 import { useAssistantStore } from '@/stores/assistant'
 import { useAgentScroll } from '@/composables/useAgentScroll'
+import { setAgentHeaderHidden } from '@/composables/useAgentTopBarBridge'
 import { AGENT_IMAGE_ACCEPT, MAX_AGENT_IMAGES, collectImageFiles, prepareAgentImage, type AgentImageDraft } from '@/utils/imageAttach'
 import { assistantErrorMessage, extractApprovalTokens, flattenRuns, isReasoningStreamItem, stripApprovalURLs, formatDuration, groupByTurn, isActiveStatus, liveTurnText, readableActivityText, runLabel, subagentRuns, statusLabel } from '@/utils/assistant'
 
@@ -75,6 +76,7 @@ function scheduleKeyboardState() {
 
 function setHeaderHidden(hidden: boolean) {
   document.documentElement.classList.toggle('agent-header-hidden', hidden)
+  setAgentHeaderHidden(hidden)
 }
 
 function handleHeadroomScroll() {

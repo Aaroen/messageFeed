@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { LayoutGrid, GitBranch, Clock, X, PanelLeftClose, MessageSquare, Plus, Pencil, Trash2, Check } from '@lucide/vue'
+import { registerAgentTopBarHandlers, syncAgentPanelStates } from '@/composables/useAgentTopBarBridge'
 
 defineProps<{
   sessions: { id: number; title: string; isPrimary?: boolean }[]
@@ -116,12 +117,27 @@ function selectSession(id: number) {
   emit('selectSession', id)
 }
 
+let unregisterTopBarHandlers: (() => void) | null = null
+
+watch([sessionsOpen, detailsOpen, drawer], () => {
+  syncAgentPanelStates(
+    leftDocked.value ? sessionsOpen.value : drawer.value === 'sessions',
+    rightDocked.value ? detailsOpen.value : drawer.value === 'details',
+  )
+}, { immediate: true })
+
 onMounted(() => {
   leftMedia.addEventListener('change', syncViewport)
   rightMedia.addEventListener('change', syncViewport)
   syncViewport()
+  unregisterTopBarHandlers = registerAgentTopBarHandlers({
+    toggleSessions,
+    toggleDetails,
+  })
 })
 onBeforeUnmount(() => {
+  unregisterTopBarHandlers?.()
+  unregisterTopBarHandlers = null
   closePanels()
   leftMedia.removeEventListener('change', syncViewport)
   rightMedia.removeEventListener('change', syncViewport)

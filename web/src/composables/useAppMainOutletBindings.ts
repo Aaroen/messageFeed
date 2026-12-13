@@ -86,6 +86,8 @@ export function useAppMainOutletBindings(options: AppMainOutletBindingOptions) {
           isFeedRoute: topChrome.feed.isFeedRoute.value,
           feedTabs: topChrome.feed.feedTabs,
           activeKey: topChrome.feed.activeKey.value,
+          visualActiveKey: topChrome.feed.visualActiveKey.value,
+          tabLensStyle: topChrome.feed.tabLensStyle.value,
           feedTabsLayerStyle: topChrome.feed.feedTabsLayerStyle.value,
           feedPullActive: topChrome.feed.feedPullActive.value,
           pullRefreshing: topChrome.feed.pullRefreshing.value,

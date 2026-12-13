@@ -8,6 +8,8 @@ import AppMainOutlet from '@/components/AppMainOutlet.vue'
 import AppNavigationLayer from '@/components/AppNavigationLayer.vue'
 const AppReaderStackOutlet = defineAsyncComponent(() => import('@/components/AppReaderStackOutlet.vue'))
 import BackendMaintenanceBanner from '@/components/BackendMaintenanceBanner.vue'
+import LiquidGlassDefs from '@/components/LiquidGlassDefs.vue'
+import { useAgentTopBarBridge } from '@/composables/useAgentTopBarBridge'
 import { useChromeState } from '@/composables/useChromeState'
 import {
   type FeedSourceKind,
@@ -425,6 +427,8 @@ const {
   viewSwipeActive,
   activeFeedIndex,
   activeFeedSurface,
+  feedTabLensStyle,
+  feedVisualActiveKey,
   feedTrackStyle,
   resetFeedViewSwipeTracking,
   clearFeedViewStartedWithHiddenChrome,
@@ -1241,6 +1245,8 @@ const mainOutletRuntime = useAppMainOutletRuntime({
     readerDetailHeader: readerDetailHeaderState,
     feedTabs,
     activeKey: () => activeTopTabKey.value,
+    visualActiveKey: feedVisualActiveKey,
+    tabLensStyle: feedTabLensStyle,
     feedTabsLayerStyle,
     feedPullActive,
     feedPullRefreshing,
@@ -1299,6 +1305,13 @@ const mainOutletRuntime = useAppMainOutletRuntime({
     openSourceReader,
   },
 })
+const {
+  agentHeaderHidden,
+  triggerAgentToggleSessions,
+  triggerAgentToggleDetails,
+} = useAgentTopBarBridge()
+const agentRouteActive = computed(() => feedVisualActiveKey.value === 'agent' && isFeedRoute.value)
+
 const mainOutletProps = mainOutletRuntime.props
 const mainOutletListeners = mainOutletRuntime.listeners
 
@@ -1431,6 +1444,7 @@ useAppRuntimeEffects({
 
 <template>
   <div class="app-shell" @click.capture="handleClickCapture">
+    <LiquidGlassDefs />
     <BackendMaintenanceBanner />
     <AppNavigationLayer
       :navigation-visible="navigationVisible"
@@ -1445,7 +1459,11 @@ useAppRuntimeEffects({
       :selected-keys="selectedKeys"
       :dark-theme="darkTheme"
       :settings-active="route.meta.section === 'settings'"
+      :agent-route-active="agentRouteActive"
+      :agent-header-hidden="agentHeaderHidden"
       @corner-click="handleCornerButtonClick"
+      @agent-toggle-sessions="triggerAgentToggleSessions"
+      @agent-toggle-details="triggerAgentToggleDetails"
       @reader-back="virtualBackGuard.runVirtualBackAnimation()"
       @close-navigation="closeNavigation"
       @go-home="goHome({ closePanel: true })"

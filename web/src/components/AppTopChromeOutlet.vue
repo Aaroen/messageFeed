@@ -34,6 +34,8 @@ type TopChromeFeedProps = {
   isFeedRoute?: boolean
   feedTabs?: FeedTab[]
   activeKey?: string | symbol | null
+  visualActiveKey?: string | symbol | null
+  tabLensStyle?: StyleValue
   feedTabsLayerStyle?: StyleValue
   feedPullActive?: boolean
   pullStatusStyle?: StyleValue
@@ -94,6 +96,8 @@ const emit = defineEmits<{
         :is-feed-route="feed.isFeedRoute"
         :feed-tabs="feed.feedTabs"
         :active-key="feed.activeKey"
+        :visual-active-key="feed.visualActiveKey"
+        :tab-lens-style="feed.tabLensStyle"
         :feed-tabs-layer-style="feed.feedTabsLayerStyle"
         :feed-pull-active="feed.feedPullActive"
         :pull-status-style="feed.pullStatusStyle"

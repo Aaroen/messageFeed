@@ -1,0 +1,258 @@
+/* iOS 26 Liquid Glass Material — Optical Edge Refraction + Specular Rim (Light & Dark, Dual Platform) */
+
+:root {
+  --lg-tint: rgba(255, 255, 255, 0.24);
+  --lg-tint-hover: rgba(255, 255, 255, 0.34);
+  --lg-lens-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.44) 100%);
+  --lg-lens-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.92),
+    inset 0 -1px 1px rgba(15, 23, 42, 0.06),
+    0 2px 8px rgba(15, 23, 42, 0.09);
+  --lg-rim-gradient: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(255, 255, 255, 0.28) 38%,
+    rgba(255, 255, 255, 0.08) 62%,
+    rgba(255, 255, 255, 0.68) 100%
+  );
+  --lg-shadow:
+    inset 0 1px 1.2px rgba(255, 255, 255, 0.78),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.22),
+    0 8px 24px rgba(15, 23, 42, 0.11),
+    0 2px 6px rgba(15, 23, 42, 0.05);
+}
+
+body[data-theme='dark'] {
+  --lg-tint: rgba(30, 36, 48, 0.30);
+  --lg-tint-hover: rgba(42, 50, 66, 0.42);
+  --lg-lens-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.11) 100%);
+  --lg-lens-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.36),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.28),
+    0 2px 10px rgba(0, 0, 0, 0.36);
+  --lg-rim-gradient: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(255, 255, 255, 0.12) 38%,
+    rgba(255, 255, 255, 0.04) 62%,
+    rgba(255, 255, 255, 0.26) 100%
+  );
+  --lg-shadow:
+    inset 0 1px 1.2px rgba(255, 255, 255, 0.28),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.08),
+    0 10px 28px rgba(0, 0, 0, 0.46),
+    0 2px 8px rgba(0, 0, 0, 0.32);
+}
+
+/* Shared curved 135deg bevel specular rim */
+.feed-tabs::after,
+.app-shell:has(.feed-tabs) .nav-open-button::after,
+.agent-top-right-button::after,
+.assistant-shell-float-button::after,
+.assistant-jump-button::after,
+.agent-composer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.25px;
+  background: var(--lg-rim-gradient);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Pill Liquid Glass surfaces (3-tab capsule, floating composer, jump-to-latest pill) */
+.feed-tabs,
+body[data-theme='dark'] .feed-tabs,
+.assistant-jump-button,
+body[data-theme='dark'] .assistant-jump-button,
+.agent-composer,
+body[data-theme='dark'] .agent-composer {
+  position: relative;
+  border-color: transparent;
+  background: var(--lg-tint);
+  -webkit-backdrop-filter: blur(14px) saturate(190%);
+  backdrop-filter: url(#lg-pill-filter) blur(2.6px) saturate(195%) contrast(1.04);
+  box-shadow: var(--lg-shadow);
+}
+
+@supports not (backdrop-filter: url(#lg-pill-filter)) {
+  .feed-tabs,
+  body[data-theme='dark'] .feed-tabs,
+  .assistant-jump-button,
+  body[data-theme='dark'] .assistant-jump-button,
+  .agent-composer,
+  body[data-theme='dark'] .agent-composer {
+    backdrop-filter: blur(14px) saturate(190%);
+  }
+}
+
+/* Circle Liquid Glass surfaces (top-left nav, top-right morphing agent button, desktop float buttons) */
+.app-shell:has(.feed-tabs) .nav-open-button,
+body[data-theme='dark'] .app-shell:has(.feed-tabs) .nav-open-button,
+.agent-top-right-button,
+body[data-theme='dark'] .agent-top-right-button,
+.assistant-shell-float-button,
+body[data-theme='dark'] .assistant-shell-float-button {
+  border: 0;
+  border-radius: 50%;
+  background: var(--lg-tint);
+  -webkit-backdrop-filter: blur(14px) saturate(190%);
+  backdrop-filter: url(#lg-circle-filter) blur(2.4px) saturate(195%) contrast(1.04);
+  box-shadow: var(--lg-shadow);
+}
+
+@supports not (backdrop-filter: url(#lg-circle-filter)) {
+  .app-shell:has(.feed-tabs) .nav-open-button,
+  body[data-theme='dark'] .app-shell:has(.feed-tabs) .nav-open-button,
+  .agent-top-right-button,
+  body[data-theme='dark'] .agent-top-right-button,
+  .assistant-shell-float-button,
+  body[data-theme='dark'] .assistant-shell-float-button {
+    backdrop-filter: blur(14px) saturate(190%);
+  }
+}
+
+.app-shell:has(.feed-tabs) .nav-open-button:hover,
+.agent-top-right-button:hover,
+.assistant-shell-float-button:hover,
+.assistant-jump-button:hover {
+  background: var(--lg-tint-hover);
+}
+
+.app-shell:has(.feed-tabs) .nav-open-button:active,
+.agent-top-right-button:active,
+.assistant-shell-float-button:active,
+.assistant-jump-button:active {
+  transform: scale(1.06);
+}
+
+/* Synchronized 3-tab Liquid Glass sliding lens */
+.feed-tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  padding: 4px;
+  isolation: isolate;
+}
+
+.feed-tab-lens {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / 3);
+  border-radius: 999px;
+  background: var(--lg-lens-bg);
+  box-shadow: var(--lg-lens-shadow);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
+}
+
+.feed-tab {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+  box-shadow: none !important;
+  transition: color 220ms cubic-bezier(0.22, 1, 0.36, 1), font-weight 180ms ease;
+}
+
+.feed-tab--active,
+body[data-theme='dark'] .feed-tab--active {
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--mf-primary-strong);
+  font-weight: 700;
+}
+
+/* Morphing dual-icon stack for seamless in-place button transitions */
+.lg-morph-stack {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+}
+
+.lg-morph-icon {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  transition:
+    opacity 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.lg-morph-icon.is-visible {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+
+.lg-morph-icon.is-hidden {
+  opacity: 0;
+  transform: scale(0.55) rotate(-18deg);
+  pointer-events: none;
+}
+
+/* Top-right morphing circle button (mobile Agent only) */
+.agent-top-right-button {
+  position: fixed;
+  top: calc((var(--feed-header-height, 56px) - 44px) / 2);
+  right: 10px;
+  z-index: 50;
+  display: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--mf-text);
+  cursor: pointer;
+  transition:
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 0s,
+    background 160ms ease;
+}
+
+.agent-top-right-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+.agent-top-right-button.is-empty {
+  opacity: 0;
+  transform: scale(0.72);
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 220ms;
+}
+
+@media (max-width: 799px) {
+  .agent-top-right-button {
+    display: grid;
+    right: 8px;
+  }
+
+  /* Keep top-left button pinned & visible when Agent header hides so it morphs in place to Sessions */
+  html.agent-header-hidden .app-shell:has(> .app-main--agent-mobile) .nav-open-button {
+    transform: translate3d(0, 0, 0) !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+
+  /* Remove the redundant second row of floating buttons on mobile Agent */
+  .app-main--agent-mobile .assistant-shell-float-button {
+    display: none !important;
+  }
+}

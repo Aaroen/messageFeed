@@ -26,6 +26,8 @@ type AppTopChromeOutletStateOptions = {
   readerDetailHeader: AppReaderDetailHeaderState
   feedTabs: FeedTab[]
   activeKey: () => string | symbol | null | undefined
+  visualActiveKey?: ReadableRef<string | symbol | null>
+  tabLensStyle?: ReadableRef<StyleValue>
   feedTabsLayerStyle: ReadableRef<StyleValue>
   feedPullActive: ReadableRef<boolean>
   feedPullRefreshing: ReadableRef<boolean>
@@ -63,6 +65,8 @@ export type AppTopChromeOutletState = {
     isFeedRoute: ReadableRef<boolean>
     feedTabs: FeedTab[]
     activeKey: ReadableRef<string | symbol | null>
+    visualActiveKey: ReadableRef<string | symbol | null>
+    tabLensStyle: ReadableRef<StyleValue>
     feedTabsLayerStyle: ReadableRef<StyleValue>
     feedPullActive: ReadableRef<boolean>
     pullRefreshing: ReadableRef<boolean>
@@ -91,6 +95,8 @@ export function useAppTopChromeOutletState(
     () => options.isFeedRoute.value || readerDetailHeader.chromeVisible.value,
   )
   const activeKey = computed(() => options.activeKey() ?? null)
+  const visualActiveKey = computed(() => options.visualActiveKey?.value ?? activeKey.value)
+  const tabLensStyle = computed<StyleValue>(() => options.tabLensStyle?.value)
 
   return {
     chrome: {
@@ -112,6 +118,8 @@ export function useAppTopChromeOutletState(
       isFeedRoute: options.isFeedRoute,
       feedTabs: options.feedTabs,
       activeKey,
+      visualActiveKey,
+      tabLensStyle,
       feedTabsLayerStyle: options.feedTabsLayerStyle,
       feedPullActive: options.feedPullActive,
       pullRefreshing: options.feedPullRefreshing,

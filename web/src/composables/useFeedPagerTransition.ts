@@ -81,9 +81,26 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
   const trackBaseIndex = computed(() => transitionBaseIndex.value ?? dragBaseIndex.value)
   const activeSurface = computed<FeedSwipeSurface>(() => feedPagerPages[activeIndex.value].surface)
 
+  const pagerTransition = 'transform var(--motion-normal) cubic-bezier(0.22, 1, 0.36, 1)'
+
+  const visualIndex = computed(() => {
+    const width = Math.max(1, options.getWindowWidth())
+    return Math.max(0, Math.min(lastFeedPagerIndex, trackBaseIndex.value - dragOffset.value / width))
+  })
+
+  const visualActiveKey = computed(() => {
+    const idx = Math.max(0, Math.min(lastFeedPagerIndex, Math.round(visualIndex.value)))
+    return feedPagerPages[idx].key
+  })
+
+  const tabLensStyle = computed(() => ({
+    transform: `translate3d(${(visualIndex.value * 100).toFixed(3)}%, 0, 0)`,
+    transition: settling.value ? pagerTransition : 'none',
+  }))
+
   const trackStyle = computed(() => ({
     transform: `translate3d(calc(${-trackBaseIndex.value * 100}% + ${cssPx(dragOffset.value)}), 0, 0)`,
-    transition: settling.value ? 'transform var(--motion-normal) var(--ease-standard)' : undefined,
+    transition: settling.value ? pagerTransition : undefined,
   }))
 
   const swipeProgress = computed(() =>
@@ -496,6 +513,9 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
     viewSwipeActive: readonly(viewSwipeActive),
     activeIndex,
     activeSurface,
+    visualIndex,
+    visualActiveKey,
+    tabLensStyle,
     trackStyle,
     resolveDragCommitPath,
     swipeTransitionBeginPayload,

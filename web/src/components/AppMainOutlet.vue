@@ -37,6 +37,8 @@ type TopChromeFeedProps = {
   isFeedRoute?: boolean
   feedTabs?: FeedTab[]
   activeKey?: string | symbol | null
+  visualActiveKey?: string | symbol | null
+  tabLensStyle?: StyleValue
   feedTabsLayerStyle?: StyleValue
   feedPullActive?: boolean
   pullRefreshing?: boolean
