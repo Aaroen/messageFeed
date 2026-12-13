@@ -35,6 +35,7 @@ const baseClass = computed(() =>
     :data-chrome-phase="phase"
     :data-chrome-progress="progress.toFixed(3)"
   >
+    <div v-if="variant === 'app'" class="app-header-progressive-blur" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
     <slot />
   </header>
 </template>

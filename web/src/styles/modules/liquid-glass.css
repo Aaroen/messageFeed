@@ -255,4 +255,117 @@ body[data-theme='dark'] .feed-tab--active {
   .app-main--agent-mobile .assistant-shell-float-button {
     display: none !important;
   }
+
+  /* Native window scrolling on mobile Subscriptions & Recommendations so browser URL bar hides/shows in sync with top chrome,
+     and disable --feed-content-shift so feed content never jumps up/down when top bar hides or reveals */
+  .app-main--feed:not(.app-main--agent-mobile) {
+    height: auto !important;
+    min-height: 100svh;
+    overflow: visible !important;
+    overflow-x: clip !important;
+  }
+
+  .app-main--feed:not(.app-main--agent-mobile) .app-content.app-content--feed {
+    height: auto !important;
+    min-height: 100svh;
+    overflow: visible !important;
+    overflow-x: clip !important;
+    padding-top: calc(var(--feed-header-height, 56px) + 8px);
+  }
+
+  .app-main--feed:not(.app-main--agent-mobile) .feed-stage {
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .app-main--feed:not(.app-main--agent-mobile) .feed-stage:not(:has(.feed-track[style*='transition'])) .feed-pane[aria-hidden='true'] {
+    height: 0 !important;
+    overflow: hidden !important;
+  }
+
+  .app-main--feed:not(.app-main--agent-mobile) .app-header,
+  body[data-theme='dark'] .app-main--feed:not(.app-main--agent-mobile) .app-header {
+    position: fixed;
+    top: 0;
+    right: 0;
+    left: 0;
+    transform: translateY(0) !important;
+    opacity: 1 !important;
+    transition: transform var(--motion-short) var(--ease-emphasized), opacity var(--motion-fast) var(--ease-standard) !important;
+  }
+
+  html.feed-header-hidden .app-main--feed:not(.app-main--agent-mobile) .app-header,
+  html.feed-header-hidden .app-shell:has(> .app-main--feed:not(.app-main--agent-mobile)) .nav-open-button {
+    transform: translateY(calc(-100% - 32px)) !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+}
+
+@media (min-width: 800px) {
+  .assistant-shell-float-sessions-compact {
+    display: none !important;
+  }
+}
+
+/* Unified floating oval header + 4-layer progressive top blur across Subscriptions, Recommendations, and Agent (dual platform) */
+.app-header-progressive-blur {
+  display: none;
+}
+
+.app-main--feed > .app-header:not(.app-header--detail),
+body[data-theme='dark'] .app-main--feed > .app-header:not(.app-header--detail) {
+  overflow: visible;
+  background: transparent !important;
+  box-shadow: none !important;
+  border-bottom: 0 !important;
+}
+
+.app-main--feed > .app-header:not(.app-header--detail)::before {
+  display: none !important;
+}
+
+.app-main--feed:not(.app-main--agent-mobile) > .app-header:not(.app-header--detail) .app-header-progressive-blur {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: -1;
+  display: block;
+  height: calc(env(safe-area-inset-top, 0px) + 74px);
+  pointer-events: none;
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--mf-page) 42%, transparent) 0%, transparent 100%);
+}
+
+.app-header-progressive-blur span {
+  position: absolute;
+  inset: 0;
+}
+
+.app-header-progressive-blur span:nth-child(1) {
+  -webkit-backdrop-filter: blur(2px) saturate(140%);
+  backdrop-filter: blur(2px) saturate(140%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
+}
+
+.app-header-progressive-blur span:nth-child(2) {
+  -webkit-backdrop-filter: blur(6px) saturate(160%);
+  backdrop-filter: blur(6px) saturate(160%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 32%, transparent 78%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 32%, transparent 78%);
+}
+
+.app-header-progressive-blur span:nth-child(3) {
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+  backdrop-filter: blur(12px) saturate(180%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 18%, transparent 56%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 18%, transparent 56%);
+}
+
+.app-header-progressive-blur span:nth-child(4) {
+  -webkit-backdrop-filter: blur(20px) saturate(200%);
+  backdrop-filter: blur(20px) saturate(200%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 6%, transparent 34%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 6%, transparent 34%);
 }

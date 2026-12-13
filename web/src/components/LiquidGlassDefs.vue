@@ -97,7 +97,7 @@ onMounted(() => {
         <feDisplacementMap
           in="SourceGraphic"
           in2="dispMap"
-          scale="26"
+          scale="19"
           xChannelSelector="R"
           yChannelSelector="G"
           result="dispR"
@@ -105,7 +105,7 @@ onMounted(() => {
         <feDisplacementMap
           in="SourceGraphic"
           in2="dispMap"
-          scale="23"
+          scale="18"
           xChannelSelector="R"
           yChannelSelector="G"
           result="dispG"
@@ -113,7 +113,7 @@ onMounted(() => {
         <feDisplacementMap
           in="SourceGraphic"
           in2="dispMap"
-          scale="20"
+          scale="17"
           xChannelSelector="R"
           yChannelSelector="G"
           result="dispB"
@@ -156,7 +156,7 @@ onMounted(() => {
         <feDisplacementMap
           in="SourceGraphic"
           in2="dispMap"
-          scale="22"
+          scale="19"
           xChannelSelector="R"
           yChannelSelector="G"
           result="dispR"
@@ -164,7 +164,7 @@ onMounted(() => {
         <feDisplacementMap
           in="SourceGraphic"
           in2="dispMap"
-          scale="19"
+          scale="18"
           xChannelSelector="R"
           yChannelSelector="G"
           result="dispG"
@@ -172,7 +172,7 @@ onMounted(() => {
         <feDisplacementMap
           in="SourceGraphic"
           in2="dispMap"
-          scale="16"
+          scale="17"
           xChannelSelector="R"
           yChannelSelector="G"
           result="dispB"

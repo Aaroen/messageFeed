@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, provide, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, provide, ref, watch , onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { getCurrentAuth } from '@/api/auth'
@@ -1311,6 +1311,69 @@ const {
   triggerAgentToggleDetails,
 } = useAgentTopBarBridge()
 const agentRouteActive = computed(() => feedVisualActiveKey.value === 'agent' && isFeedRoute.value)
+
+let feedHeadroomLastY = 0
+let feedHeadroomUp = 0
+
+function setFeedHeaderHidden(hidden: boolean) {
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.toggle('feed-header-hidden', hidden)
+  }
+}
+
+function handleMobileFeedWindowScroll() {
+  const active =
+    windowWidth.value < 800 &&
+    isFeedRoute.value &&
+    !agentRouteActive.value &&
+    !detailReaderOpen.value &&
+    !sourceReaderOpen.value
+  if (!active) {
+    setFeedHeaderHidden(false)
+    return
+  }
+  const y = window.scrollY
+  syncFeedScrollTop(y)
+  const delta = y - feedHeadroomLastY
+  feedHeadroomLastY = y
+  if (y <= 48) {
+    feedHeadroomUp = 0
+    setFeedHeaderHidden(false)
+    return
+  }
+  if (delta > 0) {
+    feedHeadroomUp = 0
+    setFeedHeaderHidden(true)
+  } else if (delta < 0) {
+    feedHeadroomUp -= delta
+    if (feedHeadroomUp >= 10) {
+      setFeedHeaderHidden(false)
+    }
+  }
+}
+
+watch(
+  () => [route.fullPath, windowWidth.value < 800, detailReaderOpen.value, sourceReaderOpen.value],
+  () => {
+    feedHeadroomUp = 0
+    feedHeadroomLastY = typeof window !== 'undefined' ? window.scrollY : 0
+    setFeedHeaderHidden(false)
+  },
+)
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    feedHeadroomLastY = window.scrollY
+    window.addEventListener('scroll', handleMobileFeedWindowScroll, { passive: true })
+  }
+})
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('scroll', handleMobileFeedWindowScroll)
+  }
+  setFeedHeaderHidden(false)
+})
 
 const mainOutletProps = mainOutletRuntime.props
 const mainOutletListeners = mainOutletRuntime.listeners
