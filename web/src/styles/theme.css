@@ -39,21 +39,21 @@
 html[data-theme='dark'],
 body[data-theme='dark'] {
   color-scheme: dark;
-  --mf-page: #111318;
-  --mf-surface: #1a1d24;
-  --mf-surface-raised: rgba(30, 34, 43, 0.92);
-  --mf-surface-subtle: rgba(26, 29, 36, 0.72);
-  --mf-surface-muted: #242933;
-  --mf-text: #f1f3f7;
-  --mf-text-muted: #9ca6b8;
+  --mf-page: #000000;
+  --mf-surface: #121212;
+  --mf-surface-raised: rgba(24, 24, 24, 0.94);
+  --mf-surface-subtle: rgba(18, 18, 18, 0.78);
+  --mf-surface-muted: #1e1e1e;
+  --mf-text: #f5f5f5;
+  --mf-text-muted: #a3a3a3;
   --mf-border: rgba(255, 255, 255, 0.11);
   --mf-border-strong: rgba(255, 255, 255, 0.22);
-  --mf-primary: #d8e2f0;
-  --mf-primary-strong: #f8fafc;
-  --mf-accent: #60a5fa;
-  --mf-accent-soft: rgba(96, 165, 250, 0.14);
-  --mf-accent-border: rgba(96, 165, 250, 0.36);
-  --mf-aqua: #38bdf8;
+  --mf-primary: #e5e5e5;
+  --mf-primary-strong: #ffffff;
+  --mf-accent: #f5f5f5;
+  --mf-accent-soft: rgba(255, 255, 255, 0.12);
+  --mf-accent-border: rgba(255, 255, 255, 0.28);
+  --mf-aqua: #d4d4d4;
   --mf-amber: #fbbf24;
   --mf-success: #34d399;
   --mf-success-bg: rgba(16, 185, 129, 0.15);
@@ -64,11 +64,11 @@ body[data-theme='dark'] {
   --mf-danger: #f87171;
   --mf-danger-bg: rgba(239, 68, 68, 0.15);
   --mf-danger-border: rgba(239, 68, 68, 0.32);
-  --mf-panel-shadow: 0 24px 84px rgba(0, 0, 0, 0.48);
-  --mf-card-shadow: 0 2px 12px rgba(0, 0, 0, 0.22);
-  --mf-header-bg: linear-gradient(180deg, rgba(17, 19, 24, 0.95), rgba(17, 19, 24, 0.78)), transparent;
-  --mf-header-refresh-bg: linear-gradient(180deg, rgba(17, 19, 24, 0.98), rgba(17, 19, 24, 0.86)), transparent;
-  --mf-header-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
-  --mf-page-tint: linear-gradient(135deg, #171a22, transparent 45%);
-  --mf-tab-active-bg: #2a303c;
+  --mf-panel-shadow: 0 24px 84px rgba(0, 0, 0, 0.68);
+  --mf-card-shadow: 0 2px 12px rgba(0, 0, 0, 0.36);
+  --mf-header-bg: linear-gradient(180deg, rgba(0, 0, 0, 0.94), rgba(0, 0, 0, 0.76)), transparent;
+  --mf-header-refresh-bg: linear-gradient(180deg, rgba(0, 0, 0, 0.98), rgba(0, 0, 0, 0.86)), transparent;
+  --mf-header-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --mf-page-tint: none;
+  --mf-tab-active-bg: #242424;
 }

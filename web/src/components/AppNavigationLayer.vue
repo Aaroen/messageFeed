@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component, type StyleValue } from 'vue'
+import { computed, nextTick, ref, watch, type Component, type StyleValue } from 'vue'
 import { ArrowLeft, GitBranch, MessageSquare, PanelLeftOpen, Moon, Settings, Sun } from '@lucide/vue'
 
 type ManagementItem = {
@@ -55,23 +55,8 @@ const emit = defineEmits<{
   (event: 'agent-toggle-details'): void
 }>()
 
-const mobileMedia = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-  ? window.matchMedia('(max-width: 799px)')
-  : null
-const isMobileViewport = ref(mobileMedia?.matches ?? false)
-function syncMobileViewport() {
-  isMobileViewport.value = mobileMedia?.matches ?? false
-}
-onMounted(() => {
-  syncMobileViewport()
-  mobileMedia?.addEventListener?.('change', syncMobileViewport)
-})
-onBeforeUnmount(() => {
-  mobileMedia?.removeEventListener?.('change', syncMobileViewport)
-})
-
 const leftMorphToSessions = computed(
-  () => isMobileViewport.value && props.agentRouteActive && props.agentHeaderHidden && !props.detailChromeVisible,
+  () => props.agentRouteActive && props.agentHeaderHidden && !props.detailChromeVisible,
 )
 
 function handleLeftCornerClick() {

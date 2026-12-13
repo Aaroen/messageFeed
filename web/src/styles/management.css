@@ -9,7 +9,7 @@ html[data-theme='dark'],
 body[data-theme='dark'] {
   --mf-notice-shadow: 0 8px 24px rgb(0 0 0 / 36%);
   --mf-notice-warning: #ffaca4;
-  --mf-control-focus: #9cc7e4;
+  --mf-control-focus: #d4d4d4;
 }
 
 .reader-overlay__header--source {

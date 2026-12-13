@@ -1135,7 +1135,52 @@ const feedChromeScrollRuntime = useAppFeedChromeScrollRuntime({
 const handleFeedTopPullStart = feedChromeScrollRuntime.handleFeedTopPullStart
 const handleFeedTopPullMove = feedChromeScrollRuntime.handleFeedTopPullMove
 const handleFeedTopPullEnd = feedChromeScrollRuntime.handleFeedTopPullEnd
-const handleFeedContentScroll = feedChromeScrollRuntime.handleFeedContentScroll
+let desktopFeedHeadroomLastY = 0
+let desktopFeedHeadroomUp = 0
+let desktopFeedHeadroomDown = 0
+
+function resetDesktopFeedHeadroom() {
+  desktopFeedHeadroomUp = 0
+  desktopFeedHeadroomDown = 0
+  desktopFeedHeadroomLastY = feedContent.currentScrollTop()
+}
+
+function handleFeedContentScroll(event: Event) {
+  feedChromeScrollRuntime.handleFeedContentScroll(event)
+  if (
+    windowWidth.value < 800 ||
+    !isFeedRoute.value ||
+    agentRouteActive.value ||
+    detailReaderOpen.value ||
+    sourceReaderOpen.value
+  ) {
+    return
+  }
+  const target = event.currentTarget as HTMLElement | null
+  if (!target) return
+  const y = target.scrollTop
+  const delta = y - desktopFeedHeadroomLastY
+  desktopFeedHeadroomLastY = y
+  if (y <= 48) {
+    desktopFeedHeadroomUp = 0
+    desktopFeedHeadroomDown = 0
+    setFeedHeaderHidden(false)
+    return
+  }
+  if (delta > 0) {
+    desktopFeedHeadroomUp = 0
+    desktopFeedHeadroomDown += delta
+    if (desktopFeedHeadroomDown >= 10) {
+      setFeedHeaderHidden(true)
+    }
+  } else if (delta < 0) {
+    desktopFeedHeadroomDown = 0
+    desktopFeedHeadroomUp -= delta
+    if (desktopFeedHeadroomUp >= 12) {
+      setFeedHeaderHidden(false)
+    }
+  }
+}
 const handlePageContentScroll = feedChromeScrollRuntime.handlePageContentScroll
 const handleSourceReaderScroll = feedChromeScrollRuntime.handleSourceReaderScroll
 const handleDetailContentScroll = feedChromeScrollRuntime.handleDetailContentScroll
@@ -1390,6 +1435,7 @@ function resetMobileHeadroomBaseline() {
   mobileHeadroomUp = 0
   mobileHeadroomDown = 0
   mobileHeadroomLastY = typeof window !== 'undefined' ? window.scrollY : 0
+  resetDesktopFeedHeadroom()
 }
 
 function flushMobileWindowScroll() {

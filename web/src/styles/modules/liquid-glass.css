@@ -23,8 +23,8 @@
 }
 
 body[data-theme='dark'] {
-  --lg-tint: rgba(30, 36, 48, 0.30);
-  --lg-tint-hover: rgba(42, 50, 66, 0.42);
+  --lg-tint: rgba(18, 18, 18, 0.56);
+  --lg-tint-hover: rgba(32, 32, 32, 0.72);
   --lg-lens-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.11) 100%);
   --lg-lens-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.36),
@@ -335,7 +335,8 @@ body[data-theme='dark'] .feed-tab--active {
 }
 
 @media (min-width: 800px) {
-  .assistant-shell-float-sessions-compact {
+  .assistant-shell-float-sessions-compact,
+  .assistant-shell-float-button {
     display: none !important;
   }
 
@@ -343,30 +344,128 @@ body[data-theme='dark'] .feed-tab--active {
     display: none !important;
   }
 
-  /* Full-bleed desktop Agent canvas so messages scroll underneath the floating Liquid Glass oval pill */
+  /* Mobile-parity top-right morphing circle button on desktop Agent */
+  .agent-top-right-button {
+    display: grid;
+    right: 14px;
+    top: calc((var(--feed-header-height, 56px) - 44px) / 2);
+  }
+
+  /* Identical header geometry across Subscriptions, Recommendations, and Agent (ZERO jump on tab switch) */
+  .app-main--feed .feed-header-brand {
+    display: none !important;
+  }
+
+  .app-main--feed .app-header-slot--feed {
+    --feed-tabs-width: 288px;
+  }
+
+  /* Full-bleed desktop Agent canvas so messages scroll cleanly underneath the floating Liquid Glass oval pill */
   .app-content.app-content--feed:has(.feed-stage--assistant) {
     padding-top: 0 !important;
     scroll-padding-top: var(--feed-header-height, 56px);
   }
 
-  .app-main--feed:has(.feed-stage--assistant) .feed-header-brand {
-    display: none !important;
-  }
-
-  .app-main--feed:has(.feed-stage--assistant) .assistant-shell-sessions .assistant-shell-sidebar-header {
+  .app-main--feed:has(.feed-stage--assistant) .assistant-shell-sessions .assistant-shell-sidebar-header,
+  .app-main--feed:has(.feed-stage--assistant) .assistant-shell-details .assistant-shell-sidebar-header {
     padding-top: calc(var(--feed-header-height, 56px) + 8px);
   }
 
-  .app-main--feed:has(.feed-stage--assistant) .assistant-shell-float {
-    top: 11px;
-  }
-
-  .app-main--feed > .app-header:not(.app-header--detail) {
+  /* Pin header container without transform/opacity so nested fixed backdrop-filter samples real page content */
+  .app-main--feed > .app-header:not(.app-header--detail),
+  body[data-theme='dark'] .app-main--feed > .app-header:not(.app-header--detail) {
+    position: fixed;
+    top: 0;
+    right: 0;
+    left: 0;
+    transform: none !important;
+    opacity: 1 !important;
+    transition: none !important;
     pointer-events: none;
   }
 
-  .app-main--feed > .app-header:not(.app-header--detail) .app-header-slot--feed {
+  /* Desktop localized oval-only real-time blur tightly hugging the floating pill (NO full-width top bar!) */
+  .app-main--feed > .app-header:not(.app-header--detail) .app-header-progressive-blur {
+    position: fixed;
+    top: 0;
+    left: calc(50% - 196px);
+    right: auto;
+    width: 392px;
+    height: 82px;
+    border-radius: 999px;
+    overflow: hidden;
+    display: block;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(
+      ellipse 72% 68% at 50% 44%,
+      color-mix(in oklab, var(--mf-page) 38%, transparent) 0%,
+      transparent 76%
+    );
+    opacity: 1;
+    will-change: opacity;
+    transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .app-main--feed > .app-header:not(.app-header--detail) .app-header-progressive-blur span:nth-child(1) {
+    -webkit-backdrop-filter: blur(4px) saturate(145%);
+    backdrop-filter: blur(4px) saturate(145%);
+    -webkit-mask-image: radial-gradient(ellipse 74% 72% at 50% 44%, #000 0%, #000 44%, transparent 80%);
+    mask-image: radial-gradient(ellipse 74% 72% at 50% 44%, #000 0%, #000 44%, transparent 80%);
+  }
+
+  .app-main--feed > .app-header:not(.app-header--detail) .app-header-progressive-blur span:nth-child(2) {
+    -webkit-backdrop-filter: blur(10px) saturate(160%);
+    backdrop-filter: blur(10px) saturate(160%);
+    -webkit-mask-image: radial-gradient(ellipse 64% 62% at 50% 44%, #000 0%, #000 32%, transparent 70%);
+    mask-image: radial-gradient(ellipse 64% 62% at 50% 44%, #000 0%, #000 32%, transparent 70%);
+  }
+
+  .app-main--feed > .app-header:not(.app-header--detail) .app-header-progressive-blur span:nth-child(3) {
+    -webkit-backdrop-filter: blur(18px) saturate(175%);
+    backdrop-filter: blur(18px) saturate(175%);
+    -webkit-mask-image: radial-gradient(ellipse 54% 52% at 50% 44%, #000 0%, #000 22%, transparent 60%);
+    mask-image: radial-gradient(ellipse 54% 52% at 50% 44%, #000 0%, #000 22%, transparent 60%);
+  }
+
+  .app-main--feed > .app-header:not(.app-header--detail) .app-header-progressive-blur span:nth-child(4) {
+    -webkit-backdrop-filter: blur(26px) saturate(185%);
+    backdrop-filter: blur(26px) saturate(185%);
+    -webkit-mask-image: radial-gradient(ellipse 44% 44% at 50% 44%, #000 0%, #000 14%, transparent 50%);
+    mask-image: radial-gradient(ellipse 44% 44% at 50% 44%, #000 0%, #000 14%, transparent 50%);
+  }
+
+  html.feed-header-hidden .app-main--feed > .app-header:not(.app-header--detail) .app-header-progressive-blur,
+  html.agent-header-hidden .app-main--feed > .app-header:not(.app-header--detail) .app-header-progressive-blur {
+    opacity: 0;
+  }
+
+  /* Synchronized GPU hide/show for desktop floating oval pill & left sidebar button */
+  .app-main--feed .app-header-slot--feed,
+  .app-shell:has(> .app-main--feed) .nav-open-button {
+    transform: translate3d(0, 0, 0) !important;
+    opacity: 1 !important;
     pointer-events: auto;
+    will-change: transform, opacity;
+    backface-visibility: hidden;
+    transition:
+      transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+  }
+
+  html.feed-header-hidden .app-main--feed .app-header-slot--feed,
+  html.feed-header-hidden .app-shell:has(> .app-main--feed) .nav-open-button,
+  html.agent-header-hidden .app-main--feed .app-header-slot--feed {
+    transform: translate3d(0, -76px, 0) !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+
+  /* On desktop Agent, keep top-left button pinned & visible when header hides so it morphs in place to Sessions */
+  html.agent-header-hidden .app-shell:has(> .app-main--feed:has(.feed-stage--assistant)) .nav-open-button {
+    transform: translate3d(0, 0, 0) !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
   }
 }
 
@@ -387,16 +486,18 @@ body[data-theme='dark'] .app-main--feed > .app-header:not(.app-header--detail) {
   display: none !important;
 }
 
-.app-main--feed:not(.app-main--agent-mobile) > .app-header:not(.app-header--detail) .app-header-progressive-blur {
-  position: fixed;
-  top: 0;
-  right: 0;
-  left: 0;
-  z-index: -1;
-  display: block;
-  height: calc(env(safe-area-inset-top, 0px) + 74px);
-  pointer-events: none;
-  background: linear-gradient(to bottom, color-mix(in oklab, var(--mf-surface) 30%, transparent) 0%, transparent 100%);
+@media (max-width: 799px) {
+  .app-main--feed:not(.app-main--agent-mobile) > .app-header:not(.app-header--detail) .app-header-progressive-blur {
+    position: fixed;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: -1;
+    display: block;
+    height: calc(env(safe-area-inset-top, 0px) + 74px);
+    pointer-events: none;
+    background: linear-gradient(to bottom, color-mix(in oklab, var(--mf-surface) 30%, transparent) 0%, transparent 100%);
+  }
 }
 
 .app-header-progressive-blur span {
@@ -404,32 +505,34 @@ body[data-theme='dark'] .app-main--feed > .app-header:not(.app-header--detail) {
   inset: 0;
 }
 
-.app-header-progressive-blur span:nth-child(1) {
-  -webkit-backdrop-filter: blur(2px) saturate(140%);
-  backdrop-filter: blur(2px) saturate(140%);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
-}
+@media (max-width: 799px) {
+  .app-header-progressive-blur span:nth-child(1) {
+    -webkit-backdrop-filter: blur(2px) saturate(140%);
+    backdrop-filter: blur(2px) saturate(140%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
+  }
 
-.app-header-progressive-blur span:nth-child(2) {
-  -webkit-backdrop-filter: blur(6px) saturate(160%);
-  backdrop-filter: blur(6px) saturate(160%);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 32%, transparent 78%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 32%, transparent 78%);
-}
+  .app-header-progressive-blur span:nth-child(2) {
+    -webkit-backdrop-filter: blur(6px) saturate(160%);
+    backdrop-filter: blur(6px) saturate(160%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 32%, transparent 78%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 32%, transparent 78%);
+  }
 
-.app-header-progressive-blur span:nth-child(3) {
-  -webkit-backdrop-filter: blur(12px) saturate(180%);
-  backdrop-filter: blur(12px) saturate(180%);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 18%, transparent 56%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 18%, transparent 56%);
-}
+  .app-header-progressive-blur span:nth-child(3) {
+    -webkit-backdrop-filter: blur(12px) saturate(180%);
+    backdrop-filter: blur(12px) saturate(180%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 18%, transparent 56%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 18%, transparent 56%);
+  }
 
-.app-header-progressive-blur span:nth-child(4) {
-  -webkit-backdrop-filter: blur(20px) saturate(200%);
-  backdrop-filter: blur(20px) saturate(200%);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 6%, transparent 34%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 6%, transparent 34%);
+  .app-header-progressive-blur span:nth-child(4) {
+    -webkit-backdrop-filter: blur(20px) saturate(200%);
+    backdrop-filter: blur(20px) saturate(200%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 6%, transparent 34%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 6%, transparent 34%);
+  }
 }
 
 /* Pull-to-refresh floating liquid glass pill inside transparent feed header */

@@ -22,6 +22,7 @@ import AgentLoadingState from '@/components/agent/AgentLoadingState.vue'
 import AgentStatusIndicator from '@/components/agent/AgentStatusIndicator.vue'
 import { useAssistantStore } from '@/stores/assistant'
 import { useAgentScroll } from '@/composables/useAgentScroll'
+import { setAgentHeaderHidden } from '@/composables/useAgentTopBarBridge'
 import { endMobileTabSwitchSoon, isMobileTabSwitching, registerAgentScrollSaveHook } from '@/composables/useMobileTabScroll'
 import { AGENT_IMAGE_ACCEPT, MAX_AGENT_IMAGES, collectImageFiles, prepareAgentImage, type AgentImageDraft } from '@/utils/imageAttach'
 import { assistantErrorMessage, extractApprovalTokens, flattenRuns, isReasoningStreamItem, stripApprovalURLs, formatDuration, groupByTurn, isActiveStatus, liveTurnText, readableActivityText, runLabel, subagentRuns, statusLabel } from '@/utils/assistant'
@@ -54,6 +55,53 @@ const { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollT
 const mobileViewport = window.matchMedia('(max-width: 799px)')
 const keyboardOpen = ref(false)
 let keyboardFrame = 0
+let desktopHeadroomLastY = 0
+let desktopHeadroomUp = 0
+let desktopHeadroomDown = 0
+let desktopHeadroomHidden = false
+
+function setDesktopAgentHeaderHidden(hidden: boolean) {
+  if (desktopHeadroomHidden === hidden && document.documentElement.classList.contains('agent-header-hidden') === hidden) {
+    return
+  }
+  desktopHeadroomHidden = hidden
+  document.documentElement.classList.toggle('agent-header-hidden', hidden)
+  setAgentHeaderHidden(hidden)
+}
+
+function resetDesktopAgentHeadroom() {
+  desktopHeadroomUp = 0
+  desktopHeadroomDown = 0
+  desktopHeadroomLastY = messageList.value?.scrollTop ?? 0
+  setDesktopAgentHeaderHidden(false)
+}
+
+function handleMessageListScroll() {
+  handleScroll()
+  if (mobileViewport.matches || !props.active) {
+    return
+  }
+  const el = messageList.value
+  if (!el) return
+  const y = el.scrollTop
+  const delta = y - desktopHeadroomLastY
+  desktopHeadroomLastY = y
+  if (y <= 48) {
+    desktopHeadroomUp = 0
+    desktopHeadroomDown = 0
+    setDesktopAgentHeaderHidden(false)
+    return
+  }
+  if (delta > 0) {
+    desktopHeadroomUp = 0
+    desktopHeadroomDown += delta
+    if (desktopHeadroomDown >= 10) setDesktopAgentHeaderHidden(true)
+  } else if (delta < 0) {
+    desktopHeadroomDown = 0
+    desktopHeadroomUp -= delta
+    if (desktopHeadroomUp >= 12) setDesktopAgentHeaderHidden(false)
+  }
+}
 
 function syncKeyboardState() {
   const focusedInput = document.activeElement instanceof HTMLTextAreaElement || document.activeElement instanceof HTMLInputElement
@@ -532,7 +580,7 @@ function beginResize(event: PointerEvent) {
 }
 
 watch(() => `${store.workspace?.cursor}:${latestTurn.value?.status}:${turns.value.length}:${store.pendingMessage}`, async () => { if (!props.active) return; await nextTick(); scrollBottom() })
-watch(() => store.sessionID, () => { selectedRunID.value = 0; selectedTurnID.value = 0; runDetail.value = null; usageError.value = ''; ++detailVersion; ++usageVersion })
+watch(() => store.sessionID, () => { resetDesktopAgentHeadroom(); selectedRunID.value = 0; selectedTurnID.value = 0; runDetail.value = null; usageError.value = ''; ++detailVersion; ++usageVersion })
 watch(() => [latestTurn.value?.id, latestTurn.value?.status, detailTab.value] as const, ([turnID, status, tab]) => {
   if (tab === 'context' && turnID && !selectedTurnID.value && (status === 'succeeded' || status === 'completed')) {
     void loadTurnUsage(turnID, true)
@@ -643,6 +691,7 @@ async function restoreActiveScroll() {
 }
 
 function releaseInactiveResources() {
+  resetDesktopAgentHeadroom()
   detachWindowListeners()
   store.pauseStream()
 }
@@ -748,7 +797,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
       <div v-if="statusNotice" class="assistant-notice" role="status">{{ statusNotice }}</div>
       <div v-if="store.reconnecting" class="assistant-reconnect" role="status">连接中断，正在尝试恢复实时对话…</div>
       <div v-if="store.error" class="assistant-error" role="alert"><span>{{ assistantErrorMessage(store.error) }}</span><div class="assistant-error-actions"><button type="button" class="assistant-retry-stream" @click="store.reconnectStream()">重连</button><button class="assistant-icon-button" type="button" aria-label="关闭错误提示" @click="store.error = ''"><X /></button></div></div>
-      <div ref="messageList" class="assistant-message-list" :class="{ 'assistant-message-list--loading': store.loading && !turns.length }" aria-label="对话消息" @scroll.passive="handleScroll">
+      <div ref="messageList" class="assistant-message-list" :class="{ 'assistant-message-list--loading': store.loading && !turns.length }" aria-label="对话消息" @scroll.passive="handleMessageListScroll">
         <AgentLoadingState v-if="(store.loading || !store.sessionsLoaded) && !turns.length" title="正在读取对话" subtitle="载入最近的对话内容与执行记录" />
         <div v-else-if="!turns.length && !store.pendingMessage" class="assistant-welcome">
           <span class="assistant-welcome-symbol"><Code2 /></span>
