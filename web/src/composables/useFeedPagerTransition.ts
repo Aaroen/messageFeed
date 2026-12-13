@@ -149,12 +149,13 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
     return null
   }
 
+  function isLeftEdgeBlocked(deltaX: number) {
+    return dragBaseIndex.value === 0 && deltaX > 0
+  }
+
   function isBlockedDragDirection(deltaX: number) {
     const baseIndex = dragBaseIndex.value
-    return (
-      (baseIndex === 0 && deltaX > 0) ||
-      (baseIndex === lastFeedPagerIndex && deltaX < 0)
-    )
+    return isLeftEdgeBlocked(deltaX) || (baseIndex === lastFeedPagerIndex && deltaX < 0)
   }
 
   function canStartDrag(deltaX: number) {
@@ -386,6 +387,13 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
   }
 
   function tryBeginDrag(deltaX: number): FeedPagerDragStartResult {
+    if (isLeftEdgeBlocked(deltaX)) {
+      return {
+        started: false,
+        blocked: true,
+      }
+    }
+
     const blocked = isBlockedDragDirection(deltaX)
     if (blocked) {
       beginViewSwipe()
@@ -567,6 +575,11 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
 
   function setDragDelta(deltaX: number) {
     const compensated = deltaX - dragStartDelta
+    if (dragBaseIndex.value === 0 && (deltaX >= 0 || compensated >= 0)) {
+      setDragOffset(0)
+      return
+    }
+
     if (isBlockedDragDirection(deltaX)) {
       setDragOffset(blockedDragOffset(compensated, options.getWindowWidth()))
       return

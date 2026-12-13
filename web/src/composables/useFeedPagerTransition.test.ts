@@ -23,6 +23,44 @@ function lockHorizontalSwipe(pager: ReturnType<typeof createPager>) {
   expect(result.started).toBe(true)
 }
 
+describe('useFeedPagerTransition subscriptions left edge', () => {
+  it('does not begin a view swipe for a rightward drag on the subscriptions page', () => {
+    const pager = createPager('subscriptions')
+    pager.beginViewSwipeCandidate()
+
+    const result = pager.tryBeginDrag(30)
+
+    expect(result).toEqual({ started: false, blocked: true })
+    expect(pager.viewSwipeActive.value).toBe(false)
+    expect(pager.dragOffset.value).toBe(0)
+  })
+
+  it('clamps the offset to zero when a leftward drag is pulled back past its origin', () => {
+    const pager = createPager('subscriptions')
+    pager.beginViewSwipeCandidate()
+    expect(pager.tryBeginDrag(-20).started).toBe(true)
+
+    pager.updateDragDelta(-120)
+    expect(pager.dragOffset.value).toBe(-100)
+
+    pager.updateDragDelta(30)
+    expect(pager.dragOffset.value).toBe(0)
+  })
+
+  it('still commits a leftward drag into the recommendations page', () => {
+    const pager = createPager('subscriptions')
+    pager.beginViewSwipeCandidate()
+    const result = pager.tryBeginDrag(-20)
+    expect(result).toEqual({ started: true, blocked: false })
+
+    pager.updateDragDelta(-120)
+    expect(pager.dragOffset.value).toBe(-100)
+    expect(
+      pager.resolveDragCommitPath(-120, true, switchDistance, { velocityX: -0.5 }),
+    ).toBe('/recommendations')
+  })
+})
+
 describe('useFeedPagerTransition resolveDragCommitPath', () => {
   it('returns null before the view swipe axis is locked', () => {
     const pager = createPager()
