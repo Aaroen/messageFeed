@@ -23,5 +23,19 @@ Sanitized reference units and maintenance scripts for running `messageFeed` as a
 ./deploy/us/deploy.sh
 ```
 
+默认只发布 Go 静态二进制并重启 `messagefeed.service`，不触碰 `agent-engine`。
+
+## Agent Engine Release
+侧车源码与依赖由同一个脚本的可选开关发布：
+```bash
+DEPLOY_AGENT_ENGINE=1 ./deploy/us/deploy.sh
+```
+开关为 `1` 时，在 Go 二进制发布与 `/readyz` 校验通过后，脚本会：
+- 用 `rsync --delete --exclude node_modules` 把 `agent-engine/` 同步到 `/opt/messagefeed-agent-pi`（`AGENT_ENGINE_DIR` 可覆盖）；
+- 在远端执行 `bun install`（仓库存在 `agent-engine/bun.lock` 时自动加 `--frozen-lockfile`）；
+- 重启 `messagefeed-agent-pi.service`（`AGENT_ENGINE_SERVICE` 可覆盖）。
+
+远端 `bun` 不在 `PATH` 时，用 `BUN_BIN=/path/to/bun` 指定解释器。该步骤在 `/readyz` 校验之后执行，`agent-engine` 发布失败不会触发 Go 二进制回滚。
+
 ## Rollback Pi Agent Engine to Legacy DirectReAct
 Set `AGENT_ENGINE=legacy` in `/etc/messagefeed/env`, then run `sudo systemctl restart messagefeed.service && sudo systemctl stop messagefeed-agent-pi.service`.
