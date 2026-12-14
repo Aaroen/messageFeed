@@ -218,8 +218,6 @@ body[data-theme='dark'] .reader-detail-scrim {
   overflow: hidden;
   background: var(--mf-surface);
   box-shadow: 0 24px 64px -28px rgba(15, 23, 42, 0.45);
-  contain: layout paint;
-  will-change: top, left, width, height;
 }
 
 body[data-theme='dark'] .reader-overlay__panel {

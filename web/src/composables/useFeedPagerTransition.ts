@@ -118,10 +118,17 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
     transition: settling.value ? pagerTransition.value : 'none',
   }))
 
-  const trackStyle = computed(() => ({
-    transform: `translate3d(calc(${-trackBaseIndex.value * 100}% + ${cssPx(dragOffset.value)}), 0, 0)`,
-    transition: settling.value ? pagerTransition.value : undefined,
-  }))
+  const trackStyle = computed(() => {
+    const basePercent = -trackBaseIndex.value * 100
+    // 静止时用 2D 位移，避免整条三列轨道长期占据一个巨型合成层
+    if (dragOffset.value === 0 && !settling.value) {
+      return { transform: `translateX(${basePercent}%)` }
+    }
+    return {
+      transform: `translate3d(calc(${basePercent}% + ${cssPx(dragOffset.value)}), 0, 0)`,
+      transition: settling.value ? pagerTransition.value : undefined,
+    }
+  })
 
   const swipeProgress = computed(() =>
     clampProgress(Math.abs(dragOffset.value) / Math.max(1, Math.min(options.getWindowWidth(), 320))),

@@ -543,7 +543,6 @@ body[data-theme='dark'] .app-main--feed > .app-header {
 }
 
 /* 列表页通栏：左右留白交给 .feed-reading 的行内 gutter，行背景铺满整列 */
-.feed-pane:has(> .feed-list-page),
-.app-main--feed .feed-pane--scroll:has(> .feed-list-page) {
+.app-main--feed .feed-pane.feed-pane--scroll {
   padding-inline: 0;
 }

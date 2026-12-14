@@ -251,11 +251,18 @@ const feedBodyShift = computed(() => {
   return Math.min(pullOffset.value * shiftRatio, maxShift)
 })
 const refreshLayoutFreeze = useRefreshLayoutFreeze({ targetRef: feedBodyRef })
-const feedBodyStyle = computed(() => ({
-  transform: `translate3d(0, ${cssPx(feedBodyShift.value)}, 0)`,
-  transition: feedBodyPullFeedbackActive.value ? 'none' : 'transform var(--motion-fast) var(--ease-standard)',
-  ...refreshLayoutFreeze.style.value,
-}))
+const feedBodyStyle = computed(() => {
+  const shift = feedBodyShift.value
+  // 静止时不挂任何 transform，避免整条列表被提升成巨大的合成层
+  if (shift === 0 && !feedBodyPullFeedbackActive.value) {
+    return refreshLayoutFreeze.style.value
+  }
+  return {
+    transform: `translate3d(0, ${cssPx(shift)}, 0)`,
+    transition: feedBodyPullFeedbackActive.value ? 'none' : 'transform var(--motion-fast) var(--ease-standard)',
+    ...refreshLayoutFreeze.style.value,
+  }
+})
 const safeMorphingPreviewProgress = computed(() => clampProgress(props.morphingPreviewProgress))
 
 const feedPullRefreshCompletion = useFeedPullRefreshCompletionAction({

@@ -204,7 +204,6 @@ body[data-theme='dark'] .feed-tab--active {
   grid-template-columns: repeat(3, 100%);
   width: 100%;
   height: 100%;
-  will-change: transform;
 }
 
 .feed-pane {
@@ -215,7 +214,7 @@ body[data-theme='dark'] .feed-tab--active {
   scroll-padding-top: calc(var(--feed-header-height, 64px) + 8px);
 }
 
-.feed-pane:has(> .feed-list-page--reading) { padding-inline: 0; }
+.feed-pane--scroll { padding-inline: 0; }
 
 .feed-pane--agent {
   user-select: text;
@@ -229,10 +228,6 @@ body[data-theme='dark'] .feed-tab--active {
   position: relative;
   min-height: 0;
   overscroll-behavior-y: contain;
-}
-
-.feed-list-body {
-  will-change: transform;
 }
 
 .sources-button {
@@ -529,8 +524,7 @@ body[data-theme='dark'] .feed-tab--active {
   }
 
   .app-main--feed .feed-pane--scroll[aria-hidden='true']:not(.feed-pane--layout-active) > .feed-list-page {
-    transform: translate3d(0, calc(-1 * var(--parked-scroll-y, 0px)), 0);
-    will-change: transform;
+    transform: translateY(calc(-1 * var(--parked-scroll-y, 0px)));
   }
 }
 
