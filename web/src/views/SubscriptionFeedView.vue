@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import AppAlert from '@/components/AppAlert.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { FileText, ExternalLink, RefreshCw, Sparkles } from '@lucide/vue'
+import { FileText, ExternalLink, RefreshCw } from '@lucide/vue'
 
 import { formatAPIError, isBackendUnavailableError, markBackendMaintenance } from '@/api/client'
 import { getCurrentAuth } from '@/api/auth'
@@ -83,12 +82,8 @@ const emit = defineEmits<{
   'open-item': [item: FeedItem, sourceKind: SourceKind, originRect?: DOMRect]
 }>()
 
-const router = useRouter()
 const feedInteraction = useFeedInteractionStore()
 
-function askAgentAboutItem(item: FeedItem) {
-  void router.push({ name: 'agent', query: { feed_item: String(item.id) } })
-}
 const feedListCache = useFeedListCacheStore()
 const motionTimings = useMotionTimings()
 const items = ref<FeedItem[]>([])
@@ -1346,7 +1341,7 @@ defineExpose({
               @toggle-favorite="updateItemState(item, 'favorite')"
               @toggle-hidden="updateItemState(item, 'hidden')"
             />
-            <div class="feed-article-links"><button class="feed-article-ask" type="button" @click.stop="askAgentAboutItem(item)"><Sparkles aria-hidden="true" />问助理</button><a :href="item.url" target="_blank" rel="noreferrer">阅读原文<ExternalLink aria-hidden="true" /></a></div>
+            <div class="feed-article-links"><a :href="item.url" target="_blank" rel="noreferrer">阅读原文<ExternalLink aria-hidden="true" /></a></div>
           </div>
         </article>
         <div v-if="loadingMore" class="feed-load-more" role="status" aria-label="加载更多">

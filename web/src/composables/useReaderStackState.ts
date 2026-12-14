@@ -405,6 +405,7 @@ export function useReaderStackState() {
     () =>
       detailReaderOpen.value &&
       !detailParkedBehindSource.value &&
+      detailSourceExitProgress.value <= 0.02 &&
       (!detailReturningToFeed.value || readerBackDragging.value),
   )
   const detailProgressVisible = computed(

@@ -456,6 +456,8 @@ body[data-theme='dark'] .feed-tab--active {
 
 .reader-overlay--detail {
   z-index: 100;
+  background: transparent;
+  box-shadow: none;
 }
 
 .reader-overlay--source {
@@ -472,7 +474,6 @@ body[data-theme='dark'] .feed-tab--active {
   }
 }
 
-.reader-overlay--detail,
 .reader-overlay--source {
   animation: reader-layer-enter var(--motion-reader) var(--ease-emphasized) backwards;
 }

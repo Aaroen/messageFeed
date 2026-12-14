@@ -22,6 +22,11 @@ withDefaults(
     detailCloseLabel?: string
     detailActionBusy?: ItemStateKey | ''
     detailActionError?: string
+    detailPanelStyle?: StyleValue
+    detailScrimStyle?: StyleValue
+    detailChromeStyle?: StyleValue
+    detailActionStyle?: StyleValue
+    detailRevealSettled?: boolean
   }>(),
   {
     detailItem: null,
@@ -39,6 +44,11 @@ withDefaults(
     detailCloseLabel: '返回',
     detailActionBusy: '',
     detailActionError: '',
+    detailPanelStyle: undefined,
+    detailScrimStyle: undefined,
+    detailChromeStyle: undefined,
+    detailActionStyle: undefined,
+    detailRevealSettled: true,
   },
 )
 
@@ -76,6 +86,11 @@ const emit = defineEmits<{
     :close-label="detailCloseLabel"
     :action-busy="detailActionBusy"
     :action-error="detailActionError"
+    :panel-style="detailPanelStyle"
+    :scrim-style="detailScrimStyle"
+    :chrome-style="detailChromeStyle"
+    :action-style="detailActionStyle"
+    :reveal-settled="detailRevealSettled"
     @content-ref="(element) => emit('detail-content-ref', element)"
     @content-scroll="(event) => emit('detail-content-scroll', event)"
     @inline-source-ref="(element) => emit('detail-inline-source-ref', element)"

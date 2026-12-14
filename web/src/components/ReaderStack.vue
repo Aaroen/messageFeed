@@ -4,21 +4,21 @@ import type { StyleValue } from 'vue'
 withDefaults(
   defineProps<{
     sourceMounted?: boolean
+    sourceVisible?: boolean
     sourceInteractive?: boolean
     sourceUnderDetail?: boolean
     sourceStyle?: StyleValue
     detailOpen?: boolean
     detailInteractive?: boolean
-    detailStyle?: StyleValue
   }>(),
   {
     sourceMounted: false,
+    sourceVisible: false,
     sourceInteractive: false,
     sourceUnderDetail: false,
     sourceStyle: undefined,
     detailOpen: false,
     detailInteractive: false,
-    detailStyle: undefined,
   },
 )
 </script>
@@ -27,7 +27,10 @@ withDefaults(
   <section
     v-if="sourceMounted"
     class="reader-overlay reader-overlay--source"
-    :class="{ 'reader-overlay--under-detail': sourceUnderDetail }"
+    :class="{
+      'reader-overlay--under-detail': sourceUnderDetail,
+      'reader-overlay--revealed': sourceVisible,
+    }"
     :style="sourceStyle"
     :aria-hidden="!sourceInteractive"
     :inert="!sourceInteractive"
@@ -38,7 +41,6 @@ withDefaults(
   <section
     v-if="detailOpen"
     class="reader-overlay reader-overlay--detail"
-    :style="detailStyle"
     :aria-hidden="!detailInteractive"
     :inert="!detailInteractive"
   >

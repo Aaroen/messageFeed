@@ -41,7 +41,7 @@ import { useNavigationGestureState } from '@/composables/useNavigationGestureSta
 import { useRouteRuntimeState } from '@/composables/useRouteRuntimeState'
 import { useMotionTimings } from '@/composables/useMotionTimings'
 import { useAppRoutePageRuntime } from '@/composables/useAppRoutePageRuntime'
-import { appAskAgentKey, appPushRouteKey } from '@/composables/useAppNavigationActions'
+import { appPushRouteKey } from '@/composables/useAppNavigationActions'
 import {
   useAppFeedPullInteractionRuntime,
   useAppMainOutletRuntime,
@@ -645,6 +645,7 @@ const readerPresentationRuntime = useAppReaderPresentationRuntime({
   theme: {
     darkTheme,
   },
+  sourceToggleActive,
   timings: {
     detailFrameMetricsInitialDelay,
     detailFrameMetricsSettledDelay,
@@ -684,11 +685,6 @@ const {
 })
 
 provide(appPushRouteKey, pushRoute)
-provide(appAskAgentKey, (itemID: number) => {
-  if (detailReaderOpen.value) collapseItemReader()
-  if (sourceReaderOpen.value) closeSourceReader()
-  void pushRoute(`/agent?feed_item=${itemID}`)
-})
 
 const visibleManagementItems = computed(() =>
   managementItems.filter((item) => !item.ownerOnly || currentUserRole.value === 'owner'),

@@ -92,12 +92,17 @@ export function useAppReaderStackOutletBindings(options: AppReaderStackOutletBin
 
     return {
       sourceMounted: options.sourceReaderMounted.value && Boolean(readerSource),
+      sourceVisible: options.sourceReaderVisible.value,
       sourceInteractive,
       sourceUnderDetail: options.sourceReaderUnderDetail.value,
       sourceStyle: readerMotion.sourceReaderStyle.value,
       detailOpen: options.detailReaderOpen.value,
       detailInteractive: options.detailReaderOpen.value && !options.detailParkedBehindSource.value,
       detailStyle: readerMotion.detailReaderStyle.value,
+      detailScrimStyle: readerMotion.detailScrimStyle.value,
+      detailChromeStyle: readerMotion.detailChromeStyle.value,
+      detailActionStyle: readerMotion.detailActionStyle.value,
+      detailRevealSettled: readerMotion.detailRevealSettled.value,
       sourceNotice: sourceInteractive ? options.sourceNotice.value : null,
       topChromePhase: options.topChromePhase.value,
       topChromeProgress: options.topChromeProgress.value,

@@ -12,6 +12,7 @@ type AppReaderMorphVisibilityStateOptions = {
   readerSource: ReadableRef<ReaderSource | null>
   readerMotion: AppReaderMotionState
   detailItem: ReadableRef<FeedItem | null>
+  sourceToggleActive: ReadableRef<boolean>
 }
 
 export type AppReaderMorphVisibilityState = {
@@ -24,9 +25,7 @@ export function useAppReaderMorphVisibilityState(
   options: AppReaderMorphVisibilityStateOptions,
 ): AppReaderMorphVisibilityState {
   const sourceTitle = computed(() => options.readerSource.value?.name.trim() || '')
-  const sourceMeta = computed(() =>
-    options.readerSource.value?.kind === 'recommendations' ? '推荐来源' : '订阅来源',
-  )
+  const sourceMeta = computed(() => (options.sourceToggleActive.value ? '已订阅' : '未订阅'))
 
   return {
     sourceTitle,

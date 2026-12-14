@@ -70,6 +70,7 @@ function setFrameRef(value: Element | ComponentPublicInstance | null) {
       class="reader-detail__frame"
       :style="frameStyle"
       title="条目正文"
+      scrolling="no"
       sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
       :srcdoc="srcdoc"
       @load="emit('frame-load')"

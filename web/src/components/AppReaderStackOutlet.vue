@@ -15,6 +15,7 @@ type SourceNotice = {
 const props = withDefaults(
   defineProps<{
     sourceMounted?: boolean
+    sourceVisible?: boolean
     sourceInteractive?: boolean
     sourceUnderDetail?: boolean
     sourceStyle?: StyleValue
@@ -63,9 +64,14 @@ const props = withDefaults(
     detailCloseLabel?: string
     detailActionBusy?: ItemStateKey | ''
     detailActionError?: string
+    detailScrimStyle?: StyleValue
+    detailChromeStyle?: StyleValue
+    detailActionStyle?: StyleValue
+    detailRevealSettled?: boolean
   }>(),
   {
     sourceMounted: false,
+    sourceVisible: false,
     sourceInteractive: false,
     sourceUnderDetail: false,
     sourceStyle: undefined,
@@ -114,6 +120,10 @@ const props = withDefaults(
     detailCloseLabel: '返回',
     detailActionBusy: '',
     detailActionError: '',
+    detailScrimStyle: undefined,
+    detailChromeStyle: undefined,
+    detailActionStyle: undefined,
+    detailRevealSettled: true,
   },
 )
 

@@ -28,7 +28,11 @@ export function useAppReaderMotionState(options: AppReaderMotionStateOptions) {
 
   return {
     sourceReaderStyle: sourceSurfaceMotion.surfaceStyle,
-    detailReaderStyle: detailSurfaceMotion.readerStyle,
+    detailReaderStyle: detailSurfaceMotion.panelStyle,
+    detailScrimStyle: detailSurfaceMotion.scrimStyle,
+    detailChromeStyle: detailSurfaceMotion.chromeStyle,
+    detailActionStyle: detailSurfaceMotion.actionStyle,
+    detailRevealSettled: detailSurfaceMotion.settled,
     detailFrameStyle: detailContentMotion.frameStyle,
     detailProgressStyle: detailProgressMotion.railStyle,
     detailProgressFillStyle: detailProgressMotion.fillStyle,

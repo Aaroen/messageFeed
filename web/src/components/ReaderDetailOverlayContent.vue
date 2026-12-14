@@ -26,6 +26,11 @@ const props = withDefaults(
     closeLabel?: string
     actionBusy?: ItemStateKey | ''
     actionError?: string
+    panelStyle?: StyleValue
+    scrimStyle?: StyleValue
+    chromeStyle?: StyleValue
+    actionStyle?: StyleValue
+    revealSettled?: boolean
   }>(),
   {
     item: null,
@@ -43,6 +48,11 @@ const props = withDefaults(
     closeLabel: '返回',
     actionBusy: '',
     actionError: '',
+    panelStyle: undefined,
+    scrimStyle: undefined,
+    chromeStyle: undefined,
+    actionStyle: undefined,
+    revealSettled: true,
   },
 )
 
@@ -85,40 +95,49 @@ function handleContentScroll(event: Event) {
 </script>
 
 <template>
-  <ReaderDetailTopBar
-    :title="item?.title || ''"
-    :url="item?.url || ''"
-    :close-label="closeLabel"
-    :visible="chromeVisible"
-    :title-visible="titleVisible"
-    @close="emit('close')"
-  />
+  <div class="reader-detail-scrim" :style="scrimStyle" aria-hidden="true" />
   <div
-    :ref="setContentRef"
-    class="reader-overlay__content reader-detail"
-    @scroll.passive="handleContentScroll"
+    class="reader-overlay__panel"
+    :class="{ 'reader-overlay__panel--revealing': !revealSettled }"
+    :style="panelStyle"
   >
-    <ReaderDetailContentInner
+    <ReaderDetailTopBar
+      :title="item?.title || ''"
+      :url="item?.url || ''"
+      :close-label="closeLabel"
+      :visible="chromeVisible"
+      :title-visible="titleVisible"
+      :style="chromeStyle"
+      @close="emit('close')"
+    />
+    <div
+      :ref="setContentRef"
+      class="reader-overlay__content reader-detail"
+      @scroll.passive="handleContentScroll"
+    >
+      <ReaderDetailContentInner
+        :item="item"
+        :loading="loading"
+        :error="error"
+        :display-date="displayDate"
+        :srcdoc="srcdoc"
+        :frame-style="frameStyle"
+        @inline-source-ref="(element) => emit('inline-source-ref', element)"
+        @frame-ref="(element) => emit('frame-ref', element)"
+        @frame-load="emit('frame-load')"
+        @open-source="emit('open-source')"
+      />
+    </div>
+    <ReaderDetailActionBar
+      v-if="chromeVisible"
       :item="item"
-      :loading="loading"
-      :error="error"
-      :display-date="displayDate"
-      :srcdoc="srcdoc"
-      :frame-style="frameStyle"
-      @inline-source-ref="(element) => emit('inline-source-ref', element)"
-      @frame-ref="(element) => emit('frame-ref', element)"
-      @frame-load="emit('frame-load')"
-      @open-source="emit('open-source')"
+      :busy-key="actionBusy"
+      :style="actionStyle"
+      @toggle-read="emit('toggle-read')"
+      @toggle-favorite="emit('toggle-favorite')"
+      @toggle-hidden="emit('toggle-hidden')"
     />
   </div>
-  <ReaderDetailActionBar
-    v-if="chromeVisible"
-    :item="item"
-    :busy-key="actionBusy"
-    @toggle-read="emit('toggle-read')"
-    @toggle-favorite="emit('toggle-favorite')"
-    @toggle-hidden="emit('toggle-hidden')"
-  />
   <p
     v-if="actionError"
     class="reader-detail__action-alert"

@@ -2,7 +2,6 @@ import type { InjectionKey } from 'vue'
 import type { Router } from 'vue-router'
 
 export const appPushRouteKey: InjectionKey<(path: string) => Promise<void>> = Symbol('appPushRoute')
-export const appAskAgentKey: InjectionKey<(itemID: number) => void> = Symbol('appAskAgent')
 
 type ReadableRef<T> = {
   readonly value: T

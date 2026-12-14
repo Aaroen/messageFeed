@@ -45,10 +45,6 @@
     padding: 16px 16px 12px;
   }
 
-  .reader-detail__surface h1 {
-    font-size: 26px;
-  }
-
   .app-content {
     padding: 8px 14px 14px;
   }
@@ -69,17 +65,12 @@
     padding: 0 14px;
   }
 
-  .reader-detail__actions {
-    justify-content: space-between;
-  }
-
   .item-detail-page {
     padding: 88px 14px 24px;
   }
 
   .item-detail-page__surface {
-    padding: 16px;
-    border-radius: 10px;
+    padding: 0;
   }
 
   .item-detail-page__surface h1 {

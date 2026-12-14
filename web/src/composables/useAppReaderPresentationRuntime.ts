@@ -6,6 +6,10 @@ import { useAppReaderMotionState } from '@/composables/useAppReaderMotionState'
 import type { ChromePhase } from '@/composables/useChromeState'
 import type { AppReaderStackRuntime } from '@/composables/useAppReaderStackRuntime'
 
+type ReadableRef<T> = {
+  readonly value: T
+}
+
 type AppReaderPresentationRuntimeOptions = {
   readerStack: AppReaderStackRuntime
   viewport: {
@@ -21,6 +25,7 @@ type AppReaderPresentationRuntimeOptions = {
   theme: {
     darkTheme: Ref<boolean>
   }
+  sourceToggleActive: ReadableRef<boolean>
   timings: {
     detailFrameMetricsInitialDelay: number
     detailFrameMetricsSettledDelay: number
@@ -48,9 +53,12 @@ export function useAppReaderPresentationRuntime(options: AppReaderPresentationRu
       blocksGestures: readerStack.detailBlocksGestures,
     },
     detailSurface: {
-      backExitProgress: readerStack.detailBackExitProgress,
+      originRect: readerStack.detailOriginRect,
+      sourceItemTargetRect: readerStack.detailSourceItemTargetRect,
+      surfaceProgress: readerStack.detailSurfaceProgress,
       sourceExitProgress: readerStack.detailSourceExitProgress,
       dragging: readerStack.readerBackDragging,
+      settling: readerStack.detailEntrySettling,
     },
     detailContent: {
       frameContentHeight: readerStack.detailFrameContentHeight,
@@ -73,6 +81,7 @@ export function useAppReaderPresentationRuntime(options: AppReaderPresentationRu
     readerSource: readerStack.readerSource,
     readerMotion,
     detailItem: readerStack.detailItem,
+    sourceToggleActive: readerStack.sourceToggleActive,
   })
 
   return {

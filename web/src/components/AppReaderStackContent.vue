@@ -17,6 +17,7 @@ type SourceNotice = {
 withDefaults(
   defineProps<{
     sourceMounted?: boolean
+    sourceVisible?: boolean
     sourceInteractive?: boolean
     sourceUnderDetail?: boolean
     sourceStyle?: StyleValue
@@ -65,9 +66,14 @@ withDefaults(
     detailCloseLabel?: string
     detailActionBusy?: ItemStateKey | ''
     detailActionError?: string
+    detailScrimStyle?: StyleValue
+    detailChromeStyle?: StyleValue
+    detailActionStyle?: StyleValue
+    detailRevealSettled?: boolean
   }>(),
   {
     sourceMounted: false,
+    sourceVisible: false,
     sourceInteractive: false,
     sourceUnderDetail: false,
     sourceStyle: undefined,
@@ -116,6 +122,10 @@ withDefaults(
     detailCloseLabel: '返回',
     detailActionBusy: '',
     detailActionError: '',
+    detailScrimStyle: undefined,
+    detailChromeStyle: undefined,
+    detailActionStyle: undefined,
+    detailRevealSettled: true,
   },
 )
 
@@ -147,12 +157,12 @@ const emit = defineEmits<{
 <template>
   <ReaderStack
     :source-mounted="sourceMounted"
+    :source-visible="sourceVisible"
     :source-interactive="sourceInteractive"
     :source-under-detail="sourceUnderDetail"
     :source-style="sourceStyle"
     :detail-open="detailOpen"
     :detail-interactive="detailInteractive"
-    :detail-style="detailStyle"
   >
     <template #source>
       <AppReaderSourceOutlet
@@ -211,6 +221,11 @@ const emit = defineEmits<{
         :detail-close-label="detailCloseLabel"
         :detail-action-busy="detailActionBusy"
         :detail-action-error="detailActionError"
+        :detail-panel-style="detailStyle"
+        :detail-scrim-style="detailScrimStyle"
+        :detail-chrome-style="detailChromeStyle"
+        :detail-action-style="detailActionStyle"
+        :detail-reveal-settled="detailRevealSettled"
         @detail-content-ref="(element) => emit('detail-content-ref', element)"
         @detail-content-scroll="(event) => emit('detail-content-scroll', event)"
         @detail-inline-source-ref="(element) => emit('detail-inline-source-ref', element)"

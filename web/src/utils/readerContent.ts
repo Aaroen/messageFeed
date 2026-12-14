@@ -140,6 +140,7 @@ const detailDocumentStyle = `
   html {
     scrollbar-width: none;
     -ms-overflow-style: none;
+    overflow: hidden;
     touch-action: pan-y;
   }
   body {
