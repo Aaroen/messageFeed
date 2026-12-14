@@ -473,23 +473,23 @@ body[data-theme='dark'] .feed-tab--active {
   animation: reader-layer-enter var(--motion-reader) var(--ease-emphasized) backwards;
 }
 
-/* 移动端订阅/推荐页恢复主文档滚动，使 Chrome 可在下滑时收起地址栏 */
+/* 移动端订阅/推荐/助理页统一走主文档滚动，使 Chrome 可在下滑时收起地址栏 */
 @media (max-width: 799px) {
-  .app-main--feed:not(.app-main--agent-mobile) {
+  .app-main--feed {
     height: auto;
     min-height: var(--mf-viewport-height);
     overflow-x: clip;
     overflow-y: visible;
   }
 
-  .app-main--feed:not(.app-main--agent-mobile) .app-content.app-content--feed {
+  .app-main--feed .app-content.app-content--feed {
     height: auto;
     min-height: var(--mf-viewport-height);
     overflow-x: clip;
     overflow-y: visible;
   }
 
-  .app-main--feed:not(.app-main--agent-mobile) .feed-stage {
+  .app-main--feed .feed-stage {
     height: auto;
     min-height: var(--mf-viewport-height);
     overflow-x: clip;
@@ -497,20 +497,21 @@ body[data-theme='dark'] .feed-tab--active {
   }
 
   /* 轨道承载三列 100% 宽度的横向位移，不能被水平裁切 */
-  .app-main--feed:not(.app-main--agent-mobile) .feed-track {
+  .app-main--feed .feed-track {
     height: auto;
     min-height: var(--mf-viewport-height);
     overflow: visible;
   }
 
   /* 布局激活列随文档自然延伸，即使阅读器打开（aria-hidden）也不压缩为一屏 */
-  .app-main--feed:not(.app-main--agent-mobile) .feed-pane--scroll.feed-pane--layout-active {
+  .app-main--feed .feed-pane--scroll.feed-pane--layout-active,
+  .app-main--feed .feed-pane--agent.feed-pane--layout-active {
     height: auto;
     overflow: visible;
   }
 
   /* 停放的列表页与助理页收紧为一屏，并贴齐当前视口顶部，避免横滑时先露出空白 */
-  .app-main--feed:not(.app-main--agent-mobile) .feed-pane[aria-hidden='true']:not(.feed-pane--layout-active) {
+  .app-main--feed .feed-pane[aria-hidden='true']:not(.feed-pane--layout-active) {
     position: sticky;
     top: 0;
     height: var(--mf-viewport-height);
@@ -524,6 +525,12 @@ body[data-theme='dark'] .feed-tab--active {
   }
 
   .app-main--feed .feed-pane--scroll[aria-hidden='true']:not(.feed-pane--layout-active) > .feed-list-page {
+    transform: translateY(calc(-1 * var(--parked-scroll-y, 0px)));
+  }
+
+  /* 停放时只位移消息列表，输入框与底部渐隐继续 sticky 贴底，落地后零跳动 */
+  .app-main--feed .feed-pane--agent[aria-hidden='true']:not(.feed-pane--layout-active) .assistant-message-list,
+  .app-main--feed .feed-pane--agent[aria-hidden='true']:not(.feed-pane--layout-active) .guest-messages {
     transform: translateY(calc(-1 * var(--parked-scroll-y, 0px)));
   }
 }

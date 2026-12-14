@@ -11,7 +11,8 @@ type UseAgentScrollOptions = {
 }
 
 function documentScrollMode() {
-  return false
+  // 移动端与推荐/订阅一致走主文档滚动，浏览器才能在上下滑动时自动收起地址栏
+  return typeof window !== 'undefined' && window.matchMedia(documentScrollQuery).matches
 }
 
 function scrollingRoot() {

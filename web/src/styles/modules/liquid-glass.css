@@ -350,11 +350,6 @@ body[data-theme='dark'] .feed-tab--active {
     scroll-padding-top: var(--feed-header-height, 56px);
   }
 
-  .app-main--feed:has(.feed-stage--assistant) .assistant-shell-sessions .assistant-shell-sidebar-header,
-  .app-main--feed:has(.feed-stage--assistant) .assistant-shell-details .assistant-shell-sidebar-header {
-    padding-top: calc(var(--feed-header-height, 56px) + 8px);
-  }
-
   /* Pin header container without transform/opacity/will-change so nested backdrop-filter samples real page content */
   .app-main--feed > .app-header,
   body[data-theme='dark'] .app-main--feed > .app-header {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { LayoutGrid, Clock, X, MessageSquare, Plus, Pencil, Trash2, Check } from '@lucide/vue'
+import { Clock, X, MessageSquare, Plus, Pencil, Trash2, Check } from '@lucide/vue'
 import { registerAgentTopBarHandlers, syncAgentPanelStates } from '@/composables/useAgentTopBarBridge'
 
 defineProps<{
@@ -118,7 +118,7 @@ defineExpose({ closePanels })
 
     <Teleport :to="sessionsDialog ?? 'body'" :disabled="leftDocked || !sessionsDialog">
       <aside :id="sessionsID" class="assistant-shell-sidebar assistant-shell-sessions" :inert="leftDocked && !sessionsOpen" aria-label="会话列表">
-        <header class="assistant-shell-sidebar-header"><span class="assistant-shell-mark" aria-hidden="true"><LayoutGrid /></span><div class="assistant-shell-brand"><strong>MessageFeed</strong><span>助理工作区</span></div><button v-if="!leftDocked" type="button" class="assistant-shell-button" aria-label="关闭会话列表" title="关闭会话列表" autofocus @click="sessionsDialog?.close()"><X aria-hidden="true" /></button></header>
+        <header v-if="!leftDocked" class="assistant-shell-sidebar-header"><button type="button" class="assistant-shell-button" aria-label="关闭会话列表" title="关闭会话列表" autofocus @click="sessionsDialog?.close()"><X aria-hidden="true" /></button></header>
         <button class="assistant-shell-new-session" type="button" :disabled="sessionBusy" @click="selectSession(0)"><Plus aria-hidden="true" />新建对话</button>
         <h2 class="assistant-shell-section-label"><Clock aria-hidden="true" />最近对话</h2>
         <nav class="assistant-shell-history" aria-label="历史会话">
@@ -167,11 +167,7 @@ defineExpose({ closePanels })
 .assistant-shell-sidebar { position: absolute; z-index: 2; inset-block: 0; display: flex; flex-direction: column; min-height: 0; overflow: clip; background: var(--mf-surface-muted); }
 .assistant-shell-sessions { --assistant-shadow-offset: 4px; inset-inline-start: 0; width: 248px; transform: translateX(-100%); }
 .has-sessions > .assistant-shell-sessions { transform: translateX(0); box-shadow: var(--assistant-shadow-offset) 0 12px -6px rgb(0 0 0 / 22%); }
-.assistant-shell-sidebar-header { flex: none; display: flex; align-items: center; gap: 10px; min-height: 70px; padding: 12px 17px; }
-.assistant-shell-mark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 7px; color: var(--mf-primary-strong); background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); font-size: 18px; }
-.assistant-shell-brand { flex: 1; display: grid; min-width: 0; }
-.assistant-shell-brand strong { font-size: 15px; font-weight: 700; }
-.assistant-shell-brand > span { margin-top: 1px; font-size: 12px; color: var(--mf-text-muted); }
+.assistant-shell-sidebar-header { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-height: 70px; padding: 12px 17px; }
 .assistant-shell-new-session { flex: none; display: flex; align-items: center; gap: 8px; min-height: 37px; margin: 5px 12px 0; padding-inline: 10px; border-radius: 8px; background: var(--mf-surface); color: var(--mf-text); text-align: start; font-weight: 600; }
 .assistant-shell-new-session:hover:not(:disabled), .assistant-shell-session[aria-current] { background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); color: var(--mf-primary-strong); }
 .assistant-shell-section-label, .assistant-shell-foot, .assistant-shell-empty { display: flex; align-items: center; gap: 8px; padding-inline: 17px; color: var(--mf-text-muted); font-size: 12px; font-weight: 550; }
@@ -201,14 +197,52 @@ defineExpose({ closePanels })
 .assistant-shell-dialog > .assistant-shell-sidebar { width: min(328px, 50vw); transform: translateX(0); box-shadow: var(--mf-panel-shadow); }
 .assistant-shell-dialog .assistant-shell-sidebar-header { padding-top: max(12px, env(safe-area-inset-top)); }
 @media (max-width: 799px) {
-  .app-main--agent-mobile .assistant-shell { height: 100%; overflow: hidden; }
-  .app-main--agent-mobile .assistant-shell-conversation { position: relative; height: 100%; overflow: hidden; container-type: normal; }
-  .app-main--agent-mobile .assistant-bottom-progressive-blur { position: fixed; bottom: var(--agent-keyboard-offset, 0px); z-index: 40; height: calc(env(safe-area-inset-bottom, 0px) + 104px); }
+  /* 助理页与推荐/订阅一致走主文档滚动：容器不再锁高度，底部元素用 sticky 贴视口 */
+  .assistant-shell {
+    height: auto;
+    min-height: var(--mf-viewport-height);
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  .assistant-shell-conversation {
+    position: relative;
+    height: auto;
+    min-height: var(--mf-viewport-height);
+    overflow: visible;
+    container-type: normal;
+  }
+
+  /* .feed-track 带 transform，fixed 会退化到轨道坐标系，因此底部渐隐改用 sticky；容器零高度，不占布局高度也不推高输入框 */
+  .assistant-bottom-progressive-blur {
+    position: sticky;
+    right: auto;
+    bottom: var(--agent-keyboard-offset, 0px);
+    left: auto;
+    z-index: 20;
+    width: 100%;
+    height: 0;
+    background: none;
+  }
+
+  .assistant-bottom-progressive-blur::before {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: calc(env(safe-area-inset-bottom, 0px) + 104px);
+    background: linear-gradient(to top, color-mix(in oklab, var(--mf-page) 46%, transparent) 0%, transparent 100%);
+    pointer-events: none;
+  }
+
+  .assistant-bottom-progressive-blur span {
+    top: auto;
+    bottom: 0;
+    height: calc(env(safe-area-inset-bottom, 0px) + 104px);
+  }
   .assistant-shell-dialog > .assistant-shell-sidebar { width: 50vw; min-width: 184px; max-width: 50vw; }
   .assistant-shell-dialog .assistant-shell-sidebar-header { gap: 8px; padding-inline: 12px; }
-  .assistant-shell-dialog .assistant-shell-mark { width: 28px; height: 28px; font-size: 16px; }
-  .assistant-shell-dialog .assistant-shell-brand strong { font-size: 14px; }
-  .assistant-shell-dialog .assistant-shell-brand > span { font-size: 11px; }
   .assistant-shell-dialog .assistant-shell-new-session { gap: 6px; margin-inline: 8px; padding-inline: 8px; }
   .assistant-shell-dialog .assistant-shell-section-label { margin-top: 18px; padding-inline: 12px; }
   .assistant-shell-dialog .assistant-shell-history { padding-inline: 6px; }
@@ -241,5 +275,9 @@ defineExpose({ closePanels })
       .assistant-shell-dialog.from-right[open] > .assistant-shell-sidebar { transform: translateX(100%); }
     }
   }
+}
+@media (min-width: 800px) {
+  /* 桌面端会话栏顶部避让直接写在侧边栏上，不依赖路由类名，切页不跳动 */
+  .assistant-shell-sessions { padding-top: calc(var(--feed-header-height, 56px) + 12px); }
 }
 </style>

@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch, type StyleValue } fro
 import { useRoute } from 'vue-router'
 
 import type { FeedItem } from '@/api/feed'
-import { isMobileDocumentScrollViewport, mobileFeedTabScrollPositions } from '@/composables/useMobileTabScroll'
+import { isMobileDocumentScrollViewport, mobileAgentParkedScroll, mobileFeedTabScrollPositions } from '@/composables/useMobileTabScroll'
 import AgentPlanView from '@/views/AgentPlanView.vue'
 import AgentWorkspaceView from '@/views/AgentWorkspaceView.vue'
 import SubscriptionFeedView from '@/views/SubscriptionFeedView.vue'
@@ -89,6 +89,9 @@ const subscriptionsParkedStyle = computed<StyleValue>(() =>
 )
 const recommendationsParkedStyle = computed<StyleValue>(() =>
   recommendationsLayoutActive.value ? undefined : { '--parked-scroll-y': `${mobileFeedTabScrollPositions.recommendations}px` },
+)
+const agentParkedStyle = computed<StyleValue>(() =>
+  agentLayoutActive.value ? undefined : { '--parked-scroll-y': `${mobileAgentParkedScroll.y}px` },
 )
 
 function handlePaneScroll(tab: FeedSourceKind, event: Event) {
@@ -185,7 +188,7 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
           @open-item="handleOpenItem"
         />
       </section>
-      <section class="feed-pane feed-pane--agent" :class="{ 'is-parked': !agentActive, 'feed-pane--layout-active': agentLayoutActive }" :aria-hidden="!agentActive" :inert="!agentActive">
+      <section class="feed-pane feed-pane--agent" :class="{ 'is-parked': !agentActive, 'feed-pane--layout-active': agentLayoutActive }" :style="agentParkedStyle" :aria-hidden="!agentActive" :inert="!agentActive">
         <AgentWorkspaceView v-if="workspaceMounted" :active="agentActive && conversationMode" />
         <AgentPlanView v-else-if="agentActive" />
       </section>

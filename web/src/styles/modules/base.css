@@ -123,16 +123,10 @@ a:active,
 @media (max-width: 799px) {
   .app-main--agent-mobile {
     --app-content-top-offset: 0px;
-    height: var(--mf-viewport-height);
-    min-height: var(--mf-viewport-height);
-    overflow: hidden;
   }
 
   .app-main--agent-mobile .app-content--page,
   .app-main--agent-mobile .app-content.app-content--feed {
-    height: var(--mf-viewport-height);
-    min-height: 0;
-    overflow: hidden;
     padding: 0 !important;
     scroll-padding-top: 0;
   }

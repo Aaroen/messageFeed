@@ -23,7 +23,7 @@ import { useAssistantStore } from '@/stores/assistant'
 import { useAgentScroll } from '@/composables/useAgentScroll'
 import { setAgentHeaderHidden } from '@/composables/useAgentTopBarBridge'
 import { createShellHeadroom } from '@/composables/useShellHeadroom'
-import { endMobileTabSwitchSoon, isMobileTabSwitching, registerAgentScrollSaveHook } from '@/composables/useMobileTabScroll'
+import { endMobileTabSwitchSoon, isMobileDocumentScrollViewport, isMobileTabSwitching, registerAgentScrollSaveHook } from '@/composables/useMobileTabScroll'
 import { AGENT_IMAGE_ACCEPT, MAX_AGENT_IMAGES, collectImageFiles, prepareAgentImage, type AgentImageDraft } from '@/utils/imageAttach'
 import { assistantErrorMessage, extractApprovalTokens, isReasoningStreamItem, stripApprovalURLs, groupByTurn, isActiveStatus, liveTurnText, statusLabel } from '@/utils/assistant'
 
@@ -45,6 +45,8 @@ const mobileViewport = window.matchMedia('(max-width: 799px)')
 const keyboardOpen = ref(false)
 let keyboardFrame = 0
 function setDesktopAgentHeaderHidden(hidden: boolean) {
+  // 移动端文档滚动模式下顶栏隐藏只由 App.vue 的窗口滚动监听控制，避免两个来源互相抢状态
+  if (isMobileDocumentScrollViewport()) return
   document.documentElement.classList.toggle('agent-header-hidden', hidden)
   setAgentHeaderHidden(hidden)
 }
@@ -60,7 +62,7 @@ function resetDesktopAgentHeadroom() {
 
 function handleMessageListScroll() {
   handleScroll()
-  if (!props.active) {
+  if (!props.active || isMobileDocumentScrollViewport()) {
     return
   }
   const el = messageList.value
@@ -109,7 +111,10 @@ const turns = computed(() => store.workspace?.turns || [])
 const latestTurn = computed(() => turns.value[turns.value.length - 1])
 const runsByTurn = computed(() => groupByTurn(store.workspace?.runs || []))
 const itemsByTurn = computed(() => groupByTurn(store.workspace?.items || []))
-const sessions = computed(() => store.sessions.map((session) => ({ id: session.id, title: session.title || '未命名对话', isPrimary: session.is_primary })))
+const sessions = computed(() => [...store.sessions]
+  // 主会话稳定置顶，其余保持原有顺序
+  .sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)))
+  .map((session) => ({ id: session.id, title: session.title || '未命名对话', isPrimary: session.is_primary })))
 const composerExpand = computed(() => modelPickerOpen.value || attachedImages.value.length > 0)
 const pendingVisible = computed(() => (!!store.pendingMessage || store.pendingImages.length > 0) && !turns.value.some((turn) => turn.input_text === store.pendingMessage && isActiveStatus(turn.status)))
 
@@ -491,6 +496,8 @@ async function bootstrap() {
 }
 
 watch(() => props.active, (active) => {
+  // 游客态（未登录）的滚动与切页恢复完全由 AgentGuestChat 接管
+  if (authLoaded.value && !authenticated.value) return
   if (active) {
     attachWindowListeners()
     scheduleKeyboardState()
@@ -507,7 +514,7 @@ watch(() => props.active, (active) => {
 
 async function restoreActiveScroll() {
   await nextTick()
-  if (!props.active) {
+  if (!props.active || (authLoaded.value && !authenticated.value)) {
     endMobileTabSwitchSoon()
     return
   }
@@ -524,12 +531,23 @@ function releaseInactiveResources() {
 
 let unregisterAgentScrollSave: (() => void) | null = null
 
-onMounted(() => {
+function registerAgentScrollSave() {
+  unregisterAgentScrollSave?.()
   unregisterAgentScrollSave = registerAgentScrollSaveHook(() => {
+    if (authLoaded.value && !authenticated.value) return
     if (props.active && store.sessionID) {
       saveScrollPosition(store.sessionID)
     }
   })
+}
+
+// 登录之后重新接管滚动保存钩子（游客组件卸载时会注销它自己注册的钩子）
+watch(authenticated, (value) => {
+  if (value) registerAgentScrollSave()
+})
+
+onMounted(() => {
+  registerAgentScrollSave()
   if (props.active) attachWindowListeners()
   void bootstrap()
 })
@@ -546,7 +564,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 </script>
 
 <template>
-  <AgentGuestChat v-if="authLoaded && !authenticated" />
+  <AgentGuestChat v-if="authLoaded && !authenticated" :active="props.active" />
   <AgentLoadingState v-else-if="!authLoaded" class="assistant-auth-loading" :title="store.error || '正在加载助理'" subtitle="正在确认登录状态与模型配置" />
   <AgentWorkspaceShell
     v-else
@@ -729,11 +747,13 @@ body[data-theme='dark'] .assistant-jump-button { border-color: rgb(255 255 255 /
 @container (max-width: 630px) { .assistant-message-list { padding-inline: 17px; } .assistant-composer-area { padding-inline: 14px; } }
 @media (max-width: 799px), (pointer: coarse) { .assistant-icon-button, .assistant-send-button { min-width: 44px; min-height: 44px; } }
 @media (max-width: 799px) {
-  .assistant-message-list { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; padding: calc(var(--feed-header-height, 56px) + 22px) 12px calc(124px + env(safe-area-inset-bottom)); }
+  /* 移动端走主文档滚动：消息列表自然延伸，输入区 sticky 贴视口底部 */
+  .assistant-message-list { display: flex; flex-direction: column; flex: 1 0 auto; height: auto; min-height: 0; overflow: visible; overscroll-behavior: auto; padding: calc(var(--feed-header-height, 56px) + 22px) 12px calc(124px + env(safe-area-inset-bottom, 0px)); }
+  .assistant-welcome { flex: 1 1 auto; min-height: 0; }
   .assistant-turn { margin-bottom: 18px; }
   .assistant-user-message { margin-bottom: 14px; }
   .assistant-user-message p { max-width: 94%; padding: 9px 13px; }
-  .assistant-composer-area { position: absolute; left: 0; right: 0; bottom: calc(max(14px, env(safe-area-inset-bottom, 0px) + 10px) + var(--agent-keyboard-offset, 0px)); z-index: 25; width: auto; margin: 0; padding: 6px 8px 0; border: 0; background: transparent !important; pointer-events: none; }
+  .assistant-composer-area { position: sticky; right: auto; bottom: calc(max(14px, env(safe-area-inset-bottom, 0px) + 10px) + var(--agent-keyboard-offset, 0px)); left: auto; z-index: 25; width: auto; margin: 0; padding: 6px 8px 0; border: 0; background: transparent !important; pointer-events: none; }
   .assistant-composer-area.is-keyboard-open { bottom: calc(6px + var(--agent-keyboard-offset, 0px)); padding-bottom: 6px; }
   .assistant-composer-controls { gap: 4px; }
   .assistant-image-button { width: 28px; height: 28px; }

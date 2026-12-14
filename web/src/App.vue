@@ -19,6 +19,7 @@ import {
   getMobileFeedTabScroll,
   isMobileDocumentScrollViewport,
   isMobileTabSwitching,
+  saveMobileAgentParkedScroll,
   saveMobileFeedTabScroll,
   scrollWindowInstant,
 } from '@/composables/useMobileTabScroll'
@@ -1136,6 +1137,11 @@ const feedHeadroom = createShellHeadroom({
   onChange: (hidden) => setFeedHeaderHidden(hidden),
 })
 
+// 助理页移动端与信息流共用同一套 headroom 阈值与最小可见时长
+const mobileAgentHeadroom = createShellHeadroom({
+  onChange: (hidden) => setMobileAgentHeaderHidden(hidden),
+})
+
 function resetDesktopFeedHeadroom() {
   if (isMobileDocumentScrollViewport() && !agentRouteActive.value) {
     feedHeadroom.reset(typeof window !== 'undefined' ? window.scrollY : 0)
@@ -1399,8 +1405,6 @@ function handleTopTabNavigate(path: string) {
 }
 
 let mobileHeadroomLastY = 0
-let mobileHeadroomUp = 0
-let mobileHeadroomDown = 0
 let feedHeadroomHidden = false
 let mobileAgentHeadroomHidden = false
 let mobileScrollRaf = 0
@@ -1431,9 +1435,8 @@ function setMobileAgentHeaderHidden(hidden: boolean) {
 }
 
 function resetMobileHeadroomBaseline() {
-  mobileHeadroomUp = 0
-  mobileHeadroomDown = 0
   mobileHeadroomLastY = typeof window !== 'undefined' ? window.scrollY : 0
+  mobileAgentHeadroom.reset(typeof window !== 'undefined' ? window.scrollY : 0)
   resetDesktopFeedHeadroom()
 }
 
@@ -1458,7 +1461,11 @@ function flushMobileWindowScroll() {
   const isAgent = route.name === 'agent'
 
   if (!isAgent) {
-    setMobileAgentHeaderHidden(false)
+    if (mobileAgentHeadroom.isHidden()) {
+      mobileAgentHeadroom.reset(y)
+    } else {
+      setMobileAgentHeaderHidden(false)
+    }
     const activeTab = asMobileFeedTabKey(route.name)
     if (activeTab) {
       saveMobileFeedTabScroll(activeTab, y)
@@ -1473,27 +1480,8 @@ function flushMobileWindowScroll() {
   }
 
   setFeedHeaderHidden(false)
-  const delta = y - mobileHeadroomLastY
-  mobileHeadroomLastY = y
-  if (y <= 48) {
-    mobileHeadroomUp = 0
-    mobileHeadroomDown = 0
-    setMobileAgentHeaderHidden(false)
-    return
-  }
-  if (delta > 0) {
-    mobileHeadroomUp = 0
-    mobileHeadroomDown += delta
-    if (mobileHeadroomDown >= 8) {
-      setMobileAgentHeaderHidden(true)
-    }
-  } else if (delta < 0) {
-    mobileHeadroomDown = 0
-    mobileHeadroomUp -= delta
-    if (mobileHeadroomUp >= 10) {
-      setMobileAgentHeaderHidden(false)
-    }
-  }
+  saveMobileAgentParkedScroll(y)
+  mobileAgentHeadroom.onScroll(y)
 }
 
 function handleMobileWindowScroll() {

@@ -8,6 +8,9 @@ export const mobileFeedTabScrollPositions = reactive<Record<MobileFeedTabKey, nu
   recommendations: 0,
 })
 
+/** 助理列停放时的同类位置，登录态与游客态共用 */
+export const mobileAgentParkedScroll = reactive({ y: 0 })
+
 let switching = false
 let switchingReleaseFrame = 0
 let activeAgentSaveHook: (() => void) | null = null
@@ -58,6 +61,11 @@ export function getMobileFeedTabScroll(tab: MobileFeedTabKey): number {
   return mobileFeedTabScrollPositions[tab]
 }
 
+export function saveMobileAgentParkedScroll(scrollTop?: number): void {
+  const raw = scrollTop !== undefined ? scrollTop : typeof window !== 'undefined' ? window.scrollY : 0
+  mobileAgentParkedScroll.y = Math.max(0, Number.isFinite(raw) ? raw : 0)
+}
+
 export function registerAgentScrollSaveHook(hook: () => void): () => void {
   activeAgentSaveHook = hook
   return () => {
@@ -92,6 +100,7 @@ export function resetMobileTabScrollStateForTests(): void {
   }
   mobileFeedTabScrollPositions.subscriptions = 0
   mobileFeedTabScrollPositions.recommendations = 0
+  mobileAgentParkedScroll.y = 0
   switching = false
   activeAgentSaveHook = null
 }
