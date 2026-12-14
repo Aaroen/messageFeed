@@ -81,8 +81,8 @@ func NewRouter(options RouterOptions) *gin.Engine {
 	router.GET("/", rootHandler)
 	router.GET("/healthz", healthzHandler)
 	router.GET("/readyz", readyzHandler(options.Database, options.Logger, options.Now))
-	router.GET("/api/runtime/node", runtimeNodeHandler(options.NodeInfo))
-	router.GET("/metrics", gin.WrapH(promhttp.HandlerFor(metrics.Gatherer, promhttp.HandlerOpts{})))
+	router.GET("/api/runtime/node", requireAuth(options.AuthService), runtimeNodeHandler(options.NodeInfo))
+	router.GET("/metrics", requireLoopbackDirect(), gin.WrapH(promhttp.HandlerFor(metrics.Gatherer, promhttp.HandlerOpts{})))
 	registerInternalAgentToolRoutes(router, options.AgentInternalToolsService, options.AgentInternalToolToken)
 
 	apiV1 := router.Group("/api/v1")

@@ -172,12 +172,12 @@ func TestExecuteNotificationSend(t *testing.T) {
 
 	t.Run("detectWebhookFormat auto-detects known platforms", func(t *testing.T) {
 		cases := map[string]string{
-			"open.feishu.cn":      "feishu",
-			"open.larksuite.com":  "feishu",
-			"oapi.dingtalk.com":   "dingtalk",
-			"discord.com":         "discord",
-			"hooks.slack.com":     "slack",
-			"alerts.example.org":  "generic",
+			"open.feishu.cn":     "feishu",
+			"open.larksuite.com": "feishu",
+			"oapi.dingtalk.com":  "dingtalk",
+			"discord.com":        "discord",
+			"hooks.slack.com":    "slack",
+			"alerts.example.org": "generic",
 		}
 		for host, want := range cases {
 			if got := detectWebhookFormat("auto", host); got != want {

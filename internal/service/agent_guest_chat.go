@@ -397,7 +397,7 @@ func buildGuestContextBreakdown(messages []llm.ChatMessage, tools []llm.ToolDefi
 		toolTok := 0
 		names := make([]string, 0, len(tools))
 		for _, t := range tools {
-			toolTok += estimateGuestTokens(t.Name + " " + t.Description) + 45
+			toolTok += estimateGuestTokens(t.Name+" "+t.Description) + 45
 			names = append(names, t.Name)
 		}
 		items = append(items, domain.AgentContextBreakdownItem{

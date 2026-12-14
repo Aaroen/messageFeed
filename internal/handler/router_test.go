@@ -81,6 +81,60 @@ func TestRuntimeNodeRoute(t *testing.T) {
 	}
 }
 
+func TestRuntimeNodeRouteRequiresAuthWhenAuthServiceConfigured(t *testing.T) {
+	nodeInfo := appRuntime.NodeInfo{NodeID: "node-a", DeploymentMode: "single_node"}
+	router := newTestRouter(t, RouterOptions{NodeInfo: nodeInfo, AuthService: fakeAuthEndpointService{}})
+
+	anonymousRequest := httptest.NewRequest(http.MethodGet, "/api/runtime/node", nil)
+	anonymousRecorder := httptest.NewRecorder()
+	router.ServeHTTP(anonymousRecorder, anonymousRequest)
+	if anonymousRecorder.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous status code = %d, want %d", anonymousRecorder.Code, http.StatusUnauthorized)
+	}
+
+	authenticatedRouter := newTestRouter(t, RouterOptions{
+		NodeInfo:    nodeInfo,
+		AuthService: fakeAuthEndpointService{auth: service.CurrentAuth{Authenticated: true, User: domain.User{ID: 1}}},
+	})
+	authenticatedRequest := httptest.NewRequest(http.MethodGet, "/api/runtime/node", nil)
+	authenticatedRequest.AddCookie(&http.Cookie{Name: "messagefeed_session", Value: "session-token"})
+	authenticatedRecorder := httptest.NewRecorder()
+	authenticatedRouter.ServeHTTP(authenticatedRecorder, authenticatedRequest)
+	if authenticatedRecorder.Code != http.StatusOK {
+		t.Fatalf("authenticated status code = %d, want %d", authenticatedRecorder.Code, http.StatusOK)
+	}
+}
+
+func TestMetricsRouteRestrictedToLoopbackDirect(t *testing.T) {
+	tests := []struct {
+		name       string
+		remoteAddr string
+		headers    map[string]string
+		wantStatus int
+	}{
+		{name: "loopback direct", remoteAddr: "127.0.0.1:12345", wantStatus: http.StatusOK},
+		{name: "non loopback", remoteAddr: "192.0.2.1:12345", wantStatus: http.StatusForbidden},
+		{name: "loopback with cf connecting ip", remoteAddr: "127.0.0.1:12345", headers: map[string]string{"CF-Connecting-IP": "203.0.113.9"}, wantStatus: http.StatusForbidden},
+		{name: "loopback with forwarded for", remoteAddr: "127.0.0.1:12345", headers: map[string]string{"X-Forwarded-For": "203.0.113.9"}, wantStatus: http.StatusForbidden},
+	}
+
+	router := newTestRouter(t, RouterOptions{})
+	for _, scenario := range tests {
+		t.Run(scenario.name, func(scenarioTest *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+			request.RemoteAddr = scenario.remoteAddr
+			for key, value := range scenario.headers {
+				request.Header.Set(key, value)
+			}
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			if recorder.Code != scenario.wantStatus {
+				scenarioTest.Fatalf("status code = %d, want %d", recorder.Code, scenario.wantStatus)
+			}
+		})
+	}
+}
+
 func TestRouterClientIPUsesConfiguredProxies(test *testing.T) {
 	for _, scenario := range []struct {
 		name    string

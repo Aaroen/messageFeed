@@ -172,20 +172,20 @@ func NewTurnRunner(options TurnRunnerOptions) *TurnRunner {
 }
 
 type TurnRunInput struct {
-	UserID           int64
-	Session          domain.AgentSession
-	Turn             domain.AgentTurn
-	InboundMessage   domain.AgentInboundMessage
-	ControllerRunID  int64
-	AllowedToolKeys  []string
-	MessageType      string
-	MessageText      string
-	RequestID        string
-	TraceID          string
-	HistoryQueryPlan PlanHistoryQueryPlan
-	ActiveGoal       string
-	ActivePlan       *ContextBlock
-	Complexity       PlanningComplexity
+	UserID            int64
+	Session           domain.AgentSession
+	Turn              domain.AgentTurn
+	InboundMessage    domain.AgentInboundMessage
+	ControllerRunID   int64
+	AllowedToolKeys   []string
+	MessageType       string
+	MessageText       string
+	RequestID         string
+	TraceID           string
+	HistoryQueryPlan  PlanHistoryQueryPlan
+	ActiveGoal        string
+	ActivePlan        *ContextBlock
+	Complexity        PlanningComplexity
 	AllowDirectAnswer bool
 }
 

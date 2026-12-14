@@ -103,7 +103,10 @@ func TestWorkerOperationsHandlerExposesOnlyOperationalEndpoints(t *testing.T) {
 
 	request := func(path string) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
-		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		// 模拟本机直连，/metrics 仅对回环直连放行。
+		httpRequest := httptest.NewRequest(http.MethodGet, path, nil)
+		httpRequest.RemoteAddr = "127.0.0.1:12345"
+		handler.ServeHTTP(recorder, httpRequest)
 		return recorder
 	}
 

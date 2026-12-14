@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -176,6 +177,36 @@ func requireBrowserFetchOrigin(allowedOrigins []string) gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// requireLoopbackDirect 仅放行本机直连请求，避免 /metrics 经反向代理暴露到公网。
+func requireLoopbackDirect() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !isLoopbackDirectRequest(c.Request) {
+			Error(c, http.StatusForbidden, http.StatusForbidden, "metrics endpoint is restricted to local loopback access")
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+// isLoopbackDirectRequest 要求来源地址为回环且不携带任何代理转发头。
+func isLoopbackDirectRequest(request *http.Request) bool {
+	if request == nil {
+		return false
+	}
+	for _, header := range []string{"CF-Connecting-IP", "X-Forwarded-For", "Forwarded", "X-Real-IP"} {
+		if strings.TrimSpace(request.Header.Get(header)) != "" {
+			return false
+		}
+	}
+	host := strings.TrimSpace(request.RemoteAddr)
+	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+		host = parsedHost
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
 }
 
 // AccessLog 记录基础访问日志，并同步更新 HTTP Prometheus 指标。

@@ -179,13 +179,13 @@ type SourceURLTestInput struct {
 }
 
 type SourceURLTestResult struct {
-	URL            string
-	Status         int
-	ContentType    string
-	FeedDetected   bool
-	HealthStatus   domain.SourceCatalogHealthStatus
-	HealthMessage  string
-	NormalizedURL  string
+	URL           string
+	Status        int
+	ContentType   string
+	FeedDetected  bool
+	HealthStatus  domain.SourceCatalogHealthStatus
+	HealthMessage string
+	NormalizedURL string
 }
 
 type FetchActiveSourcesInput struct {
