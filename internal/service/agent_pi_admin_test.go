@@ -78,6 +78,7 @@ func newAdminTestService(t *testing.T, manager AgentSourceManager) (*AgentConver
 	repo := newFakeAgentConversationRepository()
 	opts := []AgentConversationServiceOption{
 		WithAgentConversationPublicBaseURL("https://aroen.eu.cc"),
+		WithAgentConversationOwnerChecker(func(context.Context, int64) (bool, error) { return true, nil }),
 	}
 	if manager != nil {
 		opts = append(opts, WithAgentConversationSourceManager(manager))
@@ -270,6 +271,7 @@ func TestSourceManageTestUpdateDelete(t *testing.T) {
 			&fakeAgentApprovalStore{approval: approval},
 			WithAgentApprovalNow(func() time.Time { return now }),
 			WithAgentApprovalSourceWriter(writer),
+			WithAgentApprovalOwnerChecker(func(context.Context, int64) (bool, error) { return true, nil }),
 		)
 		detail, err := approvalSvc.DecideByID(context.Background(), 1, approval.ID, AgentApprovalDecisionInput{
 			Decision: string(domain.AgentApprovalDecisionApprove),
@@ -402,6 +404,7 @@ func TestMcpManageApprovalAndApply(t *testing.T) {
 			&fakeAgentApprovalStore{approval: repo.approvals[0]},
 			WithAgentApprovalNow(func() time.Time { return now }),
 			WithAgentApprovalMCPApplier(applier),
+			WithAgentApprovalOwnerChecker(func(context.Context, int64) (bool, error) { return true, nil }),
 		)
 		detail, err := approvalSvc.DecideByID(context.Background(), 1, repo.approvals[0].ID, AgentApprovalDecisionInput{
 			Decision: string(domain.AgentApprovalDecisionApprove),
@@ -491,7 +494,7 @@ func TestMcpManageApprovalAndApply(t *testing.T) {
 
 		client := NewAgentPiClient(AgentPiClientOptions{BaseURL: server.URL, InternalToken: "secret-token"})
 		repo := newFakeAgentConversationRepository()
-		svc := NewAgentConversationService(repo, WithAgentConversationPiEngine("pi", client, nil))
+		svc := NewAgentConversationService(repo, WithAgentConversationPiEngine("pi", client, nil), WithAgentConversationOwnerChecker(func(context.Context, int64) (bool, error) { return true, nil }))
 		res, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
 			UserID:    1,
 			Tool:      PiToolMCPManage,

@@ -105,12 +105,28 @@ func piPhase1ToolsForWebSearchMode(webSearchMode string) []string {
 	return tools
 }
 
-func piInteractiveToolsForWebSearchMode(webSearchMode string, includeProactive bool) []string {
+// isOwner 在未注入判定函数或判定出错时返回 false，确保仅 owner 可用的能力默认关闭。
+func (s *AgentConversationService) isOwner(ctx context.Context, userID int64) bool {
+	if s == nil || s.ownerChecker == nil || userID < 1 {
+		return false
+	}
+	ok, err := s.ownerChecker(ctx, userID)
+	if err != nil {
+		return false
+	}
+	return ok
+}
+
+func piInteractiveToolsForWebSearchMode(webSearchMode string, includeProactive bool, isOwner bool) []string {
 	tools := piPhase1ToolsForWebSearchMode(webSearchMode)
 	if includeProactive {
 		tools = append(tools, PiToolProactiveRules)
 	}
-	tools = append(tools, PiToolSourceManage, PiToolMCPManage, PiToolItemFavorite, PiToolNoteExport, PiToolNotificationSend)
+	tools = append(tools, PiToolSourceManage)
+	if isOwner {
+		tools = append(tools, PiToolMCPManage)
+	}
+	tools = append(tools, PiToolItemFavorite, PiToolNoteExport, PiToolNotificationSend)
 	return tools
 }
 

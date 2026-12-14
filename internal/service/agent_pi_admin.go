@@ -394,6 +394,9 @@ func mcpConfigSummaryText(summary McpConfigSummary) string {
 }
 
 func (s *AgentConversationService) executeMCPManage(ctx context.Context, input ExecuteInternalToolInput, rawArgs string) (ExecuteInternalToolResult, error) {
+	if !s.isOwner(ctx, input.UserID) {
+		return ExecuteInternalToolResult{}, domain.NewAppError(domain.ErrorKindForbidden, "agent_mcp_owner_required", "MCP 配置仅限 owner 管理", "service.agent_pi_admin.mcp_manage", false, nil)
+	}
 	fail := func(message string, errText string) (ExecuteInternalToolResult, error) {
 		return ExecuteInternalToolResult{OK: false, Tool: PiToolMCPManage, Capability: "mcp.manage", Content: message, Error: errText}, nil
 	}

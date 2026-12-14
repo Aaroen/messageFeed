@@ -9,6 +9,7 @@ import (
 	"messagefeed/internal/llm"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -43,10 +44,12 @@ type AgentSessionRepository interface {
 	ListAgentEmbeddingTraces(ctx context.Context, options domain.AgentEmbeddingTraceListOptions) ([]domain.AgentEmbeddingTrace, error)
 }
 type AgentSessionService struct {
-	repository     AgentSessionRepository
-	embedding      llm.EmbeddingClient
-	embeddingModel string
-	now            func() time.Time
+	repository          AgentSessionRepository
+	embedding           llm.EmbeddingClient
+	embeddingModel      string
+	now                 func() time.Time
+	factBackfillMu      sync.Mutex
+	factBackfillRunning bool
 }
 type AgentSessionServiceOption func(*AgentSessionService)
 

@@ -152,6 +152,7 @@ func TestGuestChatUsesPublicFeedAndWebSearchTools(t *testing.T) {
 	svc := NewAgentLLMConfigService(
 		store,
 		WithAgentLLMConfigSecret("guest-tools-secret"),
+		WithAgentLLMConfigAllowPrivateBaseURL(true),
 		WithAgentLLMConfigNow(func() time.Time { return now }),
 		WithAgentLLMConfigRecommendations(fakeGuestRecProvider{
 			items: []domain.Item{
@@ -282,6 +283,7 @@ func TestGuestChatToolsBudgetSSRFAndFallback(t *testing.T) {
 	fbSvc := NewAgentLLMConfigService(
 		store,
 		WithAgentLLMConfigSecret("guest-fallback-secret"),
+		WithAgentLLMConfigAllowPrivateBaseURL(true),
 		WithAgentLLMConfigNow(func() time.Time { return now }),
 		WithAgentLLMConfigRecommendations(fakeGuestRecProvider{}),
 	)

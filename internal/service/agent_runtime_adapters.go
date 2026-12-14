@@ -14,6 +14,7 @@ import (
 	"messagefeed/internal/agent"
 	"messagefeed/internal/agent/timeintent"
 	"messagefeed/internal/domain"
+	"messagefeed/internal/fetcher"
 	"net"
 	"net/http"
 	"net/url"
@@ -2340,7 +2341,7 @@ func fetchAgentWebURL(ctx context.Context, rawURL string) ([]byte, string, int, 
 	if err != nil {
 		return nil, "", 0, "", err
 	}
-	client := &http.Client{Timeout: 8 * time.Second}
+	client := fetcher.NewPublicHTTPClient(8 * time.Second)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
 		return nil, "", 0, "", err

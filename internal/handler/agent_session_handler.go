@@ -277,7 +277,7 @@ func (h agentSessionHandler) factIndexBackfill(c *gin.Context) {
 		RenderError(c, err, "run fact index backfill failed")
 		return
 	}
-	Success(c, result)
+	Accepted(c, result)
 }
 
 func (h agentSessionHandler) factRecallPreview(c *gin.Context) {

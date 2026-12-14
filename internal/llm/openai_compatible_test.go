@@ -34,10 +34,11 @@ func TestOpenAICompatibleClientUsesCustomBaseURL(t *testing.T) {
 	defer server.Close()
 
 	client, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{
-		Provider: "openai_compatible",
-		BaseURL:  server.URL,
-		APIKey:   "test-key",
-		Model:    "custom-model",
+		Provider:   "openai_compatible",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+		APIKey:     "test-key",
+		Model:      "custom-model",
 	})
 	if err != nil {
 		t.Fatalf("NewOpenAICompatibleClient() error = %v", err)
@@ -89,9 +90,10 @@ func TestOpenAICompatibleClientOmitsTokenLimitWhenUnset(t *testing.T) {
 	defer server.Close()
 
 	client, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{
-		BaseURL: server.URL,
-		APIKey:  "test-key",
-		Model:   "custom-model",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+		APIKey:     "test-key",
+		Model:      "custom-model",
 	})
 	if err != nil {
 		t.Fatalf("NewOpenAICompatibleClient() error = %v", err)
@@ -132,9 +134,10 @@ func TestOpenAICompatibleClientPreservesIncompleteResponsesWithoutProtocolFallba
 	defer server.Close()
 
 	client, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{
-		BaseURL: server.URL,
-		APIKey:  "test-key",
-		Model:   "custom-model",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+		APIKey:     "test-key",
+		Model:      "custom-model",
 	})
 	if err != nil {
 		t.Fatalf("NewOpenAICompatibleClient() error = %v", err)
@@ -216,9 +219,10 @@ func TestOpenAICompatibleClientReturnsProviderError(t *testing.T) {
 	defer server.Close()
 
 	client, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{
-		BaseURL: server.URL,
-		APIKey:  "test-key",
-		Model:   "custom-model",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+		APIKey:     "test-key",
+		Model:      "custom-model",
 	})
 	if err != nil {
 		t.Fatalf("NewOpenAICompatibleClient() error = %v", err)
@@ -256,9 +260,10 @@ func TestOpenAICompatibleClientRetriesRetryableStatus(t *testing.T) {
 	defer server.Close()
 
 	client, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{
-		BaseURL: server.URL,
-		APIKey:  "test-key",
-		Model:   "custom-model",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+		APIKey:     "test-key",
+		Model:      "custom-model",
 	})
 	if err != nil {
 		t.Fatalf("NewOpenAICompatibleClient() error = %v", err)
@@ -362,9 +367,10 @@ func TestOpenAICompatibleClientSendsToolsAndParsesToolCalls(t *testing.T) {
 	defer server.Close()
 
 	client, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{
-		BaseURL: server.URL,
-		APIKey:  "test-key",
-		Model:   "custom-model",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+		APIKey:     "test-key",
+		Model:      "custom-model",
 	})
 	if err != nil {
 		t.Fatalf("NewOpenAICompatibleClient() error = %v", err)
@@ -410,9 +416,10 @@ func TestOpenAICompatibleClientParsesEncodedResponsesToolCallText(t *testing.T) 
 	defer server.Close()
 
 	client, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{
-		BaseURL: server.URL,
-		APIKey:  "test-key",
-		Model:   "custom-model",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+		APIKey:     "test-key",
+		Model:      "custom-model",
 	})
 	if err != nil {
 		t.Fatalf("NewOpenAICompatibleClient() error = %v", err)
@@ -449,6 +456,7 @@ func TestOpenAICompatibleClientParsesEncodedChatCompletionToolCallText(t *testin
 
 	client, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{
 		BaseURL:      server.URL,
+		HTTPClient:   server.Client(),
 		APIKey:       "test-key",
 		Model:        "custom-model",
 		ProtocolMode: "chat_completions",
@@ -493,9 +501,10 @@ func TestOpenAICompatibleClientFallsBackToChatCompletionsAndRemembersRoute(t *te
 	defer server.Close()
 
 	client, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{
-		BaseURL: server.URL,
-		APIKey:  "test-key",
-		Model:   "custom-model",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+		APIKey:     "test-key",
+		Model:      "custom-model",
 	})
 	if err != nil {
 		t.Fatalf("NewOpenAICompatibleClient() error = %v", err)
@@ -547,9 +556,10 @@ func TestOpenAICompatibleClientUsesResponsesFirstForToolsEvenWhenChatIsRemembere
 	defer server.Close()
 
 	client, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{
-		BaseURL: server.URL,
-		APIKey:  "test-key",
-		Model:   "custom-model",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+		APIKey:     "test-key",
+		Model:      "custom-model",
 	})
 	if err != nil {
 		t.Fatalf("NewOpenAICompatibleClient() error = %v", err)
@@ -607,9 +617,10 @@ func TestOpenAICompatibleClientFallsBackToChatCompletionsForToolsWhenResponsesUn
 	defer server.Close()
 
 	client, err := NewOpenAICompatibleClient(OpenAICompatibleConfig{
-		BaseURL: server.URL,
-		APIKey:  "test-key",
-		Model:   "custom-model",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+		APIKey:     "test-key",
+		Model:      "custom-model",
 	})
 	if err != nil {
 		t.Fatalf("NewOpenAICompatibleClient() error = %v", err)
@@ -652,9 +663,10 @@ func TestOpenAICompatibleEmbeddingClientRejectsEmptyData(t *testing.T) {
 	defer server.Close()
 
 	client, err := NewOpenAICompatibleEmbeddingClient(OpenAICompatibleEmbeddingConfig{
-		BaseURL: server.URL,
-		APIKey:  "test-key",
-		Model:   "test-embedding",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+		APIKey:     "test-key",
+		Model:      "test-embedding",
 	})
 	if err != nil {
 		t.Fatalf("NewOpenAICompatibleEmbeddingClient() error = %v", err)

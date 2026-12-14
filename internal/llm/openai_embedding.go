@@ -19,7 +19,6 @@ import (
 
 	"messagefeed/internal/domain"
 
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -50,6 +49,8 @@ type OpenAICompatibleEmbeddingConfig struct {
 	MaxAttempts int
 	MinInterval time.Duration
 	HTTPClient  *http.Client
+	// AllowPrivateBaseURL 为 true 时允许访问内网地址，仅用于本地模型服务。
+	AllowPrivateBaseURL bool
 }
 
 type OpenAICompatibleEmbeddingClient struct {
@@ -110,7 +111,7 @@ func NewOpenAICompatibleEmbeddingClient(config OpenAICompatibleEmbeddingConfig) 
 		if timeout <= 0 {
 			timeout = 60 * time.Second
 		}
-		client = &http.Client{Timeout: timeout, Transport: otelhttp.NewTransport(http.DefaultTransport)}
+		client = NewHTTPClient(timeout, config.AllowPrivateBaseURL)
 	}
 	maxAttempts := config.MaxAttempts
 	if maxAttempts <= 0 {

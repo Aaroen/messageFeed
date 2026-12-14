@@ -56,6 +56,7 @@ type AgentLLMConfigService struct {
 	catalog         agentModelCatalogCache
 	recommendations GuestRecommendationProvider
 	guestWebExec    *agentP0CapabilityExecutor
+	allowPrivateURL bool
 }
 
 type AgentLLMConfigServiceOption func(*AgentLLMConfigService)
@@ -77,6 +78,12 @@ func WithAgentLLMConfigNow(now func() time.Time) AgentLLMConfigServiceOption {
 		if now != nil {
 			service.now = now
 		}
+	}
+}
+
+func WithAgentLLMConfigAllowPrivateBaseURL(allow bool) AgentLLMConfigServiceOption {
+	return func(service *AgentLLMConfigService) {
+		service.allowPrivateURL = allow
 	}
 }
 
@@ -414,7 +421,7 @@ func (s *AgentLLMConfigService) clientForConfig(config domain.AgentLLMProviderCo
 	if err != nil {
 		return nil, err
 	}
-	return newAgentLLMClientFromConfig(config, apiKey)
+	return newAgentLLMClientFromConfig(config, apiKey, s.allowPrivateURL)
 }
 
 type AgentLLMRuntime struct {
@@ -426,6 +433,7 @@ type AgentLLMRuntime struct {
 	modelCatalog       *AgentLLMConfigService
 	codec              agentLLMConfigCodec
 	now                func() time.Time
+	allowPrivateURL    bool
 	mu                 sync.Mutex
 	cache              map[string]AgentConversationLLM
 }
@@ -447,6 +455,12 @@ func WithAgentLLMRuntimeDefaultClient(client AgentConversationLLM) AgentLLMRunti
 func WithAgentLLMRuntimeSecret(secret string) AgentLLMRuntimeOption {
 	return func(runtime *AgentLLMRuntime) {
 		runtime.codec = newAgentLLMConfigCodec(secret)
+	}
+}
+
+func WithAgentLLMRuntimeAllowPrivateBaseURL(allow bool) AgentLLMRuntimeOption {
+	return func(runtime *AgentLLMRuntime) {
+		runtime.allowPrivateURL = allow
 	}
 }
 
@@ -487,7 +501,7 @@ func (r *AgentLLMRuntime) clientForConfig(config domain.AgentLLMProviderConfig) 
 	if err != nil {
 		return nil, err
 	}
-	client, err := newAgentLLMClientFromConfig(config, apiKey)
+	client, err := newAgentLLMClientFromConfig(config, apiKey, r.allowPrivateURL)
 	if err != nil {
 		return nil, err
 	}
@@ -517,15 +531,16 @@ func agentLLMUserIDFromContext(ctx context.Context) int64 {
 	return value
 }
 
-func newAgentLLMClientFromConfig(config domain.AgentLLMProviderConfig, apiKey string) (AgentConversationLLM, error) {
+func newAgentLLMClientFromConfig(config domain.AgentLLMProviderConfig, apiKey string, allowPrivate bool) (AgentConversationLLM, error) {
 	return llm.NewOpenAICompatibleClient(llm.OpenAICompatibleConfig{
-		Provider:     config.Provider,
-		BaseURL:      config.BaseURL,
-		APIKey:       apiKey,
-		Model:        config.Model,
-		ProtocolMode: string(config.ProtocolMode),
-		Timeout:      time.Duration(config.TimeoutSeconds) * time.Second,
-		MaxAttempts:  config.MaxRetries,
+		Provider:            config.Provider,
+		BaseURL:             config.BaseURL,
+		APIKey:              apiKey,
+		Model:               config.Model,
+		ProtocolMode:        string(config.ProtocolMode),
+		Timeout:             time.Duration(config.TimeoutSeconds) * time.Second,
+		MaxAttempts:         config.MaxRetries,
+		AllowPrivateBaseURL: allowPrivate,
 	})
 }
 
@@ -660,18 +675,22 @@ func agentLLMRuntimeCacheKey(config domain.AgentLLMProviderConfig) string {
 }
 
 type agentLLMConfigCodec struct {
-	key [32]byte
+	key        [32]byte
+	configured bool
 }
 
 func newAgentLLMConfigCodec(secret string) agentLLMConfigCodec {
 	secret = strings.TrimSpace(secret)
 	if secret == "" {
-		secret = "messagefeed-agent-llm-config-local"
+		return agentLLMConfigCodec{}
 	}
-	return agentLLMConfigCodec{key: sha256.Sum256([]byte("agent_llm_config:v1:" + secret))}
+	return agentLLMConfigCodec{key: sha256.Sum256([]byte("agent_llm_config:v1:" + secret)), configured: true}
 }
 
 func (codec agentLLMConfigCodec) Seal(plaintext string) (string, error) {
+	if !codec.configured {
+		return "", domain.NewAppError(domain.ErrorKindUnavailable, "agent_llm_config_secret_required", "LLM_CONFIG_SECRET is required to store provider api keys", "service.agent_llm_config.seal", false, nil)
+	}
 	plaintext = strings.TrimSpace(plaintext)
 	if plaintext == "" {
 		return "", domain.NewAppError(domain.ErrorKindInvalidInput, "agent_llm_api_key_required", "api key is required", "service.agent_llm_config.seal", false, nil)
@@ -693,6 +712,9 @@ func (codec agentLLMConfigCodec) Seal(plaintext string) (string, error) {
 }
 
 func (codec agentLLMConfigCodec) Open(ciphertext string) (string, error) {
+	if !codec.configured {
+		return "", domain.NewAppError(domain.ErrorKindUnavailable, "agent_llm_config_secret_required", "LLM_CONFIG_SECRET is required to read provider api keys", "service.agent_llm_config.open", false, nil)
+	}
 	ciphertext = strings.TrimSpace(ciphertext)
 	if !strings.HasPrefix(ciphertext, "v1.") {
 		return "", domain.NewAppError(domain.ErrorKindInvalidInput, "agent_llm_ciphertext_invalid", "agent llm config ciphertext is invalid", "service.agent_llm_config.open", false, nil)
@@ -731,5 +753,5 @@ func AgentLLMConfigSecretFromConfig(cfg config.Config) string {
 			return strings.TrimSpace(value)
 		}
 	}
-	return "messagefeed-agent-llm-config-local"
+	return ""
 }

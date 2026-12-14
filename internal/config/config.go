@@ -76,11 +76,13 @@ const (
 	DefaultServiceVersion       = "0.3.0"
 	DefaultTraceSampleRatio     = 1.0
 
-	DefaultAuthOwnerUsername    = "aroen"
-	DefaultAuthSessionCookie    = "messagefeed_session"
-	DefaultAuthSessionTTL       = 7 * 24 * time.Hour
-	DefaultAuthOAuthStateTTL    = 10 * time.Minute
-	DefaultAuthApprovalTokenTTL = 30 * time.Minute
+	DefaultAuthOwnerUsername = "aroen"
+	// FormerDefaultAuthOwnerPassword 是历史上作为代码默认值发布过的 owner 密码，仅用于启动校验时拒绝。
+	FormerDefaultAuthOwnerPassword = "***REMOVED-FROM-GIT-HISTORY***"
+	DefaultAuthSessionCookie       = "messagefeed_session"
+	DefaultAuthSessionTTL          = 7 * 24 * time.Hour
+	DefaultAuthOAuthStateTTL       = 10 * time.Minute
+	DefaultAuthApprovalTokenTTL    = 30 * time.Minute
 )
 
 // Config 汇总应用启动所需的基础配置。
@@ -296,6 +298,8 @@ type LLMConfig struct {
 	BaseURL      string
 	Model        string
 	ConfigSecret string
+	// AllowPrivateBaseURL 为 true 时允许访问内网模型服务，默认关闭。
+	AllowPrivateBaseURL bool
 }
 
 // Enabled 表示是否启用模型调用。
@@ -377,6 +381,7 @@ func Load() (Config, error) {
 	cfg.LLM.BaseURL = envString("LLM_BASE_URL", cfg.LLM.BaseURL)
 	cfg.LLM.Model = envString("LLM_MODEL", cfg.LLM.Model)
 	cfg.LLM.ConfigSecret = envString("LLM_CONFIG_SECRET", cfg.LLM.ConfigSecret)
+	cfg.LLM.AllowPrivateBaseURL = envBool("LLM_ALLOW_PRIVATE_BASE_URL", cfg.LLM.AllowPrivateBaseURL)
 	cfg.FirecrawlAPIKey = envString("FIRECRAWL_API_KEY", "")
 	cfg.SearXNGURL = strings.TrimRight(envString("SEARXNG_BASE_URL", ""), "/")
 	cfg.TavilyAPIKey = envString("TAVILY_API_KEY", "")
@@ -454,7 +459,7 @@ func Defaults() Config {
 		},
 		Auth: AuthConfig{
 			OwnerUsername:    DefaultAuthOwnerUsername,
-			OwnerPassword:    "***REMOVED-FROM-GIT-HISTORY***",
+			OwnerPassword:    "", // 本地登录密码必须通过 AUTH_OWNER_PASSWORD 提供
 			SessionCookie:    DefaultAuthSessionCookie,
 			SessionTTL:       DefaultAuthSessionTTL,
 			SessionSecure:    false,
@@ -619,6 +624,11 @@ func validateAuthConfig(cfg AuthConfig) error {
 	if strings.TrimSpace(cfg.OwnerUsername) == "" {
 		return fmt.Errorf("AUTH_OWNER_USERNAME must not be empty")
 	}
+	if password := strings.TrimSpace(cfg.OwnerPassword); password != "" {
+		if password == FormerDefaultAuthOwnerPassword {
+			return fmt.Errorf("AUTH_OWNER_PASSWORD must not reuse the former built-in default password")
+		}
+	}
 	if strings.TrimSpace(cfg.SessionCookie) == "" {
 		return fmt.Errorf("AUTH_SESSION_COOKIE_NAME must not be empty")
 	}
@@ -683,8 +693,11 @@ func validateLLMConfig(cfg LLMConfig) error {
 		if err != nil {
 			return fmt.Errorf("invalid LLM_BASE_URL %q: %w", cfg.BaseURL, err)
 		}
-		if parsed.Scheme == "" || parsed.Host == "" {
-			return fmt.Errorf("invalid LLM_BASE_URL %q: scheme and host are required", cfg.BaseURL)
+		if parsed.Scheme != "http" && parsed.Scheme != "https" {
+			return fmt.Errorf("invalid LLM_BASE_URL %q: scheme must be http or https", cfg.BaseURL)
+		}
+		if parsed.Host == "" {
+			return fmt.Errorf("invalid LLM_BASE_URL %q: host is required", cfg.BaseURL)
 		}
 	}
 	return nil

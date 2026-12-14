@@ -360,3 +360,25 @@ func TestLoadRejectsPartialTLSConfig(t *testing.T) {
 		t.Fatal("Load() error = nil, want incomplete TLS config error")
 	}
 }
+
+func TestLoadRejectsFormerDefaultOwnerPassword(t *testing.T) {
+	if Defaults().Auth.OwnerPassword != "" {
+		t.Fatal("默认 owner 密码必须为空")
+	}
+	t.Setenv("AUTH_OWNER_PASSWORD", FormerDefaultAuthOwnerPassword)
+
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() error = nil, want former default owner password error")
+	}
+}
+
+func TestLoadRejectsLLMBaseURLWithoutHTTPScheme(t *testing.T) {
+	t.Setenv("LLM_PROVIDER", "openai_compatible")
+	t.Setenv("LLM_API_KEY", "llm-key")
+	t.Setenv("LLM_BASE_URL", "127.0.0.1:15721/v1")
+	t.Setenv("LLM_MODEL", "custom-model")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() error = nil, want invalid LLM base url error")
+	}
+}

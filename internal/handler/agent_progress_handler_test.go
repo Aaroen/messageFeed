@@ -233,8 +233,8 @@ func TestAgentFactIndexBackfillRoute(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status code = %d, want %d", recorder.Code, http.StatusOK)
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("status code = %d, want %d", recorder.Code, http.StatusAccepted)
 	}
 	if fakeService.backfillInput.Limit != 50 {
 		t.Fatalf("backfill input = %#v", fakeService.backfillInput)

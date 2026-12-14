@@ -101,7 +101,7 @@ func (s *AgentLLMConfigService) fetchModelCatalog(ctx context.Context, configura
 		}
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 		defer cancel()
-		models, err := llm.FetchModels(fetchCtx, configuration.BaseURL, apiKey)
+		models, err := llm.FetchModels(fetchCtx, configuration.BaseURL, apiKey, s.allowPrivateURL)
 		ttl := 5 * time.Minute
 		if err != nil {
 			ttl = 15 * time.Second

@@ -190,9 +190,10 @@ func AccessLog(logger *slog.Logger) gin.HandlerFunc {
 
 		duration := time.Since(start)
 		method := c.Request.Method
-		path := c.FullPath()
-		if path == "" {
-			path = c.Request.URL.Path
+		logPath := c.Request.URL.Path
+		metricPath := c.FullPath()
+		if metricPath == "" {
+			metricPath = "unmatched"
 		}
 		status := c.Writer.Status()
 		ctx := c.Request.Context()
@@ -210,7 +211,7 @@ func AccessLog(logger *slog.Logger) gin.HandlerFunc {
 			"trace_id", traceID,
 			"span_id", spanID,
 			"method", method,
-			"path", path,
+			"path", logPath,
 			"status", status,
 			"duration_ms", duration.Milliseconds(),
 		}
@@ -223,19 +224,19 @@ func AccessLog(logger *slog.Logger) gin.HandlerFunc {
 			}
 		}
 
-		if status < http.StatusBadRequest && isRoutineObservationPath(path) {
+		if status < http.StatusBadRequest && isRoutineObservationPath(logPath) {
 			logger.Debug("http request", attrs...)
 		} else {
 			logger.Info("http request", attrs...)
 		}
 
-		metrics.HTTPRequestsTotal.WithLabelValues(method, path, http.StatusText(status)).Inc()
-		metrics.HTTPRequestDuration.WithLabelValues(method, path).Observe(duration.Seconds())
+		metrics.HTTPRequestsTotal.WithLabelValues(method, metricPath, http.StatusText(status)).Inc()
+		metrics.HTTPRequestDuration.WithLabelValues(method, metricPath).Observe(duration.Seconds())
 		if c.Request.ContentLength > 0 {
-			metrics.HTTPRequestSize.WithLabelValues(method, path).Observe(float64(c.Request.ContentLength))
+			metrics.HTTPRequestSize.WithLabelValues(method, metricPath).Observe(float64(c.Request.ContentLength))
 		}
 		if responseSize := c.Writer.Size(); responseSize > 0 {
-			metrics.HTTPResponseSize.WithLabelValues(method, path).Observe(float64(responseSize))
+			metrics.HTTPResponseSize.WithLabelValues(method, metricPath).Observe(float64(responseSize))
 		}
 	}
 }

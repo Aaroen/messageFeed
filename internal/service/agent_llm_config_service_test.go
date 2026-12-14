@@ -125,7 +125,7 @@ func TestAgentLLMRuntimeSelectsUserDefaultConfig(t *testing.T) {
 		CreatedAt:        fixedAgentLLMConfigNow(),
 		UpdatedAt:        fixedAgentLLMConfigNow(),
 	}
-	runtime := NewAgentLLMRuntime(store, WithAgentLLMRuntimeSecret("secret-b"))
+	runtime := NewAgentLLMRuntime(store, WithAgentLLMRuntimeSecret("secret-b"), WithAgentLLMRuntimeAllowPrivateBaseURL(true))
 	resolved, err := runtime.clientForUser(context.Background(), 9)
 	if err != nil {
 		t.Fatal(err)

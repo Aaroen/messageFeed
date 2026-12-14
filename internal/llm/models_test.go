@@ -64,7 +64,7 @@ func TestLLMUserAgentHeaders(t *testing.T) {
 	}))
 	defer server.Close()
 
-	if _, err := FetchModels(context.Background(), server.URL, "k"); err != nil {
+	if _, err := FetchModels(context.Background(), server.URL, "k", true); err != nil {
 		t.Fatalf("FetchModels() error = %v", err)
 	}
 

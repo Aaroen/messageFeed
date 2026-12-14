@@ -72,6 +72,7 @@ type AgentConversationService struct {
 	policyEngine           *agent.PolicyEngine
 	now                    func() time.Time
 	ownerID                int64
+	ownerChecker           func(ctx context.Context, userID int64) (bool, error)
 	publicBaseURL          string
 	processInline          bool
 	persistentQueue        bool
@@ -274,6 +275,13 @@ func WithAgentConversationOwnerID(ownerID int64) AgentConversationServiceOption 
 		if ownerID > 0 {
 			service.ownerID = ownerID
 		}
+	}
+}
+
+// WithAgentConversationOwnerChecker 注入 owner 身份判定，用于 MCP 配置写入等仅 owner 可用的能力。
+func WithAgentConversationOwnerChecker(checker func(ctx context.Context, userID int64) (bool, error)) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.ownerChecker = checker
 	}
 }
 

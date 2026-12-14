@@ -67,6 +67,7 @@ type AgentFactIndexBackfillResult struct {
 	FailedCount    int    `json:"failed_count"`
 	StartedAt      string `json:"started_at"`
 	FinishedAt     string `json:"finished_at"`
+	Status         string `json:"status"`
 }
 type AgentFactIndexStatsResult struct {
 	UserID                int64            `json:"user_id"`

@@ -1,10 +1,12 @@
 package bootstrap
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"messagefeed/internal/agent"
 	"messagefeed/internal/config"
+	"messagefeed/internal/domain"
 	"messagefeed/internal/fetcher"
 	"messagefeed/internal/handler"
 	"messagefeed/internal/llm"
@@ -31,7 +33,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		if cfg.LLM.Provider == "openai" && baseURL == "" {
 			baseURL = "https://api.openai.com/v1"
 		}
-		client, err := llm.NewOpenAICompatibleClient(llm.OpenAICompatibleConfig{Provider: cfg.LLM.Provider, BaseURL: baseURL, APIKey: cfg.LLM.APIKey, Model: cfg.LLM.Model})
+		client, err := llm.NewOpenAICompatibleClient(llm.OpenAICompatibleConfig{Provider: cfg.LLM.Provider, BaseURL: baseURL, APIKey: cfg.LLM.APIKey, Model: cfg.LLM.Model, AllowPrivateBaseURL: cfg.LLM.AllowPrivateBaseURL})
 		if err != nil {
 			return dependencies{}, fmt.Errorf("initialize llm client: %w", err)
 		}
@@ -47,7 +49,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		if cfg.Embedding.Provider == "openai" && baseURL == "" {
 			baseURL = "https://api.openai.com/v1"
 		}
-		client, err := llm.NewOpenAICompatibleEmbeddingClient(llm.OpenAICompatibleEmbeddingConfig{Provider: cfg.Embedding.Provider, BaseURL: baseURL, APIKey: cfg.Embedding.APIKey, Model: cfg.Embedding.Model})
+		client, err := llm.NewOpenAICompatibleEmbeddingClient(llm.OpenAICompatibleEmbeddingConfig{Provider: cfg.Embedding.Provider, BaseURL: baseURL, APIKey: cfg.Embedding.APIKey, Model: cfg.Embedding.Model, AllowPrivateBaseURL: cfg.LLM.AllowPrivateBaseURL})
 		if err != nil {
 			return dependencies{}, fmt.Errorf("initialize embedding client: %w", err)
 		}
@@ -147,6 +149,13 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	)
 
 	authService := service.NewAuthService(authRepository, cfg)
+	ownerChecker := func(ctx context.Context, userID int64) (bool, error) {
+		user, err := authRepository.GetUserByID(ctx, userID)
+		if err != nil {
+			return false, err
+		}
+		return user.Role == domain.UserRoleOwner, nil
+	}
 	timelineService := service.NewTimelineService(itemRepository)
 	recommendationService := service.NewRecommendationService(sourceCatalogRepository, feedFetcher)
 	recommendationService.SetLocalHistoryRepositories(sourceRepository, itemRepository)
@@ -155,6 +164,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	agentLLMConfigService := service.NewAgentLLMConfigService(agentRepository,
 		service.WithAgentLLMConfigDefaultConfig(cfg.LLM),
 		service.WithAgentLLMConfigSecret(agentLLMConfigSecret),
+		service.WithAgentLLMConfigAllowPrivateBaseURL(cfg.LLM.AllowPrivateBaseURL),
 		service.WithAgentLLMConfigRecommendations(recommendationService),
 		service.WithAgentLLMConfigWebTools(service.GuestWebToolsConfig{
 			SearXNGURL:        cfg.SearXNGURL,
@@ -167,6 +177,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithAgentLLMRuntimeDefaultClient(llmClient),
 		service.WithAgentLLMRuntimeDefaultConfig(cfg.LLM),
 		service.WithAgentLLMRuntimeSecret(agentLLMConfigSecret),
+		service.WithAgentLLMRuntimeAllowPrivateBaseURL(cfg.LLM.AllowPrivateBaseURL),
 		service.WithAgentLLMRuntimeModelCatalog(agentLLMConfigService),
 		service.WithAgentLLMRuntimeRunManager(agent.NewRunManager(agent.RunManagerOptions{Store: agentRepository})),
 	)
@@ -179,6 +190,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	})
 	conversationOpts := []service.AgentConversationServiceOption{
 		service.WithAgentConversationLLM(agentLLMRuntime),
+		service.WithAgentConversationOwnerChecker(ownerChecker),
 		service.WithAgentConversationFirecrawl(cfg.FirecrawlAPIKey),
 		service.WithAgentConversationSearXNG(cfg.SearXNGURL),
 		service.WithAgentConversationTavily(cfg.TavilyAPIKey),
@@ -242,6 +254,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 			service.WithAgentApprovalSourceWriter(sourceService),
 			service.WithAgentApprovalItemWriter(itemService),
 			service.WithAgentApprovalMCPApplier(agentPiClient),
+			service.WithAgentApprovalOwnerChecker(ownerChecker),
 		),
 		agentSession:   service.NewAgentSessionService(agentRepository, service.WithAgentSessionEmbeddingClient(embeddingClient, cfg.Embedding.Model)),
 		agentSchedule:  service.NewAgentScheduleEvalService(agentRepository),

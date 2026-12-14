@@ -484,7 +484,7 @@ func (s *AgentConversationService) processPiEngineTurn(
 	}
 
 	webSearchMode := normalizeWebSearchMode(metadataString(inbound.Payload, "web_search_mode"))
-	enabledTools := piInteractiveToolsForWebSearchMode(webSearchMode, s.proactiveService != nil)
+	enabledTools := piInteractiveToolsForWebSearchMode(webSearchMode, s.proactiveService != nil, s.isOwner(ctx, account.UserID))
 	modelKey := directLLM.ModelKey
 
 	var (

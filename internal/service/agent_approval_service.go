@@ -50,6 +50,7 @@ type AgentApprovalService struct {
 	sourceWriter approvalSourceWriter
 	itemWriter   approvalItemWriter
 	mcpApplier   approvalMCPApplier
+	ownerChecker func(ctx context.Context, userID int64) (bool, error)
 }
 
 type AgentApprovalServiceOption func(*AgentApprovalService)
@@ -68,6 +69,11 @@ func WithAgentApprovalItemWriter(writer approvalItemWriter) AgentApprovalService
 
 func WithAgentApprovalMCPApplier(applier approvalMCPApplier) AgentApprovalServiceOption {
 	return func(service *AgentApprovalService) { service.mcpApplier = applier }
+}
+
+// WithAgentApprovalOwnerChecker 注入 owner 身份判定，MCP 写入审批仅 owner 可批准。
+func WithAgentApprovalOwnerChecker(checker func(ctx context.Context, userID int64) (bool, error)) AgentApprovalServiceOption {
+	return func(service *AgentApprovalService) { service.ownerChecker = checker }
 }
 
 func WithAgentApprovalNow(now func() time.Time) AgentApprovalServiceOption {
@@ -364,6 +370,11 @@ func (s *AgentApprovalService) applyWriteApproval(ctx context.Context, approval 
 			execMessage = "Pi 引擎 MCP 写入通道不可用"
 			break
 		}
+		if !s.approverIsOwner(ctx, approval.UserID) {
+			execStatus = "failed"
+			execMessage = "MCP 配置仅限 owner 管理"
+			break
+		}
 		action, _ := approval.Metadata["action"].(string)
 		name, _ := approval.Metadata["name"].(string)
 		input := McpApplyInput{Action: action, Name: name}
@@ -435,6 +446,18 @@ func (s *AgentApprovalService) applyWriteApproval(ctx context.Context, approval 
 		return saver.SaveApprovalOutcome(auditCtx, *approval)
 	}
 	return nil
+}
+
+// approverIsOwner 在未注入判定函数或判定出错时返回 false，确保 MCP 写入审批默认拒绝。
+func (s *AgentApprovalService) approverIsOwner(ctx context.Context, userID int64) bool {
+	if s == nil || s.ownerChecker == nil || userID < 1 {
+		return false
+	}
+	ok, err := s.ownerChecker(ctx, userID)
+	if err != nil {
+		return false
+	}
+	return ok
 }
 
 func metadataInt64(meta domain.AgentJSON, key string) int64 {

@@ -20,7 +20,6 @@ import (
 	"messagefeed/internal/metrics"
 	"messagefeed/internal/observability"
 
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -85,9 +84,9 @@ type ChatResponse struct {
 }
 
 type TokenUsage struct {
-	InputTokens     int `json:"input_tokens"`
-	OutputTokens    int `json:"output_tokens"`
-	TotalTokens     int `json:"total_tokens"`
+	InputTokens      int `json:"input_tokens"`
+	OutputTokens     int `json:"output_tokens"`
+	TotalTokens      int `json:"total_tokens"`
 	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`
 	CacheReadTokens  int `json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
@@ -123,6 +122,8 @@ type OpenAICompatibleConfig struct {
 	Timeout      time.Duration
 	MaxAttempts  int
 	HTTPClient   *http.Client
+	// AllowPrivateBaseURL 为 true 时允许访问内网地址，仅用于本地模型服务。
+	AllowPrivateBaseURL bool
 }
 
 type OpenAICompatibleClient struct {
@@ -192,9 +193,9 @@ type chatCompletionResponse struct {
 		Type    string `json:"type"`
 	} `json:"error,omitempty"`
 	Usage *struct {
-		PromptTokens            int `json:"prompt_tokens"`
-		CompletionTokens        int `json:"completion_tokens"`
-		TotalTokens             int `json:"total_tokens"`
+		PromptTokens        int `json:"prompt_tokens"`
+		CompletionTokens    int `json:"completion_tokens"`
+		TotalTokens         int `json:"total_tokens"`
 		PromptTokensDetails *struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"prompt_tokens_details,omitempty"`
@@ -348,10 +349,7 @@ func NewOpenAICompatibleClient(config OpenAICompatibleConfig) (*OpenAICompatible
 	}
 	httpClient := config.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{
-			Timeout:   timeout,
-			Transport: otelhttp.NewTransport(http.DefaultTransport),
-		}
+		httpClient = NewHTTPClient(timeout, config.AllowPrivateBaseURL)
 	}
 	userAgent := strings.TrimSpace(config.UserAgent)
 	if userAgent == "" {

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"messagefeed/internal/domain"
 	"strings"
 	"time"
@@ -156,6 +157,9 @@ func (s *AgentSessionService) RunFactIndexBackfill(ctx context.Context, auth Cur
 	if !auth.Authenticated || auth.User.ID < 1 {
 		return AgentFactIndexBackfillResult{}, fmt.Errorf("%w: authenticated user is required", domain.ErrInvalidInput)
 	}
+	if auth.User.Role != domain.UserRoleOwner {
+		return AgentFactIndexBackfillResult{}, domain.NewAppError(domain.ErrorKindForbidden, "agent_fact_index_owner_required", "事实索引重建仅限 owner 执行", "service.agent_session.fact_index_backfill", false, nil)
+	}
 	store, ok := any(s.repository).(agentFactIndexOperationsRepository)
 	if !ok {
 		return AgentFactIndexBackfillResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_fact_index_store_unavailable", "agent fact index store is unavailable", "service.agent_session.fact_index_backfill", false, nil)
@@ -168,17 +172,26 @@ func (s *AgentSessionService) RunFactIndexBackfill(ctx context.Context, auth Cur
 		limit = 5000
 	}
 	startedAt := s.now().UTC()
-	result, err := store.BackfillAgentFactArchiveIndex(ctx, limit)
-	if err != nil {
-		return AgentFactIndexBackfillResult{}, err
+	s.factBackfillMu.Lock()
+	if s.factBackfillRunning {
+		s.factBackfillMu.Unlock()
+		return AgentFactIndexBackfillResult{StartedAt: formatOptionalTime(&startedAt), Status: "already_running"}, nil
 	}
-	finishedAt := s.now().UTC()
-	return AgentFactIndexBackfillResult{
-		ProcessedCount: result.ProcessedCount,
-		FailedCount:    result.FailedCount,
-		StartedAt:      formatOptionalTime(&startedAt),
-		FinishedAt:     formatOptionalTime(&finishedAt),
-	}, nil
+	s.factBackfillRunning = true
+	s.factBackfillMu.Unlock()
+	go func() {
+		defer func() {
+			s.factBackfillMu.Lock()
+			s.factBackfillRunning = false
+			s.factBackfillMu.Unlock()
+		}()
+		runCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		if _, err := store.BackfillAgentFactArchiveIndex(runCtx, limit); err != nil {
+			slog.Error("agent fact index backfill failed", "error", err)
+		}
+	}()
+	return AgentFactIndexBackfillResult{StartedAt: formatOptionalTime(&startedAt), Status: "queued"}, nil
 }
 func (s *AgentSessionService) GetFactIndexStats(ctx context.Context, auth CurrentAuth) (AgentFactIndexStatsResult, error) {
 	if s == nil || s.repository == nil {

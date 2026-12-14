@@ -9,7 +9,20 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"messagefeed/internal/fetcher"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
+
+// NewHTTPClient 返回供应商请求使用的 HTTP 客户端。
+// 默认拒绝内网与回环地址，仅在显式允许时才使用普通 transport。
+func NewHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
+	if allowPrivate {
+		return &http.Client{Timeout: timeout, Transport: otelhttp.NewTransport(http.DefaultTransport)}
+	}
+	return fetcher.NewPublicHTTPClient(timeout)
+}
 
 type Model struct {
 	ID                       string   `json:"id"`
@@ -21,7 +34,7 @@ type Model struct {
 	} `json:"supported_reasoning_levels,omitempty"`
 }
 
-func FetchModels(ctx context.Context, baseURL, apiKey string) ([]Model, error) {
+func FetchModels(ctx context.Context, baseURL, apiKey string, allowPrivate bool) ([]Model, error) {
 	if baseURL == "" {
 		baseURL = defaultOpenAIBaseURL
 	}
@@ -36,7 +49,7 @@ func FetchModels(ctx context.Context, baseURL, apiKey string) ([]Model, error) {
 	request.Header.Set("Authorization", "Bearer "+apiKey)
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("User-Agent", DefaultUserAgent)
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := NewHTTPClient(30*time.Second, allowPrivate)
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, err
