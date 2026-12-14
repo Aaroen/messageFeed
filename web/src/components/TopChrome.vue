@@ -22,7 +22,6 @@ withDefaults(
     :data-chrome-phase="phase"
     :data-chrome-progress="progress.toFixed(3)"
   >
-    <div class="app-header-progressive-blur" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
     <slot />
   </header>
 </template>

@@ -151,15 +151,15 @@ body[data-theme='dark'] .agent-top-right-button {
 .feed-tab {
   position: relative;
   z-index: 1;
-  background: transparent !important;
-  box-shadow: none !important;
+  background: transparent;
+  box-shadow: none;
   transition: color 220ms cubic-bezier(0.22, 1, 0.36, 1), font-weight 180ms ease;
 }
 
 .feed-tab--active,
 body[data-theme='dark'] .feed-tab--active {
-  background: transparent !important;
-  box-shadow: none !important;
+  background: transparent;
+  box-shadow: none;
   color: var(--mf-primary-strong);
   font-weight: 700;
 }
@@ -200,7 +200,7 @@ body[data-theme='dark'] .feed-tab--active {
   position: fixed;
   top: calc((var(--feed-header-height, 56px) - 44px) / 2);
   right: 10px;
-  z-index: 50;
+  z-index: var(--mf-z-nav-trigger);
   display: none;
   place-items: center;
   width: 44px;
@@ -231,6 +231,69 @@ body[data-theme='dark'] .feed-tab--active {
     visibility 0s linear 220ms;
 }
 
+/* Shared floating feed header + synchronized headroom across mobile and desktop */
+.app-main--feed > .app-header,
+body[data-theme='dark'] .app-main--feed > .app-header {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
+  border-bottom: 0;
+  transform: none !important;
+  opacity: 1 !important;
+  will-change: auto !important;
+  transition: none !important;
+  pointer-events: none;
+}
+
+.app-main--feed .feed-header-layer--tabs {
+  will-change: auto !important;
+}
+
+.app-main--feed .app-header-slot--feed {
+  position: relative;
+  z-index: var(--mf-z-base);
+}
+
+.app-shell:has(> .app-main--feed) .nav-open-button {
+  position: fixed;
+  z-index: var(--mf-z-nav-trigger);
+}
+
+/* Synchronized hide/show for the floating oval pill and left sidebar button (no persistent compositing layer) */
+.app-main--feed .app-header-slot--feed,
+.app-shell:has(> .app-main--feed) .nav-open-button {
+  transform: none !important;
+  opacity: 1 !important;
+  pointer-events: auto;
+  will-change: auto !important;
+  backface-visibility: visible;
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+html:not(.feed-header-hidden) .app-main--feed:not(:has(.feed-list-page--pulling)) .feed-header-layer--tabs {
+  opacity: 1 !important;
+  transform: none !important;
+  pointer-events: auto !important;
+}
+
+html.feed-header-hidden .app-main--feed > .app-header .app-header-slot--feed,
+html.feed-header-hidden .app-shell:has(> .app-main--feed) .nav-open-button,
+html.agent-header-hidden .app-shell:has(> .app-main--feed) .nav-open-button,
+html.agent-header-hidden .app-main--feed > .app-header .app-header-slot--feed {
+  transform: translate3d(0, -76px, 0) !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition:
+    transform 620ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 520ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
 @media (max-width: 799px) {
   .agent-top-right-button {
     display: grid;
@@ -240,284 +303,26 @@ body[data-theme='dark'] .feed-tab--active {
   .app-main--feed .feed-pane--scroll {
     padding: calc(var(--feed-header-height, 56px) + 2px) 12px calc(24px + env(safe-area-inset-bottom, 0px));
   }
-
-  /* Unified mobile header: pinned without Backdrop Root triggers so real-time blur works across all 3 tabs */
-  .app-main--feed > .app-header,
-  body[data-theme='dark'] .app-main--feed > .app-header {
-    position: fixed;
-    top: 0;
-    right: 0;
-    left: 0;
-    transform: none !important;
-    opacity: 1 !important;
-    will-change: auto !important;
-    transition: none !important;
-    pointer-events: none;
-  }
-
-  .app-main--feed .app-header-progressive-blur,
-  .app-main--feed .feed-header-layer--tabs {
-    will-change: auto !important;
-  }
-
-  .app-main--feed > .app-header .app-header-progressive-blur {
-    position: fixed;
-    top: 0;
-    right: 0;
-    left: 0;
-    z-index: 0;
-    display: block;
-    height: calc(env(safe-area-inset-top, 0px) + 74px);
-    pointer-events: none;
-    background: linear-gradient(to bottom, color-mix(in oklab, var(--mf-surface) 30%, transparent) 0%, transparent 100%);
-    opacity: 1;
-    transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  html.feed-header-hidden .app-main--feed > .app-header .app-header-progressive-blur,
-  html.agent-header-hidden .app-main--feed > .app-header .app-header-progressive-blur {
-    opacity: 0;
-    transition: opacity 520ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  /* Keep pill above progressive blur without dropping .nav-open-button out of fixed z-index: 50 */
-  .app-main--feed .app-header-slot--feed {
-    position: relative;
-    z-index: 1;
-  }
-
-  .app-shell:has(> .app-main--feed) .nav-open-button {
-    position: fixed;
-    z-index: 50;
-  }
-
-  /* Synchronized hide/show for the floating oval pill and left sidebar button across all 3 mobile tabs (no persistent compositing layer, so the pill's own backdrop-filter stays live) */
-  .app-main--feed .app-header-slot--feed,
-  .app-shell:has(> .app-main--feed) .nav-open-button {
-    transform: none !important;
-    opacity: 1 !important;
-    pointer-events: auto;
-    will-change: auto !important;
-    backface-visibility: visible;
-    transition:
-      transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-  }
-
-  html:not(.feed-header-hidden) .app-main--feed:not(:has(.feed-list-page--pulling)) .feed-header-layer--tabs {
-    opacity: 1 !important;
-    transform: none !important;
-    pointer-events: auto !important;
-  }
-
-  html.feed-header-hidden .app-main--feed > .app-header .app-header-slot--feed,
-  html.feed-header-hidden .app-shell:has(> .app-main--feed) .nav-open-button,
-  html.agent-header-hidden .app-shell:has(> .app-main--feed) .nav-open-button,
-  html.agent-header-hidden .app-main--feed > .app-header .app-header-slot--feed {
-    transform: translate3d(0, -76px, 0) !important;
-    opacity: 0 !important;
-    pointer-events: none !important;
-    transition:
-      transform 620ms cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 520ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-  }
 }
 
 @media (min-width: 800px) {
-  /* Mobile-parity top-right morphing circle button on desktop Agent */
   .agent-top-right-button {
     display: grid;
     right: 14px;
     top: calc((var(--feed-header-height, 56px) - 44px) / 2);
   }
 
-  /* Identical header geometry across Subscriptions, Recommendations, and Agent (ZERO jump on tab switch) */
   .app-main--feed .feed-header-brand {
-    display: none !important;
+    display: none;
   }
 
   .app-main--feed .app-header-slot--feed {
     --feed-tabs-width: 288px;
   }
 
-  /* Full-bleed desktop Agent canvas so messages scroll cleanly underneath the floating Liquid Glass oval pill */
   .app-content.app-content--feed:has(.feed-stage--assistant) {
-    padding-top: 0 !important;
+    padding-top: 0;
     scroll-padding-top: var(--feed-header-height, 56px);
-  }
-
-  /* Pin header container without transform/opacity/will-change so nested backdrop-filter samples real page content */
-  .app-main--feed > .app-header,
-  body[data-theme='dark'] .app-main--feed > .app-header {
-    position: fixed;
-    top: 0;
-    right: 0;
-    left: 0;
-    transform: none !important;
-    opacity: 1 !important;
-    will-change: auto !important;
-    transition: none !important;
-    pointer-events: none;
-  }
-
-  .app-main--feed .app-header-progressive-blur,
-  .app-main--feed .feed-header-layer--tabs {
-    will-change: auto !important;
-  }
-
-  /* Desktop localized oval-only real-time blur tightly hugging the floating pill (NO Backdrop Root!) */
-  .app-main--feed > .app-header .app-header-progressive-blur {
-    position: fixed;
-    top: 0;
-    left: calc(50% - 210px);
-    right: auto;
-    width: 420px;
-    height: 88px;
-    display: block;
-    z-index: 0;
-    pointer-events: none;
-    background: radial-gradient(
-      ellipse 70% 66% at 50% 42%,
-      color-mix(in oklab, var(--mf-page) 52%, transparent) 0%,
-      transparent 74%
-    );
-    opacity: 1;
-    transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  .app-main--feed > .app-header .app-header-progressive-blur span:nth-child(1) {
-    -webkit-backdrop-filter: blur(4px) saturate(145%);
-    backdrop-filter: blur(4px) saturate(145%);
-    -webkit-mask-image: radial-gradient(ellipse 74% 72% at 50% 44%, #000 0%, #000 44%, transparent 80%);
-    mask-image: radial-gradient(ellipse 74% 72% at 50% 44%, #000 0%, #000 44%, transparent 80%);
-  }
-
-  .app-main--feed > .app-header .app-header-progressive-blur span:nth-child(2) {
-    -webkit-backdrop-filter: blur(10px) saturate(160%);
-    backdrop-filter: blur(10px) saturate(160%);
-    -webkit-mask-image: radial-gradient(ellipse 64% 62% at 50% 44%, #000 0%, #000 32%, transparent 70%);
-    mask-image: radial-gradient(ellipse 64% 62% at 50% 44%, #000 0%, #000 32%, transparent 70%);
-  }
-
-  .app-main--feed > .app-header .app-header-progressive-blur span:nth-child(3) {
-    -webkit-backdrop-filter: blur(18px) saturate(175%);
-    backdrop-filter: blur(18px) saturate(175%);
-    -webkit-mask-image: radial-gradient(ellipse 54% 52% at 50% 44%, #000 0%, #000 22%, transparent 60%);
-    mask-image: radial-gradient(ellipse 54% 52% at 50% 44%, #000 0%, #000 22%, transparent 60%);
-  }
-
-  .app-main--feed > .app-header .app-header-progressive-blur span:nth-child(4) {
-    -webkit-backdrop-filter: blur(26px) saturate(185%);
-    backdrop-filter: blur(26px) saturate(185%);
-    -webkit-mask-image: radial-gradient(ellipse 44% 44% at 50% 44%, #000 0%, #000 14%, transparent 50%);
-    mask-image: radial-gradient(ellipse 44% 44% at 50% 44%, #000 0%, #000 14%, transparent 50%);
-  }
-
-  html.feed-header-hidden .app-main--feed > .app-header .app-header-progressive-blur,
-  html.agent-header-hidden .app-main--feed > .app-header .app-header-progressive-blur {
-    opacity: 0;
-    transition: opacity 520ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  /* Keep desktop pill above progressive blur while preserving fixed z-index: 50 on .nav-open-button */
-  .app-main--feed .app-header-slot--feed {
-    position: relative;
-    z-index: 1;
-  }
-
-  .app-shell:has(> .app-main--feed) .nav-open-button {
-    position: fixed;
-    z-index: 50;
-  }
-
-  /* Synchronized hide/show for the desktop floating oval pill & left sidebar button (no persistent compositing layer, so backdrop-filter stays live!) */
-  .app-main--feed .app-header-slot--feed,
-  .app-shell:has(> .app-main--feed) .nav-open-button {
-    transform: none !important;
-    opacity: 1 !important;
-    pointer-events: auto;
-    will-change: auto !important;
-    backface-visibility: visible;
-    transition:
-      transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-  }
-
-  /* Prevent legacy topChromeProgress inline opacity:0 from hiding desktop tabs when feed-header-hidden is false */
-  html:not(.feed-header-hidden) .app-main--feed:not(:has(.feed-list-page--pulling)) .feed-header-layer--tabs {
-    opacity: 1 !important;
-    transform: none !important;
-    pointer-events: auto !important;
-  }
-
-  html.feed-header-hidden .app-main--feed > .app-header .app-header-slot--feed,
-  html.feed-header-hidden .app-shell:has(> .app-main--feed) .nav-open-button,
-  html.agent-header-hidden .app-shell:has(> .app-main--feed) .nav-open-button,
-  html.agent-header-hidden .app-main--feed > .app-header .app-header-slot--feed {
-    transform: translate3d(0, -76px, 0) !important;
-    opacity: 0 !important;
-    pointer-events: none !important;
-    transition:
-      transform 620ms cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 520ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-  }
-
-}
-
-/* Unified floating oval header: blur only inside the floating oval pill across Subscriptions, Recommendations, and Agent */
-.app-header-progressive-blur {
-  display: none;
-}
-
-/* Feed main headers: blur only inside the floating oval pill, never outside */
-.app-main--feed > .app-header .app-header-progressive-blur {
-  display: none !important;
-}
-
-.app-main--feed > .app-header,
-body[data-theme='dark'] .app-main--feed > .app-header {
-  overflow: visible;
-  background: transparent !important;
-  box-shadow: none !important;
-  border-bottom: 0 !important;
-}
-
-.app-main--feed > .app-header::before {
-  display: none !important;
-}
-
-.app-header-progressive-blur span {
-  position: absolute;
-  inset: 0;
-}
-
-@media (max-width: 799px) {
-  .app-header-progressive-blur span:nth-child(1) {
-    -webkit-backdrop-filter: blur(2px) saturate(140%);
-    backdrop-filter: blur(2px) saturate(140%);
-    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
-    mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
-  }
-
-  .app-header-progressive-blur span:nth-child(2) {
-    -webkit-backdrop-filter: blur(6px) saturate(160%);
-    backdrop-filter: blur(6px) saturate(160%);
-    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 32%, transparent 78%);
-    mask-image: linear-gradient(to bottom, #000 0%, #000 32%, transparent 78%);
-  }
-
-  .app-header-progressive-blur span:nth-child(3) {
-    -webkit-backdrop-filter: blur(12px) saturate(180%);
-    backdrop-filter: blur(12px) saturate(180%);
-    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 18%, transparent 56%);
-    mask-image: linear-gradient(to bottom, #000 0%, #000 18%, transparent 56%);
-  }
-
-  .app-header-progressive-blur span:nth-child(4) {
-    -webkit-backdrop-filter: blur(20px) saturate(200%);
-    backdrop-filter: blur(20px) saturate(200%);
-    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 6%, transparent 34%);
-    mask-image: linear-gradient(to bottom, #000 0%, #000 6%, transparent 34%);
   }
 }
 

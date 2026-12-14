@@ -156,15 +156,8 @@ body[data-theme='dark'] .feed-tabs {
 }
 
 .feed-tab--active {
-  background: linear-gradient(rgb(255 255 255 / 82%), rgb(255 255 255 / 54%));
   color: var(--mf-primary-strong);
   font-weight: 700;
-  box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 90%), 0 1px 3px rgb(0 0 0 / 10%);
-}
-
-body[data-theme='dark'] .feed-tab--active {
-  background: linear-gradient(rgb(255 255 255 / 14%), rgb(255 255 255 / 8%));
-  box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 22%), 0 1px 3px rgb(0 0 0 / 30%);
 }
 
 .app-content.app-content--feed {
@@ -441,7 +434,7 @@ body[data-theme='dark'] .feed-tab--active {
 .reader-overlay {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: var(--mf-z-reader-base);
   display: block;
   overflow: hidden;
   background: var(--mf-page);
@@ -450,13 +443,13 @@ body[data-theme='dark'] .feed-tab--active {
 }
 
 .reader-overlay--detail {
-  z-index: 100;
+  z-index: var(--mf-z-reader-detail);
   background: transparent;
   box-shadow: none;
 }
 
 .reader-overlay--source {
-  z-index: 110;
+  z-index: var(--mf-z-reader-source);
 }
 
 @keyframes reader-layer-enter {

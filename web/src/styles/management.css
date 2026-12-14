@@ -51,7 +51,7 @@ body[data-theme='dark'] {
 
 .refresh-notice-region {
   position: fixed;
-  z-index: 220;
+  z-index: var(--mf-z-toast);
   inset: max(64px, calc(env(safe-area-inset-top) + 56px)) 12px auto;
   display: grid;
   justify-items: center;

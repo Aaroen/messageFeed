@@ -337,7 +337,7 @@ body[data-theme='dark'] .reader-overlay__panel {
 
 .reader-detail-progress {
   position: fixed;
-  z-index: 135;
+  z-index: var(--mf-z-reader-progress);
   width: 28px;
   padding: 8px 12px;
   border-radius: 999px;
@@ -676,5 +676,5 @@ body[data-theme='dark'] .reader-detail-progress__thumb {
 }
 
 .reader-toast {
-  z-index: 120;
+  z-index: var(--mf-z-reader-toast);
 }

@@ -34,6 +34,21 @@
   --mf-tab-active-bg: #e6eaf0;
   --mf-font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --mf-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  /* Unified z-index layer scale */
+  --mf-z-base: 1;
+  --mf-z-sticky: 20;
+  --mf-z-composer: 25;
+  --mf-z-header: 40;
+  --mf-z-nav-trigger: 50;
+  --mf-z-lightbox: 80;
+  --mf-z-reader-base: 90;
+  --mf-z-reader-detail: 100;
+  --mf-z-reader-source: 110;
+  --mf-z-reader-toast: 120;
+  --mf-z-reader-progress: 135;
+  --mf-z-nav-scrim: 180;
+  --mf-z-nav-panel: 190;
+  --mf-z-toast: 220;
 }
 
 html[data-theme='dark'],

@@ -1,6 +1,6 @@
 .sources-toast {
   position: fixed;
-  z-index: 220;
+  z-index: var(--mf-z-toast);
   top: 18px;
   left: 50%;
   display: block;

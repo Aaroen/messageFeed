@@ -1,7 +1,7 @@
 .nav-scrim {
   position: fixed;
   inset: 0;
-  z-index: 180;
+  z-index: var(--mf-z-nav-scrim);
   border: 0;
   background: rgb(0 0 0 / 26%);
   cursor: default;
@@ -15,7 +15,7 @@ body[data-theme='dark'] .nav-scrim {
   position: fixed;
   top: 14px;
   left: 14px;
-  z-index: 190;
+  z-index: var(--mf-z-nav-panel);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   width: clamp(var(--nav-panel-min-width), 32vw, var(--nav-panel-max-width));
@@ -210,7 +210,7 @@ body[data-theme='dark'] .nav-item--active:hover {
 .app-header {
   position: sticky;
   top: 0;
-  z-index: 40;
+  z-index: var(--mf-z-header);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -234,49 +234,6 @@ body[data-theme='dark'] .nav-item--active:hover {
   max-height: var(--feed-header-height);
   transition: none;
   will-change: transform, opacity;
-}
-
-@media (max-width: 799px) {
-  .app-main--agent-mobile .app-header {
-    position: fixed;
-    top: 0;
-    right: 0;
-    left: 0;
-    transform: translateY(0);
-    opacity: 1;
-    will-change: transform, opacity;
-    transition: transform var(--motion-short) var(--ease-emphasized), opacity var(--motion-fast) var(--ease-standard);
-  }
-
-  .app-main--agent-mobile .app-header,
-  body[data-theme='dark'] .app-main--agent-mobile .app-header {
-    overflow: visible;
-    background: transparent;
-    box-shadow: none;
-  }
-
-  .app-main--agent-mobile .app-header::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: -18px;
-    left: 0;
-    z-index: -1;
-    pointer-events: none;
-    -webkit-backdrop-filter: blur(18px) saturate(160%);
-    backdrop-filter: blur(18px) saturate(160%);
-    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 52%, transparent 100%);
-    mask-image: linear-gradient(to bottom, #000 0%, #000 52%, transparent 100%);
-    background: linear-gradient(to bottom, color-mix(in oklab, var(--mf-page) 88%, transparent) 0%, color-mix(in oklab, var(--mf-page) 46%, transparent) 60%, transparent 100%);
-  }
-
-  html.agent-header-hidden .app-main--agent-mobile .app-header,
-  html.agent-header-hidden .app-shell:has(> .app-main--agent-mobile) .nav-open-button {
-    transform: translateY(calc(-100% - 32px)) !important;
-    opacity: 0 !important;
-    pointer-events: none;
-  }
 }
 
 .app-header-slot {
