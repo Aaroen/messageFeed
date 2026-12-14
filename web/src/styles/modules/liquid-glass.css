@@ -324,10 +324,6 @@ body[data-theme='dark'] .feed-tab--active {
 }
 
 @media (min-width: 800px) {
-  body[data-theme='dark'] .assistant-bottom-progressive-blur {
-    display: none !important;
-  }
-
   /* Mobile-parity top-right morphing circle button on desktop Agent */
   .agent-top-right-button {
     display: grid;

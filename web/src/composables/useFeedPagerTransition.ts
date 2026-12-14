@@ -120,12 +120,13 @@ export function useFeedPagerTransition(options: FeedPagerTransitionOptions) {
 
   const trackStyle = computed(() => {
     const basePercent = -trackBaseIndex.value * 100
-    // 静止时用 2D 位移，避免整条三列轨道长期占据一个巨型合成层
+    // 静止时只保留 margin 位移，避免整条三列轨道长期占据合成层并恢复子树原生 fixed 坐标系
     if (dragOffset.value === 0 && !settling.value) {
-      return { transform: `translateX(${basePercent}%)` }
+      return { marginLeft: `${basePercent}%` }
     }
     return {
-      transform: `translate3d(calc(${basePercent}% + ${cssPx(dragOffset.value)}), 0, 0)`,
+      marginLeft: `${basePercent}%`,
+      transform: `translate3d(${cssPx(dragOffset.value)}, 0, 0)`,
       transition: settling.value ? pagerTransition.value : undefined,
     }
   })

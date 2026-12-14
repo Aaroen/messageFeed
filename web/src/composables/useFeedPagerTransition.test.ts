@@ -206,6 +206,20 @@ describe('useFeedPagerTransition gesture interruption', () => {
   })
 })
 
+describe('useFeedPagerTransition track style', () => {
+  it('pads the parked track with margin and no transform', () => {
+    for (const [key, marginLeft] of [
+      ['subscriptions', '0%'],
+      ['recommendations', '-100%'],
+      ['agent', '-200%'],
+    ] as const) {
+      const style = createPager(key).trackStyle.value
+      expect('transform' in style ? style.transform : undefined).toBeUndefined()
+      expect(style.marginLeft).toBe(marginLeft)
+    }
+  })
+})
+
 describe('useFeedPagerTransition settle duration', () => {
   it('clamps the computed duration between 130ms and 220ms', () => {
     expect(resolveSwipeSettleDuration(0, 0)).toBe(130)

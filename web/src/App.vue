@@ -10,6 +10,7 @@ const AppReaderStackOutlet = defineAsyncComponent(() => import('@/components/App
 import BackendMaintenanceBanner from '@/components/BackendMaintenanceBanner.vue'
 import LiquidGlassDefs from '@/components/LiquidGlassDefs.vue'
 import { useAgentTopBarBridge } from '@/composables/useAgentTopBarBridge'
+import { useLayoutChromeStore } from '@/stores/layoutChrome'
 import { createShellHeadroom } from '@/composables/useShellHeadroom'
 import {
   asMobileFeedTabKey,
@@ -1375,10 +1376,8 @@ const mainOutletRuntime = useAppMainOutletRuntime({
     openSourceReader,
   },
 })
-const {
-  setAgentHeaderHidden,
-  triggerAgentToggleSessions,
-} = useAgentTopBarBridge()
+const { triggerAgentToggleSessions } = useAgentTopBarBridge()
+const layoutChrome = useLayoutChromeStore()
 // 依据已落地的路由判定助理页，横滑过程中不切换主导航布局的类名
 const agentRouteActive = computed(() => activeTopTabKey.value === 'agent')
 
@@ -1405,33 +1404,14 @@ function handleTopTabNavigate(path: string) {
 }
 
 let mobileHeadroomLastY = 0
-let feedHeadroomHidden = false
-let mobileAgentHeadroomHidden = false
 let mobileScrollRaf = 0
 
 function setFeedHeaderHidden(hidden: boolean) {
-  if (feedHeadroomHidden === hidden && typeof document !== 'undefined') {
-    if (document.documentElement.classList.contains('feed-header-hidden') === hidden) {
-      return
-    }
-  }
-  feedHeadroomHidden = hidden
-  if (typeof document !== 'undefined') {
-    document.documentElement.classList.toggle('feed-header-hidden', hidden)
-  }
+  layoutChrome.setFeedHeaderHidden(hidden)
 }
 
 function setMobileAgentHeaderHidden(hidden: boolean) {
-  if (mobileAgentHeadroomHidden === hidden && typeof document !== 'undefined') {
-    if (document.documentElement.classList.contains('agent-header-hidden') === hidden) {
-      return
-    }
-  }
-  mobileAgentHeadroomHidden = hidden
-  if (typeof document !== 'undefined') {
-    document.documentElement.classList.toggle('agent-header-hidden', hidden)
-  }
-  setAgentHeaderHidden(hidden)
+  layoutChrome.setAgentHeaderHidden(hidden)
 }
 
 function resetMobileHeadroomBaseline() {

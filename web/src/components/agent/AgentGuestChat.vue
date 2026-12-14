@@ -11,12 +11,13 @@ import AgentComposer from '@/components/agent/AgentComposer.vue'
 import AgentWorkspaceShell from '@/components/agent/AgentWorkspaceShell.vue'
 import FluidLoader from '@/components/FluidLoader.vue'
 import AgentTurnTelemetryWhisper from '@/components/agent/AgentTurnTelemetryWhisper.vue'
+import { useLayoutChromeStore } from '@/stores/layoutChrome'
 import { useAgentScroll } from '@/composables/useAgentScroll'
-import { setAgentHeaderHidden } from '@/composables/useAgentTopBarBridge'
 import { createShellHeadroom } from '@/composables/useShellHeadroom'
 import { endMobileTabSwitchSoon, isMobileDocumentScrollViewport, isMobileTabSwitching, registerAgentScrollSaveHook, saveMobileAgentParkedScroll } from '@/composables/useMobileTabScroll'
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
+const layoutChrome = useLayoutChromeStore()
 
 const models = ref<AgentModel[]>([])
 const selectedKey = ref('')
@@ -54,8 +55,7 @@ const keyboardOpen = ref(false)
 let keyboardFrame = 0
 function setDesktopGuestHeaderHidden(hidden: boolean) {
   if (isMobileDocumentScrollViewport()) return
-  document.documentElement.classList.toggle('agent-header-hidden', hidden)
-  setAgentHeaderHidden(hidden)
+  layoutChrome.setAgentHeaderHidden(hidden)
 }
 const guestHeadroom = createShellHeadroom({
   onChange: (hidden) => setDesktopGuestHeaderHidden(hidden),

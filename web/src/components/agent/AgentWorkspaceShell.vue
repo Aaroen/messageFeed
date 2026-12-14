@@ -111,7 +111,6 @@ defineExpose({ closePanels })
   <section class="assistant-shell" :class="{ 'has-sessions': leftDocked && sessionsOpen }" aria-label="助理工作区">
     <section class="assistant-shell-conversation" aria-label="当前对话">
       <slot />
-      <div class="assistant-bottom-progressive-blur" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
     </section>
 
     <dialog ref="sessionsDialog" class="assistant-shell-dialog from-left" aria-label="会话列表" @click="dismissOutside" @close="drawer = drawer === 'sessions' ? null : drawer" />
@@ -154,12 +153,6 @@ defineExpose({ closePanels })
 .assistant-shell { --assistant-left: 0px; --assistant-right: 0px; --assistant-panel-motion: 190ms cubic-bezier(.2, .75, .25, 1); position: relative; isolation: isolate; display: grid; grid-template-columns: var(--assistant-left) minmax(0, 1fr) var(--assistant-right); flex: 1; min-height: 0; height: 100%; overflow: clip; background: var(--mf-surface); color: var(--mf-text); font: 14px/1.5 var(--mf-font-family); }
 .has-sessions { --assistant-left: 248px; }
 .assistant-shell-conversation { position: relative; display: flex; flex-direction: column; grid-column: 2; min-width: 0; min-height: 0; container-type: inline-size; }
-.assistant-bottom-progressive-blur { position: absolute; right: 0; bottom: 0; left: 0; z-index: 20; height: 96px; pointer-events: none; background: linear-gradient(to top, color-mix(in oklab, var(--mf-page) 46%, transparent) 0%, transparent 100%); }
-.assistant-bottom-progressive-blur span { position: absolute; inset: 0; }
-.assistant-bottom-progressive-blur span:nth-child(1) { -webkit-backdrop-filter: blur(2px) saturate(140%); backdrop-filter: blur(2px) saturate(140%); -webkit-mask-image: linear-gradient(to top, #000 0%, #000 45%, transparent 100%); mask-image: linear-gradient(to top, #000 0%, #000 45%, transparent 100%); }
-.assistant-bottom-progressive-blur span:nth-child(2) { -webkit-backdrop-filter: blur(6px) saturate(160%); backdrop-filter: blur(6px) saturate(160%); -webkit-mask-image: linear-gradient(to top, #000 0%, #000 32%, transparent 78%); mask-image: linear-gradient(to top, #000 0%, #000 32%, transparent 78%); }
-.assistant-bottom-progressive-blur span:nth-child(3) { -webkit-backdrop-filter: blur(12px) saturate(180%); backdrop-filter: blur(12px) saturate(180%); -webkit-mask-image: linear-gradient(to top, #000 0%, #000 18%, transparent 56%); mask-image: linear-gradient(to top, #000 0%, #000 18%, transparent 56%); }
-.assistant-bottom-progressive-blur span:nth-child(4) { -webkit-backdrop-filter: blur(20px) saturate(200%); backdrop-filter: blur(20px) saturate(200%); -webkit-mask-image: linear-gradient(to top, #000 0%, #000 6%, transparent 34%); mask-image: linear-gradient(to top, #000 0%, #000 6%, transparent 34%); }
 .assistant-shell-button, .assistant-shell-session, .assistant-shell-new-session { padding: 0; border: 0; background: transparent; color: var(--mf-text-muted); font: inherit; cursor: pointer; }
 .assistant-shell-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; min-width: 34px; min-height: 34px; border-radius: 6px; }
 .assistant-shell-button svg { width: 17px; height: 17px; }
@@ -213,34 +206,6 @@ defineExpose({ closePanels })
     container-type: normal;
   }
 
-  /* .feed-track 带 transform，fixed 会退化到轨道坐标系，因此底部渐隐改用 sticky；容器零高度，不占布局高度也不推高输入框 */
-  .assistant-bottom-progressive-blur {
-    position: sticky;
-    right: auto;
-    bottom: var(--agent-keyboard-offset, 0px);
-    left: auto;
-    z-index: 20;
-    width: 100%;
-    height: 0;
-    background: none;
-  }
-
-  .assistant-bottom-progressive-blur::before {
-    content: '';
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    height: calc(env(safe-area-inset-bottom, 0px) + 104px);
-    background: linear-gradient(to top, color-mix(in oklab, var(--mf-page) 46%, transparent) 0%, transparent 100%);
-    pointer-events: none;
-  }
-
-  .assistant-bottom-progressive-blur span {
-    top: auto;
-    bottom: 0;
-    height: calc(env(safe-area-inset-bottom, 0px) + 104px);
-  }
   .assistant-shell-dialog > .assistant-shell-sidebar { width: 50vw; min-width: 184px; max-width: 50vw; }
   .assistant-shell-dialog .assistant-shell-sidebar-header { gap: 8px; padding-inline: 12px; }
   .assistant-shell-dialog .assistant-shell-new-session { gap: 6px; margin-inline: 8px; padding-inline: 8px; }

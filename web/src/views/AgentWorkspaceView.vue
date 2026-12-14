@@ -20,8 +20,8 @@ import AgentLoadingState from '@/components/agent/AgentLoadingState.vue'
 import FluidLoader from '@/components/FluidLoader.vue'
 import AgentStatusIndicator from '@/components/agent/AgentStatusIndicator.vue'
 import { useAssistantStore } from '@/stores/assistant'
+import { useLayoutChromeStore } from '@/stores/layoutChrome'
 import { useAgentScroll } from '@/composables/useAgentScroll'
-import { setAgentHeaderHidden } from '@/composables/useAgentTopBarBridge'
 import { createShellHeadroom } from '@/composables/useShellHeadroom'
 import { endMobileTabSwitchSoon, isMobileDocumentScrollViewport, isMobileTabSwitching, registerAgentScrollSaveHook } from '@/composables/useMobileTabScroll'
 import { AGENT_IMAGE_ACCEPT, MAX_AGENT_IMAGES, collectImageFiles, prepareAgentImage, type AgentImageDraft } from '@/utils/imageAttach'
@@ -29,6 +29,7 @@ import { assistantErrorMessage, extractApprovalTokens, isReasoningStreamItem, st
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 const store = useAssistantStore()
+const layoutChrome = useLayoutChromeStore()
 const authenticated = ref(false)
 const authLoaded = ref(false)
 const route = useRoute()
@@ -47,8 +48,7 @@ let keyboardFrame = 0
 function setDesktopAgentHeaderHidden(hidden: boolean) {
   // 移动端文档滚动模式下顶栏隐藏只由 App.vue 的窗口滚动监听控制，避免两个来源互相抢状态
   if (isMobileDocumentScrollViewport()) return
-  document.documentElement.classList.toggle('agent-header-hidden', hidden)
-  setAgentHeaderHidden(hidden)
+  layoutChrome.setAgentHeaderHidden(hidden)
 }
 
 const agentHeadroom = createShellHeadroom({
