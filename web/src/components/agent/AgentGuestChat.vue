@@ -8,8 +8,7 @@ import AgentMarkdown from '@/components/agent/AgentMarkdown.vue'
 import AgentModelSelect from '@/components/agent/AgentModelSelect.vue'
 import AgentReasoningStream from '@/components/agent/AgentReasoningStream.vue'
 import AgentComposer from '@/components/agent/AgentComposer.vue'
-import AgentWorkspaceShell from '@/components/agent/AgentWorkspaceShell.vue'
-import FluidLoader from '@/components/FluidLoader.vue'
+import AgentChatCanvas from '@/components/agent/AgentChatCanvas.vue'
 import AgentTurnTelemetryWhisper from '@/components/agent/AgentTurnTelemetryWhisper.vue'
 import { useLayoutChromeStore } from '@/stores/layoutChrome'
 import { useAgentScroll } from '@/composables/useAgentScroll'
@@ -245,28 +244,33 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AgentWorkspaceShell :sessions="conversations" :active-i-d="conversationID" :session-busy="sending || loading" @select-session="selectConversation">
+  <AgentChatCanvas
+    :sessions="conversations"
+    :active-i-d="conversationID"
+    :session-busy="sending || loading"
+    :loading="loading && !messages.length"
+    :empty="!messages.length"
+    :welcome-hint="models.length ? '助理随时都在' : '游客模型暂未开放'"
+    :show-jump-button="!followBottom"
+    :keyboard-open="keyboardOpen"
+    @select-session="selectConversation"
+    @scroll="handleGuestScroll"
+    @scroll-area-change="scrollArea = $event"
+    @jump-latest="scrollBottom(true)"
+  >
     <template #sessions-footer><router-link :to="{ name: 'login', query: { redirect: '/agent' } }"><User aria-hidden="true" />登录</router-link></template>
-    <div ref="scrollArea" class="guest-messages" aria-label="对话消息" @scroll.passive="handleGuestScroll">
-      <div class="guest-reading-column">
-      <div v-if="loading && !messages.length" class="guest-welcome"><FluidLoader :size="88" /></div>
-      <div v-else-if="!messages.length" class="guest-welcome">
-        <div class="guest-welcome-content">
-          <FluidLoader :size="88" />
-          <p class="guest-welcome-hint">{{ models.length ? '助理随时都在' : '游客模型暂未开放' }}</p>
-          <router-link v-if="!models.length" :to="{ name: 'login', query: { redirect: '/agent' } }">登录使用助理</router-link>
-          <small v-if="history">同一公网 IP 的历史记录保留 {{ history.retention_days }} 天。每个 IP 每日最多 {{ history.client_daily_limit }} 次，全部游客每日合计最多 {{ history.total_daily_limit }} 次。</small>
-        </div>
-      </div>
+    <template #welcome-extra>
+      <router-link v-if="!models.length" class="guest-login-link" :to="{ name: 'login', query: { redirect: '/agent' } }">登录使用助理</router-link>
+      <small v-if="history" class="guest-welcome-note">同一公网 IP 的历史记录保留 {{ history.retention_days }} 天。每个 IP 每日最多 {{ history.client_daily_limit }} 次，全部游客每日合计最多 {{ history.total_daily_limit }} 次。</small>
+    </template>
       <article v-for="(message, index) in messages" :key="message.id" :class="['guest-message', message.role]">
         <p v-if="message.role === 'user'">{{ message.content }}</p>
         <template v-else><div class="guest-answer-heading"><span class="guest-answer-mark"><LayoutGrid aria-hidden="true" /></span><strong>助理</strong><small>{{ message.model }}</small></div><AgentReasoningStream v-if="message.reasoning" :content="message.reasoning" :active="sending && index === messages.length - 1 && !message.content" /><p v-if="sending && index === messages.length - 1 && message.statusText && message.content" class="guest-status-note">{{ message.statusText }}</p><AgentMarkdown v-if="message.content" :content="message.content" :streaming="sending && index === messages.length - 1" /><p v-else>{{ sending && index === messages.length - 1 ? (message.statusText || '正在生成…') : '本次未完成回答' }}</p><small v-if="message.failed" class="guest-error">回答未完成</small><AgentTurnTelemetryWhisper v-if="(!sending || index < messages.length - 1) && message.usageSummary" :summary="message.usageSummary" /><div v-if="!sending || index < messages.length - 1" class="guest-answer-footer"><button v-if="message.content" type="button" class="guest-footer-btn" @click="copyMessage(message)"><Copy aria-hidden="true" /><span>{{ copiedID === message.id ? '已复制' : '复制' }}</span></button><button type="button" class="guest-footer-btn" @click="regenerateAt(index)"><RotateCcw aria-hidden="true" /><span>重新生成</span></button></div></template>
       </article>
-      </div>
-    </div>
-    <div class="guest-composer" :class="{ 'is-keyboard-open': keyboardOpen }">
+    <template #composer-before>
       <p v-if="error" class="guest-error" role="alert">{{ error }}</p>
-      <button v-if="!followBottom" class="guest-jump" type="button" @click="scrollBottom(true)">查看最新消息</button>
+    </template>
+    <template #composer>
       <AgentComposer v-if="models.length" v-model="draft" class="guest-composer-inner" label="发送给游客助理的消息" :expand="modelPickerOpen" :disabled="sending" @submit="send">
         <AgentModelSelect v-model="selectedKey" v-model:open="modelPickerOpen" v-model:effort="reasoningEffort" :models="models" :disabled="sending" guest />
         <template #send>
@@ -274,22 +278,15 @@ onBeforeUnmount(() => {
           <button v-else class="guest-send-button" type="submit" aria-label="发送游客消息" :disabled="!draft.trim() || !selectedModel"><ArrowUp /></button>
         </template>
       </AgentComposer>
-    </div>
-  </AgentWorkspaceShell>
+    </template>
+  </AgentChatCanvas>
 </template>
 
 <style scoped>
 .guest-answer-heading small { color: var(--mf-text-muted); font-size: 12px; }
-.guest-jump { position: absolute; top: -42px; left: 50%; transform: translateX(-50%); border: 1px solid color-mix(in oklab, #fff 74%, var(--mf-border-strong, var(--mf-border))); background: color-mix(in oklab, var(--mf-surface) 60%, transparent); -webkit-backdrop-filter: blur(24px) saturate(210%); backdrop-filter: blur(24px) saturate(210%); box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 90%), inset 0 -1px 0 rgb(255 255 255 / 26%), 0 8px 24px rgb(0 0 0 / 14%), 0 2px 6px rgb(0 0 0 / 8%); padding: 6px 14px; border-radius: 20px; font-size: 12px; color: var(--mf-text); cursor: pointer; }
 .guest-send-button { flex: none; display: grid; place-items: center; width: 35px; height: 35px; border: 0; border-radius: 50%; background: var(--mf-text); color: var(--mf-surface); cursor: pointer; font-size: 17px; }
 .guest-send-button:disabled { opacity: .28; cursor: default; }
 .guest-send-button.stop { background: var(--mf-surface-muted, #eef0f3); color: var(--mf-text); border: 1px solid var(--mf-border); }
-.guest-messages { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: calc(var(--feed-header-height, 56px) + 14px) 28px 124px; }
-.guest-reading-column { width: min(100%, 712px); margin: 0 auto; padding: 0; }
-.guest-welcome { display: grid; place-items: center; align-content: center; text-align: center; min-height: min(55svh, 360px); gap: 12px; }
-.guest-welcome-content { display: flex; flex-direction: column; align-items: center; gap: 14px; transform: translateY(-20px); }
-.guest-welcome-hint { margin: 0; font-size: 14px; font-weight: 500; letter-spacing: 0.04em; color: var(--mf-text-muted); text-align: center; }
-.guest-welcome small { max-width: 46ch; color: var(--mf-text-muted); margin: 0; font-size: 12px; line-height: 1.8; }
 .guest-message { margin-bottom: 30px; font-size: 14px; line-height: 1.8; }
 .guest-message.user { display: flex; justify-content: flex-end; margin-bottom: 26px; }
 .guest-message.assistant + .guest-message.user { padding-top: 25px; }
@@ -297,19 +294,12 @@ onBeforeUnmount(() => {
 .guest-answer-heading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; font-size: 14px; }
 .guest-answer-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); color: var(--mf-primary-strong); }
 .guest-answer-heading small { overflow-wrap: anywhere; }
-.guest-composer { position: absolute; left: 0; right: 0; bottom: 18px; z-index: 25; width: min(100%, 748px); margin: 0 auto; padding: 8px 28px; border: 0; background: transparent; pointer-events: none; }
-.guest-composer > * { pointer-events: auto; }
 .guest-composer-inner { width: 100%; }
-.guest-welcome a { color: var(--mf-primary-strong); font-weight: 600; }
-@container (max-width: 630px) { .guest-reading-column { padding-inline: 0; } .guest-composer { padding-inline: 14px; } }
+.guest-welcome-note { max-width: 46ch; color: var(--mf-text-muted); margin: 0; font-size: 12px; line-height: 1.8; }
+.guest-login-link { color: var(--mf-primary-strong); font-weight: 600; }
 @media (max-width: 799px) {
-  /* 游客页与登录态一致走主文档滚动 */
-  .guest-messages { display: flex; flex-direction: column; flex: 1 0 auto; height: auto; min-height: 0; overflow: visible; overscroll-behavior: auto; padding: calc(var(--feed-header-height, 56px) + 22px) 12px calc(124px + env(safe-area-inset-bottom, 0px)); }
-  .guest-reading-column { width: min(100%, 712px); }
   .guest-message.user { margin-bottom: 20px; }
   .guest-message.user p { max-width: 94%; padding: 9px 13px; }
-  .guest-composer { position: sticky; right: auto; bottom: calc(max(14px, env(safe-area-inset-bottom, 0px) + 10px) + var(--agent-keyboard-offset, 0px)); left: auto; z-index: 25; width: auto; margin: 0; padding: 6px 8px 0; background: transparent !important; pointer-events: none; }
-  .guest-composer.is-keyboard-open { bottom: calc(6px + var(--agent-keyboard-offset, 0px)); padding-bottom: 6px; }
 }
 @media (max-width: 799px), (pointer: coarse) { .guest-send-button { width: 30px; height: 30px; min-width: 30px; min-height: 30px; } }
 .guest-answer-footer { display: flex; align-items: center; gap: 8px; margin-top: 12px; }

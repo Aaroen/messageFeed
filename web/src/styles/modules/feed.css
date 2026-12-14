@@ -522,6 +522,7 @@ body[data-theme='dark'] .feed-tabs {
   }
 
   /* 停放时只位移消息列表，输入框继续 sticky 贴底，落地后零跳动 */
+  .app-main--feed .feed-pane--agent[aria-hidden='true']:not(.feed-pane--layout-active) .agent-chat-messages,
   .app-main--feed .feed-pane--agent[aria-hidden='true']:not(.feed-pane--layout-active) .assistant-message-list,
   .app-main--feed .feed-pane--agent[aria-hidden='true']:not(.feed-pane--layout-active) .guest-messages {
     transform: translateY(calc(-1 * var(--parked-scroll-y, 0px)));

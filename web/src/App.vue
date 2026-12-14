@@ -10,17 +10,10 @@ const AppReaderStackOutlet = defineAsyncComponent(() => import('@/components/App
 import BackendMaintenanceBanner from '@/components/BackendMaintenanceBanner.vue'
 import LiquidGlassDefs from '@/components/LiquidGlassDefs.vue'
 import { useAgentTopBarBridge } from '@/composables/useAgentTopBarBridge'
-import { useLayoutChromeStore } from '@/stores/layoutChrome'
-import { createShellHeadroom } from '@/composables/useShellHeadroom'
+import { useAppHeadroomRuntime } from '@/composables/useAppHeadroomRuntime'
 import {
   asMobileFeedTabKey,
-  beginMobileTabSwitch,
-  captureActiveAgentScroll,
-  endMobileTabSwitchSoon,
-  getMobileFeedTabScroll,
   isMobileDocumentScrollViewport,
-  isMobileTabSwitching,
-  saveMobileAgentParkedScroll,
   saveMobileFeedTabScroll,
   scrollWindowInstant,
 } from '@/composables/useMobileTabScroll'
@@ -1129,50 +1122,6 @@ const feedChromeScrollRuntime = useAppFeedChromeScrollRuntime({
 const handleFeedTopPullStart = feedChromeScrollRuntime.handleFeedTopPullStart
 const handleFeedTopPullMove = feedChromeScrollRuntime.handleFeedTopPullMove
 const handleFeedTopPullEnd = feedChromeScrollRuntime.handleFeedTopPullEnd
-const paneScrollPositions: Record<'subscriptions' | 'recommendations', number> = {
-  subscriptions: 0,
-  recommendations: 0,
-}
-
-const feedHeadroom = createShellHeadroom({
-  onChange: (hidden) => setFeedHeaderHidden(hidden),
-})
-
-// 助理页移动端与信息流共用同一套 headroom 阈值与最小可见时长
-const mobileAgentHeadroom = createShellHeadroom({
-  onChange: (hidden) => setMobileAgentHeaderHidden(hidden),
-})
-
-function resetDesktopFeedHeadroom() {
-  if (isMobileDocumentScrollViewport() && !agentRouteActive.value) {
-    feedHeadroom.reset(typeof window !== 'undefined' ? window.scrollY : 0)
-    return
-  }
-  const activeTab = route.name === 'subscriptions' ? 'subscriptions' : route.name === 'recommendations' ? 'recommendations' : null
-  feedHeadroom.reset(activeTab ? paneScrollPositions[activeTab] : 0)
-}
-
-function handlePaneScrollEvent(event: Event) {
-  const detail = (event as CustomEvent<{ tab?: 'subscriptions' | 'recommendations'; scrollTop?: number }>).detail
-  if (!detail?.tab || typeof detail.scrollTop !== 'number') return
-  paneScrollPositions[detail.tab] = detail.scrollTop
-  if (isMobileDocumentScrollViewport()) return
-  if (
-    !isFeedRoute.value ||
-    agentRouteActive.value ||
-    detailReaderOpen.value ||
-    sourceReaderOpen.value ||
-    route.name !== detail.tab
-  ) {
-    return
-  }
-  syncFeedScrollTop(detail.scrollTop)
-  if (feedPullActive.value) {
-    feedHeadroom.reset(detail.scrollTop)
-    return
-  }
-  feedHeadroom.onScroll(detail.scrollTop)
-}
 
 function handleFeedContentScroll(event: Event) {
   if (isFeedRoute.value && !detailReaderOpen.value && !sourceReaderOpen.value) {
@@ -1307,6 +1256,23 @@ const handlePageTouchStart = pagePullInteractions.handlePageTouchStart
 const handlePageTouchMove = pagePullInteractions.handlePageTouchMove
 const handlePageTouchEnd = pagePullInteractions.handlePageTouchEnd
 const handlePageTouchCancel = pagePullInteractions.handlePageTouchCancel
+// 依据已落地的路由判定助理页，横滑过程中不切换主导航布局的类名
+const agentRouteActive = computed(() => activeTopTabKey.value === 'agent')
+const { triggerAgentToggleSessions } = useAgentTopBarBridge()
+
+const { handleTopTabNavigate } = useAppHeadroomRuntime({
+  route,
+  router,
+  windowWidth,
+  isFeedRoute,
+  agentRouteActive,
+  detailReaderOpen,
+  sourceReaderOpen,
+  feedPullActive,
+  syncFeedScrollTop,
+  navigateTo,
+})
+
 const mainOutletRuntime = useAppMainOutletRuntime({
   topChrome: {
     phase: topChromePhase,
@@ -1375,184 +1341,6 @@ const mainOutletRuntime = useAppMainOutletRuntime({
     handlePageTouchCancel,
     openSourceReader,
   },
-})
-const { triggerAgentToggleSessions } = useAgentTopBarBridge()
-const layoutChrome = useLayoutChromeStore()
-// 依据已落地的路由判定助理页，横滑过程中不切换主导航布局的类名
-const agentRouteActive = computed(() => activeTopTabKey.value === 'agent')
-
-function handleTopTabNavigate(path: string) {
-  if (
-    route.path === path &&
-    (path === '/subscriptions' || path === '/recommendations') &&
-    !detailReaderOpen.value &&
-    !sourceReaderOpen.value
-  ) {
-    const activeTab = asMobileFeedTabKey(route.name)
-    if (activeTab) {
-      saveMobileFeedTabScroll(activeTab, 0)
-    }
-    feedHeadroom.reset(0)
-    setFeedHeaderHidden(false)
-    if (typeof window !== 'undefined') {
-      const tab = path === '/subscriptions' ? 'subscriptions' : 'recommendations'
-      window.dispatchEvent(new CustomEvent('mf:scroll-pane-top', { detail: { tab } }))
-    }
-    return
-  }
-  navigateTo(path)
-}
-
-let mobileHeadroomLastY = 0
-let mobileScrollRaf = 0
-
-function setFeedHeaderHidden(hidden: boolean) {
-  layoutChrome.setFeedHeaderHidden(hidden)
-}
-
-function setMobileAgentHeaderHidden(hidden: boolean) {
-  layoutChrome.setAgentHeaderHidden(hidden)
-}
-
-function resetMobileHeadroomBaseline() {
-  mobileHeadroomLastY = typeof window !== 'undefined' ? window.scrollY : 0
-  mobileAgentHeadroom.reset(typeof window !== 'undefined' ? window.scrollY : 0)
-  resetDesktopFeedHeadroom()
-}
-
-function flushMobileWindowScroll() {
-  mobileScrollRaf = 0
-  const mobileActive =
-    windowWidth.value < 800 &&
-    isFeedRoute.value &&
-    !detailReaderOpen.value &&
-    !sourceReaderOpen.value
-  if (!mobileActive) {
-    setFeedHeaderHidden(false)
-    setMobileAgentHeaderHidden(false)
-    return
-  }
-  if (isMobileTabSwitching()) {
-    resetMobileHeadroomBaseline()
-    return
-  }
-
-  const y = window.scrollY
-  const isAgent = route.name === 'agent'
-
-  if (!isAgent) {
-    if (mobileAgentHeadroom.isHidden()) {
-      mobileAgentHeadroom.reset(y)
-    } else {
-      setMobileAgentHeaderHidden(false)
-    }
-    const activeTab = asMobileFeedTabKey(route.name)
-    if (activeTab) {
-      saveMobileFeedTabScroll(activeTab, y)
-    }
-    syncFeedScrollTop(y)
-    if (feedPullActive.value) {
-      feedHeadroom.reset(y)
-      return
-    }
-    feedHeadroom.onScroll(y)
-    return
-  }
-
-  setFeedHeaderHidden(false)
-  saveMobileAgentParkedScroll(y)
-  mobileAgentHeadroom.onScroll(y)
-}
-
-function handleMobileWindowScroll() {
-  if (mobileScrollRaf || typeof window === 'undefined') {
-    return
-  }
-  mobileScrollRaf = window.requestAnimationFrame(flushMobileWindowScroll)
-}
-
-const removeMobileScrollBeforeEach = router.beforeEach((to, from) => {
-  if (!isMobileDocumentScrollViewport() || to.name === from.name) {
-    return
-  }
-  const fromFeedTab = asMobileFeedTabKey(from.name)
-  const toFeedTab = asMobileFeedTabKey(to.name)
-  if (fromFeedTab && !detailReaderOpen.value && !sourceReaderOpen.value) {
-    saveMobileFeedTabScroll(fromFeedTab, window.scrollY)
-  } else if (from.name === 'agent') {
-    captureActiveAgentScroll()
-  }
-  if (fromFeedTab || from.name === 'agent' || toFeedTab || to.name === 'agent') {
-    beginMobileTabSwitch()
-  }
-})
-
-watch(
-  () => route.name,
-  (nextName) => {
-    setFeedHeaderHidden(false)
-    setMobileAgentHeaderHidden(false)
-    resetMobileHeadroomBaseline()
-    const nextFeedTab = asMobileFeedTabKey(nextName)
-    if (!isMobileDocumentScrollViewport()) {
-      if (nextFeedTab && !detailReaderOpen.value && !sourceReaderOpen.value) {
-        syncFeedScrollTop(paneScrollPositions[nextFeedTab])
-      }
-      endMobileTabSwitchSoon()
-      return
-    }
-    if (nextFeedTab && !detailReaderOpen.value && !sourceReaderOpen.value) {
-      void nextTick(() => {
-        const targetY = getMobileFeedTabScroll(nextFeedTab)
-        scrollWindowInstant(targetY)
-        resetMobileHeadroomBaseline()
-        syncFeedScrollTop(typeof window !== 'undefined' ? window.scrollY : targetY)
-      })
-      return
-    }
-    if (nextName !== 'agent') {
-      endMobileTabSwitchSoon()
-    }
-  },
-)
-
-watch(
-  () => [windowWidth.value < 800, detailReaderOpen.value, sourceReaderOpen.value],
-  () => {
-    resetMobileHeadroomBaseline()
-    setFeedHeaderHidden(false)
-    setMobileAgentHeaderHidden(false)
-  },
-)
-
-watch(feedPullActive, (pulling) => {
-  if (pulling) {
-    feedHeadroom.show()
-    setFeedHeaderHidden(false)
-  }
-})
-
-onMounted(() => {
-  if (typeof window !== 'undefined') {
-    resetMobileHeadroomBaseline()
-    window.addEventListener('scroll', handleMobileWindowScroll, { passive: true })
-    window.addEventListener('mf:pane-scroll', handlePaneScrollEvent as EventListener)
-  }
-})
-
-onBeforeUnmount(() => {
-  removeMobileScrollBeforeEach()
-  if (typeof window !== 'undefined') {
-    if (mobileScrollRaf) {
-      window.cancelAnimationFrame(mobileScrollRaf)
-      mobileScrollRaf = 0
-    }
-    window.removeEventListener('scroll', handleMobileWindowScroll)
-    window.removeEventListener('mf:pane-scroll', handlePaneScrollEvent as EventListener)
-  }
-  feedHeadroom.dispose()
-  setFeedHeaderHidden(false)
-  setMobileAgentHeaderHidden(false)
 })
 
 const mainOutletProps = mainOutletRuntime.props
