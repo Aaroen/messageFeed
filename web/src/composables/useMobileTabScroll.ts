@@ -13,7 +13,11 @@ export const mobileAgentParkedScroll = reactive({ y: 0 })
 
 let switching = false
 let switchingReleaseFrame = 0
+let switchingFallbackTimer: ReturnType<typeof setTimeout> | null = null
 let activeAgentSaveHook: (() => void) | null = null
+
+// 切换锁的安全兜底：首屏直接挂载助理页时没有任何 watch 会释放锁，超时后强制复位
+const switchingFallbackDelay = 450
 
 export function asMobileFeedTabKey(name: unknown): MobileFeedTabKey | null {
   return name === 'subscriptions' || name === 'recommendations' ? name : null
@@ -32,10 +36,16 @@ export function beginMobileTabSwitch(): void {
     window.cancelAnimationFrame(switchingReleaseFrame)
     switchingReleaseFrame = 0
   }
+  clearSwitchingFallback()
   switching = true
+  switchingFallbackTimer = setTimeout(() => {
+    switchingFallbackTimer = null
+    switching = false
+  }, switchingFallbackDelay)
 }
 
 export function endMobileTabSwitchSoon(): void {
+  clearSwitchingFallback()
   if (typeof window === 'undefined') {
     switching = false
     return
@@ -47,6 +57,13 @@ export function endMobileTabSwitchSoon(): void {
     switchingReleaseFrame = 0
     switching = false
   })
+}
+
+function clearSwitchingFallback(): void {
+  if (switchingFallbackTimer !== null) {
+    clearTimeout(switchingFallbackTimer)
+    switchingFallbackTimer = null
+  }
 }
 
 export function saveMobileFeedTabScroll(tab: MobileFeedTabKey, scrollTop?: number): void {
@@ -94,6 +111,7 @@ export function scrollWindowInstant(top: number): number {
 }
 
 export function resetMobileTabScrollStateForTests(): void {
+  clearSwitchingFallback()
   if (typeof window !== 'undefined' && switchingReleaseFrame !== 0) {
     window.cancelAnimationFrame(switchingReleaseFrame)
     switchingReleaseFrame = 0

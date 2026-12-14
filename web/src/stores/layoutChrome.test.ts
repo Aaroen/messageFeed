@@ -50,4 +50,30 @@ describe('layoutChrome store', () => {
     expect(document.documentElement.classList.contains('feed-header-hidden')).toBe(false)
     expect(document.documentElement.classList.contains('agent-header-hidden')).toBe(false)
   })
+
+  it('delivers pane scroll events to subscribers until they unsubscribe', () => {
+    const store = useLayoutChromeStore()
+    const listener = vi.fn()
+    const unsubscribe = store.onPaneScroll(listener)
+
+    store.emitPaneScroll('subscriptions', 128)
+    expect(listener).toHaveBeenCalledWith({ tab: 'subscriptions', scrollTop: 128 })
+
+    unsubscribe()
+    store.emitPaneScroll('recommendations', 64)
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  it('delivers scroll-to-top requests to subscribers until they unsubscribe', () => {
+    const store = useLayoutChromeStore()
+    const listener = vi.fn()
+    const unsubscribe = store.onScrollPaneTop(listener)
+
+    store.requestScrollPaneTop('recommendations')
+    expect(listener).toHaveBeenCalledWith('recommendations')
+
+    unsubscribe()
+    store.requestScrollPaneTop('subscriptions')
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
 })

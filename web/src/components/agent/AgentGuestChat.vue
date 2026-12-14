@@ -223,7 +223,11 @@ onMounted(async () => {
       saveMobileAgentParkedScroll()
     }
   })
-  if (props.active) attachKeyboardListeners()
+  if (props.active) {
+    attachKeyboardListeners()
+    // 首屏直接挂载助理 tab 时 watch 不会触发，需要主动恢复滚动并释放切换锁
+    void restoreActiveScroll()
+  }
   try {
     const [available, saved] = await Promise.all([listAssistantModels(true), getGuestHistory()])
     models.value = available

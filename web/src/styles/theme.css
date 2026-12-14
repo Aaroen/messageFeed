@@ -49,6 +49,7 @@
   --mf-z-nav-scrim: 180;
   --mf-z-nav-panel: 190;
   --mf-z-toast: 220;
+  --mf-z-maintenance: 240;
 }
 
 html[data-theme='dark'],

@@ -4,11 +4,12 @@ import { useRoute } from 'vue-router'
 
 import type { FeedItem } from '@/api/feed'
 import { isMobileDocumentScrollViewport, mobileAgentParkedScroll, mobileFeedTabScrollPositions } from '@/composables/useMobileTabScroll'
+import { useLayoutChromeStore, type LayoutPaneTab } from '@/stores/layoutChrome'
 import AgentPlanView from '@/views/AgentPlanView.vue'
 import AgentWorkspaceView from '@/views/AgentWorkspaceView.vue'
 import SubscriptionFeedView from '@/views/SubscriptionFeedView.vue'
 
-type FeedSourceKind = 'subscriptions' | 'recommendations'
+type FeedSourceKind = LayoutPaneTab
 
 const props = withDefaults(
   defineProps<{
@@ -49,6 +50,8 @@ const emit = defineEmits<{
   (event: 'top-pull-end', shouldRefresh: boolean): void
   (event: 'open-item', item: FeedItem, sourceKind: FeedSourceKind, originRect?: DOMRect): void
 }>()
+
+const layoutChrome = useLayoutChromeStore()
 
 const readerClosed = computed(() => !props.detailReaderOpen && !props.sourceReaderOpen)
 const route = useRoute()
@@ -103,11 +106,10 @@ function handlePaneScroll(tab: FeedSourceKind, event: Event) {
   } else {
     recommendationsScrollTop.value = y
   }
-  window.dispatchEvent(new CustomEvent('mf:pane-scroll', { detail: { tab, scrollTop: y } }))
+  layoutChrome.emitPaneScroll(tab, y)
 }
 
-function handleScrollPaneToTopEvent(event: Event) {
-  const tab = (event as CustomEvent<{ tab?: string }>).detail?.tab
+function handleScrollPaneToTop(tab: LayoutPaneTab) {
   if (isMobileDocumentScrollViewport()) {
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
@@ -116,12 +118,10 @@ function handleScrollPaneToTopEvent(event: Event) {
   pane?.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-onMounted(() => {
-  window.addEventListener('mf:scroll-pane-top', handleScrollPaneToTopEvent as EventListener)
-})
+const stopScrollPaneTop = layoutChrome.onScrollPaneTop(handleScrollPaneToTop)
 
 onBeforeUnmount(() => {
-  window.removeEventListener('mf:scroll-pane-top', handleScrollPaneToTopEvent as EventListener)
+  stopScrollPaneTop()
 })
 
 function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?: DOMRect) {

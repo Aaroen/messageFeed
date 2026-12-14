@@ -14,7 +14,7 @@ import {
   saveMobileFeedTabScroll,
   scrollWindowInstant,
 } from '@/composables/useMobileTabScroll'
-import { useLayoutChromeStore } from '@/stores/layoutChrome'
+import { useLayoutChromeStore, type LayoutPaneTab, type PaneScrollDetail } from '@/stores/layoutChrome'
 
 export type UseAppHeadroomRuntimeOptions = {
   route: RouteLocationNormalizedLoaded
@@ -31,7 +31,7 @@ export type UseAppHeadroomRuntimeOptions = {
 
 export function useAppHeadroomRuntime(options: UseAppHeadroomRuntimeOptions) {
   const layoutChrome = useLayoutChromeStore()
-  const paneScrollPositions: Record<'subscriptions' | 'recommendations', number> = {
+  const paneScrollPositions: Record<LayoutPaneTab, number> = {
     subscriptions: 0,
     recommendations: 0,
   }
@@ -65,9 +65,7 @@ export function useAppHeadroomRuntime(options: UseAppHeadroomRuntimeOptions) {
     resetDesktopFeedHeadroom()
   }
 
-  function handlePaneScrollEvent(event: Event) {
-    const detail = (event as CustomEvent<{ tab?: 'subscriptions' | 'recommendations'; scrollTop?: number }>).detail
-    if (!detail?.tab || typeof detail.scrollTop !== 'number') return
+  function handlePaneScroll(detail: PaneScrollDetail) {
     paneScrollPositions[detail.tab] = detail.scrollTop
     if (isMobileDocumentScrollViewport()) return
     if (
@@ -100,10 +98,7 @@ export function useAppHeadroomRuntime(options: UseAppHeadroomRuntimeOptions) {
       }
       feedHeadroom.reset(0)
       layoutChrome.setFeedHeaderHidden(false)
-      if (typeof window !== 'undefined') {
-        const tab = path === '/subscriptions' ? 'subscriptions' : 'recommendations'
-        window.dispatchEvent(new CustomEvent('mf:scroll-pane-top', { detail: { tab } }))
-      }
+      layoutChrome.requestScrollPaneTop(path === '/subscriptions' ? 'subscriptions' : 'recommendations')
       return
     }
     options.navigateTo(path)
@@ -218,23 +213,24 @@ export function useAppHeadroomRuntime(options: UseAppHeadroomRuntimeOptions) {
     }
   })
 
+  const stopPaneScroll = layoutChrome.onPaneScroll(handlePaneScroll)
+
   onMounted(() => {
     if (typeof window !== 'undefined') {
       resetMobileHeadroomBaseline()
       window.addEventListener('scroll', handleMobileWindowScroll, { passive: true })
-      window.addEventListener('mf:pane-scroll', handlePaneScrollEvent as EventListener)
     }
   })
 
   onBeforeUnmount(() => {
     removeMobileScrollBeforeEach()
+    stopPaneScroll()
     if (typeof window !== 'undefined') {
       if (mobileScrollRaf) {
         window.cancelAnimationFrame(mobileScrollRaf)
         mobileScrollRaf = 0
       }
       window.removeEventListener('scroll', handleMobileWindowScroll)
-      window.removeEventListener('mf:pane-scroll', handlePaneScrollEvent as EventListener)
     }
     feedHeadroom.dispose()
     mobileAgentHeadroom.dispose()

@@ -194,8 +194,7 @@ defineExpose({ closePanels })
   .assistant-shell {
     height: auto;
     min-height: var(--mf-viewport-height);
-    overflow-x: clip;
-    overflow-y: visible;
+    overflow: visible;
   }
 
   .assistant-shell-conversation {

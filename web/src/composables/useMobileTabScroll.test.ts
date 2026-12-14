@@ -41,6 +41,16 @@ describe('useMobileTabScroll', () => {
     expect(getMobileFeedTabScroll('recommendations')).toBe(1020)
   })
 
+  it('releases the tab switch lock after the fallback timeout without an explicit end', () => {
+    vi.useFakeTimers()
+    beginMobileTabSwitch()
+    expect(isMobileTabSwitching()).toBe(true)
+
+    vi.advanceTimersByTime(450)
+    expect(isMobileTabSwitching()).toBe(false)
+    vi.useRealTimers()
+  })
+
   it('invokes and cleans up the active agent scroll capture hook', () => {
     const spy = vi.fn()
     const unregister = registerAgentScrollSaveHook(spy)

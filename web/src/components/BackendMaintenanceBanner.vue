@@ -89,7 +89,7 @@ async function handleRetry() {
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 2000;
+  z-index: var(--mf-z-maintenance, 240);
   display: inline-flex;
   align-items: center;
   gap: 10px;

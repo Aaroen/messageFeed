@@ -92,4 +92,48 @@ describe('readerContent', () => {
     expect(html).toContain('rel="noopener noreferrer"')
     expect(html).toContain('<a href="#section">anchor</a>')
   })
+
+  it('removes template payloads from sanitized detail HTML', () => {
+    const html = sanitizeDetailHTML('<template><img src=x onerror=alert(1)></template>')
+    expect(html).not.toContain('<template')
+    expect(html).not.toContain('onerror')
+  })
+
+  it('removes plaintext payloads from sanitized detail HTML', () => {
+    const html = sanitizeDetailHTML('<plaintext><img src=x onerror=alert(1)>')
+    expect(html).not.toContain('<plaintext')
+    expect(html).not.toContain('onerror')
+  })
+
+  it('keeps only allowlisted attributes on sanitized detail HTML', () => {
+    const html = sanitizeDetailHTML(
+      '<p style="color:red" onload="alert(1)" onerror="alert(1)" formaction="javascript:alert(1)" data-track="1" class="x">正文</p>',
+    )
+    expect(html).toBe('<p>正文</p>')
+  })
+
+  it('blocks javascript URLs while preserving safe links and image attributes', () => {
+    const html = sanitizeDetailHTML(
+      '<a href="javascript:alert(1)">bad</a><a href="vbscript:msgbox(1)">bad2</a><a href="https://example.com/post">good</a><img src="https://example.com/a.png" alt="pic" width="640" height="360">',
+    )
+    expect(html).not.toContain('javascript:')
+    expect(html).not.toContain('vbscript:')
+    expect(html).toContain('<a>bad</a>')
+    expect(html).toContain('<a>bad2</a>')
+    expect(html).toContain('<a href="https://example.com/post" target="_blank" rel="noopener noreferrer">good</a>')
+    expect(html).toContain('<img src="https://example.com/a.png" alt="pic" width="640" height="360" loading="lazy" decoding="async">')
+  })
+
+  it('removes svg payloads from sanitized detail HTML', () => {
+    const html = sanitizeDetailHTML('<svg onload="alert(1)"></svg>')
+    expect(html).not.toContain('<svg')
+    expect(html).not.toContain('onload')
+  })
+
+  it('removes formaction payloads from sanitized detail HTML', () => {
+    const html = sanitizeDetailHTML('<button formaction="javascript:alert(1)">go</button>')
+    expect(html).not.toContain('<button')
+    expect(html).not.toContain('formaction')
+    expect(html).not.toContain('javascript:')
+  })
 })

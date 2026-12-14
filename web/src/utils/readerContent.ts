@@ -10,21 +10,59 @@ const readerDateFormatter = new Intl.DateTimeFormat('zh-CN', {
 })
 
 const forbiddenDetailTags = new Set([
+  'applet',
   'base',
+  'button',
   'embed',
   'form',
+  'frame',
+  'frameset',
   'iframe',
   'input',
   'link',
+  'marquee',
   'math',
   'meta',
   'noscript',
   'object',
+  'option',
+  'plaintext',
   'script',
+  'select',
   'style',
   'svg',
+  'template',
+  'textarea',
   'title',
+  'xmp',
 ])
+
+const allowedDetailAttrs = new Set([
+  'href',
+  'src',
+  'alt',
+  'title',
+  'width',
+  'height',
+  'colspan',
+  'rowspan',
+  'scope',
+  'align',
+  'loading',
+  'decoding',
+  'target',
+  'rel',
+  'id',
+  'lang',
+  'dir',
+  'cite',
+  'datetime',
+  'start',
+  'reversed',
+  'type',
+])
+
+const allowedURLSchemes = new Set(['http', 'https', 'mailto'])
 
 export function escapeHTML(value: string) {
   return value
@@ -83,21 +121,19 @@ export function sanitizeDetailHTML(value: string) {
   return documentFragment.body.innerHTML.trim()
 }
 
+// 属性采用显式白名单，未列出的属性（事件、style、srcset、formaction、data-* 等）一律移除
 function attributeIsUnsafe(attribute: Attr) {
   const name = attribute.name.toLowerCase()
-  const value = attribute.value.trim()
-  if (name.startsWith('on') || name === 'style' || name === 'srcset' || name.startsWith('data-')) {
-    return true
-  }
-  if (name === 'href' || name === 'src' || name === 'xlink:href') {
-    return urlValueIsUnsafe(value)
-  }
+  if (!allowedDetailAttrs.has(name)) return true
+  if (name === 'href' || name === 'src') return urlValueIsUnsafe(attribute.value)
   return false
 }
 
 function urlValueIsUnsafe(value: string) {
   const normalized = value.replace(/[\u0000-\u001f\u007f\s]+/g, '').toLowerCase()
-  return normalized.startsWith('javascript:') || normalized.startsWith('data:') || normalized.startsWith('vbscript:')
+  const scheme = /^([a-z][a-z0-9+.-]*):/.exec(normalized)?.[1]
+  if (!scheme) return false
+  return !allowedURLSchemes.has(scheme)
 }
 
 function fallbackSanitizeDetailHTML(input: string) {
@@ -110,6 +146,7 @@ function fallbackSanitizeDetailHTML(input: string) {
     .replace(/\s+(?:href|src)\s*=\s*(["'])\s*data:[\s\S]*?\1/gi, '')
     .replace(/\s+(?:href|src)\s*=\s*(["'])\s*vbscript:[\s\S]*?\1/gi, '')
     .replace(/\s+style\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s+formaction\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(/\s+srcset\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(/\s+data-[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
 }
