@@ -37,6 +37,11 @@ func publicFeedAddress(address netip.Addr) bool {
 	return true
 }
 
+// NewSafeTransport 返回带公网地址校验的 HTTP transport，供其他出站请求复用。
+func NewSafeTransport() *http.Transport {
+	return newFeedTransport()
+}
+
 func newFeedTransport() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil

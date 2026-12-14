@@ -6,6 +6,7 @@ import (
 	"messagefeed/internal/domain"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -465,6 +466,21 @@ func TestCheckSourceCatalogUpdatesHealthMetadata(t *testing.T) {
 	}
 	if entry.LastCheckError != "" {
 		t.Fatalf("LastCheckError = %q, want empty", entry.LastCheckError)
+	}
+}
+
+func TestTestSourceURLRejectsPrivateAddressByDefault(t *testing.T) {
+	service := NewSourceService(nil)
+
+	_, err := service.TestSourceURL(context.Background(), SourceURLTestInput{
+		UserID: 1,
+		URL:    "http://127.0.0.1:1/feed.xml",
+	})
+	if err == nil {
+		t.Fatal("TestSourceURL returned nil error, want private address rejection")
+	}
+	if !strings.Contains(err.Error(), "公网地址") {
+		t.Fatalf("error = %v, want public address rejection", err)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"messagefeed/internal/domain"
+	"messagefeed/internal/fetcher"
 	"messagefeed/internal/metrics"
 	"messagefeed/internal/observability"
 	"net"
@@ -124,10 +125,14 @@ func NewSourceService(repository SourceRepository, options ...SourceServiceOptio
 	service := &SourceService{
 		repository: repository,
 		catalogCheckHTTPClient: &http.Client{
-			Timeout: 5 * time.Second,
-			CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+			Timeout:   5 * time.Second,
+			Transport: fetcher.NewSafeTransport(),
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if len(via) >= 3 {
 					return fmt.Errorf("too many redirects")
+				}
+				if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+					return fmt.Errorf("redirect must use http or https")
 				}
 				return nil
 			},
@@ -835,7 +840,7 @@ func (s *SourceService) probeSourceCatalogURLWithMethod(ctx context.Context, met
 
 	httpClient := s.catalogCheckHTTPClient
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = &http.Client{Timeout: 5 * time.Second, Transport: fetcher.NewSafeTransport()}
 	}
 	response, err := httpClient.Do(request)
 	if err != nil {

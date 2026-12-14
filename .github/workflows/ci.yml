@@ -45,6 +45,8 @@ jobs:
           go test ./internal/repository -run '^(TestAgentTurnCompletionDatabaseTransaction|TestFeedVisibilityAndCursorPostgres|TestSlackQueueAndNotificationPostgres)$' -count=1 -v
           go test ./internal/service -run '^TestXApprovalOwnershipExecutionAndPersistencePostgres$' -count=1 -v
       - run: go vet ./...
+      - uses: oven-sh/setup-bun@v2
+      - run: cd agent-engine && bun install && bun test
       # 官方 v1.64.8 二进制是 go1.24 构建的，拒绝分析 go1.26 模块；用仓库工具链源码安装同版本。
       - name: Install golangci-lint
         run: go install github.com/golangci/golangci-lint/cmd/golangci-lint@v1.64.8

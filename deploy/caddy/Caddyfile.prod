@@ -6,7 +6,7 @@
 (messagefeed_routes) {
 	encode zstd gzip
 
-	@api path /api /api/* /healthz /readyz /metrics
+	@api path /api /api/* /healthz /readyz
 	handle @api {
 		reverse_proxy api:60001
 	}

@@ -90,7 +90,7 @@ func NewRouter(options RouterOptions) *gin.Engine {
 	registerPublicSourceRoutes(apiV1, options.SourceService)
 	registerPublicItemRoutes(apiV1, options.TimelineService, options.RecommendationService)
 	protectedAPI := apiV1.Group("")
-	protectedAPI.Use(requireAuth(options.AuthService))
+	protectedAPI.Use(requireAuth(options.AuthService), requireBrowserFetchOrigin(corsOrigins))
 	registerProtectedSourceRoutes(protectedAPI, options.SourceService)
 	if options.AuthService != nil && options.WeChatSources != nil {
 		registerWeChatRSSRoutes(protectedAPI, options.WeChatRSS, options.WeChatSources, corsOrigins...)

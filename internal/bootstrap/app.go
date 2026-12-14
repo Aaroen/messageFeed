@@ -98,9 +98,21 @@ func New(cfg config.Config, logger *slog.Logger, options ...Option) (*Applicatio
 		return nil, err
 	}
 	if plan.API {
-		application.apiServer = &http.Server{Addr: cfg.HTTP.BindAddr, Handler: application.dependencies.router, ReadHeaderTimeout: 5 * time.Second}
+		application.apiServer = &http.Server{
+			Addr:              cfg.HTTP.BindAddr,
+			Handler:           application.dependencies.router,
+			ReadHeaderTimeout: 5 * time.Second,
+			IdleTimeout:       120 * time.Second,
+			MaxHeaderBytes:    1 << 20,
+		}
 		if cfg.HTTP.TLSEnabled() {
-			application.tlsServer = &http.Server{Addr: cfg.HTTP.TLSBindAddr, Handler: application.dependencies.router, ReadHeaderTimeout: 5 * time.Second}
+			application.tlsServer = &http.Server{
+				Addr:              cfg.HTTP.TLSBindAddr,
+				Handler:           application.dependencies.router,
+				ReadHeaderTimeout: 5 * time.Second,
+				IdleTimeout:       120 * time.Second,
+				MaxHeaderBytes:    1 << 20,
+			}
 		}
 	}
 	if plan.HasWorkers() && !plan.API {
@@ -110,7 +122,10 @@ func New(cfg config.Config, logger *slog.Logger, options ...Option) (*Applicatio
 					return fmt.Errorf("database is not configured")
 				}
 				return db.Ping(ctx, application.database)
-			}), ReadHeaderTimeout: 5 * time.Second,
+			}),
+			ReadHeaderTimeout: 5 * time.Second,
+			IdleTimeout:       120 * time.Second,
+			MaxHeaderBytes:    1 << 20,
 		}
 	}
 	return application, nil

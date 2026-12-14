@@ -71,7 +71,14 @@ func CORS(extraAllowedOrigins ...string) gin.HandlerFunc {
 			http.MethodOptions,
 		},
 		AllowedHeaders: []string{
-			"*",
+			"Authorization",
+			"Content-Type",
+			"Accept",
+			"Origin",
+			requestIDHeader,
+			"X-Requested-With",
+			"Cache-Control",
+			"Last-Event-ID",
 		},
 		ExposedHeaders: []string{
 			requestIDHeader,
@@ -81,6 +88,10 @@ func CORS(extraAllowedOrigins ...string) gin.HandlerFunc {
 	})
 
 	return func(c *gin.Context) {
+		// 头字段名大小写不敏感，rs/cors 只接受小写形式，这里统一归一化。
+		if raw := c.Request.Header.Get("Access-Control-Request-Headers"); raw != "" {
+			c.Request.Header.Set("Access-Control-Request-Headers", strings.ToLower(raw))
+		}
 		handler.ServeHTTP(c.Writer, c.Request, func(_ http.ResponseWriter, request *http.Request) {
 			c.Request = request
 			c.Next()
@@ -146,6 +157,24 @@ func isAllowedBrowserFetch(c *gin.Context, allowedOrigins []string) bool {
 		return ok
 	default:
 		return false
+	}
+}
+
+// requireBrowserFetchOrigin 拒绝非只读方法的跨站请求，弥补 cookie 宽松模式下的 CSRF 缺口。
+func requireBrowserFetchOrigin(allowedOrigins []string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		switch c.Request.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		default:
+			c.Next()
+			return
+		}
+		if !isAllowedBrowserFetch(c, allowedOrigins) {
+			Error(c, http.StatusForbidden, http.StatusForbidden, "cross-site request blocked")
+			c.Abort()
+			return
+		}
+		c.Next()
 	}
 }
 

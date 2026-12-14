@@ -8,6 +8,47 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func TestRequireBrowserFetchOriginBlocksCrossSiteWrite(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	allowed := []string{"https://aroen.eu.cc"}
+
+	router := gin.New()
+	router.Use(requireBrowserFetchOrigin(allowed))
+	router.POST("/api/v1/sources", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+
+	cases := []struct {
+		name   string
+		site   string
+		origin string
+		want   int
+	}{
+		{name: "cross-site untrusted origin", site: "cross-site", origin: "https://evil.example", want: http.StatusForbidden},
+		{name: "cross-site allowed origin", site: "cross-site", origin: "https://aroen.eu.cc", want: http.StatusOK},
+		{name: "no fetch metadata", want: http.StatusOK},
+		{name: "same-origin without origin", site: "same-origin", want: http.StatusOK},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, "https://api.aroen.eu.cc/api/v1/sources", nil)
+			request.Host = "api.aroen.eu.cc"
+			if tc.site != "" {
+				request.Header.Set("Sec-Fetch-Site", tc.site)
+			}
+			if tc.origin != "" {
+				request.Header.Set("Origin", tc.origin)
+			}
+			router.ServeHTTP(recorder, request)
+			if recorder.Code != tc.want {
+				t.Fatalf("status code = %d, want %d", recorder.Code, tc.want)
+			}
+		})
+	}
+}
+
 func TestIsAllowedBrowserFetch(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	allowed := []string{"https://aroen.eu.cc", "http://localhost:5173"}
