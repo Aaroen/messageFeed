@@ -14,6 +14,11 @@ fail() {
   exit 1
 }
 
+# 只按 KEY=VALUE 读取，绝不 source：env 中存在含空格与 shell 元字符的值。
+read_env() {
+  sudo grep -m1 "^$1=" "$ENV_FILE" | cut -d= -f2-
+}
+
 bun_bin() {
   if [[ -n "${BUN_BIN:-}" ]]; then
     echo "$BUN_BIN"
@@ -45,15 +50,16 @@ DUPES="$(sudo grep -c '^LLM_CONFIG_SECRET=' "$ENV_FILE" || true)"
 echo "LLM_CONFIG_SECRET defined once"
 
 echo "[probe 4/5] provider ciphertext decryptable by the active secret"
-ROWS="$(sudo bash -c "set -a; source '$ENV_FILE'; set +a; psql \"\$DATABASE_URL\" -At -F \$'\\t' -c \"select id, api_key_ciphertext from agent_llm_provider_configs order by id\"")" \
+DATABASE_URL_VALUE="$(read_env DATABASE_URL)"
+[[ -n "$DATABASE_URL_VALUE" ]] || fail "DATABASE_URL missing in $ENV_FILE"
+ROWS="$(psql "$DATABASE_URL_VALUE" -At -F $'\t' -c "select id, api_key_ciphertext from agent_llm_provider_configs order by id")" \
   || fail "cannot read agent_llm_provider_configs"
 [[ -n "$ROWS" ]] || fail "agent_llm_provider_configs is empty"
-DECRYPT_REPORT="$(printf '%s\n' "$ROWS" | "$(bun_bin)" -e '
+DECRYPT_REPORT="$(printf '%s\n' "$ROWS" | PROBE_ENV_FILE="$ENV_FILE" "$(bun_bin)" -e '
 const fs = require("node:fs");
 const crypto = require("node:crypto");
-const envFile = process.env.PROBE_ENV_FILE;
 const entries = [];
-for (const raw of fs.readFileSync(envFile, "utf8").split("\n")) {
+for (const raw of fs.readFileSync(process.env.PROBE_ENV_FILE, "utf8").split("\n")) {
   const m = /^([A-Za-z0-9_]+)=(.*)$/.exec(raw.replace(/\r$/, ""));
   if (m) entries.push([m[1], m[2]]);
 }
@@ -96,11 +102,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-read_credential() {
-  sudo grep -m1 "^$1=" "$ENV_FILE" | cut -d= -f2-
-}
-OWNER_USERNAME="$(read_credential AUTH_OWNER_USERNAME)"
-OWNER_PASSWORD="$(read_credential AUTH_OWNER_PASSWORD)"
+OWNER_USERNAME="$(read_env AUTH_OWNER_USERNAME)"
+OWNER_PASSWORD="$(read_env AUTH_OWNER_PASSWORD)"
 [[ -n "$OWNER_USERNAME" && -n "$OWNER_PASSWORD" ]] || fail "owner credentials missing, cannot probe agent endpoints"
 
 LOGIN_STATUS="$(curl -sS -m 10 -o /dev/null -w '%{http_code}' -c "$COOKIE_JAR" \
@@ -112,7 +115,7 @@ LOGIN_STATUS="$(curl -sS -m 10 -o /dev/null -w '%{http_code}' -c "$COOKIE_JAR" \
 MODELS_STATUS="$(curl -sS -m 10 -o /dev/null -w '%{http_code}' -b "$COOKIE_JAR" "$API_BASE/api/v1/agent/models")"
 [[ "$MODELS_STATUS" == "200" ]] || fail "agent/models returned $MODELS_STATUS"
 
-SELECTION="$(sudo bash -c "set -a; source '$ENV_FILE'; set +a; psql \"\$DATABASE_URL\" -At -F \$'\\t' -c \"select m.config_id, m.model from agent_llm_models m join agent_llm_provider_configs c on c.id = m.config_id where m.enabled and c.enabled order by m.config_id, m.model limit 1\"")" \
+SELECTION="$(psql "$DATABASE_URL_VALUE" -At -F $'\t' -c "select m.config_id, m.model from agent_llm_models m join agent_llm_provider_configs c on c.id = m.config_id where m.enabled and c.enabled order by m.config_id, m.model limit 1")" \
   || fail "cannot read agent_llm_models"
 CONFIG_ID="${SELECTION%%$'\t'*}"
 MODEL="${SELECTION#*$'\t'}"
@@ -128,7 +131,10 @@ if [[ "$LEVELS_STATUS" != "200" ]]; then
   fail "reasoning-levels returned $LEVELS_STATUS"
 fi
 grep -q '"code":0' "$LEVELS_BODY" || fail "reasoning-levels envelope not success"
-grep -q 'ciphertext is invalid' "$LEVELS_BODY" && fail "reasoning-levels reported invalid ciphertext"
+if grep -q 'ciphertext is invalid' "$LEVELS_BODY"; then
+  rm -f "$LEVELS_BODY"
+  fail "reasoning-levels reported invalid ciphertext"
+fi
 rm -f "$LEVELS_BODY"
 echo "agent/models=$MODELS_STATUS reasoning-levels=$LEVELS_STATUS (config_id=$CONFIG_ID)"
 
