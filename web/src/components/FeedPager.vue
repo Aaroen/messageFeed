@@ -202,5 +202,4 @@ function handleOpenItem(item: FeedItem, sourceKind: FeedSourceKind, originRect?:
 .feed-track { height: 100%; grid-template-rows: minmax(0, 1fr); }
 .feed-pane--scroll { height: 100%; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
 .feed-pane--agent { height: 100%; min-height: 0; overflow: hidden; padding: 0 !important; }
-.app-main--feed:has(.feed-stage--assistant) > .app-header { box-shadow: none; }
 </style>

@@ -146,7 +146,7 @@ function chooseModel(key: string) {
 @media (max-width: 799px) {
   .model-overlay { padding: 0; }
   .model-overlay[open] { place-items: end stretch; }
-  .model-overlay-card { width: 100%; max-height: 82dvh; padding-bottom: env(safe-area-inset-bottom); border-radius: 18px 18px 0 0; border-bottom: 0; }
+  .model-overlay-card { width: 100%; max-height: 82dvh; padding-bottom: var(--mf-safe-bottom, 0px); border-radius: 18px 18px 0 0; border-bottom: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .model-overlay { transition: opacity 190ms cubic-bezier(.2, .75, .25, 1); }

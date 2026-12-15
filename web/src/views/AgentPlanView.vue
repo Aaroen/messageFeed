@@ -772,7 +772,7 @@ function boolValue(value: unknown) {
 </script>
 
 <template>
-  <main class="agent-progress-page">
+  <section class="agent-progress-page">
     <header class="progress-header">
       <button class="text-button desktop-back" type="button" :aria-label="backDestination.label" :title="backDestination.label" @click="back">
         <ArrowLeft aria-hidden="true" />
@@ -991,13 +991,16 @@ function boolValue(value: unknown) {
 
       <section v-if="controlError" class="state-band state-band--error">{{ controlError }}</section>
     </section>
-  </main>
+  </section>
 </template>
 
 <style scoped>
 .agent-progress-page {
-  min-height: var(--mf-viewport-height);
-  padding: 28px clamp(16px, 4vw, 48px) 48px;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: calc(var(--feed-header-height, 56px) + var(--mf-safe-top, 0px) + 20px) clamp(16px, 4vw, 48px) calc(48px + var(--mf-safe-bottom, 0px));
   color: var(--mf-text);
 }
 
@@ -1071,8 +1074,8 @@ function boolValue(value: unknown) {
 }
 
 .text-button.danger {
-  border-color: rgba(220, 38, 38, 0.35);
-  color: #b91c1c;
+  border-color: var(--mf-danger-border);
+  color: var(--mf-danger);
 }
 
 .text-button:disabled,
@@ -1100,15 +1103,8 @@ function boolValue(value: unknown) {
 .state-band {
   border: 1px solid var(--mf-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.82);
-  box-shadow: 0 18px 48px rgba(31, 45, 61, 0.08);
-  backdrop-filter: blur(18px) saturate(1.1);
-}
-
-body[data-theme='dark'] .progress-overview,
-body[data-theme='dark'] .panel,
-body[data-theme='dark'] .state-band {
-  background: rgba(23, 32, 51, 0.78);
+  background: var(--mf-surface);
+  box-shadow: var(--mf-card-shadow);
 }
 
 .progress-overview {
@@ -1126,7 +1122,7 @@ body[data-theme='dark'] .state-band {
   width: 132px;
   aspect-ratio: 1;
   border-radius: 50%;
-  background: conic-gradient(var(--mf-primary) var(--progress), rgba(88, 103, 121, 0.16) 0);
+  background: conic-gradient(var(--mf-primary) var(--progress), color-mix(in oklab, var(--mf-text) 16%, transparent) 0);
 }
 
 .progress-ring span {
@@ -1152,9 +1148,9 @@ body[data-theme='dark'] .state-band {
 .metric-list > div {
   min-width: 0;
   padding: 12px;
-  border: 1px solid rgba(117, 132, 153, 0.18);
+  border: 1px solid var(--mf-border);
   border-radius: 8px;
-  background: rgba(237, 243, 247, 0.58);
+  background: var(--mf-surface-muted);
 }
 
 .metric-item span,
@@ -1230,17 +1226,17 @@ body[data-theme='dark'] .state-band {
   align-items: center;
   width: 100%;
   padding: 16px;
-  border: 1px solid rgba(117, 132, 153, 0.18);
+  border: 1px solid var(--mf-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.5);
+  background: var(--mf-surface-subtle);
   color: var(--mf-text);
   cursor: pointer;
   text-align: left;
 }
 
 .task-record-row:hover {
-  border-color: rgba(37, 99, 235, 0.35);
-  background: rgba(237, 243, 247, 0.72);
+  border-color: var(--mf-accent-border);
+  background: var(--mf-tab-active-bg);
 }
 
 .task-record-main {
@@ -1287,9 +1283,9 @@ body[data-theme='dark'] .state-band {
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 14px;
   padding: 16px;
-  border: 1px solid rgba(117, 132, 153, 0.18);
+  border: 1px solid var(--mf-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.5);
+  background: var(--mf-surface-subtle);
 }
 
 .step-status {
@@ -1298,7 +1294,7 @@ body[data-theme='dark'] .state-band {
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: rgba(88, 103, 121, 0.12);
+  background: var(--mf-surface-muted);
 }
 
 .step-status svg {
@@ -1307,23 +1303,23 @@ body[data-theme='dark'] .state-band {
 }
 
 .tone-ok {
-  color: #15803d;
-  background: rgba(21, 128, 61, 0.12);
+  color: var(--mf-success);
+  background: var(--mf-success-bg);
 }
 
 .tone-bad {
-  color: #b91c1c;
-  background: rgba(185, 28, 28, 0.12);
+  color: var(--mf-danger);
+  background: var(--mf-danger-bg);
 }
 
 .tone-active {
   color: var(--mf-primary);
-  background: rgba(37, 99, 235, 0.12);
+  background: var(--mf-accent-soft);
 }
 
 .tone-warn {
-  color: var(--mf-amber);
-  background: rgba(183, 121, 31, 0.14);
+  color: var(--mf-warning);
+  background: var(--mf-warning-bg);
 }
 
 .step-main {
@@ -1372,9 +1368,9 @@ body[data-theme='dark'] .state-band {
 
 .prompt-detail {
   margin-top: 12px;
-  border: 1px solid rgba(117, 132, 153, 0.18);
+  border: 1px solid var(--mf-border);
   border-radius: 8px;
-  background: rgba(237, 243, 247, 0.45);
+  background: var(--mf-surface-muted);
 }
 
 .prompt-detail summary {
@@ -1402,7 +1398,7 @@ body[data-theme='dark'] .state-band {
 
 .recall-item {
   padding: 14px;
-  border: 1px solid rgba(117, 132, 153, 0.18);
+  border: 1px solid var(--mf-border);
   border-radius: 8px;
 }
 
@@ -1428,7 +1424,7 @@ body[data-theme='dark'] .state-band {
   gap: 10px;
   align-items: center;
   padding: 10px 0;
-  border-bottom: 1px solid rgba(117, 132, 153, 0.16);
+  border-bottom: 1px solid var(--mf-border);
 }
 
 .trace-row:last-child {
@@ -1459,8 +1455,8 @@ body[data-theme='dark'] .state-band {
 }
 
 .state-band--error {
-  border-color: rgba(185, 28, 28, 0.28);
-  color: #b91c1c;
+  border-color: var(--mf-danger-border);
+  color: var(--mf-danger);
 }
 
 .empty-text {
@@ -1470,7 +1466,7 @@ body[data-theme='dark'] .state-band {
 
 @media (max-width: 900px) {
   .agent-progress-page {
-    padding: 18px 12px 32px;
+    padding: calc(var(--feed-header-height, 56px) + var(--mf-safe-top, 0px) + 18px) 12px calc(32px + var(--mf-safe-bottom, 0px));
   }
 
   .progress-header,
@@ -1516,12 +1512,37 @@ body[data-theme='dark'] .state-band {
 }
 
 @media (max-width: 799px) {
+  .agent-progress-page {
+    height: auto;
+    min-height: calc(var(--mf-viewport-height) - var(--feed-header-height, 56px) - var(--mf-safe-top, 0px));
+    overflow: visible;
+    padding: calc(var(--feed-header-height, 56px) + var(--mf-safe-top, 0px) + 14px) 12px calc(32px + var(--mf-safe-bottom, 0px));
+  }
+
   .progress-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
     gap: 10px;
     margin-bottom: 12px;
+  }
+
+  .desktop-back {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .header-copy {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .header-actions {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .eyebrow {
@@ -1539,12 +1560,6 @@ body[data-theme='dark'] .state-band {
     line-height: 1.4;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .header-actions {
-    flex: none;
-    flex-wrap: nowrap;
-    gap: 8px;
   }
 
   .text-button {
@@ -1574,11 +1589,7 @@ body[data-theme='dark'] .state-band {
 
 @media (max-width: 799px), (pointer: coarse) {
   .desktop-back {
-    display: none;
-  }
-
-  .progress-header {
-    grid-template-columns: minmax(0, 1fr);
+    flex: none;
   }
 }
 

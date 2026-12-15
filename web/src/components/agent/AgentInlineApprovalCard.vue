@@ -254,13 +254,13 @@ onMounted(() => {
   font-size: 13px;
 }
 .inline-approval.is-pending {
-  border-color: color-mix(in srgb, #d29922 38%, var(--mf-border));
+  border-color: var(--mf-warning-border);
 }
 .inline-approval.is-approved {
-  border-color: color-mix(in srgb, #3fb950 36%, var(--mf-border));
+  border-color: var(--mf-success-border);
 }
 .inline-approval.is-failed {
-  border-color: color-mix(in srgb, #f85149 40%, var(--mf-border));
+  border-color: var(--mf-danger-border);
 }
 .inline-approval.is-rejected,
 .inline-approval.is-expired {
@@ -293,16 +293,16 @@ onMounted(() => {
   flex-shrink: 0;
 }
 .inline-approval-badge.is-pending {
-  background: rgba(210, 153, 34, 0.14);
-  color: #e3b341;
+  background: var(--mf-warning-bg);
+  color: var(--mf-warning);
 }
 .inline-approval-badge.is-approved {
-  background: rgba(63, 185, 80, 0.14);
-  color: #3fb950;
+  background: var(--mf-success-bg);
+  color: var(--mf-success);
 }
 .inline-approval-badge.is-failed {
-  background: rgba(248, 81, 73, 0.14);
-  color: #f85149;
+  background: var(--mf-danger-bg);
+  color: var(--mf-danger);
 }
 .inline-approval-badge.is-rejected,
 .inline-approval-badge.is-expired {
@@ -363,8 +363,8 @@ onMounted(() => {
   margin: 8px 12px 0;
   padding: 7px 10px;
   border-radius: 7px;
-  background: rgba(248, 81, 73, 0.12);
-  color: #f85149;
+  background: var(--mf-danger-bg);
+  color: var(--mf-danger);
   font-size: 12px;
 }
 
@@ -408,12 +408,12 @@ onMounted(() => {
   line-height: 1.5;
 }
 .inline-approval-outcome.is-approved {
-  background: rgba(63, 185, 80, 0.12);
-  color: #3fb950;
+  background: var(--mf-success-bg);
+  color: var(--mf-success);
 }
 .inline-approval-outcome.is-failed {
-  background: rgba(248, 81, 73, 0.12);
-  color: #f85149;
+  background: var(--mf-danger-bg);
+  color: var(--mf-danger);
 }
 .inline-approval-outcome.is-rejected,
 .inline-approval-outcome.is-expired {

@@ -108,7 +108,7 @@ defineExpose({ scrollArea })
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: calc(var(--feed-header-height, 56px) + 14px) 28px 124px;
+  padding: calc(var(--feed-header-height, 56px) + var(--mf-safe-top, 0px) + 14px) 28px 124px;
 }
 
 .agent-chat-column {
@@ -172,22 +172,11 @@ defineExpose({ scrollArea })
   top: -42px;
   left: 50%;
   transform: translateX(-50%);
-  border: 1px solid color-mix(in oklab, #fff 74%, var(--mf-border-strong, var(--mf-border)));
-  background: color-mix(in oklab, var(--mf-surface) 60%, transparent);
-  -webkit-backdrop-filter: blur(24px) saturate(210%);
-  backdrop-filter: blur(24px) saturate(210%);
-  box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 90%), inset 0 -1px 0 rgb(255 255 255 / 26%), 0 8px 24px rgb(0 0 0 / 14%), 0 2px 6px rgb(0 0 0 / 8%);
   padding: 6px 14px;
-  border-radius: 20px;
+  border-radius: 999px;
   font-size: 12px;
   color: var(--mf-text);
   cursor: pointer;
-}
-
-:global(body[data-theme='dark']) .agent-chat-jump {
-  border-color: rgb(255 255 255 / 22%);
-  background: linear-gradient(rgb(255 255 255 / 12%), rgb(255 255 255 / 7%));
-  box-shadow: inset 0 1px 0.5px rgb(255 255 255 / 26%), inset 0 -1px 0 rgb(255 255 255 / 8%), 0 10px 28px rgb(0 0 0 / 48%), 0 2px 8px rgb(0 0 0 / 32%);
 }
 
 @container (max-width: 630px) {
@@ -209,7 +198,7 @@ defineExpose({ scrollArea })
     min-height: 0;
     overflow: visible;
     overscroll-behavior: auto;
-    padding: calc(var(--feed-header-height, 56px) + 22px) 12px calc(124px + env(safe-area-inset-bottom, 0px));
+    padding: calc(var(--feed-header-height, 56px) + var(--mf-safe-top, 0px) + 22px) 12px calc(124px + var(--mf-safe-bottom, 0px));
   }
 
   .agent-chat-welcome {
@@ -220,7 +209,7 @@ defineExpose({ scrollArea })
   .agent-chat-composer {
     position: sticky;
     right: auto;
-    bottom: calc(max(14px, env(safe-area-inset-bottom, 0px) + 10px) + var(--agent-keyboard-offset, 0px));
+    bottom: calc(max(14px, var(--mf-safe-bottom, 0px) + 10px) + var(--agent-keyboard-offset, 0px));
     left: auto;
     z-index: var(--mf-z-composer, 25);
     width: auto;

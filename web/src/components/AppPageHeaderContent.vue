@@ -36,7 +36,9 @@ withDefaults(
       :style="pageTitleLayerStyle"
       :aria-hidden="!chromeInteractive || pagePullActive ? 'true' : undefined"
     >
-      <h1>{{ pageTitle }}</h1>
+      <div class="page-title-pill">
+        <h1>{{ pageTitle }}</h1>
+      </div>
     </div>
     <RefreshStatusLayer
       root-class="feed-header-layer feed-header-layer--refresh"

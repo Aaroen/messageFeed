@@ -390,12 +390,12 @@ watch(
   font-size: 10px;
   padding: 0 5px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--mf-primary, #58a6ff) 14%, transparent);
-  color: var(--mf-primary-strong, #79c0ff);
+  background: var(--mf-accent-soft);
+  color: var(--mf-primary-strong);
 }
 .agy-tag.is-think {
-  background: rgba(210, 153, 34, 0.14);
-  color: #e3b341;
+  background: var(--mf-warning-bg);
+  color: var(--mf-warning);
 }
 .agy-target {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -414,7 +414,7 @@ watch(
   opacity: 0.75;
 }
 .agy-status.is-failed {
-  color: #f85149;
+  color: var(--mf-danger);
   opacity: 1;
 }
 
@@ -455,7 +455,7 @@ watch(
 }
 .agy-detail-error {
   margin: 0;
-  color: #f85149;
+  color: var(--mf-danger);
   font-size: 12px;
 }
 

@@ -45,7 +45,6 @@ export function useChromeLayerMotion(options: ChromeLayerMotionOptions = {}) {
     const safeProgress = clampProgress(payload.progress)
     const transitionDuration = chromeTransitionDuration(payload.refreshing)
     return {
-      background: payload.refreshing ? 'var(--mf-header-refresh-bg)' : undefined,
       opacity: safeProgress.toFixed(3),
       pointerEvents: safeProgress > 0.86 ? ('auto' as const) : ('none' as const),
       transform: cssTranslate3d(0, (safeProgress - 1) * payload.headerHeight),
@@ -110,7 +109,7 @@ export function useChromeLayerMotion(options: ChromeLayerMotionOptions = {}) {
   function navOpenButtonStyle(progress: number, headerHeight: number, visible: boolean) {
     const safeProgress = clampProgress(visible ? progress : 0)
     return {
-      top: cssPx((headerHeight - 44) / 2),
+      top: `calc(var(--mf-safe-top, 0px) + ${cssPx((headerHeight - 44) / 2)})`,
       opacity: safeProgress.toFixed(3),
       pointerEvents: safeProgress > 0.86 && visible ? ('auto' as const) : ('none' as const),
       transform: `${cssTranslate3d(0, (safeProgress - 1) * headerHeight)} scale(${(

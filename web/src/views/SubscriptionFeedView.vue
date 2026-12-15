@@ -19,6 +19,7 @@ import ActionBar from '@/components/ActionBar.vue'
 import FeedItemTime from '@/components/FeedItemTime.vue'
 import ReaderSourceNotice from '@/components/ReaderSourceNotice.vue'
 import { plainPreviewText } from '@/utils/readerContent'
+import type { PageRefreshOptions } from '@/composables/usePageOutletState'
 import { clampProgress, feedVisibleContentTopOffset } from '@/composables/feedChromeMetrics'
 import { useFeedPullRefreshCompletionAction } from '@/composables/useFeedPullRefreshCompletionAction'
 import { useMotionTimings } from '@/composables/useMotionTimings'
@@ -159,6 +160,7 @@ const feedTitle = computed(() => isRecommendations.value ? '推荐' : '订阅')
 const isSourceMode = computed(() => props.mode === 'source')
 const isFavoritesMode = computed(() => props.mode === 'favorites')
 const isHistoryMode = computed(() => props.mode === 'history')
+const usesPageShellPull = computed(() => isFavoritesMode.value || isHistoryMode.value)
 const usesGlobalPullState = computed(() => !props.backgroundRefresh)
 const shouldRefreshVisibleSource = computed(() => isSourceMode.value && !props.backgroundRefresh)
 const effectiveSourceKind = computed<SourceKind>(() => {
@@ -530,7 +532,7 @@ function scrollRefreshContainerToTop() {
   }
   const root = feedPageRef.value?.closest('.app-content, .reader-overlay__content')
   if (root instanceof HTMLElement) {
-    root.scrollTo({ top: feedVisibleContentTopOffset(props.headerHeight), behavior: 'auto' })
+    root.scrollTo({ top: usesPageShellPull.value ? 0 : feedVisibleContentTopOffset(props.headerHeight), behavior: 'auto' })
   }
 }
 
@@ -986,6 +988,7 @@ function feedIsAtPullStart() {
 }
 
 function handleTouchStart(event: TouchEvent) {
+  if (usesPageShellPull.value) return
   pendingTopLatch = false
   if (
     !props.active ||
@@ -1013,6 +1016,7 @@ function handleTouchStart(event: TouchEvent) {
 }
 
 function handleTouchMove(event: TouchEvent) {
+  if (usesPageShellPull.value) return
   if (!props.active || event.touches.length !== 1) {
     pendingTopLatch = false
     if (trackingPullCandidate.value || trackingPull.value) {
@@ -1081,6 +1085,7 @@ function handleTouchMove(event: TouchEvent) {
 }
 
 function handleTouchEnd() {
+  if (usesPageShellPull.value) return
   pendingTopLatch = false
   if (!trackingPull.value) {
     const shouldNotifyTopPullEnd = topPullStartedNotified
@@ -1107,6 +1112,7 @@ function handleTouchEnd() {
 }
 
 function handleTouchCancel() {
+  if (usesPageShellPull.value) return
   pendingTopLatch = false
   const shouldNotifyTopPullEnd = topPullStartedNotified
   resetPullGesture()
@@ -1246,9 +1252,15 @@ watch(
   { immediate: true },
 )
 
-// 供订阅源覆层顶栏的刷新按钮复用列表自身的刷新链路
+async function refreshPage(_options: PageRefreshOptions = {}) {
+  await loadItems({ refresh: true, fromButton: true })
+}
+
+// 供订阅源覆层顶栏与收藏/历史页面壳层复用列表自身的刷新链路
 defineExpose({
   refreshSource: () => loadItems({ refresh: true, fromButton: true }),
+  refreshPage,
+  clearNotice: clearFeedNotice,
   sourceRefreshing: computed(() => buttonRefreshing.value || refreshing.value),
 })
 </script>

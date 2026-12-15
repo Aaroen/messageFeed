@@ -55,6 +55,7 @@ export function useAppRouteSessionWatchers(options: AppRouteSessionWatchersOptio
       name === 'subscriptions' ||
       name === 'recommendations' ||
       name === 'agent' ||
+      name === 'agent-plans' ||
       name === 'agent-plan' ||
       name === 'agent-evidence-detail'
     )

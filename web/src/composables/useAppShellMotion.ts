@@ -83,7 +83,7 @@ export function useAppShellMotion(options: AppShellMotionOptions) {
     return {
       '--page-content-shift': cssPx(state.pageContentShift),
       '--page-content-shift-transition': state.pageContentShiftTransition,
-      paddingTop: `calc(${cssPx(state.pageContentSpace)} + ${contentTopGapVar})`,
+      paddingTop: `calc(${cssPx(state.pageContentSpace)} + ${contentTopGapVar} + var(--mf-safe-top, 0px))`,
       opacity: state.underlayOpacity.toFixed(3),
       transition: underlayTransition,
     }

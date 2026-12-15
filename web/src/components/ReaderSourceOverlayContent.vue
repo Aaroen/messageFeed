@@ -159,8 +159,8 @@ function refreshSource() {
         <RefreshCw :class="{ 'is-spinning': sourceRefreshing }" aria-hidden="true" />
       </button>
       <button
-        class="sources-button reader-source-toggle"
-        :class="{ 'sources-button--active': toggleActive }"
+        class="reader-source-toggle"
+        :class="{ 'reader-source-toggle--active': toggleActive }"
         type="button"
         :disabled="toggleDisabled"
         :tabindex="mainHidden ? -1 : undefined"

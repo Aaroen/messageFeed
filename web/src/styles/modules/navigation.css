@@ -13,20 +13,11 @@ body[data-theme='dark'] .nav-scrim {
 
 .nav-panel {
   position: fixed;
-  top: 14px;
-  left: 14px;
   z-index: var(--mf-z-nav-panel);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  width: clamp(var(--nav-panel-min-width), 32vw, var(--nav-panel-max-width));
-  max-width: 80vw;
-  height: calc(var(--mf-viewport-height) - 28px);
-  min-height: 280px;
   overflow: hidden;
   border: 0;
-  border-radius: 18px;
-  background: var(--mf-surface);
-  box-shadow: var(--mf-panel-shadow);
 }
 
 .brand,
@@ -214,12 +205,13 @@ body[data-theme='dark'] .nav-item--active:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  max-height: var(--feed-header-height, 56px);
-  min-height: var(--feed-header-height, 56px);
-  padding: 0 16px;
+  max-height: calc(var(--feed-header-height, 56px) + var(--mf-safe-top, 0px));
+  min-height: calc(var(--feed-header-height, 56px) + var(--mf-safe-top, 0px));
+  padding: var(--mf-safe-top, 0px) 16px 0;
   overflow: hidden;
-  background: var(--mf-header-bg);
-  box-shadow: var(--mf-header-shadow);
+  background: transparent;
+  box-shadow: none;
+  border-bottom: 0;
   transition:
     transform var(--motion-short) var(--ease-standard),
     opacity var(--motion-fast) var(--ease-standard);
@@ -228,10 +220,11 @@ body[data-theme='dark'] .nav-item--active:hover {
 .app-main--feed .app-header,
 .app-main--page .app-header {
   position: fixed;
+  top: 0;
   right: 0;
   left: 0;
-  min-height: var(--feed-header-height);
-  max-height: var(--feed-header-height);
+  min-height: calc(var(--feed-header-height) + var(--mf-safe-top, 0px));
+  max-height: calc(var(--feed-header-height) + var(--mf-safe-top, 0px));
   transition: none;
   will-change: transform, opacity;
 }
@@ -258,8 +251,29 @@ body[data-theme='dark'] .nav-item--active:hover {
 
 .app-header-page-stack {
   position: relative;
-  width: min(320px, calc(100vw - 126px));
+  width: min(360px, calc(100vw - 126px));
   min-height: 44px;
+}
+
+.page-title-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+}
+
+.page-title-pill h1 {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .feed-header-layer {

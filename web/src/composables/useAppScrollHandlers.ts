@@ -34,7 +34,6 @@ const topRangeContentSelector = [
   '.empty-surface',
   '.feed-alert',
   '.source-row',
-  '.sources-toolbar',
   '.sources-panel',
 ].join(',')
 

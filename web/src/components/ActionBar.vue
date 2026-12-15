@@ -118,9 +118,9 @@ function buttonTitle(kind: 'read' | 'favorite' | 'hidden') {
 
 .item-action-bar__button:hover,
 .item-action-bar__button--active {
-  border-color: rgba(37, 99, 235, 0.34);
+  border-color: var(--mf-accent-border);
   color: var(--mf-primary-strong);
-  background: rgba(37, 99, 235, 0.08);
+  background: var(--mf-accent-soft);
 }
 
 .item-action-bar__button:disabled {

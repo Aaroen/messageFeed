@@ -183,12 +183,12 @@ defineExpose({ closePanels })
 .assistant-shell-rename-input { flex: 1; min-width: 0; height: 30px; padding: 2px 7px; border: 1px solid var(--mf-accent-border, var(--mf-primary)); border-radius: 5px; background: var(--mf-surface); color: var(--mf-text); font: inherit; font-size: 13px; }
 .assistant-shell-session:disabled, .assistant-shell-new-session:disabled { opacity: .65; cursor: default; }
 .assistant-shell-empty { margin: 0; padding: 10px 9px; }
-.assistant-shell-foot { min-height: 52px; margin-top: auto; padding-bottom: env(safe-area-inset-bottom, 0px); }
+.assistant-shell-foot { min-height: 52px; margin-top: auto; padding-bottom: var(--mf-safe-bottom, 0px); }
 .assistant-shell-foot :slotted(a) { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; border-radius: 6px; padding-inline: 6px; margin-inline-start: -6px; color: inherit; text-decoration: none; }
 .assistant-shell-dialog { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; overflow: clip; }
 .assistant-shell-dialog::backdrop { background: rgb(0 0 0 / 28%); }
 .assistant-shell-dialog > .assistant-shell-sidebar { width: min(328px, 50vw); transform: translateX(0); box-shadow: var(--mf-panel-shadow); }
-.assistant-shell-dialog .assistant-shell-sidebar-header { padding-top: max(12px, env(safe-area-inset-top)); }
+.assistant-shell-dialog .assistant-shell-sidebar-header { padding-top: max(12px, var(--mf-safe-top, 0px)); }
 @media (max-width: 799px) {
   /* 助理页与推荐/订阅一致走主文档滚动：容器不再锁高度，底部元素用 sticky 贴视口 */
   .assistant-shell {
@@ -242,6 +242,6 @@ defineExpose({ closePanels })
 }
 @media (min-width: 800px) {
   /* 桌面端会话栏顶部避让直接写在侧边栏上，不依赖路由类名，切页不跳动 */
-  .assistant-shell-sessions { padding-top: calc(var(--feed-header-height, 56px) + 12px); }
+  .assistant-shell-sessions { padding-top: calc(var(--feed-header-height, 56px) + var(--mf-safe-top, 0px) + 12px); }
 }
 </style>

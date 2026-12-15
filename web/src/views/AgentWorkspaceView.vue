@@ -708,9 +708,9 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
 .assistant-message-image { width: 132px; height: 132px; padding: 0; border: 1px solid var(--mf-border); border-radius: 12px; overflow: hidden; background: var(--mf-surface-muted); cursor: zoom-in; }
 .assistant-message-image img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .assistant-message-image.is-pending { cursor: default; opacity: .9; }
-.assistant-lightbox { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 32px; background: rgb(8 11 18 / 88%); backdrop-filter: blur(3px); }
+.assistant-lightbox { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 32px; background: rgb(0 0 0 / 82%); backdrop-filter: blur(3px); }
 .assistant-lightbox img { max-width: min(96vw, 1280px); max-height: 88vh; border-radius: 12px; box-shadow: 0 24px 60px rgb(0 0 0 / 55%); }
-.assistant-lightbox-close { position: absolute; top: 18px; right: 18px; display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid rgb(255 255 255 / 22%); border-radius: 50%; background: rgb(0 0 0 / 35%); color: #fff; cursor: pointer; }
+.assistant-lightbox-close { position: absolute; top: calc(var(--mf-safe-top, 0px) + 18px); right: calc(env(safe-area-inset-right, 0px) + 18px); display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid rgb(255 255 255 / 22%); border-radius: 50%; background: rgb(0 0 0 / 35%); color: #fff; cursor: pointer; }
 .assistant-lightbox-close svg { width: 18px; height: 18px; }
 .assistant-lightbox-close:hover { background: rgb(255 255 255 / 18%); }
 .assistant-icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; background: transparent; padding: 6px 8px; border-radius: 6px; color: var(--mf-text-muted); cursor: pointer; font-size: 14px; }

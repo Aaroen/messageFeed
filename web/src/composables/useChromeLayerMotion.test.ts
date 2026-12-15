@@ -29,4 +29,16 @@ describe('useChromeLayerMotion 覆层顶栏', () => {
 
     expect('zIndex' in motion.headerStyle({ progress: 1, headerHeight: 86 })).toBe(false)
   })
+
+  it('顶栏刷新不再写入旧版全宽渐变背景', () => {
+    const motion = useChromeLayerMotion()
+
+    expect('background' in motion.headerStyle({ progress: 1, headerHeight: 56, refreshing: true })).toBe(false)
+  })
+
+  it('顶部导航按钮位置包含顶部安全区偏移', () => {
+    const motion = useChromeLayerMotion()
+
+    expect(motion.navOpenButtonStyle(1, 56, true).top).toBe('calc(var(--mf-safe-top, 0px) + 6.00px)')
+  })
 })

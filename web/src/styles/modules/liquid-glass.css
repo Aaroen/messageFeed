@@ -46,9 +46,10 @@ body[data-theme='dark'] {
 
 /* Shared curved 135deg bevel specular rim */
 .feed-tabs::after,
-.app-shell:has(.feed-tabs) .nav-open-button::after,
+.page-title-pill::after,
+.nav-open-button::after,
 .agent-top-right-button::after,
-.assistant-jump-button::after,
+.agent-chat-jump::after,
 .agent-composer::after {
   content: '';
   position: absolute;
@@ -64,11 +65,13 @@ body[data-theme='dark'] {
   z-index: 2;
 }
 
-/* Pill Liquid Glass surfaces (3-tab capsule, floating composer, jump-to-latest pill) */
+/* Pill Liquid Glass surfaces (3-tab capsule, page title, floating composer, jump-to-latest pill) */
 .feed-tabs,
 body[data-theme='dark'] .feed-tabs,
-.assistant-jump-button,
-body[data-theme='dark'] .assistant-jump-button,
+.page-title-pill,
+body[data-theme='dark'] .page-title-pill,
+.agent-chat-jump,
+body[data-theme='dark'] .agent-chat-jump,
 .agent-composer,
 body[data-theme='dark'] .agent-composer {
   position: relative;
@@ -82,8 +85,10 @@ body[data-theme='dark'] .agent-composer {
 @supports not (backdrop-filter: url(#lg-pill-filter)) {
   .feed-tabs,
   body[data-theme='dark'] .feed-tabs,
-  .assistant-jump-button,
-  body[data-theme='dark'] .assistant-jump-button,
+  .page-title-pill,
+  body[data-theme='dark'] .page-title-pill,
+  .agent-chat-jump,
+  body[data-theme='dark'] .agent-chat-jump,
   .agent-composer,
   body[data-theme='dark'] .agent-composer {
     backdrop-filter: blur(14px) saturate(190%);
@@ -91,8 +96,8 @@ body[data-theme='dark'] .agent-composer {
 }
 
 /* Circle Liquid Glass surfaces (top-left nav, top-right morphing agent button, desktop float buttons) */
-.app-shell:has(.feed-tabs) .nav-open-button,
-body[data-theme='dark'] .app-shell:has(.feed-tabs) .nav-open-button,
+.nav-open-button,
+body[data-theme='dark'] .nav-open-button,
 .agent-top-right-button,
 body[data-theme='dark'] .agent-top-right-button {
   border: 0;
@@ -104,23 +109,23 @@ body[data-theme='dark'] .agent-top-right-button {
 }
 
 @supports not (backdrop-filter: url(#lg-circle-filter)) {
-  .app-shell:has(.feed-tabs) .nav-open-button,
-  body[data-theme='dark'] .app-shell:has(.feed-tabs) .nav-open-button,
+  .nav-open-button,
+  body[data-theme='dark'] .nav-open-button,
   .agent-top-right-button,
   body[data-theme='dark'] .agent-top-right-button {
     backdrop-filter: blur(14px) saturate(190%);
   }
 }
 
-.app-shell:has(.feed-tabs) .nav-open-button:hover,
+.nav-open-button:hover,
 .agent-top-right-button:hover,
-.assistant-jump-button:hover {
+.agent-chat-jump:hover {
   background: var(--lg-tint-hover);
 }
 
-.app-shell:has(.feed-tabs) .nav-open-button:active,
+.nav-open-button:active,
 .agent-top-right-button:active,
-.assistant-jump-button:active {
+.agent-chat-jump:active {
   transform: scale(1.06);
 }
 
@@ -198,7 +203,7 @@ body[data-theme='dark'] .feed-tab--active {
 /* Top-right morphing circle button (mobile Agent only) */
 .agent-top-right-button {
   position: fixed;
-  top: calc((var(--feed-header-height, 56px) - 44px) / 2);
+  top: calc(var(--mf-safe-top, 0px) + (var(--feed-header-height, 56px) - 44px) / 2);
   right: 10px;
   z-index: var(--mf-z-nav-trigger);
   display: none;
@@ -258,7 +263,7 @@ body[data-theme='dark'] .app-main--feed > .app-header {
   z-index: var(--mf-z-base);
 }
 
-.app-shell:has(> .app-main--feed) .nav-open-button {
+.nav-open-button {
   position: fixed;
   z-index: var(--mf-z-nav-trigger);
 }
@@ -301,7 +306,7 @@ html.agent-header-hidden .app-main--feed > .app-header .app-header-slot--feed {
   }
 
   .app-main--feed .feed-pane--scroll {
-    padding: calc(var(--feed-header-height, 56px) + 2px) 12px calc(24px + env(safe-area-inset-bottom, 0px));
+    padding: calc(var(--feed-header-height, 56px) + var(--mf-safe-top, 0px) + 2px) 12px calc(24px + var(--mf-safe-bottom, 0px));
   }
 }
 
@@ -309,7 +314,7 @@ html.agent-header-hidden .app-main--feed > .app-header .app-header-slot--feed {
   .agent-top-right-button {
     display: grid;
     right: 14px;
-    top: calc((var(--feed-header-height, 56px) - 44px) / 2);
+    top: calc(var(--mf-safe-top, 0px) + (var(--feed-header-height, 56px) - 44px) / 2);
   }
 
   .app-main--feed .feed-header-brand {
@@ -326,9 +331,11 @@ html.agent-header-hidden .app-main--feed > .app-header .app-header-slot--feed {
   }
 }
 
-/* Pull-to-refresh floating liquid glass pill inside transparent feed header */
-.app-main--feed > .app-header .feed-header-layer--refresh {
-  width: auto;
+/* Pull-to-refresh floating liquid glass pill inside transparent header */
+.app-header .feed-header-layer--refresh {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
   min-height: 40px;
   padding: 6px 16px;
   border-radius: 999px;

@@ -26,7 +26,7 @@ export function useAppRouteState(route: RouteLocationNormalizedLoaded) {
   })
   const pageTitle = computed(() => route.meta.title?.toString() ?? '订阅')
   const isFeedRoute = computed(() =>
-    ['subscriptions', 'recommendations', 'agent', 'agent-plan', 'agent-evidence-detail'].includes(
+    ['subscriptions', 'recommendations', 'agent', 'agent-plans', 'agent-plan', 'agent-evidence-detail'].includes(
       route.name?.toString() ?? '',
     ),
   )

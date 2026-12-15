@@ -86,37 +86,31 @@ async function handleRetry() {
 <style scoped>
 .mf-maintenance-banner {
   position: fixed;
-  top: 12px;
+  top: calc(var(--mf-safe-top, 0px) + 12px);
   left: 50%;
   transform: translateX(-50%);
-  z-index: var(--mf-z-maintenance, 240);
+  z-index: var(--mf-z-lightbox);
   display: inline-flex;
   align-items: center;
   gap: 10px;
   max-width: calc(100vw - 32px);
   padding: 8px 14px;
   border-radius: 999px;
-  border: 1px solid rgba(217, 119, 6, 0.35);
-  background: rgba(254, 243, 199, 0.96);
-  color: #92400e;
+  border: 1px solid var(--mf-warning-border);
+  background: var(--mf-warning-bg);
+  color: var(--mf-warning);
   font-size: 13px;
   line-height: 1.4;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  box-shadow: var(--mf-notice-shadow);
+  -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
-}
-
-:global(.dark) .mf-maintenance-banner,
-:global([data-theme='dark']) .mf-maintenance-banner {
-  border-color: rgba(245, 158, 11, 0.4);
-  background: rgba(69, 26, 3, 0.94);
-  color: #fde68a;
 }
 
 .mf-maintenance-banner__dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #d97706;
+  background: var(--mf-warning);
   flex-shrink: 0;
 }
 

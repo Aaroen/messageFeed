@@ -71,7 +71,7 @@ watch(itemID, loadItem)
 </script>
 
 <template>
-  <main class="item-detail-page">
+  <section class="item-detail-page">
     <section v-if="item" class="item-detail-page__surface">
       <div class="item-detail-page__meta">
         <span>{{ item.source_name || '未知来源' }}</span>
@@ -98,5 +98,5 @@ watch(itemID, loadItem)
         <p>{{ error || '请稍候。' }}</p>
       </template>
     </section>
-  </main>
+  </section>
 </template>
