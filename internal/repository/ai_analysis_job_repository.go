@@ -231,9 +231,11 @@ func normalizeAIAnalysisJobClaimInput(input domain.AIAnalysisJobClaimInput) doma
 }
 
 func recoverExpiredAIAnalysisJobs(tx *gorm.DB, input domain.AIAnalysisJobClaimInput) error {
-	base := tx.Model(&aiAnalysisJobModel{}).
-		Where("status = ? AND lease_until IS NOT NULL AND lease_until <= ?", string(domain.AIAnalysisJobStatusRunning), input.Now)
-	requeued := base.Where("attempt_count < max_attempts").Updates(map[string]interface{}{
+	base := func() *gorm.DB {
+		return tx.Model(&aiAnalysisJobModel{}).
+			Where("status = ? AND lease_until IS NOT NULL AND lease_until <= ?", string(domain.AIAnalysisJobStatusRunning), input.Now)
+	}
+	requeued := base().Where("attempt_count < max_attempts").Updates(map[string]interface{}{
 		"status":       string(domain.AIAnalysisJobStatusQueued),
 		"scheduled_at": input.Now,
 		"started_at":   nil,
@@ -247,7 +249,7 @@ func recoverExpiredAIAnalysisJobs(tx *gorm.DB, input domain.AIAnalysisJobClaimIn
 	if requeued.Error != nil {
 		return requeued.Error
 	}
-	failed := base.Where("attempt_count >= max_attempts").Updates(map[string]interface{}{
+	failed := base().Where("attempt_count >= max_attempts").Updates(map[string]interface{}{
 		"status":      string(domain.AIAnalysisJobStatusFailed),
 		"finished_at": input.Now,
 		"locked_by":   "",

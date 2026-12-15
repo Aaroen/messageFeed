@@ -1345,17 +1345,20 @@ func (s *SourceService) TriggerFetch(ctx context.Context, input FetchSourceInput
 		return FetchSourceResult{}, opErr
 	}
 
-	upsertResult, err := s.itemRepository.UpsertMany(ctx, fetchResult.Items)
-	if err != nil {
-		_, _ = s.markFetchFailed(ctx, source, durationMS, err)
-		metrics.FeedFetchesTotal.WithLabelValues(sourceLabel, "failed").Inc()
-		metrics.FeedFetchesByOriginTotal.WithLabelValues("manual", "failed").Inc()
-		metrics.FeedFetchDuration.Observe(time.Since(startedAt).Seconds())
-		opErr = err
-		return FetchSourceResult{}, opErr
+	var upsertResult domain.ItemUpsertResult
+	itemCount := 0
+	if !fetchResult.NotModified {
+		upsertResult, err = s.itemRepository.UpsertMany(ctx, fetchResult.Items)
+		if err != nil {
+			_, _ = s.markFetchFailed(ctx, source, durationMS, err)
+			metrics.FeedFetchesTotal.WithLabelValues(sourceLabel, "failed").Inc()
+			metrics.FeedFetchesByOriginTotal.WithLabelValues("manual", "failed").Inc()
+			metrics.FeedFetchDuration.Observe(time.Since(startedAt).Seconds())
+			opErr = err
+			return FetchSourceResult{}, opErr
+		}
+		itemCount = len(fetchResult.Items)
 	}
-
-	itemCount := len(fetchResult.Items)
 	metrics.FeedFetchesTotal.WithLabelValues(sourceLabel, "success").Inc()
 	metrics.FeedFetchesByOriginTotal.WithLabelValues("manual", "success").Inc()
 	metrics.FeedFetchDuration.Observe(time.Since(startedAt).Seconds())
@@ -1363,13 +1366,14 @@ func (s *SourceService) TriggerFetch(ctx context.Context, input FetchSourceInput
 	metrics.FeedFetchItemsTotal.WithLabelValues(sourceLabel, "created").Add(float64(upsertResult.CreatedCount))
 	metrics.FeedFetchItemsTotal.WithLabelValues(sourceLabel, "updated").Add(float64(upsertResult.UpdatedCount))
 	span.SetAttributes(
+		attribute.Bool("feed.not_modified", fetchResult.NotModified),
 		attribute.Int("feed.items", itemCount),
 		attribute.Int("feed.items_created", upsertResult.CreatedCount),
 		attribute.Int("feed.items_updated", upsertResult.UpdatedCount),
 		attribute.Int("feed.duration_ms", durationMS),
 	)
 
-	updatedSource, err := s.markFetchSucceeded(ctx, source, durationMS, itemCount)
+	updatedSource, err := s.markFetchSucceeded(ctx, source, durationMS, itemCount, fetchResult)
 	if err != nil {
 		opErr = err
 		return FetchSourceResult{}, opErr
@@ -1383,13 +1387,15 @@ func (s *SourceService) TriggerFetch(ctx context.Context, input FetchSourceInput
 	}, nil
 }
 
-func (s *SourceService) markFetchSucceeded(ctx context.Context, source domain.Source, durationMS int, itemCount int) (domain.Source, error) {
+func (s *SourceService) markFetchSucceeded(ctx context.Context, source domain.Source, durationMS int, itemCount int, fetchResult domain.FeedFetchResult) (domain.Source, error) {
 	fetchedAt := s.now().UTC()
 	source.LastFetchedAt = &fetchedAt
 	source.LastFetchStatus = domain.SourceLastFetchStatusSuccess
 	source.LastFetchError = ""
 	source.LastFetchDurationMS = &durationMS
 	source.LastFetchItemCount = &itemCount
+	source.ETag = fetchResult.ETag
+	source.LastModified = fetchResult.LastModified
 	source.NextFetchAt = nextScheduledFetchAt(source, fetchedAt)
 	return s.repository.UpdateFetchResult(ctx, source)
 }

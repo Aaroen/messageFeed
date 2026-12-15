@@ -309,9 +309,11 @@ func normalizeNotificationJobClaimInput(input domain.NotificationJobClaimInput) 
 }
 
 func recoverExpiredNotificationJobs(tx *gorm.DB, input domain.NotificationJobClaimInput) error {
-	base := tx.Model(&notificationJobModel{}).
-		Where("status = ? AND lease_until IS NOT NULL AND lease_until <= ?", string(domain.NotificationJobStatusRunning), input.Now)
-	requeued := base.Where("attempt_count < max_attempts").Updates(map[string]interface{}{
+	base := func() *gorm.DB {
+		return tx.Model(&notificationJobModel{}).
+			Where("status = ? AND lease_until IS NOT NULL AND lease_until <= ?", string(domain.NotificationJobStatusRunning), input.Now)
+	}
+	requeued := base().Where("attempt_count < max_attempts").Updates(map[string]interface{}{
 		"status":       string(domain.NotificationJobStatusQueued),
 		"scheduled_at": input.Now,
 		"started_at":   nil,
@@ -325,7 +327,7 @@ func recoverExpiredNotificationJobs(tx *gorm.DB, input domain.NotificationJobCla
 	if requeued.Error != nil {
 		return requeued.Error
 	}
-	failed := base.Where("attempt_count >= max_attempts").Updates(map[string]interface{}{
+	failed := base().Where("attempt_count >= max_attempts").Updates(map[string]interface{}{
 		"status":      string(domain.NotificationJobStatusFailed),
 		"finished_at": input.Now,
 		"locked_by":   "",

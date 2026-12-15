@@ -171,6 +171,13 @@ export async function updateSourceStatus(id: number, status: Source['status']) {
   return response.data.data
 }
 
+export async function updateSourceFetchInterval(id: number, fetchIntervalSeconds: number) {
+  const response = await apiClient.patch<APIEnvelope<Source>>(`/api/v1/sources/${id}`, {
+    fetch_interval_seconds: fetchIntervalSeconds,
+  })
+  return response.data.data
+}
+
 export async function fetchSource(id: number) {
   try {
     const response = await apiClient.post<APIEnvelope<FetchSourceResult>>(`/api/v1/sources/${id}/fetch`, undefined, {

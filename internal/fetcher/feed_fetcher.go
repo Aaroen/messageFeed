@@ -21,11 +21,15 @@ import (
 	"github.com/mmcdole/gofeed"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
-	defaultMaxBodyBytes = 10 * 1024 * 1024
-	defaultUserAgent    = "messageFeed/0.1"
+	defaultMaxBodyBytes      = 10 * 1024 * 1024
+	defaultUserAgent         = "messageFeed/0.1"
+	feedFetchCacheTTL        = 60 * time.Second
+	feedFetchCacheMaxEntries = 128
 )
 
 type Client struct {
@@ -36,6 +40,14 @@ type Client struct {
 	articleMu    sync.Mutex
 	articleDates map[string]time.Time
 	articleSlots chan struct{}
+	fetchMu      sync.Mutex
+	fetchCache   map[string]feedFetchCacheEntry
+	fetchFlights singleflight.Group
+}
+
+type feedFetchCacheEntry struct {
+	result   domain.FeedFetchResult
+	storedAt time.Time
 }
 
 type Option func(*Client)
@@ -72,6 +84,7 @@ func NewClient(options ...Option) *Client {
 		now:          time.Now,
 		articleDates: make(map[string]time.Time),
 		articleSlots: make(chan struct{}, 6),
+		fetchCache:   make(map[string]feedFetchCacheEntry),
 	}
 	for _, option := range options {
 		option(client)
@@ -107,6 +120,45 @@ func (c *Client) Fetch(ctx context.Context, source domain.Source) (domain.FeedFe
 		c = NewClient()
 	}
 
+	cacheKey := feedFetchCacheKey(source)
+	if cached, ok := c.lookupCachedFetch(cacheKey); ok {
+		span.SetAttributes(attribute.Bool("feed.cache_hit", true), attribute.Bool("feed.not_modified", cached.NotModified))
+		return cloneFeedFetchResultForSource(cached, source.ID), nil
+	}
+
+	resultChannel := c.fetchFlights.DoChan(cacheKey, func() (any, error) {
+		if cached, ok := c.lookupCachedFetch(cacheKey); ok {
+			return cached, nil
+		}
+		result, err := c.fetchRemote(ctx, source)
+		if err != nil {
+			return domain.FeedFetchResult{}, err
+		}
+		c.storeCachedFetch(cacheKey, result)
+		return result, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		fetchErr = ctx.Err()
+		return domain.FeedFetchResult{}, fetchErr
+	case shared := <-resultChannel:
+		if shared.Err != nil {
+			fetchErr = shared.Err
+			return domain.FeedFetchResult{}, fetchErr
+		}
+		result := cloneFeedFetchResultForSource(shared.Val.(domain.FeedFetchResult), source.ID)
+		span.SetAttributes(
+			attribute.Bool("feed.not_modified", result.NotModified),
+			attribute.Int("feed.items", len(result.Items)),
+		)
+		return result, nil
+	}
+}
+
+func (c *Client) fetchRemote(ctx context.Context, source domain.Source) (domain.FeedFetchResult, error) {
+	span := trace.SpanFromContext(ctx)
+	var fetchErr error
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source.URL, nil)
 	if err != nil {
 		fetchErr = fmt.Errorf("build feed request: %w", err)
@@ -118,6 +170,12 @@ func (c *Client) Fetch(ctx context.Context, source domain.Source) (domain.FeedFe
 	}
 	request.Header.Set("User-Agent", c.userAgent)
 	request.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/feed+json, application/json, application/xml, text/xml, */*")
+	if strings.TrimSpace(source.ETag) != "" {
+		request.Header.Set("If-None-Match", source.ETag)
+	}
+	if strings.TrimSpace(source.LastModified) != "" {
+		request.Header.Set("If-Modified-Since", source.LastModified)
+	}
 
 	httpStartedAt := time.Now()
 	response, err := c.httpClient.Do(request)
@@ -129,6 +187,19 @@ func (c *Client) Fetch(ctx context.Context, source domain.Source) (domain.FeedFe
 	defer response.Body.Close()
 	recordExternalHTTPRequest(request.URL.Host, strconv.Itoa(response.StatusCode), time.Since(httpStartedAt))
 	span.SetAttributes(attribute.Int("http.response.status_code", response.StatusCode))
+
+	if response.StatusCode == http.StatusNotModified {
+		etag := strings.TrimSpace(response.Header.Get("ETag"))
+		if etag == "" {
+			etag = source.ETag
+		}
+		lastModified := strings.TrimSpace(response.Header.Get("Last-Modified"))
+		if lastModified == "" {
+			lastModified = source.LastModified
+		}
+		span.SetAttributes(attribute.Bool("feed.not_modified", true))
+		return domain.FeedFetchResult{NotModified: true, ETag: etag, LastModified: lastModified}, nil
+	}
 
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		fetchErr = fmt.Errorf("fetch feed: unexpected status %d", response.StatusCode)
@@ -175,7 +246,85 @@ func (c *Client) Fetch(ctx context.Context, source domain.Source) (domain.FeedFe
 		c.verifyArticlePublicationDates(ctx, items)
 	}
 	span.SetAttributes(attribute.Int("feed.items", len(items)))
-	return domain.FeedFetchResult{Items: items}, nil
+	return domain.FeedFetchResult{
+		Items:        items,
+		ETag:         strings.TrimSpace(response.Header.Get("ETag")),
+		LastModified: strings.TrimSpace(response.Header.Get("Last-Modified")),
+	}, nil
+}
+
+func feedFetchCacheKey(source domain.Source) string {
+	rawURL := strings.TrimSpace(source.NormalizedURL)
+	if rawURL == "" {
+		rawURL = strings.TrimSpace(source.URL)
+	}
+	normalizedURL := rawURL
+	if parsed, err := url.Parse(rawURL); err == nil {
+		parsed.Scheme = strings.ToLower(parsed.Scheme)
+		parsed.Host = strings.ToLower(parsed.Host)
+		parsed.Fragment = ""
+		if parsed.Path == "/" {
+			parsed.Path = ""
+		}
+		normalizedURL = parsed.String()
+	}
+	return normalizedURL + "\x00" + strings.TrimSpace(source.ETag) + "\x00" + strings.TrimSpace(source.LastModified)
+}
+
+func cloneFeedFetchResultForSource(result domain.FeedFetchResult, sourceID int64) domain.FeedFetchResult {
+	cloned := result
+	if len(result.Items) == 0 {
+		cloned.Items = nil
+		return cloned
+	}
+	cloned.Items = make([]domain.Item, len(result.Items))
+	for index, item := range result.Items {
+		item.SourceID = sourceID
+		cloned.Items[index] = item
+	}
+	return cloned
+}
+
+func (c *Client) lookupCachedFetch(key string) (domain.FeedFetchResult, bool) {
+	c.fetchMu.Lock()
+	defer c.fetchMu.Unlock()
+	entry, ok := c.fetchCache[key]
+	if !ok {
+		return domain.FeedFetchResult{}, false
+	}
+	if c.now().Sub(entry.storedAt) >= feedFetchCacheTTL {
+		delete(c.fetchCache, key)
+		return domain.FeedFetchResult{}, false
+	}
+	return entry.result, true
+}
+
+func (c *Client) storeCachedFetch(key string, result domain.FeedFetchResult) {
+	c.fetchMu.Lock()
+	defer c.fetchMu.Unlock()
+	if c.fetchCache == nil {
+		c.fetchCache = make(map[string]feedFetchCacheEntry)
+	}
+	now := c.now()
+	for candidate, entry := range c.fetchCache {
+		if now.Sub(entry.storedAt) >= feedFetchCacheTTL {
+			delete(c.fetchCache, candidate)
+		}
+	}
+	if _, exists := c.fetchCache[key]; !exists && len(c.fetchCache) >= feedFetchCacheMaxEntries {
+		oldestKey := ""
+		var oldestStoredAt time.Time
+		for candidate, entry := range c.fetchCache {
+			if oldestKey == "" || entry.storedAt.Before(oldestStoredAt) {
+				oldestKey = candidate
+				oldestStoredAt = entry.storedAt
+			}
+		}
+		if oldestKey != "" {
+			delete(c.fetchCache, oldestKey)
+		}
+	}
+	c.fetchCache[key] = feedFetchCacheEntry{result: result, storedAt: now}
 }
 
 func recordExternalHTTPRequest(host string, status string, duration time.Duration) {

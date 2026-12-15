@@ -14,6 +14,7 @@ import {
   listSources,
   fetchSource,
   listTimelineItems,
+  updateSourceFetchInterval,
   updateSourceStatus,
   type ImportSourcesResult,
   type Source,
@@ -29,10 +30,18 @@ import { useFeedListCacheStore } from '@/stores/feedListCache'
 import {
   formatSourceFetchErrors,
 } from '@/utils/sourceFetchMessages'
+import {
+  buildSubscriptionRows,
+  filterSubscriptionRows,
+  formatFetchInterval,
+  rowIntervalOptions,
+  type SubscriptionSourceRow,
+} from '@/utils/subscriptionSources'
 
 const sourcesPageRef = ref<HTMLElement | null>(null)
 const sources = ref<Source[]>([])
 const catalog = ref<SourceCatalogEntry[]>([])
+const knownCatalogUrls = ref<Set<string>>(new Set())
 const catalogQuery = ref('')
 const catalogFilter = ref<'all' | 'active' | 'inactive'>('all')
 const urlInput = ref('')
@@ -83,19 +92,25 @@ const emit = defineEmits<{
   'open-source': [source: { id: number; name: string; kind: 'subscriptions' | 'recommendations' }]
 }>()
 
-const sourceByNormalizedURL = computed(() => {
-  const sourceMap = new Map<string, Source>()
-  for (const source of sources.value) {
-    sourceMap.set(source.normalized_url, source)
-  }
-  return sourceMap
-})
-const activeCatalogCount = computed(() => catalog.value.filter((entry) => catalogStatus(entry) === 'active').length)
-const inactiveCatalogCount = computed(() => catalog.value.length - activeCatalogCount.value)
+const subscriptionRows = computed(() =>
+  buildSubscriptionRows(catalog.value, sources.value, knownCatalogUrls.value),
+)
+const searchedSubscriptionRows = computed(() =>
+  filterSubscriptionRows(subscriptionRows.value, catalogQuery.value),
+)
+const totalSubscriptionCount = computed(() => searchedSubscriptionRows.value.length)
+const activeCatalogCount = computed(
+  () => searchedSubscriptionRows.value.filter((row) => row.status === 'active').length,
+)
+const inactiveCatalogCount = computed(() => totalSubscriptionCount.value - activeCatalogCount.value)
 const filteredCatalog = computed(() => {
-  if (catalogFilter.value === 'active') return catalog.value.filter((entry) => catalogStatus(entry) === 'active')
-  if (catalogFilter.value === 'inactive') return catalog.value.filter((entry) => catalogStatus(entry) !== 'active')
-  return catalog.value
+  if (catalogFilter.value === 'active') {
+    return searchedSubscriptionRows.value.filter((row) => row.status === 'active')
+  }
+  if (catalogFilter.value === 'inactive') {
+    return searchedSubscriptionRows.value.filter((row) => row.status !== 'active')
+  }
+  return searchedSubscriptionRows.value
 })
 
 function nextPageRequestToken() {
@@ -211,6 +226,11 @@ async function loadCatalog(
     if (!pageRequestIsCurrent(options.token)) {
       return
     }
+    const nextKnownCatalogUrls = new Set(knownCatalogUrls.value)
+    for (const entry of result.entries) {
+      nextKnownCatalogUrls.add(entry.normalized_url)
+    }
+    knownCatalogUrls.value = nextKnownCatalogUrls
     catalog.value = result.entries
   } catch (err) {
     if (pageRequestIsCurrent(options.token) && options.notify !== false) {
@@ -495,19 +515,6 @@ async function handleImportOPML(event: Event) {
   }
 }
 
-function sourceForCatalog(entry: SourceCatalogEntry) {
-  return sourceByNormalizedURL.value.get(entry.normalized_url)
-}
-
-function catalogStatus(entry: SourceCatalogEntry) {
-  const source = sourceForCatalog(entry)
-  return source?.status ?? entry.source_status
-}
-
-function catalogToggleLabel(entry: SourceCatalogEntry) {
-  return catalogStatus(entry) === 'active' ? '关闭' : '开启'
-}
-
 function catalogHealthLabel(status: SourceCatalogEntry['health_status']) {
   if (status === 'healthy') {
     return '健康'
@@ -521,14 +528,57 @@ function catalogHealthLabel(status: SourceCatalogEntry['health_status']) {
   return '未知'
 }
 
-function openCatalogSource(entry: SourceCatalogEntry) {
-  const source = sourceForCatalog(entry)
-  const subscribed = catalogStatus(entry) === 'active' && Boolean(source || entry.source_id)
+function rowToggleLabel(row: SubscriptionSourceRow) {
+  return row.status === 'active' ? '关闭' : '开启'
+}
+
+function openSubscriptionRow(row: SubscriptionSourceRow) {
   emit('open-source', {
-    id: subscribed ? source?.id ?? entry.source_id ?? entry.id : entry.id,
-    name: source?.name ?? entry.name,
-    kind: subscribed ? 'subscriptions' : 'recommendations',
+    id: row.openID,
+    name: row.name,
+    kind: row.openKind,
   })
+}
+
+function rowFetchIntervalValue(row: SubscriptionSourceRow) {
+  return String(row.fetchIntervalSeconds > 0 ? row.fetchIntervalSeconds : 3600)
+}
+
+async function handleFetchIntervalChange(row: SubscriptionSourceRow, event: Event) {
+  const select = event.target as HTMLSelectElement
+  const nextInterval = Number(select.value)
+  if (!row.sourceID || !Number.isFinite(nextInterval) || nextInterval <= 0) {
+    return
+  }
+  if (nextInterval === row.fetchIntervalSeconds) {
+    return
+  }
+  if (pageBusy.value) {
+    select.value = rowFetchIntervalValue(row)
+    return
+  }
+  const token = nextPageRequestToken()
+  actionLoading.value = true
+  try {
+    const updated = await updateSourceFetchInterval(row.sourceID, nextInterval)
+    if (!pageRequestIsCurrent(token)) {
+      return
+    }
+    await loadSources({ silent: true, notify: false, token })
+    if (!pageRequestIsCurrent(token)) {
+      return
+    }
+    showNotice('success', `「${updated.name || row.name}」抓取频率已更新为 ${formatFetchInterval(nextInterval)}`)
+  } catch (err) {
+    if (pageRequestIsCurrent(token)) {
+      select.value = rowFetchIntervalValue(row)
+      showNotice('warning', `抓取频率更新失败：${row.name}。详细原因：${formatAPIError(err)}`)
+    }
+  } finally {
+    if (pageRequestIsCurrent(token)) {
+      actionLoading.value = false
+    }
+  }
 }
 
 async function fetchNow(source: Source, token: number): Promise<FetchNowResult> {
@@ -544,7 +594,7 @@ async function fetchNow(source: Source, token: number): Promise<FetchNowResult> 
   }
 }
 
-async function toggleCatalogSource(entry: SourceCatalogEntry) {
+async function toggleSubscriptionRow(row: SubscriptionSourceRow) {
   if (pageBusy.value) {
     return
   }
@@ -552,7 +602,7 @@ async function toggleCatalogSource(entry: SourceCatalogEntry) {
   actionLoading.value = true
   let sourceStatusUpdated = false
   try {
-    const existing = sourceForCatalog(entry)
+    const existing = row.source
     if (existing) {
       const nextStatus = existing.status === 'active' ? 'inactive' : 'active'
       const updated = await updateSourceStatus(existing.id, nextStatus)
@@ -568,11 +618,12 @@ async function toggleCatalogSource(entry: SourceCatalogEntry) {
         }
       }
       invalidateSubscriptionFeedCaches([updated.id])
+      const displayName = updated.name || row.name
       const noticeType = updated.status === 'active' && !fetchResult.success ? 'warning' : 'success'
       const noticeMessage =
         updated.status === 'active' && !fetchResult.success
-          ? `${updated.name} 已开启，但抓取失败。详细原因：${fetchResult.error || '服务未返回具体错误原因'}`
-          : `${updated.name} 已${updated.status === 'active' ? '开启并抓取最新内容' : '关闭'}`
+          ? `${displayName} 已开启，但抓取失败。详细原因：${fetchResult.error || '服务未返回具体错误原因'}`
+          : `${displayName} 已${updated.status === 'active' ? '开启并抓取最新内容' : '关闭'}`
       await Promise.all([
         loadSources({ silent: true, notify: false, token }),
         loadCatalog({ silent: true, notify: false, token }),
@@ -584,6 +635,10 @@ async function toggleCatalogSource(entry: SourceCatalogEntry) {
       return
     }
 
+    if (row.isCustom || !row.entry) {
+      throw new Error('订阅源信息缺失')
+    }
+    const entry = row.entry
     const result = await importCatalogSources([entry.id])
     if (!pageRequestIsCurrent(token)) {
       return
@@ -617,7 +672,7 @@ async function toggleCatalogSource(entry: SourceCatalogEntry) {
         'warning',
         sourceStatusUpdated
           ? `操作已完成，但订阅管理数据刷新失败。详细原因：${formatAPIError(err)}`
-          : `操作失败：${entry.name} 状态未更新。详细原因：${formatAPIError(err)}`,
+          : `操作失败：${row.name} 状态未更新。详细原因：${formatAPIError(err)}`,
       )
     }
   } finally {
@@ -660,7 +715,7 @@ defineExpose({ refreshPage, clearNotice })
       <div class="sources-catalog-toolbar">
         <div class="settings-tabs" role="tablist" aria-label="订阅状态筛选">
           <button type="button" class="settings-tab" :class="{ 'is-active': catalogFilter === 'all' }" @click="catalogFilter = 'all'">
-            全部 ({{ catalog.length }})
+            全部 ({{ totalSubscriptionCount }})
           </button>
           <button type="button" class="settings-tab" :class="{ 'is-active': catalogFilter === 'active' }" @click="catalogFilter = 'active'">
             已开启 ({{ activeCatalogCount }})
@@ -678,33 +733,46 @@ defineExpose({ refreshPage, clearNotice })
         </form>
       </div>
 
-      <div v-if="catalogLoading || loading || (pageRefreshing && !catalog.length)" class="sources-empty">加载中…</div>
+      <div v-if="catalogLoading || loading || (pageRefreshing && !subscriptionRows.length)" class="sources-empty">加载中…</div>
       <div v-else-if="!filteredCatalog.length" class="sources-empty">没有符合条件的订阅源</div>
       <div v-else class="sources-list sources-list--divided">
         <div
-          v-for="entry in filteredCatalog"
-          :key="entry.id"
+          v-for="row in filteredCatalog"
+          :key="row.key"
           class="source-row source-row--catalog"
         >
-          <button class="source-row__open" type="button" @click="openCatalogSource(entry)">
+          <button class="source-row__open" type="button" @click="openSubscriptionRow(row)">
             <div class="source-row__head">
-              <span class="source-row__title">{{ entry.name }}</span>
-              <span v-if="entry.category" class="source-badge">{{ entry.category }}</span>
-              <span class="source-health" :class="`is-${entry.health_status || 'unknown'}`">
+              <span class="source-row__title">{{ row.name }}</span>
+              <span v-if="row.isCustom" class="source-badge source-badge--custom">自定义</span>
+              <span v-if="row.category" class="source-badge">{{ row.category }}</span>
+              <span class="source-health" :class="`is-${row.healthStatus || 'unknown'}`">
                 <span class="source-health__dot" aria-hidden="true" />
-                {{ catalogHealthLabel(entry.health_status) }}
+                {{ catalogHealthLabel(row.healthStatus) }}
               </span>
             </div>
-            <div class="source-row__meta">{{ entry.feed_url }}</div>
+            <div class="source-row__meta">{{ row.feedUrl }}</div>
           </button>
           <div class="source-row__actions">
-            <span class="source-toggle-label">{{ catalogStatus(entry) === 'active' ? '已开启' : '未开启' }}</span>
-            <label class="settings-switch" :aria-label="`${catalogToggleLabel(entry)} ${entry.name}`">
+            <select
+              v-if="row.canConfigureInterval"
+              class="source-interval-select"
+              :aria-label="`${row.name} 抓取频率`"
+              :value="rowFetchIntervalValue(row)"
+              :disabled="pageBusy"
+              @change="handleFetchIntervalChange(row, $event)"
+            >
+              <option v-for="seconds in rowIntervalOptions(row)" :key="seconds" :value="String(seconds)">
+                {{ formatFetchInterval(seconds) }}
+              </option>
+            </select>
+            <span class="source-toggle-label">{{ row.status === 'active' ? '已开启' : '未开启' }}</span>
+            <label class="settings-switch" :aria-label="`${rowToggleLabel(row)} ${row.name}`">
               <input
                 type="checkbox"
-                :checked="catalogStatus(entry) === 'active'"
+                :checked="row.status === 'active'"
                 :disabled="pageBusy"
-                @change="toggleCatalogSource(entry)"
+                @change="toggleSubscriptionRow(row)"
               />
               <span />
             </label>

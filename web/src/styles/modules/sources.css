@@ -387,6 +387,22 @@ body[data-theme='dark'] .sources-toast--warning {
   color: var(--mf-success);
 }
 
+.source-badge--custom {
+  border-color: rgba(37, 99, 235, 0.32);
+  background: rgba(37, 99, 235, 0.1);
+  color: var(--mf-primary-strong);
+}
+
+.source-interval-select {
+  min-height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--mf-border);
+  border-radius: 8px;
+  background: var(--mf-page);
+  color: var(--mf-text-muted);
+  font-size: 12px;
+}
+
 .source-health {
   display: inline-flex;
   align-items: center;

@@ -160,6 +160,82 @@ func TestTriggerFetchStoresItemsAndUpdatesSource(t *testing.T) {
 	}
 }
 
+func TestTriggerFetchPersistsResponseValidators(t *testing.T) {
+	sourceRepository := newFakeSourceRepository()
+	service := NewSourceService(
+		sourceRepository,
+		WithItemRepository(&fakeItemRepository{}),
+		WithFeedFetcher(&fakeFeedFetcher{etag: `"etag-200"`, lastModified: "Wed, 17 Jun 2026 09:00:00 GMT"}),
+		WithNow(func() time.Time { return time.Date(2026, 6, 17, 9, 0, 0, 0, time.UTC) }),
+	)
+
+	source, err := service.CreateSource(context.Background(), CreateSourceInput{
+		UserID: 1,
+		URL:    "https://example.com/feed.xml",
+	})
+	if err != nil {
+		t.Fatalf("CreateSource returned error: %v", err)
+	}
+	result, err := service.TriggerFetch(context.Background(), FetchSourceInput{UserID: 1, ID: source.ID})
+	if err != nil {
+		t.Fatalf("TriggerFetch returned error: %v", err)
+	}
+	if result.Source.ETag != `"etag-200"` || result.Source.LastModified != "Wed, 17 Jun 2026 09:00:00 GMT" {
+		t.Fatalf("validators = %q / %q", result.Source.ETag, result.Source.LastModified)
+	}
+	stored := sourceRepository.sources[source.ID]
+	if stored.ETag != result.Source.ETag || stored.LastModified != result.Source.LastModified {
+		t.Fatalf("stored validators = %q / %q", stored.ETag, stored.LastModified)
+	}
+}
+
+func TestTriggerFetchSkipsItemsWhenNotModified(t *testing.T) {
+	now := time.Date(2026, 6, 17, 9, 0, 0, 0, time.UTC)
+	sourceRepository := newFakeSourceRepository()
+	itemRepository := &fakeItemRepository{}
+	service := NewSourceService(
+		sourceRepository,
+		WithItemRepository(itemRepository),
+		WithFeedFetcher(&fakeFeedFetcher{
+			notModified:  true,
+			etag:         `"etag-304"`,
+			lastModified: "Thu, 18 Jun 2026 09:00:00 GMT",
+		}),
+		WithNow(func() time.Time { return now }),
+	)
+
+	source, err := service.CreateSource(context.Background(), CreateSourceInput{
+		UserID:               1,
+		URL:                  "https://example.com/feed.xml",
+		FetchIntervalSeconds: 3600,
+	})
+	if err != nil {
+		t.Fatalf("CreateSource returned error: %v", err)
+	}
+	result, err := service.TriggerFetch(context.Background(), FetchSourceInput{UserID: 1, ID: source.ID})
+	if err != nil {
+		t.Fatalf("TriggerFetch returned error: %v", err)
+	}
+	if result.ItemCount != 0 || result.CreatedCount != 0 || result.UpdatedCount != 0 {
+		t.Fatalf("counts = item:%d created:%d updated:%d, want zero", result.ItemCount, result.CreatedCount, result.UpdatedCount)
+	}
+	if len(itemRepository.items) != 0 {
+		t.Fatalf("stored items length = %d, want 0", len(itemRepository.items))
+	}
+	if result.Source.LastFetchStatus != domain.SourceLastFetchStatusSuccess {
+		t.Fatalf("LastFetchStatus = %q, want success", result.Source.LastFetchStatus)
+	}
+	if result.Source.LastFetchedAt == nil || !result.Source.LastFetchedAt.Equal(now) {
+		t.Fatalf("LastFetchedAt = %#v, want %s", result.Source.LastFetchedAt, now)
+	}
+	if result.Source.NextFetchAt == nil || !result.Source.NextFetchAt.Equal(now.Add(time.Hour)) {
+		t.Fatalf("NextFetchAt = %#v, want %s", result.Source.NextFetchAt, now.Add(time.Hour))
+	}
+	if result.Source.ETag != `"etag-304"` || result.Source.LastModified != "Thu, 18 Jun 2026 09:00:00 GMT" {
+		t.Fatalf("validators = %q / %q", result.Source.ETag, result.Source.LastModified)
+	}
+}
+
 func TestTriggerFetchAllowsInactiveSource(t *testing.T) {
 	sourceRepository := newFakeSourceRepository()
 	itemRepository := &fakeItemRepository{}
@@ -715,6 +791,8 @@ func (r *fakeSourceRepository) UpdateFetchResult(_ context.Context, source domai
 	existing.LastFetchError = source.LastFetchError
 	existing.LastFetchDurationMS = source.LastFetchDurationMS
 	existing.LastFetchItemCount = source.LastFetchItemCount
+	existing.ETag = source.ETag
+	existing.LastModified = source.LastModified
 	if source.LastFetchedAt != nil {
 		if existing.Status == domain.SourceStatusActive && existing.FetchIntervalSeconds > 0 {
 			next := source.LastFetchedAt.UTC().Add(time.Duration(existing.FetchIntervalSeconds) * time.Second)
@@ -872,7 +950,10 @@ func (r *fakeSourceCatalogRepository) UpdateHealthCheck(_ context.Context, entry
 }
 
 type fakeFeedFetcher struct {
-	err error
+	err          error
+	notModified  bool
+	etag         string
+	lastModified string
 }
 
 func (f *fakeFeedFetcher) Fetch(_ context.Context, source domain.Source) (domain.FeedFetchResult, error) {
@@ -890,6 +971,9 @@ func (f *fakeFeedFetcher) Fetch(_ context.Context, source domain.Source) (domain
 				FetchedAt:     time.Date(2026, 6, 17, 9, 0, 0, 0, time.UTC),
 			},
 		},
+		NotModified:  f.notModified,
+		ETag:         f.etag,
+		LastModified: f.lastModified,
 	}, nil
 }
 

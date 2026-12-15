@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -268,4 +270,165 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+func TestFetchSendsConditionalHeadersAndHandlesNotModified(t *testing.T) {
+	var sawConditionalHeaders bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawConditionalHeaders = r.Header.Get("If-None-Match") == `"etag-1"` &&
+			r.Header.Get("If-Modified-Since") == "Tue, 16 Jun 2026 09:00:00 GMT"
+		w.Header().Set("ETag", `"etag-2"`)
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	defer server.Close()
+
+	client := NewClient(WithHTTPClient(server.Client()))
+	result, err := client.Fetch(context.Background(), domain.Source{
+		ID:           7,
+		URL:          server.URL + "/feed.xml",
+		ETag:         `"etag-1"`,
+		LastModified: "Tue, 16 Jun 2026 09:00:00 GMT",
+	})
+	if err != nil {
+		t.Fatalf("Fetch returned error: %v", err)
+	}
+	if !sawConditionalHeaders {
+		t.Fatal("conditional request headers were not sent")
+	}
+	if !result.NotModified {
+		t.Fatal("NotModified = false, want true")
+	}
+	if len(result.Items) != 0 {
+		t.Fatalf("items length = %d, want 0 for 304 response", len(result.Items))
+	}
+	if result.ETag != `"etag-2"` {
+		t.Fatalf("ETag = %q, want header value", result.ETag)
+	}
+	if result.LastModified != "Tue, 16 Jun 2026 09:00:00 GMT" {
+		t.Fatalf("LastModified = %q, want preserved validator", result.LastModified)
+	}
+}
+
+func TestFetchReturnsResponseValidators(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		w.Header().Set("ETag", `"etag-response"`)
+		w.Header().Set("Last-Modified", "Wed, 17 Jun 2026 10:00:00 GMT")
+		_, _ = w.Write([]byte(`<rss version="2.0"><channel><title>Feed</title></channel></rss>`))
+	}))
+	defer server.Close()
+
+	client := NewClient(WithHTTPClient(server.Client()))
+	result, err := client.Fetch(context.Background(), domain.Source{
+		ID:  1,
+		URL: server.URL + "/feed.xml",
+	})
+	if err != nil {
+		t.Fatalf("Fetch returned error: %v", err)
+	}
+	if result.NotModified {
+		t.Fatal("NotModified = true, want false")
+	}
+	if result.ETag != `"etag-response"` {
+		t.Fatalf("ETag = %q", result.ETag)
+	}
+	if result.LastModified != "Wed, 17 Jun 2026 10:00:00 GMT" {
+		t.Fatalf("LastModified = %q", result.LastModified)
+	}
+}
+
+func TestFetchCoalescesConcurrentRequestsForSameURL(t *testing.T) {
+	var requestCount atomic.Int32
+	requestStarted := make(chan struct{})
+	releaseResponse := make(chan struct{})
+	var startOnce sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requestCount.Add(1)
+		startOnce.Do(func() { close(requestStarted) })
+		<-releaseResponse
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write([]byte(`<rss version="2.0"><channel><title>Feed</title><item><title>Item</title><link>https://example.com/item</link></item></channel></rss>`))
+	}))
+	defer server.Close()
+
+	client := NewClient(WithHTTPClient(server.Client()))
+	const callers = 6
+	results := make(chan domain.FeedFetchResult, callers)
+	errors := make(chan error, callers)
+	for index := 0; index < callers; index++ {
+		sourceID := int64(index + 1)
+		go func() {
+			result, err := client.Fetch(context.Background(), domain.Source{
+				ID:  sourceID,
+				URL: server.URL + "/feed.xml",
+			})
+			if err != nil {
+				errors <- err
+				return
+			}
+			results <- result
+		}()
+	}
+	<-requestStarted
+	close(releaseResponse)
+
+	sourceIDs := make(map[int64]bool, callers)
+	for index := 0; index < callers; index++ {
+		select {
+		case err := <-errors:
+			t.Fatalf("Fetch returned error: %v", err)
+		case result := <-results:
+			if len(result.Items) != 1 {
+				t.Fatalf("items length = %d, want 1", len(result.Items))
+			}
+			sourceIDs[result.Items[0].SourceID] = true
+		}
+	}
+	if got := requestCount.Load(); got != 1 {
+		t.Fatalf("request count = %d, want 1", got)
+	}
+	if len(sourceIDs) != callers {
+		t.Fatalf("result SourceIDs = %v, want %d distinct source IDs", sourceIDs, callers)
+	}
+}
+
+func TestFetchReusesShortCacheUntilTTL(t *testing.T) {
+	var requestCount atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requestCount.Add(1)
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write([]byte(`<rss version="2.0"><channel><title>Feed</title><item><title>Item</title><link>https://example.com/item</link></item></channel></rss>`))
+	}))
+	defer server.Close()
+
+	current := time.Date(2026, 6, 16, 10, 0, 0, 0, time.UTC)
+	client := NewClient(WithHTTPClient(server.Client()), WithNow(func() time.Time { return current }))
+	feedURL := server.URL + "/feed.xml"
+
+	first, err := client.Fetch(context.Background(), domain.Source{ID: 1, URL: feedURL})
+	if err != nil {
+		t.Fatalf("first Fetch returned error: %v", err)
+	}
+	if len(first.Items) != 1 || first.Items[0].SourceID != 1 {
+		t.Fatalf("first result = %#v", first)
+	}
+
+	second, err := client.Fetch(context.Background(), domain.Source{ID: 2, URL: feedURL})
+	if err != nil {
+		t.Fatalf("second Fetch returned error: %v", err)
+	}
+	if len(second.Items) != 1 || second.Items[0].SourceID != 2 {
+		t.Fatalf("second result = %#v, want SourceID rewritten", second)
+	}
+	if got := requestCount.Load(); got != 1 {
+		t.Fatalf("request count = %d, want 1 within cache TTL", got)
+	}
+
+	current = current.Add(feedFetchCacheTTL + time.Second)
+	if _, err := client.Fetch(context.Background(), domain.Source{ID: 3, URL: feedURL}); err != nil {
+		t.Fatalf("third Fetch returned error: %v", err)
+	}
+	if got := requestCount.Load(); got != 2 {
+		t.Fatalf("request count = %d, want 2 after cache TTL", got)
+	}
 }

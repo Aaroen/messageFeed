@@ -162,6 +162,7 @@ func (r *SourceRepository) UpdateFetchResult(ctx context.Context, source domain.
 		"last_fetched_at": model.LastFetchedAt, "last_fetch_status": model.LastFetchStatus,
 		"last_fetch_error": model.LastFetchError, "last_fetch_duration_ms": model.LastFetchDurationMS,
 		"last_fetch_item_count": model.LastFetchItemCount,
+		"etag":                  model.ETag, "last_modified": model.LastModified,
 	}
 	if model.LastFetchedAt != nil {
 		updates["next_fetch_at"] = gorm.Expr(

@@ -550,9 +550,11 @@ func normalizeAgentScheduledTaskClaimInput(input domain.AgentScheduledTaskClaimI
 }
 
 func recoverExpiredAgentScheduledTasks(tx *gorm.DB, input domain.AgentScheduledTaskClaimInput) error {
-	base := tx.Model(&agentScheduledTaskModel{}).
-		Where("status = ? AND lease_until IS NOT NULL AND lease_until <= ?", string(domain.AgentScheduledTaskStatusRunning), input.Now)
-	requeued := base.Where("attempt_count < max_attempts").Updates(map[string]interface{}{
+	base := func() *gorm.DB {
+		return tx.Model(&agentScheduledTaskModel{}).
+			Where("status = ? AND lease_until IS NOT NULL AND lease_until <= ?", string(domain.AgentScheduledTaskStatusRunning), input.Now)
+	}
+	requeued := base().Where("attempt_count < max_attempts").Updates(map[string]interface{}{
 		"status":       string(domain.AgentScheduledTaskStatusQueued),
 		"scheduled_at": input.Now,
 		"completed_at": nil,
@@ -566,7 +568,7 @@ func recoverExpiredAgentScheduledTasks(tx *gorm.DB, input domain.AgentScheduledT
 	if requeued.Error != nil {
 		return requeued.Error
 	}
-	failed := base.Where("attempt_count >= max_attempts").Updates(map[string]interface{}{
+	failed := base().Where("attempt_count >= max_attempts").Updates(map[string]interface{}{
 		"status":       string(domain.AgentScheduledTaskStatusFailed),
 		"completed_at": input.Now,
 		"locked_by":    "",

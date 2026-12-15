@@ -404,28 +404,31 @@ func (s *SourceSyncService) ExecuteFetchJob(ctx context.Context, input ExecuteSo
 		return result, opErr
 	}
 
-	upsertResult, err := s.itemRepository.UpsertMany(ctx, fetchResult.Items)
-	if err != nil {
-		metrics.FeedFetchesTotal.WithLabelValues(sourceLabel, "failed").Inc()
-		metrics.FeedFetchesByOriginTotal.WithLabelValues("scheduler", "failed").Inc()
-		metrics.FeedFetchDuration.Observe(duration.Seconds())
-		result, recordErr := s.recordFetchJobFailure(ctx, input.Job, source, startedAt, durationMS, err)
-		if recordErr != nil {
-			opErr = recordErr
-			return ExecuteSourceFetchJobResult{}, opErr
+	var upsertResult domain.ItemUpsertResult
+	itemCount := 0
+	if !fetchResult.NotModified {
+		upsertResult, err = s.itemRepository.UpsertMany(ctx, fetchResult.Items)
+		if err != nil {
+			metrics.FeedFetchesTotal.WithLabelValues(sourceLabel, "failed").Inc()
+			metrics.FeedFetchesByOriginTotal.WithLabelValues("scheduler", "failed").Inc()
+			metrics.FeedFetchDuration.Observe(duration.Seconds())
+			result, recordErr := s.recordFetchJobFailure(ctx, input.Job, source, startedAt, durationMS, err)
+			if recordErr != nil {
+				opErr = recordErr
+				return ExecuteSourceFetchJobResult{}, opErr
+			}
+			opErr = err
+			return result, opErr
 		}
-		opErr = err
-		return result, opErr
+		itemCount = len(fetchResult.Items)
 	}
-
-	itemCount := len(fetchResult.Items)
 	metrics.FeedFetchesTotal.WithLabelValues(sourceLabel, "success").Inc()
 	metrics.FeedFetchesByOriginTotal.WithLabelValues("scheduler", "success").Inc()
 	metrics.FeedFetchDuration.Observe(duration.Seconds())
 	metrics.FeedFetchItemsTotal.WithLabelValues(sourceLabel, "parsed").Add(float64(itemCount))
 	metrics.FeedFetchItemsTotal.WithLabelValues(sourceLabel, "created").Add(float64(upsertResult.CreatedCount))
 	metrics.FeedFetchItemsTotal.WithLabelValues(sourceLabel, "updated").Add(float64(upsertResult.UpdatedCount))
-	updatedSource, err := s.recordSourceFetchSuccess(ctx, source, durationMS, itemCount)
+	updatedSource, err := s.recordSourceFetchSuccess(ctx, source, durationMS, itemCount, fetchResult)
 	if err != nil {
 		opErr = err
 		return ExecuteSourceFetchJobResult{}, opErr
@@ -476,6 +479,7 @@ func (s *SourceSyncService) ExecuteFetchJob(ctx context.Context, input ExecuteSo
 	}
 
 	span.SetAttributes(
+		attribute.Bool("feed.not_modified", fetchResult.NotModified),
 		attribute.Int("feed.items", itemCount),
 		attribute.Int("feed.items_created", upsertResult.CreatedCount),
 		attribute.Int("feed.items_updated", upsertResult.UpdatedCount),
@@ -568,13 +572,15 @@ func (s *SourceSyncService) updateFetchJobOwned(ctx context.Context, job domain.
 	return s.fetchJobRepository.UpdateJob(ctx, job)
 }
 
-func (s *SourceSyncService) recordSourceFetchSuccess(ctx context.Context, source domain.Source, durationMS int, itemCount int) (domain.Source, error) {
+func (s *SourceSyncService) recordSourceFetchSuccess(ctx context.Context, source domain.Source, durationMS int, itemCount int, fetchResult domain.FeedFetchResult) (domain.Source, error) {
 	fetchedAt := s.now().UTC()
 	source.LastFetchedAt = &fetchedAt
 	source.LastFetchStatus = domain.SourceLastFetchStatusSuccess
 	source.LastFetchError = ""
 	source.LastFetchDurationMS = &durationMS
 	source.LastFetchItemCount = &itemCount
+	source.ETag = fetchResult.ETag
+	source.LastModified = fetchResult.LastModified
 	source.NextFetchAt = nextScheduledFetchAt(source, fetchedAt)
 	return s.sourceRepository.UpdateFetchResult(ctx, source)
 }

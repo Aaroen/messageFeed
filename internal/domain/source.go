@@ -79,7 +79,10 @@ const (
 )
 
 type FeedFetchResult struct {
-	Items []Item
+	Items        []Item
+	NotModified  bool
+	ETag         string
+	LastModified string
 }
 
 type SourceDueFetchOptions struct {

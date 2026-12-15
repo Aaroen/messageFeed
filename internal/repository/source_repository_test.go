@@ -222,6 +222,8 @@ func TestSourceRepositoryDryRunSQLContracts(t *testing.T) {
 		LastFetchedAt:        &now,
 		LastFetchStatus:      domain.SourceLastFetchStatusSuccess,
 		NextFetchAt:          &next,
+		ETag:                 `"etag-value"`,
+		LastModified:         "Tue, 23 Jun 2026 09:00:00 GMT",
 	})
 	if len(sqls) == 0 {
 		t.Fatal("no SQL recorded for UpdateFetchResult")
@@ -232,6 +234,9 @@ func TestSourceRepositoryDryRunSQLContracts(t *testing.T) {
 	}
 	if !strings.Contains(updateSQL, "fetch_interval_seconds > 0") {
 		t.Fatalf("UpdateFetchResult SQL missing fetch_interval_seconds > 0 guard: %s", updateSQL)
+	}
+	if !strings.Contains(updateSQL, "etag") || !strings.Contains(updateSQL, "last_modified") {
+		t.Fatalf("UpdateFetchResult SQL missing validator columns: %s", updateSQL)
 	}
 }
 

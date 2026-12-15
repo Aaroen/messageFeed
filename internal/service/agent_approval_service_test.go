@@ -302,3 +302,201 @@ func TestAgentApprovalServiceAddSourceConflictAlreadyActiveIsIdempotent(t *testi
 		t.Fatalf("updateCalls = %d, want 0", writer.updateCalls)
 	}
 }
+
+func TestAgentApprovalServiceWriteMessagesHideDatabaseIDs(t *testing.T) {
+	now := time.Date(2026, 12, 11, 13, 0, 0, 0, time.UTC)
+	normURL, _, err := NormalizeSourceURL("https://deepseek.example/feed")
+	if err != nil {
+		t.Fatalf("NormalizeSourceURL() error = %v", err)
+	}
+
+	for _, scenario := range []struct {
+		name           string
+		metadata       domain.AgentJSON
+		wantMessage    string
+		withItemWriter bool
+	}{
+		{
+			name: "add source",
+			metadata: domain.AgentJSON{
+				"write_action": "source.manage_subscription",
+				"action":       "add",
+				"name":         "DeepSeek 镜像",
+				"url":          "https://deepseek.example/feed",
+			},
+			wantMessage: "已新增订阅源「DeepSeek 镜像」",
+		},
+		{
+			name: "enable source",
+			metadata: domain.AgentJSON{
+				"write_action": "source.manage_subscription",
+				"action":       "enable",
+				"source_id":    int64(14),
+			},
+			wantMessage: "已更新订阅源「DeepSeek 镜像」状态为 active",
+		},
+		{
+			name: "update source",
+			metadata: domain.AgentJSON{
+				"write_action": "source.manage_subscription",
+				"action":       "update",
+				"source_id":    int64(14),
+				"name":         "DeepSeek 镜像",
+			},
+			wantMessage: "已更新订阅源「DeepSeek 镜像」",
+		},
+		{
+			name: "delete source",
+			metadata: domain.AgentJSON{
+				"write_action": "source.manage_subscription",
+				"action":       "delete",
+				"source_id":    int64(14),
+			},
+			wantMessage: "已停用订阅源「DeepSeek 镜像」，历史条目保留",
+		},
+		{
+			name: "favorite item",
+			metadata: domain.AgentJSON{
+				"write_action": "item.set_favorite",
+				"item_id":      int64(77),
+				"favorite":     true,
+			},
+			wantMessage:    "文章收藏状态已更新为 true",
+			withItemWriter: true,
+		},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			store := &fakeAgentApprovalStore{
+				approval: domain.AgentApproval{
+					ID:                51,
+					UserID:            7,
+					ApprovalTokenHash: hashSecret("tok"),
+					Channel:           "web",
+					Status:            domain.AgentApprovalStatusPending,
+					ExpiresAt:         now.Add(15 * time.Minute),
+					Metadata:          scenario.metadata,
+				},
+			}
+			writer := &fakeConflictApprovalSourceWriter{
+				sources: []domain.Source{
+					{
+						ID:            14,
+						UserID:        7,
+						Name:          "DeepSeek 镜像",
+						URL:           "https://deepseek.example/feed",
+						NormalizedURL: normURL,
+						Status:        domain.SourceStatusActive,
+					},
+				},
+			}
+			options := []AgentApprovalServiceOption{
+				WithAgentApprovalNow(func() time.Time { return now }),
+				WithAgentApprovalSourceWriter(writer),
+			}
+			if scenario.withItemWriter {
+				options = append(options, WithAgentApprovalItemWriter(&fakeApprovalItemWriter{}))
+			}
+			svc := NewAgentApprovalService(store, options...)
+			detail, err := svc.Decide(context.Background(), 7, "tok", AgentApprovalDecisionInput{Decision: "approve"})
+			if err != nil {
+				t.Fatalf("Decide() error = %v", err)
+			}
+			message, _ := detail.Metadata["write_message"].(string)
+			if strings.Contains(message, "#") {
+				t.Fatalf("write_message = %q, must not expose database id", message)
+			}
+			if message != scenario.wantMessage {
+				t.Fatalf("write_message = %q, want %q", message, scenario.wantMessage)
+			}
+		})
+	}
+}
+
+func TestAgentApprovalServiceResolvedSourceMessagesHideDatabaseIDs(t *testing.T) {
+	now := time.Date(2026, 12, 11, 14, 0, 0, 0, time.UTC)
+	normURL, _, err := NormalizeSourceURL("https://deepseek.example/feed")
+	if err != nil {
+		t.Fatalf("NormalizeSourceURL() error = %v", err)
+	}
+	for _, scenario := range []struct {
+		name        string
+		status      domain.SourceStatus
+		tags        []string
+		wantMessage string
+	}{
+		{
+			name:        "reactivate and merge category",
+			status:      domain.SourceStatusInactive,
+			tags:        []string{"资讯"},
+			wantMessage: "订阅源「DeepSeek 镜像」已存在，已重新启用并补充分类「AI」",
+		},
+		{
+			name:        "reactivate only",
+			status:      domain.SourceStatusInactive,
+			tags:        []string{"AI"},
+			wantMessage: "订阅源「DeepSeek 镜像」已存在，已重新启用",
+		},
+		{
+			name:        "merge category only",
+			status:      domain.SourceStatusActive,
+			tags:        []string{"资讯"},
+			wantMessage: "订阅源「DeepSeek 镜像」已存在，已补充分类「AI」",
+		},
+		{
+			name:        "already subscribed",
+			status:      domain.SourceStatusActive,
+			tags:        []string{"AI"},
+			wantMessage: "订阅源「DeepSeek 镜像」已在订阅列表中",
+		},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			store := &fakeAgentApprovalStore{
+				approval: domain.AgentApproval{
+					ID:                52,
+					UserID:            7,
+					ApprovalTokenHash: hashSecret("tok-conflict-message"),
+					Channel:           "web",
+					Status:            domain.AgentApprovalStatusPending,
+					ExpiresAt:         now.Add(15 * time.Minute),
+					Metadata: domain.AgentJSON{
+						"write_action": "source.manage_subscription",
+						"action":       "add",
+						"name":         "DeepSeek 镜像",
+						"url":          "https://deepseek.example/feed",
+						"category":     "AI",
+					},
+				},
+			}
+			writer := &fakeConflictApprovalSourceWriter{
+				createErr: domain.ErrConflict,
+				sources: []domain.Source{
+					{
+						ID:            14,
+						UserID:        7,
+						Name:          "DeepSeek 镜像",
+						URL:           "https://deepseek.example/feed",
+						NormalizedURL: normURL,
+						Status:        scenario.status,
+						Tags:          scenario.tags,
+					},
+				},
+			}
+			svc := NewAgentApprovalService(
+				store,
+				WithAgentApprovalNow(func() time.Time { return now }),
+				WithAgentApprovalSourceWriter(writer),
+			)
+			detail, err := svc.Decide(context.Background(), 7, "tok-conflict-message", AgentApprovalDecisionInput{Decision: "approve"})
+			if err != nil {
+				t.Fatalf("Decide() error = %v", err)
+			}
+			message, _ := detail.Metadata["write_message"].(string)
+			if strings.Contains(message, "#") {
+				t.Fatalf("write_message = %q, must not expose database id", message)
+			}
+			if message != scenario.wantMessage {
+				t.Fatalf("write_message = %q, want %q", message, scenario.wantMessage)
+			}
+		})
+	}
+}

@@ -77,6 +77,83 @@ func TestSourceSyncServiceExecuteFetchJobCreatesItemEvents(t *testing.T) {
 	}
 }
 
+func TestSourceSyncServiceExecuteFetchJobNotModifiedSkipsUpsert(t *testing.T) {
+	now := time.Date(2026, 6, 23, 14, 30, 0, 0, time.UTC)
+	sourceRepository := newFakeSourceRepository()
+	source, err := sourceRepository.Create(context.Background(), domain.Source{
+		UserID:               1,
+		Name:                 "Example",
+		Type:                 domain.SourceTypeRSS,
+		URL:                  "https://example.com/feed.xml",
+		NormalizedURL:        "https://example.com/feed.xml",
+		Status:               domain.SourceStatusActive,
+		FetchIntervalSeconds: 300,
+		ETag:                 `"etag-1"`,
+		LastModified:         "Mon, 22 Jun 2026 08:00:00 GMT",
+	})
+	if err != nil {
+		t.Fatalf("Create source returned error: %v", err)
+	}
+
+	itemRepository := &fakeSourceSyncItemRepository{}
+	fetchJobStore := &fakeSourceFetchJobStore{}
+	itemEventStore := &fakeItemEventStore{}
+	service := NewSourceSyncService(
+		sourceRepository,
+		itemRepository,
+		&fakeFeedFetcher{
+			notModified:  true,
+			etag:         `"etag-2"`,
+			lastModified: "Tue, 23 Jun 2026 14:00:00 GMT",
+		},
+		fetchJobStore,
+		itemEventStore,
+		WithSourceSyncNow(func() time.Time { return now }),
+	)
+
+	result, err := service.ExecuteFetchJob(context.Background(), ExecuteSourceFetchJobInput{
+		Job: domain.SourceFetchJob{
+			ID:           12,
+			UserID:       1,
+			SourceID:     source.ID,
+			Status:       domain.SourceFetchJobStatusRunning,
+			Trigger:      domain.SourceFetchTriggerScheduled,
+			AttemptCount: 1,
+			MaxAttempts:  1,
+		},
+	})
+	if err != nil {
+		t.Fatalf("ExecuteFetchJob returned error: %v", err)
+	}
+	if result.ItemCount != 0 || result.CreatedCount != 0 || result.UpdatedCount != 0 {
+		t.Fatalf("counts = item:%d created:%d updated:%d, want zero", result.ItemCount, result.CreatedCount, result.UpdatedCount)
+	}
+	if len(itemRepository.items) != 0 {
+		t.Fatalf("upserted items length = %d, want 0", len(itemRepository.items))
+	}
+	if len(itemEventStore.events) != 0 {
+		t.Fatalf("events length = %d, want 0", len(itemEventStore.events))
+	}
+	if result.Job.Status != domain.SourceFetchJobStatusSucceeded {
+		t.Fatalf("Job.Status = %q, want succeeded", result.Job.Status)
+	}
+	if result.Attempt.Status != domain.SourceFetchAttemptStatusSucceeded {
+		t.Fatalf("Attempt.Status = %q, want succeeded", result.Attempt.Status)
+	}
+	if result.Source.LastFetchStatus != domain.SourceLastFetchStatusSuccess {
+		t.Fatalf("LastFetchStatus = %q, want success", result.Source.LastFetchStatus)
+	}
+	if result.Source.LastFetchedAt == nil || !result.Source.LastFetchedAt.Equal(now) {
+		t.Fatalf("LastFetchedAt = %#v, want %s", result.Source.LastFetchedAt, now)
+	}
+	if result.Source.NextFetchAt == nil || !result.Source.NextFetchAt.Equal(now.Add(5*time.Minute)) {
+		t.Fatalf("NextFetchAt = %#v, want %s", result.Source.NextFetchAt, now.Add(5*time.Minute))
+	}
+	if result.Source.ETag != `"etag-2"` || result.Source.LastModified != "Tue, 23 Jun 2026 14:00:00 GMT" {
+		t.Fatalf("validators = %q / %q", result.Source.ETag, result.Source.LastModified)
+	}
+}
+
 func TestSourceSyncServiceExecuteFetchJobRecordsFailure(t *testing.T) {
 	sourceRepository := newFakeSourceRepository()
 	source, err := sourceRepository.Create(context.Background(), domain.Source{

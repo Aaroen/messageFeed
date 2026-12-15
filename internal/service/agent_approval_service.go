@@ -299,7 +299,7 @@ func (s *AgentApprovalService) applyWriteApproval(ctx context.Context, approval 
 				execStatus = "failed"
 				execMessage = err.Error()
 			} else {
-				execMessage = fmt.Sprintf("已新增订阅源 #%d「%s」", src.ID, src.Name)
+				execMessage = fmt.Sprintf("已新增订阅源「%s」", src.Name)
 			}
 		case "enable", "disable":
 			sourceID := metadataInt64(approval.Metadata, "source_id")
@@ -316,7 +316,7 @@ func (s *AgentApprovalService) applyWriteApproval(ctx context.Context, approval 
 				execStatus = "failed"
 				execMessage = err.Error()
 			} else {
-				execMessage = fmt.Sprintf("已更新订阅源 #%d 状态为 %s", src.ID, src.Status)
+				execMessage = fmt.Sprintf("已更新订阅源「%s」状态为 %s", src.Name, src.Status)
 			}
 		case "update":
 			sourceID := metadataInt64(approval.Metadata, "source_id")
@@ -344,7 +344,7 @@ func (s *AgentApprovalService) applyWriteApproval(ctx context.Context, approval 
 				execStatus = "failed"
 				execMessage = err.Error()
 			} else {
-				execMessage = fmt.Sprintf("已更新订阅源 #%d「%s」", src.ID, src.Name)
+				execMessage = fmt.Sprintf("已更新订阅源「%s」", src.Name)
 			}
 		case "delete":
 			sourceID := metadataInt64(approval.Metadata, "source_id")
@@ -358,7 +358,7 @@ func (s *AgentApprovalService) applyWriteApproval(ctx context.Context, approval 
 				execStatus = "failed"
 				execMessage = err.Error()
 			} else {
-				execMessage = fmt.Sprintf("已停用订阅源 #%d「%s」，历史条目保留", src.ID, src.Name)
+				execMessage = fmt.Sprintf("已停用订阅源「%s」，历史条目保留", src.Name)
 			}
 		default:
 			execStatus = "failed"
@@ -416,7 +416,7 @@ func (s *AgentApprovalService) applyWriteApproval(ctx context.Context, approval 
 			execStatus = "failed"
 			execMessage = err.Error()
 		} else {
-			execMessage = fmt.Sprintf("文章 #%d 收藏状态已更新为 %v", itemID, fav)
+			execMessage = fmt.Sprintf("文章收藏状态已更新为 %v", fav)
 		}
 	default:
 		execStatus = "failed"
@@ -593,15 +593,15 @@ func (s *AgentApprovalService) resolveExistingSourceAdd(ctx context.Context, use
 			displayName = updated.Name
 		}
 		if needsReactivate && categoryAdded {
-			return "succeeded", fmt.Sprintf("订阅源 #%d「%s」已存在，已重新启用并补充分类「%s」", updated.ID, displayName, category), true
+			return "succeeded", fmt.Sprintf("订阅源「%s」已存在，已重新启用并补充分类「%s」", displayName, category), true
 		}
 		if needsReactivate {
-			return "succeeded", fmt.Sprintf("订阅源 #%d「%s」已存在，已重新启用", updated.ID, displayName), true
+			return "succeeded", fmt.Sprintf("订阅源「%s」已存在，已重新启用", displayName), true
 		}
-		return "succeeded", fmt.Sprintf("订阅源 #%d「%s」已存在，已补充分类「%s」", updated.ID, displayName, category), true
+		return "succeeded", fmt.Sprintf("订阅源「%s」已存在，已补充分类「%s」", displayName, category), true
 	}
 
-	return "succeeded", fmt.Sprintf("订阅源 #%d「%s」已在订阅列表中", existing.ID, displayName), true
+	return "succeeded", fmt.Sprintf("订阅源「%s」已在订阅列表中", displayName), true
 }
 
 func stringMetadata(meta domain.AgentJSON, key string) string {

@@ -362,9 +362,11 @@ func normalizeSourceFetchJobClaimInput(input domain.SourceFetchJobClaimInput) do
 }
 
 func recoverExpiredSourceFetchJobs(tx *gorm.DB, input domain.SourceFetchJobClaimInput) error {
-	base := tx.Model(&sourceFetchJobModel{}).
-		Where("status = ? AND lease_until IS NOT NULL AND lease_until <= ?", string(domain.SourceFetchJobStatusRunning), input.Now)
-	requeued := base.Where("attempt_count < max_attempts").Updates(map[string]interface{}{
+	base := func() *gorm.DB {
+		return tx.Model(&sourceFetchJobModel{}).
+			Where("status = ? AND lease_until IS NOT NULL AND lease_until <= ?", string(domain.SourceFetchJobStatusRunning), input.Now)
+	}
+	requeued := base().Where("attempt_count < max_attempts").Updates(map[string]interface{}{
 		"status":       string(domain.SourceFetchJobStatusQueued),
 		"scheduled_at": input.Now,
 		"started_at":   nil,
@@ -378,7 +380,7 @@ func recoverExpiredSourceFetchJobs(tx *gorm.DB, input domain.SourceFetchJobClaim
 	if requeued.Error != nil {
 		return requeued.Error
 	}
-	failed := base.Where("attempt_count >= max_attempts").Updates(map[string]interface{}{
+	failed := base().Where("attempt_count >= max_attempts").Updates(map[string]interface{}{
 		"status":      string(domain.SourceFetchJobStatusFailed),
 		"finished_at": input.Now,
 		"locked_by":   "",

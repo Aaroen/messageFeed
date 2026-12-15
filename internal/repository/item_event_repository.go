@@ -210,9 +210,11 @@ func normalizeItemEventClaimInput(input domain.ItemEventClaimInput) domain.ItemE
 }
 
 func recoverExpiredItemEvents(tx *gorm.DB, input domain.ItemEventClaimInput) error {
-	base := tx.Model(&itemEventModel{}).
-		Where("status = ? AND lease_until IS NOT NULL AND lease_until <= ?", string(domain.ItemEventStatusProcessing), input.Now)
-	requeued := base.Where("attempt_count < max_attempts").Updates(map[string]interface{}{
+	base := func() *gorm.DB {
+		return tx.Model(&itemEventModel{}).
+			Where("status = ? AND lease_until IS NOT NULL AND lease_until <= ?", string(domain.ItemEventStatusProcessing), input.Now)
+	}
+	requeued := base().Where("attempt_count < max_attempts").Updates(map[string]interface{}{
 		"status":       string(domain.ItemEventStatusPending),
 		"available_at": input.Now,
 		"locked_by":    "",
@@ -224,7 +226,7 @@ func recoverExpiredItemEvents(tx *gorm.DB, input domain.ItemEventClaimInput) err
 	if requeued.Error != nil {
 		return requeued.Error
 	}
-	failed := base.Where("attempt_count >= max_attempts").Updates(map[string]interface{}{
+	failed := base().Where("attempt_count >= max_attempts").Updates(map[string]interface{}{
 		"status":      string(domain.ItemEventStatusFailed),
 		"locked_by":   "",
 		"locked_at":   nil,

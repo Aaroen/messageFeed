@@ -566,9 +566,11 @@ func normalizeAgentFactIndexJobClaimInput(input domain.AgentFactIndexJobClaimInp
 }
 
 func recoverExpiredAgentFactIndexJobs(tx *gorm.DB, input domain.AgentFactIndexJobClaimInput) error {
-	base := tx.Model(&agentFactIndexJobModel{}).
-		Where("job_type = ? AND status = ? AND lease_until IS NOT NULL AND lease_until <= ?", string(input.JobType), string(domain.AgentFactIndexJobRunning), input.Now)
-	requeued := base.Where("attempt_count < max_attempts").Updates(map[string]interface{}{
+	base := func() *gorm.DB {
+		return tx.Model(&agentFactIndexJobModel{}).
+			Where("job_type = ? AND status = ? AND lease_until IS NOT NULL AND lease_until <= ?", string(input.JobType), string(domain.AgentFactIndexJobRunning), input.Now)
+	}
+	requeued := base().Where("attempt_count < max_attempts").Updates(map[string]interface{}{
 		"status":        string(domain.AgentFactIndexJobPending),
 		"started_at":    nil,
 		"finished_at":   nil,
@@ -582,7 +584,7 @@ func recoverExpiredAgentFactIndexJobs(tx *gorm.DB, input domain.AgentFactIndexJo
 	if requeued.Error != nil {
 		return requeued.Error
 	}
-	failed := base.Where("attempt_count >= max_attempts").Updates(map[string]interface{}{
+	failed := base().Where("attempt_count >= max_attempts").Updates(map[string]interface{}{
 		"status":        string(domain.AgentFactIndexJobFailed),
 		"finished_at":   input.Now,
 		"locked_by":     "",
