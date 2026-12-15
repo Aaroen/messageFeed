@@ -639,7 +639,7 @@ func (s *SourceService) fetchSources(ctx context.Context, userID int64, sources 
 	var wg sync.WaitGroup
 	for _, source := range sources {
 		wg.Add(1)
-		go func(source domain.Source) {
+		observability.SafeGo(nil, "service.source.batch_fetch", func() {
 			defer wg.Done()
 			select {
 			case sem <- struct{}{}:
@@ -654,7 +654,7 @@ func (s *SourceService) fetchSources(ctx context.Context, userID int64, sources 
 				ID:     source.ID,
 			})
 			results <- fetchSourceAttempt{source: source, result: result, err: err}
-		}(source)
+		})
 	}
 	wg.Wait()
 	close(results)

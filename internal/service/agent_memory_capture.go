@@ -157,11 +157,11 @@ func (s *AgentConversationService) captureMemoryCandidateFromTranscriptAsync(ctx
 		return
 	}
 	baseCtx := context.WithoutCancel(ctx)
-	go func() {
+	observability.SafeGo(nil, "service.agent.memory_capture", func() {
 		captureCtx, cancel := context.WithTimeout(baseCtx, defaultAgentMemoryCaptureTimeout)
 		defer cancel()
 		s.captureMemoryCandidateFromTranscript(captureCtx, entry)
-	}()
+	})
 }
 
 func (s *AgentConversationService) createMemoryChunkFromCapture(ctx context.Context, entry domain.AgentTranscriptEntry, activeTopic domain.AgentMemoryTopic, hasActiveTopic bool, classification agentMemoryCaptureClassification, block domain.AgentMemoryBlock) {

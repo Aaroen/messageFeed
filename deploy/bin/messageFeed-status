@@ -82,8 +82,8 @@ if [ -n "${MESSAGEFEED_DOMAIN:-}" ]; then
 fi
 printf '%s\n' ""
 
-printf '%s\n' "Runtime node:"
-if curl -sk --max-time 3 "https://localhost:${PORT}/api/runtime/node"; then
+printf '%s\n' "Ready probe:"
+if curl -sk --max-time 3 "https://localhost:${PORT}/readyz"; then
 	printf '%s\n' ""
 else
 	printf '%s\n' "  unavailable"

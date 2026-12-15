@@ -14,6 +14,7 @@ import (
 	"golang.org/x/oauth2"
 	"messagefeed/internal/agent"
 	"messagefeed/internal/domain"
+	"messagefeed/internal/observability"
 )
 
 const firecrawlMCPEndpoint = "https://mcp.firecrawl.dev/v2/mcp"
@@ -59,14 +60,14 @@ func (provider *firecrawlMCP) connection(ctx context.Context) (*mcp.ClientSessio
 		return nil, err
 	}
 	provider.session = session
-	go func() {
+	observability.SafeGo(nil, "service.agent.firecrawl_session_wait", func() {
 		_ = session.Wait()
 		provider.mutex.Lock()
 		defer provider.mutex.Unlock()
 		if provider.session == session {
 			provider.session = nil
 		}
-	}()
+	})
 	return session, nil
 }
 

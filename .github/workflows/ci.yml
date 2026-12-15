@@ -31,6 +31,8 @@ jobs:
         with:
           # 固定到 1.26 最新补丁版：stdlib 漏洞修复只在补丁版发布，go-version-file 会锁在旧补丁版上。
           go-version: '1.26.x'
+          # 关闭工具链缓存复用：缓存会返回旧补丁版，导致 govulncheck 报 stdlib 漏洞。
+          check-latest: true
       - uses: actions/setup-node@v4
         with:
           node-version: 24

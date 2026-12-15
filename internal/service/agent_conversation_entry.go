@@ -225,14 +225,14 @@ func (s *AgentConversationService) ReceiveWeChatWorkAppMessage(ctx context.Conte
 	}
 
 	processCtx := context.WithoutCancel(ctx)
-	go func() {
+	observability.SafeGo(nil, "service.agent.wecom_turn", func() {
 		s.sendWeChatWorkTaskAcceptedFeedback(processCtx, account, session, turn, input)
 		ctx, cancel := context.WithTimeout(processCtx, s.processTimeout)
 		defer cancel()
 		if err := s.processQueuedWeChatWorkTurn(ctx, account, inbound, session, turn, input, userTranscript); err != nil {
 			slog.ErrorContext(processCtx, "异步 Agent 调用失败", "turn_id", turn.ID, "error", err)
 		}
-	}()
+	})
 
 	return result, nil
 }

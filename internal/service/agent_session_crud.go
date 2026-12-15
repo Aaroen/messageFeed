@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"messagefeed/internal/domain"
+	"messagefeed/internal/observability"
 	"strings"
 	"time"
 )
@@ -179,7 +180,7 @@ func (s *AgentSessionService) RunFactIndexBackfill(ctx context.Context, auth Cur
 	}
 	s.factBackfillRunning = true
 	s.factBackfillMu.Unlock()
-	go func() {
+	observability.SafeGo(nil, "service.agent.fact_backfill", func() {
 		defer func() {
 			s.factBackfillMu.Lock()
 			s.factBackfillRunning = false
@@ -190,7 +191,7 @@ func (s *AgentSessionService) RunFactIndexBackfill(ctx context.Context, auth Cur
 		if _, err := store.BackfillAgentFactArchiveIndex(runCtx, limit); err != nil {
 			slog.Error("agent fact index backfill failed", "error", err)
 		}
-	}()
+	})
 	return AgentFactIndexBackfillResult{StartedAt: formatOptionalTime(&startedAt), Status: "queued"}, nil
 }
 func (s *AgentSessionService) GetFactIndexStats(ctx context.Context, auth CurrentAuth) (AgentFactIndexStatsResult, error) {

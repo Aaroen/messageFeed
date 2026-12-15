@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"messagefeed/internal/notifier"
+	"messagefeed/internal/observability"
 
 	"github.com/gorilla/websocket"
 )
@@ -187,13 +188,13 @@ func (r *SocketModeRunner) runSession(ctx context.Context) error {
 	// 当 ctx 取消时主动关闭连接，解除阻塞读取。
 	done := make(chan struct{})
 	defer close(done)
-	go func() {
+	observability.SafeGo(r.logger, "slack.socket_mode.closer", func() {
 		select {
 		case <-ctx.Done():
 			_ = conn.Close()
 		case <-done:
 		}
-	}()
+	})
 
 	r.logger.Info("slack socket mode connected", "team_id", authInfo.TeamID, "bot_user_id", authInfo.UserID)
 

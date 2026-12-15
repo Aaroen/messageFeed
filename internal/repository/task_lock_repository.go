@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"messagefeed/internal/domain"
+	"messagefeed/internal/observability"
 	"strings"
 	"time"
 
@@ -82,7 +83,9 @@ func (r *TaskLockRepository) WithLock(ctx context.Context, name string, ttl time
 	}
 	renewCtx, cancelRenew := context.WithCancel(context.Background())
 	renewDone := make(chan struct{})
-	go r.renewLoop(renewCtx, renewDone, name, owner, ttl)
+	observability.SafeGo(nil, "repository.task_lock.renew", func() {
+		r.renewLoop(renewCtx, renewDone, name, owner, ttl)
+	})
 	defer func() {
 		cancelRenew()
 		<-renewDone

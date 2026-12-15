@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"messagefeed/internal/config"
 	"messagefeed/internal/db"
+	"messagefeed/internal/observability"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -162,17 +163,17 @@ func (application *Application) Run(ctx context.Context) error {
 
 	if application.database != nil {
 		waitGroup.Add(1)
-		go func() {
+		observability.SafeGo(application.logger, "bootstrap.database_metrics", func() {
 			defer waitGroup.Done()
 			collectDatabaseMetrics(runCtx, application.database, application.logger)
-		}()
+		})
 	}
 	startServer := func(name string, server *http.Server, tlsCert, tlsKey string) {
 		if server == nil {
 			return
 		}
 		waitGroup.Add(1)
-		go func() {
+		observability.SafeGo(application.logger, "bootstrap.server."+name, func() {
 			defer waitGroup.Done()
 			application.logger.Info(name+" server starting", "addr", server.Addr, "tls", tlsCert != "" && tlsKey != "")
 			var err error
@@ -187,7 +188,7 @@ func (application *Application) Run(ctx context.Context) error {
 				default:
 				}
 			}
-		}()
+		})
 	}
 	startServer("api", application.apiServer, "", "")
 	startServer("api-tls", application.tlsServer, application.cfg.HTTP.TLSCertFile, application.cfg.HTTP.TLSKeyFile)
@@ -218,10 +219,10 @@ func (application *Application) Run(ctx context.Context) error {
 	}
 
 	waitDone := make(chan struct{})
-	go func() {
+	observability.SafeGo(application.logger, "bootstrap.wait_workers", func() {
 		waitGroup.Wait()
 		close(waitDone)
-	}()
+	})
 	select {
 	case <-waitDone:
 	case <-shutdownCtx.Done():

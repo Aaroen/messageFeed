@@ -263,7 +263,7 @@ func (s *SourceSyncService) runOnceAfterEnqueue(ctx context.Context, input RunSo
 	for _, job := range jobs {
 		job := job
 		wg.Add(1)
-		go func() {
+		observability.SafeGo(nil, "service.source_sync.job", func() {
 			defer wg.Done()
 			execution, err := s.ExecuteFetchJob(ctx, ExecuteSourceFetchJobInput{Job: job})
 			resultMu.Lock()
@@ -282,7 +282,7 @@ func (s *SourceSyncService) runOnceAfterEnqueue(ctx context.Context, input RunSo
 				return
 			}
 			result.SuccessCount++
-		}()
+		})
 	}
 	wg.Wait()
 	span.SetAttributes(

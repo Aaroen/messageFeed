@@ -13,6 +13,7 @@ import (
 	"messagefeed/internal/config"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/notifier"
+	"messagefeed/internal/observability"
 )
 
 type SlackSettingsStore interface {
@@ -182,10 +183,10 @@ func (s *SlackSettingsService) RunSocket(ctx context.Context, handler slack.Inbo
 						<-done
 					}
 					runner := slack.NewSocketModeRunner(client, handler, slack.WithSocketModeLogger(logger))
-					go func() {
+					observability.SafeGo(logger, "service.slack.socket_mode", func() {
 						defer close(done)
 						_ = runner.Run(socketCtx)
-					}()
+					})
 				}
 			}
 			active = settings

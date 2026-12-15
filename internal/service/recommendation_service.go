@@ -352,7 +352,7 @@ func (s *RecommendationService) fetchRecommendationItems(ctx context.Context, us
 
 	for index, entry := range entries {
 		wg.Add(1)
-		go func(sourceIndex int, catalogEntry domain.SourceCatalogEntry) {
+		observability.SafeGo(nil, "service.recommendation.source_fetch", func() {
 			defer wg.Done()
 			select {
 			case sem <- struct{}{}:
@@ -363,7 +363,7 @@ func (s *RecommendationService) fetchRecommendationItems(ctx context.Context, us
 
 			fetchCtx, cancel := context.WithTimeout(ctx, recommendationFetchTimeout)
 			defer cancel()
-			source, materialize := s.recommendationSourceForFetch(fetchCtx, userID, catalogEntry)
+			source, materialize := s.recommendationSourceForFetch(fetchCtx, userID, entry)
 			if materialize && source.IsSchedulable() && source.LastFetchedAt != nil &&
 				s.now().UTC().Sub(source.LastFetchedAt.UTC()) < time.Duration(source.FetchIntervalSeconds)*time.Second {
 				itemLimit := maxItemsPerSource
@@ -378,14 +378,14 @@ func (s *RecommendationService) fetchRecommendationItems(ctx context.Context, us
 				}); listErr == nil && len(local.Items) > 0 {
 					localItems := make([]domain.Item, 0, len(local.Items))
 					for _, item := range local.Items {
-						item.CatalogID = catalogEntry.ID
-						item.SourceID = catalogEntry.ID
+						item.CatalogID = entry.ID
+						item.SourceID = entry.ID
 						item.SubscriptionID = source.ID
 						item.SourceKind = "recommendations"
-						item.SourceName = catalogEntry.Name
+						item.SourceName = entry.Name
 						localItems = append(localItems, item)
 					}
-					results <- recommendationSourceItems{sourceIndex: sourceIndex, items: localItems}
+					results <- recommendationSourceItems{sourceIndex: index, items: localItems}
 					return
 				}
 			}
@@ -396,18 +396,18 @@ func (s *RecommendationService) fetchRecommendationItems(ctx context.Context, us
 			}
 			metrics.FeedFetchesByOriginTotal.WithLabelValues("recommendation", "success").Inc()
 			if len(result.Items) == 0 {
-				results <- recommendationSourceItems{sourceIndex: sourceIndex}
+				results <- recommendationSourceItems{sourceIndex: index}
 				return
 			}
-			items := normalizeRecommendationItems(catalogEntry, result.Items, maxItemsPerSource)
+			items := normalizeRecommendationItems(entry, result.Items, maxItemsPerSource)
 			if materialize {
-				items = s.materializeRecommendationItems(fetchCtx, catalogEntry, source.ID, items)
+				items = s.materializeRecommendationItems(fetchCtx, entry, source.ID, items)
 			}
 			if len(items) == 0 {
 				return
 			}
-			results <- recommendationSourceItems{sourceIndex: sourceIndex, items: items}
-		}(index, entry)
+			results <- recommendationSourceItems{sourceIndex: index, items: items}
+		})
 	}
 
 	wg.Wait()
@@ -671,7 +671,7 @@ func (s *RecommendationService) refreshRecommendationCacheAsync(key recommendati
 		return
 	}
 	refreshEntries := append([]domain.SourceCatalogEntry(nil), entries...)
-	go func() {
+	observability.SafeGo(nil, "service.recommendation.refresh", func() {
 		defer s.endRecommendationRefresh(key)
 		ctx, cancel := context.WithTimeout(context.Background(), recommendationRefreshTimeout)
 		defer cancel()
@@ -680,7 +680,7 @@ func (s *RecommendationService) refreshRecommendationCacheAsync(key recommendati
 			return
 		}
 		s.setRecommendationCache(key, items, s.now())
-	}()
+	})
 }
 
 func (s *RecommendationService) beginRecommendationRefresh(key recommendationCacheKey) bool {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"messagefeed/internal/domain"
+	"messagefeed/internal/observability"
 	"strings"
 	"time"
 )
@@ -58,14 +59,17 @@ func (s *AgentConversationService) RunAgentWorkerOnce(ctx context.Context, input
 	}
 	statuses := make(chan domain.AgentTurn, len(claimed))
 	for _, turn := range claimed {
-		go func() {
+		observability.SafeGo(nil, "service.agent.worker_turn", func() {
+			latest := turn
+			// defer 发送状态：即使处理 panic 被 SafeGo 捕获，接收侧也不会永久阻塞。
+			defer func() { statuses <- latest }()
 			processErr := s.processClaimedAgentTurn(ctx, workerRepository, turn)
-			latest, err := workerRepository.GetAgentTurn(ctx, turn.UserID, turn.ID)
-			if err != nil || processErr != nil && latest.Status != domain.AgentTurnStatusSucceeded {
-				latest.Status = domain.AgentTurnStatusFailed
+			stored, err := workerRepository.GetAgentTurn(ctx, turn.UserID, turn.ID)
+			if err != nil || processErr != nil && stored.Status != domain.AgentTurnStatusSucceeded {
+				stored.Status = domain.AgentTurnStatusFailed
 			}
-			statuses <- latest
-		}()
+			latest = stored
+		})
 	}
 	result := AgentWorkerResult{ClaimedCount: len(claimed)}
 	for range claimed {
@@ -272,7 +276,7 @@ func (s *AgentConversationService) watchAgentTurnCancellation(ctx context.Contex
 		return func() {}
 	}
 	watchCtx, cancel := context.WithCancel(ctx)
-	go func() {
+	observability.SafeGo(nil, "service.agent.turn_cancel_watch", func() {
 		ticker := time.NewTicker(agentWorkerCancellationPoll)
 		defer ticker.Stop()
 		for {
@@ -287,7 +291,7 @@ func (s *AgentConversationService) watchAgentTurnCancellation(ctx context.Contex
 				}
 			}
 		}
-	}()
+	})
 	return cancel
 }
 
@@ -301,7 +305,7 @@ func (s *AgentConversationService) renewAgentTurnLease(ctx context.Context, turn
 	if turn.LeaseUntil != nil && turn.LockedAt != nil && turn.LeaseUntil.After(*turn.LockedAt) {
 		leaseDuration = turn.LeaseUntil.Sub(*turn.LockedAt)
 	}
-	go func() {
+	observability.SafeGo(nil, "service.agent.turn_lease_renew", func() {
 		ticker := time.NewTicker(max(time.Millisecond, min(agentWorkerLeaseRenewInterval, leaseDuration/3)))
 		defer ticker.Stop()
 		for {
@@ -315,6 +319,6 @@ func (s *AgentConversationService) renewAgentTurnLease(ctx context.Context, turn
 				}
 			}
 		}
-	}()
+	})
 	return renewCtx, cancel
 }

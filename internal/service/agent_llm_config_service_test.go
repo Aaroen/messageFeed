@@ -342,3 +342,49 @@ func (s *agentLLMConfigMemoryStore) MarkAgentLLMProviderConfigUsed(_ context.Con
 	s.configs[id] = config
 	return nil
 }
+
+func TestAgentLLMRuntimeCacheStaysBounded(t *testing.T) {
+	codec := newAgentLLMConfigCodec("secret-d")
+	ciphertext, err := codec.Seal("cache-key")
+	if err != nil {
+		t.Fatalf("seal api key: %v", err)
+	}
+	runtime := NewAgentLLMRuntime(nil, WithAgentLLMRuntimeSecret("secret-d"), WithAgentLLMRuntimeAllowPrivateBaseURL(true))
+	base := domain.AgentLLMProviderConfig{
+		ID:               1,
+		UserID:           9,
+		Name:             "cache",
+		Provider:         "openai_compatible",
+		BaseURL:          "https://llm.example.com/v1",
+		Model:            "cache-model",
+		APIKeyCiphertext: ciphertext,
+		ProtocolMode:     domain.AgentLLMProtocolModeChatCompletions,
+		TimeoutSeconds:   10,
+		MaxRetries:       1,
+		UpdatedAt:        fixedAgentLLMConfigNow(),
+	}
+	first, err := runtime.clientForConfig(base)
+	if err != nil {
+		t.Fatalf("clientForConfig() error = %v", err)
+	}
+	if len(runtime.cache) != 1 {
+		t.Fatalf("cache size = %d, want 1", len(runtime.cache))
+	}
+	repeated, err := runtime.clientForConfig(base)
+	if err != nil {
+		t.Fatalf("clientForConfig() error = %v", err)
+	}
+	if repeated != first {
+		t.Fatal("相同配置必须复用已缓存的客户端")
+	}
+	for index := 0; index < agentLLMRuntimeCacheLimit*2; index++ {
+		config := base
+		config.UpdatedAt = base.UpdatedAt.Add(time.Duration(index) * time.Second)
+		if _, err := runtime.clientForConfig(config); err != nil {
+			t.Fatalf("clientForConfig() error = %v", err)
+		}
+		if len(runtime.cache) > agentLLMRuntimeCacheLimit {
+			t.Fatalf("cache size = %d, want <= %d", len(runtime.cache), agentLLMRuntimeCacheLimit)
+		}
+	}
+}

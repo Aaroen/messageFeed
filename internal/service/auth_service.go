@@ -32,7 +32,10 @@ const (
 	defaultInviteTTL          = 7 * 24 * time.Hour
 	authAttemptLimit          = 10
 	authAttemptWindowDuration = time.Hour
-	deletedUserRetention      = 72 * time.Hour
+	// 随机 IP / 用户名撞库会不断产生新 key，写入前需限制窗口总数。
+	authAttemptWindowCleanupThreshold = 512
+	authAttemptWindowHardLimit        = 4096
+	deletedUserRetention              = 72 * time.Hour
 )
 
 type AuthRepository interface {
@@ -315,7 +318,31 @@ func (s *AuthService) checkAuthAttempt(operation string, remoteAddress string, i
 	}
 	window.Count++
 	s.rateWindows[key] = window
+	s.pruneRateWindows(now)
 	return nil
+}
+
+// pruneRateWindows 清理过期窗口，并在仍超硬上限时淘汰最早窗口，调用方需持有 rateMu。
+func (s *AuthService) pruneRateWindows(now time.Time) {
+	if len(s.rateWindows) <= authAttemptWindowCleanupThreshold {
+		return
+	}
+	for key, window := range s.rateWindows {
+		if now.Sub(window.Start) >= authAttemptWindowDuration {
+			delete(s.rateWindows, key)
+		}
+	}
+	for len(s.rateWindows) > authAttemptWindowHardLimit {
+		var oldestKey string
+		var oldestStart time.Time
+		for key, window := range s.rateWindows {
+			if oldestKey == "" || window.Start.Before(oldestStart) {
+				oldestKey = key
+				oldestStart = window.Start
+			}
+		}
+		delete(s.rateWindows, oldestKey)
+	}
 }
 
 func (s *AuthService) clearAuthAttempts(operation string, remoteAddress string, identity string) {

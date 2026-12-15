@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"messagefeed/internal/domain"
+	"messagefeed/internal/observability"
 	"time"
 )
 
@@ -46,7 +47,9 @@ func (s *RecommendationService) listRecommendationSnapshot(ctx context.Context, 
 	if input.SourceID > 0 {
 		maxItems = 0
 	}
-	go s.completeRecommendationSnapshot(key, generation, input.UserID, entries, order, maxItems)
+	observability.SafeGo(nil, "service.recommendation.snapshot", func() {
+		s.completeRecommendationSnapshot(key, generation, input.UserID, entries, order, maxItems)
+	})
 	if snapshot.Generation == "" {
 		history, ok, err := s.listRecommendationHistoryFallback(ctx, input, limit, order)
 		if err != nil {

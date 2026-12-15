@@ -7,6 +7,7 @@ import (
 	"messagefeed/internal/config"
 	"messagefeed/internal/db"
 	"messagefeed/internal/metrics"
+	"messagefeed/internal/observability"
 	"messagefeed/internal/service"
 	"net/http"
 	"sync"
@@ -59,12 +60,12 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 
 	start := func(role config.AppRole, run func()) {
 		waitGroup.Add(1)
-		go func() {
+		observability.SafeGo(logger, "bootstrap.worker_loop."+string(role), func() {
 			defer waitGroup.Done()
 			logger.Info("worker loop starting", "worker_role", role)
 			run()
 			logger.Info("worker loop stopped", "worker_role", role)
-		}()
+		})
 	}
 	if plan.SourceWorker && workers.source != nil {
 		start(config.AppRoleSourceWorker, func() {

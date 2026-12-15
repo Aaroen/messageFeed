@@ -456,11 +456,11 @@ func (r *TurnRunner) executeToolCallsBatch(ctx context.Context, input TurnRunInp
 	var wg sync.WaitGroup
 	wg.Add(len(calls))
 	for i, call := range calls {
-		go func(idx int, toolCall llm.ToolCall) {
+		observability.SafeGo(nil, "agent.tool_call_batch", func() {
 			defer wg.Done()
-			result, err := r.executeToolCall(ctx, input, toolCall)
-			outcomes[idx] = toolCallBatchOutcome{result: result, err: err}
-		}(i, call)
+			result, err := r.executeToolCall(ctx, input, call)
+			outcomes[i] = toolCallBatchOutcome{result: result, err: err}
+		})
 	}
 	wg.Wait()
 	return outcomes

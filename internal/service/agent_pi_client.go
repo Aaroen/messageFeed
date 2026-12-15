@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os/exec"
@@ -790,7 +791,9 @@ func (s *AgentConversationService) processPiEngineTurn(
 	}
 
 	if usageStore, ok := s.repository.(agentTurnUsageStore); ok && (result.UsageSummary != nil || len(result.UsageSteps) > 0) {
-		_ = usageStore.SaveAgentTurnUsage(context.WithoutCancel(ctx), account.UserID, session.ID, turn.ID, controllerRun.ID, result.UsageSummary, result.UsageSteps)
+		if err := usageStore.SaveAgentTurnUsage(context.WithoutCancel(ctx), account.UserID, session.ID, turn.ID, controllerRun.ID, result.UsageSummary, result.UsageSteps); err != nil {
+			slog.WarnContext(ctx, "保存 Agent 轮次用量失败", "turn_id", turn.ID, "error", err)
+		}
 		turn.UsageSummary = result.UsageSummary
 	}
 

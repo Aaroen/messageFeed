@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"messagefeed/internal/config"
 	"messagefeed/internal/domain"
 	"strings"
@@ -876,4 +877,42 @@ func (r *fakeAuthRepository) CreateUserWithInvite(ctx context.Context, codeHash 
 
 func ptrTime(value time.Time) *time.Time {
 	return &value
+}
+
+func TestAuthServicePrunesRateWindows(t *testing.T) {
+	now := time.Date(2026, 6, 23, 10, 0, 0, 0, time.UTC)
+	service := NewAuthService(newFakeAuthRepository(now), testAuthConfig(), WithAuthNow(func() time.Time { return now }))
+	service.rateMu.Lock()
+	for index := 0; index < authAttemptWindowCleanupThreshold+1; index++ {
+		service.rateWindows[fmt.Sprintf("expired:%d", index)] = authAttemptWindow{Start: now.Add(-2 * authAttemptWindowDuration), Count: 1}
+	}
+	service.rateMu.Unlock()
+	if err := service.checkAuthAttempt("login", "192.0.2.10", "owner"); err != nil {
+		t.Fatalf("checkAuthAttempt() error = %v", err)
+	}
+	service.rateMu.Lock()
+	defer service.rateMu.Unlock()
+	for key := range service.rateWindows {
+		if strings.HasPrefix(key, "expired:") {
+			t.Fatalf("过期窗口未被清理: %s", key)
+		}
+	}
+}
+
+func TestAuthServiceCapsRateWindows(t *testing.T) {
+	now := time.Date(2026, 6, 23, 10, 0, 0, 0, time.UTC)
+	service := NewAuthService(newFakeAuthRepository(now), testAuthConfig(), WithAuthNow(func() time.Time { return now }))
+	service.rateMu.Lock()
+	for index := 0; index < authAttemptWindowHardLimit+100; index++ {
+		service.rateWindows[fmt.Sprintf("live:%d", index)] = authAttemptWindow{Start: now, Count: 1}
+	}
+	service.rateMu.Unlock()
+	if err := service.checkAuthAttempt("login", "192.0.2.11", "owner"); err != nil {
+		t.Fatalf("checkAuthAttempt() error = %v", err)
+	}
+	service.rateMu.Lock()
+	defer service.rateMu.Unlock()
+	if len(service.rateWindows) > authAttemptWindowHardLimit {
+		t.Fatalf("窗口数量 = %d, want <= %d", len(service.rateWindows), authAttemptWindowHardLimit)
+	}
 }

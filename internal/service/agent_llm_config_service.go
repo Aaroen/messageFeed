@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"strings"
 	"sync"
@@ -25,6 +26,8 @@ const (
 	defaultAgentLLMConfigMaxRetries     = 6
 	agentLLMConfigTestMaxTokens         = 64
 	agentLLMConfigDefaultTestMessage    = "请回复 OK。"
+	// 轮换配置会不断产生新 key，缓存需有上限避免连接池无限驻留。
+	agentLLMRuntimeCacheLimit = 64
 )
 
 type AgentLLMProviderConfigStore interface {
@@ -405,7 +408,9 @@ func (s *AgentLLMConfigService) TestConfig(ctx context.Context, auth CurrentAuth
 		return TestAgentLLMProviderConfigResult{}, err
 	}
 	now := s.now().UTC()
-	_ = s.store.MarkAgentLLMProviderConfigUsed(context.WithoutCancel(ctx), auth.User.ID, config.ID, now)
+	if err := s.store.MarkAgentLLMProviderConfigUsed(context.WithoutCancel(ctx), auth.User.ID, config.ID, now); err != nil {
+		slog.WarnContext(ctx, "标记 Agent LLM 配置使用时间失败", "config_id", config.ID, "user_id", auth.User.ID, "error", err)
+	}
 	return TestAgentLLMProviderConfigResult{
 		Status:       "succeeded",
 		Provider:     response.Provider,
@@ -506,6 +511,9 @@ func (r *AgentLLMRuntime) clientForConfig(config domain.AgentLLMProviderConfig) 
 		return nil, err
 	}
 	r.mu.Lock()
+	if len(r.cache) >= agentLLMRuntimeCacheLimit {
+		clear(r.cache)
+	}
 	r.cache[key] = client
 	r.mu.Unlock()
 	return client, nil

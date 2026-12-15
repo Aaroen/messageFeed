@@ -8,6 +8,15 @@ import { listAssistantModels, modelSelectionKey, type AgentModel } from '@/api/a
 
 const MAX_RECONNECT_ATTEMPTS = 3
 
+function parseStreamFrame<T>(event: MessageEvent): T | null {
+  try {
+    return JSON.parse(event.data) as T
+  } catch (cause) {
+    console.warn('忽略无法解析的流式数据帧', cause)
+    return null
+  }
+}
+
 const WEB_SEARCH_MODE_KEY = 'mf-assistant-web-search-mode'
 
 function readStoredWebSearchMode(): WebSearchMode {
@@ -141,14 +150,17 @@ export const useAssistantStore = defineStore('assistant', () => {
       if (source !== stream) return
       reconnectAttempts = 0
       reconnecting.value = false
-      applySnapshot(JSON.parse((event as MessageEvent).data) as AgentWorkspace)
+      const snapshot = parseStreamFrame<AgentWorkspace>(event as MessageEvent)
+      if (!snapshot) return
+      applySnapshot(snapshot)
       if (!active.value && !sending.value) disconnect()
     })
     stream.addEventListener('state', (event) => {
       if (source !== stream) return
       reconnectAttempts = 0
       reconnecting.value = false
-      const update = JSON.parse((event as MessageEvent).data) as AgentWorkspace
+      const update = parseStreamFrame<AgentWorkspace>(event as MessageEvent)
+      if (!update) return
       const current = workspaces.value[id]
       if (!current) return
       const visibleTurns = new Set(update.turns.map((turn) => turn.id))
@@ -166,7 +178,8 @@ export const useAssistantStore = defineStore('assistant', () => {
       if (source !== stream) return
       reconnectAttempts = 0
       reconnecting.value = false
-      const delta = JSON.parse((event as MessageEvent).data) as AgentStreamEvent
+      const delta = parseStreamFrame<AgentStreamEvent>(event as MessageEvent)
+      if (!delta) return
       const current = workspaces.value[id]
       if (!current || delta.session_id !== id || delta.id <= current.cursor) return
       applyStreamEvent(current.items, delta)
@@ -174,7 +187,9 @@ export const useAssistantStore = defineStore('assistant', () => {
     })
     stream.addEventListener('stream_error', (event) => {
       if (source !== stream) return
-      error.value = (JSON.parse((event as MessageEvent).data) as { message: string }).message
+      const frame = parseStreamFrame<{ message: string }>(event as MessageEvent)
+      if (!frame) return
+      error.value = frame.message
       disconnect()
     })
   }

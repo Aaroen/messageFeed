@@ -6,6 +6,7 @@ import (
 	"messagefeed/internal/domain"
 	"messagefeed/internal/metrics"
 	"messagefeed/internal/notifier"
+	"messagefeed/internal/observability"
 	"strings"
 	"time"
 )
@@ -47,7 +48,7 @@ func (s *AgentConversationService) startPlanPeriodicProgressNotifications(
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	go func() {
+	observability.SafeGo(nil, "service.agent.plan_progress", func() {
 		ticker := time.NewTicker(s.progressNotifyInterval)
 		defer ticker.Stop()
 		for {
@@ -65,7 +66,7 @@ func (s *AgentConversationService) startPlanPeriodicProgressNotifications(
 				s.sendPlanProgressNotification(ctx, account, session, turn, input, latest, "periodic_progress", "periodic_progress")
 			}
 		}
-	}()
+	})
 	return cancel
 }
 
