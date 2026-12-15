@@ -39,12 +39,13 @@ sudo systemctl restart "${SERVICE_NAME}"
 EOF
 
 echo "[4/6] Verifying local /readyz (with automatic rollback on failure)..."
+# 冷启动时 Supabase 连接池首次建连可能超过两分钟，等待窗口需覆盖该耗时。
 if ssh -n -o ConnectTimeout=10 "$US_HOST" '
-  for i in $(seq 1 20); do
+  for i in $(seq 1 90); do
     if curl -fsS http://127.0.0.1:60001/readyz >/dev/null 2>&1; then
       exit 0
     fi
-    sleep 1
+    sleep 2
   done
   exit 1
 '; then
