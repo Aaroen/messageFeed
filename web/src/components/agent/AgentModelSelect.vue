@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
 import { Brain, Check, ChevronDown, X, Zap } from '@lucide/vue'
-import { getCachedModelReasoningLevels, getModelReasoningLevels, modelSelectionKey, type AgentModel, type AgentModelIcon } from '@/api/agentModels'
+import { modelSelectionKey, type AgentModel, type AgentModelIcon } from '@/api/agentModels'
+import { useAgentReasoningLevels } from '@/composables/useAgentReasoningLevels'
 import AgentEffortSlider from './AgentEffortSlider.vue'
 
 const props = defineProps<{ models: AgentModel[]; disabled?: boolean; guest?: boolean }>()
@@ -10,9 +11,7 @@ const effort = defineModel<string>('effort', { required: true })
 const open = defineModel<boolean>('open', { default: false })
 const id = useId()
 const dialog = ref<HTMLDialogElement | null>(null)
-const levelsMap = ref<Record<string, string[]>>({})
-const loadingMap = ref<Record<string, boolean>>({})
-const unavailableMap = ref<Record<string, boolean>>({})
+const { levelsMap, loadingMap, unavailableMap, load } = useAgentReasoningLevels({ guest: () => Boolean(props.guest) })
 const icons: Record<AgentModelIcon, typeof Zap> = { '': Zap, lightning: Zap, brain: Brain }
 const labels: Record<string, string> = { off: '关闭', none: '关闭', minimal: '极低', low: '低', medium: '中等', high: '高', xhigh: '极高', max: '最高' }
 const selected = computed(() => props.models.find((model) => modelSelectionKey(model) === modelValue.value))
@@ -24,36 +23,18 @@ const levelsLoading = computed(() => (selectedKey.value ? Boolean(loadingMap.val
 const levelsUnavailable = computed(() => (selectedKey.value ? Boolean(unavailableMap.value[selectedKey.value]) : false))
 const effortOptions = computed(() => ['', ...levels.value])
 
-function loadModelLevels(model: AgentModel) {
-  const key = modelSelectionKey(model)
-  const guest = Boolean(props.guest)
-  const cached = getCachedModelReasoningLevels(model, guest)
-  if (cached) {
-    levelsMap.value = { ...levelsMap.value, [key]: cached }
-    loadingMap.value = { ...loadingMap.value, [key]: false }
-    unavailableMap.value = { ...unavailableMap.value, [key]: false }
-    return
-  }
-  if (loadingMap.value[key]) return
-  loadingMap.value = { ...loadingMap.value, [key]: true }
-  unavailableMap.value = { ...unavailableMap.value, [key]: false }
-  void getModelReasoningLevels(model, guest)
-    .then((result) => {
-      levelsMap.value = { ...levelsMap.value, [key]: result }
-      unavailableMap.value = { ...unavailableMap.value, [key]: false }
-    })
-    .catch(() => {
-      unavailableMap.value = { ...unavailableMap.value, [key]: true }
-    })
-    .finally(() => {
-      loadingMap.value = { ...loadingMap.value, [key]: false }
-    })
+function loadModelLevels(model: AgentModel, force = false) {
+  void load(model, force)
 }
 
 function loadAllModelLevels() {
   for (const model of props.models) {
     loadModelLevels(model)
   }
+}
+
+function retryModelLevels() {
+  if (selected.value) loadModelLevels(selected.value, true)
 }
 
 watch(
@@ -121,7 +102,10 @@ function chooseModel(key: string) {
           <AgentEffortSlider v-model="effort" :levels="levels" :active="open" :disabled="disabled" />
         </section>
         <p v-else-if="levelsLoading" class="model-overlay-note" role="status">正在读取思考档位…</p>
-        <p v-else-if="levelsUnavailable" class="model-overlay-note" role="status">暂时无法读取思考档位</p>
+        <p v-else-if="levelsUnavailable" class="model-overlay-note" role="status">
+          暂时无法读取思考档位
+          <button type="button" class="model-overlay-retry" @click="retryModelLevels">重试</button>
+        </p>
       </div>
     </dialog>
   </Teleport>
@@ -153,6 +137,8 @@ function chooseModel(key: string) {
 .model-overlay-model:hover { background: var(--mf-surface-muted); }
 .model-overlay-model[aria-pressed='true'] { background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); color: var(--mf-primary-strong); font-weight: 600; }
 .model-overlay-note { margin: 0; padding: 0 16px 14px; color: var(--mf-text-muted); font-size: 12px; }
+.model-overlay-retry { margin-inline-start: 6px; padding: 2px 8px; border: 1px solid var(--mf-border); border-radius: 999px; background: transparent; color: var(--mf-primary-strong); font: inherit; cursor: pointer; }
+.model-overlay-retry:hover { background: var(--mf-surface-muted); }
 @media (max-width: 799px), (pointer: coarse) {
   .model-trigger { min-height: 28px; padding-inline: 8px; }
   .model-overlay-model { min-height: 44px; }

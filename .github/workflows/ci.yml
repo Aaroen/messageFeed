@@ -54,6 +54,15 @@ jobs:
           "$(go env GOPATH)/bin/govulncheck" ./...
       - uses: oven-sh/setup-bun@v2
       - run: cd agent-engine && bun install --frozen-lockfile && bun test
+      - name: Agent availability gate
+        env:
+          AGENT_COMPLETION_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
+        run: |
+          # 密钥加解密与密文不匹配检测、思考档位接口、Pi 侧车唤醒与快速失败。
+          go test ./internal/service -run '^(TestAgentLLMConfigCodecDetectsForeignSecret|TestAgentLLMConfigSecretPrefersLLMConfigSecret|TestAgentReasoningLevelsReportsCiphertextInvalid|TestAgentReasoningLevelsReturnsProviderLevels|TestAgentPiClientRetriesAfterSidecarWake|TestAgentPiClientReportsWakeFailure|TestAgentPiClientFailsFastWithoutWakeCmd|TestAgentPiClientStreamTurn|TestProactivePrimaryTurn.*)$' -count=1 -v
+          go test ./internal/handler -run '^TestAgentReasoningLevelsRoute.*$' -count=1 -v
+          # 侧车真实入口必须在 CI 中启动并通过 /healthz 与 /v1/capabilities。
+          cd agent-engine && bun test src/sidecar_boot.test.ts
       # 官方 v1.64.8 二进制是 go1.24 构建的，拒绝分析 go1.26 模块；用仓库工具链源码安装同版本。
       - name: Install golangci-lint
         run: go install github.com/golangci/golangci-lint/cmd/golangci-lint@v1.64.8
@@ -85,6 +94,11 @@ jobs:
             messagefeed-x-rss-bridge:ci -B -m unittest -v test_server
       - name: Lint US deployment scripts
         run: bash -n deploy/us/*.sh
+      - name: Agent probe script self-check
+        run: |
+          # 探针脚本不得包含明文密钥字面量，只能从环境文件读取。
+          ! grep -nE '(sk-[A-Za-z0-9]{16,}|xoxb-[A-Za-z0-9-]{16,}|v1\.[A-Za-z0-9_-]{40,})' deploy/us/agent-probe.sh
+          bash -n deploy/us/agent-probe.sh
 
   publish:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'

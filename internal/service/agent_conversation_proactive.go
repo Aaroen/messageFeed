@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -167,61 +166,65 @@ func (s *AgentConversationService) RunProactivePrimaryTurn(ctx context.Context, 
 		modelKey string
 	)
 
-	if s.piClient != nil && strings.EqualFold(strings.TrimSpace(s.agentEngine), "pi") {
-		if llmRuntime := s.resolvePiLLMRuntime(); llmRuntime != nil {
-			directLLM, cfgErr := llmRuntime.ResolveDirectConfig(ctx, input.UserID)
-			if cfgErr == nil {
-				if strings.TrimSpace(directLLM.BaseURL) == "" && strings.EqualFold(directLLM.Provider, "openai") {
-					directLLM.BaseURL = "https://api.openai.com/v1"
-				}
-				piRes, piErr := s.piClient.StreamTurn(ctx, AgentPiTurnRequest{
-					SessionKey:  session.ChannelSessionKey,
-					SessionID:   session.ID,
-					TurnID:      0,
-					UserID:      input.UserID,
-					Channel:     "proactive",
-					Message:     input.Prompt,
-					UserContext: userContextText,
-					EnabledTools: []string{
-						PiToolFeedRecent,
-						PiToolSourceLatest,
-						PiToolSourceRefresh,
-						PiToolHistoryQuery,
-						PiToolMemoryRecall,
-						PiToolWebSearch,
-						PiToolWebExtract,
-						PiToolProactiveRules,
-						PiToolItemFavorite,
-						PiToolNoteExport,
-						PiToolNotificationSend,
-					},
-					ActiveSkill: strings.TrimSpace(input.SkillName),
-					Proactive: &AgentPiProactiveContext{
-						TriggerKind: input.TriggerKind,
-						RuleName:    input.RuleName,
-						RuleID:      input.RuleID,
-					},
-					LLM: AgentPiLLMConfig{
-						Provider:        directLLM.Provider,
-						BaseURL:         directLLM.BaseURL,
-						APIKey:          directLLM.APIKey,
-						Model:           directLLM.Model,
-						ModelKey:        directLLM.ModelKey,
-						ReasoningEffort: directLLM.ReasoningEffort,
-						ContextWindow:   directLLM.ContextWindow,
-					},
-				}, nil)
-				if piErr == nil {
-					reply = strings.TrimSpace(piRes.Reply)
-					modelKey = piRes.ModelKey
-				} else if !errors.Is(piErr, errPiEngineFallback) {
-					return ProactivePrimaryTurnResult{}, piErr
-				}
-			}
+	// pi 引擎下不允许静默回退到无工具 Chat：侧车、模型配置、流式结果任一环节失败都必须暴露真实错误。
+	if strings.EqualFold(strings.TrimSpace(s.agentEngine), "pi") {
+		if s.piClient == nil {
+			return ProactivePrimaryTurnResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_pi_unavailable", "pi engine client is not configured", "service.agent_conversation.proactive", true, nil)
 		}
-	}
-
-	if reply == "" {
+		llmRuntime := s.resolvePiLLMRuntime()
+		if llmRuntime == nil {
+			return ProactivePrimaryTurnResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_llm_runtime_unavailable", "llm runtime is not configured for pi engine", "service.agent_conversation.proactive", true, nil)
+		}
+		directLLM, cfgErr := llmRuntime.ResolveDirectConfig(ctx, input.UserID)
+		if cfgErr != nil {
+			return ProactivePrimaryTurnResult{}, cfgErr
+		}
+		if strings.TrimSpace(directLLM.BaseURL) == "" && strings.EqualFold(directLLM.Provider, "openai") {
+			directLLM.BaseURL = "https://api.openai.com/v1"
+		}
+		piRes, piErr := s.piClient.StreamTurn(ctx, AgentPiTurnRequest{
+			SessionKey:  session.ChannelSessionKey,
+			SessionID:   session.ID,
+			TurnID:      0,
+			UserID:      input.UserID,
+			Channel:     "proactive",
+			Message:     input.Prompt,
+			UserContext: userContextText,
+			EnabledTools: []string{
+				PiToolFeedRecent,
+				PiToolSourceLatest,
+				PiToolSourceRefresh,
+				PiToolHistoryQuery,
+				PiToolMemoryRecall,
+				PiToolWebSearch,
+				PiToolWebExtract,
+				PiToolProactiveRules,
+				PiToolItemFavorite,
+				PiToolNoteExport,
+				PiToolNotificationSend,
+			},
+			ActiveSkill: strings.TrimSpace(input.SkillName),
+			Proactive: &AgentPiProactiveContext{
+				TriggerKind: input.TriggerKind,
+				RuleName:    input.RuleName,
+				RuleID:      input.RuleID,
+			},
+			LLM: AgentPiLLMConfig{
+				Provider:        directLLM.Provider,
+				BaseURL:         directLLM.BaseURL,
+				APIKey:          directLLM.APIKey,
+				Model:           directLLM.Model,
+				ModelKey:        directLLM.ModelKey,
+				ReasoningEffort: directLLM.ReasoningEffort,
+				ContextWindow:   directLLM.ContextWindow,
+			},
+		}, nil)
+		if piErr != nil {
+			return ProactivePrimaryTurnResult{}, piErr
+		}
+		reply = strings.TrimSpace(piRes.Reply)
+		modelKey = piRes.ModelKey
+	} else {
 		if s.llmClient == nil {
 			return ProactivePrimaryTurnResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "llm_unavailable", "no llm engine available for proactive turn", "service.agent_conversation.proactive", true, nil)
 		}

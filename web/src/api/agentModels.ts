@@ -38,9 +38,9 @@ export function getCachedModelReasoningLevels(model: Pick<AgentModel, 'config_id
   return reasoningLevelsCache.get(reasoningLevelsCacheKey(model, guest))
 }
 
-export async function getModelReasoningLevels(model: AgentModel, guest: boolean, signal?: AbortSignal) {
+export async function getModelReasoningLevels(model: AgentModel, guest: boolean, signal?: AbortSignal, force = false) {
   const key = reasoningLevelsCacheKey(model, guest)
-  const cached = reasoningLevelsCache.get(key)
+  const cached = force ? undefined : reasoningLevelsCache.get(key)
   if (cached) return cached
   let pending = reasoningLevelsInFlight.get(key)
   if (!pending) {
