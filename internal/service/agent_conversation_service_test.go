@@ -2590,10 +2590,8 @@ func TestAgentConversationServiceSendsPeriodicProgressNotification(t *testing.T)
 	if !strings.Contains(message.Content, "检索历史") || strings.Contains(message.Content, "{") || strings.Contains(message.Content, "trace") || strings.Contains(message.Content, "权限：") {
 		t.Fatalf("periodic progress message = %q", message.Content)
 	}
-	if !fakeAuditContains(repository.audits, "agent.plan_periodic_progress_notification") {
-		t.Fatalf("audits = %#v", repository.audits)
-	}
-	traceEvent := fakeTraceEventByName(repository.traceEvents, "periodic_progress_delivery", domain.AgentTraceEventSucceeded)
+	waitForFakeAudit(t, repository, "agent.plan_periodic_progress_notification")
+	traceEvent := waitForFakeTraceEvent(t, repository, "periodic_progress_delivery", domain.AgentTraceEventSucceeded)
 	if traceEvent.ID == 0 ||
 		traceEvent.EventKind != domain.AgentTraceEventNotification ||
 		traceEvent.Metadata["stage"] != "periodic_progress" ||
@@ -4978,6 +4976,46 @@ func testAgentExternalAccount(now time.Time) domain.ExternalAccount {
 		BindingStatus:  domain.ExternalAccountBindingStatusActive,
 		VerifiedAt:     &now,
 		LastSeenAt:     &now,
+	}
+}
+
+func waitForFakeAudit(t *testing.T, repository *fakeAgentConversationRepository, eventType string) {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for {
+		repository.mu.Lock()
+		found := fakeAuditContains(repository.audits, eventType)
+		snapshot := append([]domain.AgentAuditLog(nil), repository.audits...)
+		repository.mu.Unlock()
+		if found {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("audit %q was not recorded: %#v", eventType, snapshot)
+		default:
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+}
+
+func waitForFakeTraceEvent(t *testing.T, repository *fakeAgentConversationRepository, name string, status domain.AgentTraceEventStatus) domain.AgentTraceEvent {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for {
+		repository.mu.Lock()
+		event := fakeTraceEventByName(repository.traceEvents, name, status)
+		snapshot := append([]domain.AgentTraceEvent(nil), repository.traceEvents...)
+		repository.mu.Unlock()
+		if event.ID != 0 {
+			return event
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("trace event %q was not recorded: %#v", name, snapshot)
+		default:
+			time.Sleep(5 * time.Millisecond)
+		}
 	}
 }
 
