@@ -44,6 +44,7 @@ type AgentProactiveServiceOptions struct {
 	SlackSender          AgentSlackSender
 	SlackDefaultChannel  string
 	SlackChannelResolver func(ctx context.Context, userID int64) (string, error)
+	WeChatSender         AgentWeChatILinkSender
 	Now                  func() time.Time
 }
 
@@ -54,6 +55,7 @@ type AgentProactiveService struct {
 	slackSender          AgentSlackSender
 	slackDefaultChannel  string
 	slackChannelResolver func(ctx context.Context, userID int64) (string, error)
+	wechatSender         AgentWeChatILinkSender
 	now                  func() time.Time
 }
 
@@ -69,6 +71,7 @@ func NewAgentProactiveService(options AgentProactiveServiceOptions) *AgentProact
 		slackSender:          options.SlackSender,
 		slackDefaultChannel:  strings.TrimSpace(options.SlackDefaultChannel),
 		slackChannelResolver: options.SlackChannelResolver,
+		wechatSender:         options.WeChatSender,
 		now:                  nowFn,
 	}
 }
@@ -496,7 +499,26 @@ func (s *AgentProactiveService) executeRule(
 		return finishRun(domain.AgentProactiveRunStatusSkippedNoPush, "", "", turnRes.SkipReason, "", 0, false)
 	}
 
-	channelID := strings.TrimSpace(rule.TargetChannel)
+	targetChannel := strings.TrimSpace(rule.TargetChannel)
+	formatted := formatProactiveSlackBrief(rule, turnRes.Reply)
+	if strings.EqualFold(targetChannel, domain.AgentProviderWeChatILink) {
+		var weErr error
+		if s.wechatSender != nil {
+			sendRes, _, sendErr := s.wechatSender.SendProactive(ctx, rule.UserID, "", fmt.Sprintf("proactive:%d:%d", rule.ID, run.ID), formatted)
+			if sendErr == nil {
+				return finishRun(domain.AgentProactiveRunStatusPushed, domain.AgentProviderWeChatILink, sendRes.MessageID, turnRes.Reply, "", turnRes.TurnID, true)
+			}
+			weErr = sendErr
+		} else {
+			weErr = ErrWeChatUnavailable
+		}
+		targetChannel = ""
+		if s.slackSender == nil {
+			return finishRun(domain.AgentProactiveRunStatusFailed, domain.AgentProviderWeChatILink, "", turnRes.Reply, weErr.Error(), turnRes.TurnID, false)
+		}
+	}
+
+	channelID := targetChannel
 	if channelID == "" {
 		channelID = s.slackDefaultChannel
 	}
@@ -512,7 +534,6 @@ func (s *AgentProactiveService) executeRule(
 		return finishRun(domain.AgentProactiveRunStatusFailed, "", "", turnRes.Reply, "未找到可用的 Slack 推送频道：请在规则中指定 target_channel、配置 SLACK_DEFAULT_CHANNEL_ID，或先在 Slack 中向机器人发送一条消息以绑定默认频道", turnRes.TurnID, false)
 	}
 
-	formatted := formatProactiveSlackBrief(rule, turnRes.Reply)
 	chunks := splitUTF8Bytes(formatted, notifier.SlackTextByteLimit)
 	var lastTS string
 	for _, chunk := range chunks {

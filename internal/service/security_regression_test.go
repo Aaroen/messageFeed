@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	wechatchannel "messagefeed/internal/channel/wechat"
+	"messagefeed/internal/config"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/llm"
 )
@@ -119,6 +121,37 @@ func TestFactIndexBackfillRequiresOwner(t *testing.T) {
 	}, AgentFactIndexBackfillInput{Limit: 10})
 	if !isForbiddenAppError(err) {
 		t.Fatalf("非 owner 重建事实索引必须返回 forbidden，得到 %v", err)
+	}
+}
+
+func TestWeChatILinkRequiresSecretAndBlocksNonAllowlistedURL(t *testing.T) {
+	store := newMemoryWeChatStore()
+	svc := NewWeChatSettingsService(store, config.Config{})
+	if _, err := svc.StartLogin(context.Background(), 1); err == nil || appErrorCode(err) != "wechat_config_secret_required" {
+		t.Fatalf("缺少 WECHAT_CONFIG_SECRET 时必须 fail-closed 拒绝启动登录，得到 %v", err)
+	}
+
+	blocked := []string{
+		"https://evil.example/x",
+		"https://127.0.0.1/x",
+		"http://ilinkai.weixin.qq.com/x",
+		"https://user:pass@ilinkai.weixin.qq.com/x",
+		"https://ilinkai.weixin.qq.com:8443/x",
+	}
+	for _, raw := range blocked {
+		if err := wechatchannel.ValidateAllowedURL(raw, []string{"weixin.qq.com"}); err == nil {
+			t.Fatalf("非白名单或不安全个人微信 URL 必须被拦截：%s", raw)
+		}
+	}
+
+	allowed := []string{
+		"https://ilinkai.weixin.qq.com/ilink/bot/getupdates",
+		"https://novac2c.cdn.weixin.qq.com/c2c/download",
+	}
+	for _, raw := range allowed {
+		if err := wechatchannel.ValidateAllowedURL(raw, []string{"weixin.qq.com"}); err != nil {
+			t.Fatalf("合法官方微信域名应当放行 %s: %v", raw, err)
+		}
 	}
 }
 

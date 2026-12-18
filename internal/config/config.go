@@ -97,6 +97,7 @@ type Config struct {
 	Observability          ObservabilityConfig
 	Auth                   AuthConfig
 	Slack                  SlackConfig
+	WeChat                 WeChatConfig
 	LLM                    LLMConfig
 	Embedding              EmbeddingConfig
 	FirecrawlAPIKey        string
@@ -291,6 +292,14 @@ func (cfg SlackConfig) SocketModeEnabled() bool {
 	return strings.TrimSpace(cfg.BotToken) != "" && strings.TrimSpace(cfg.AppToken) != ""
 }
 
+// WeChatConfig 保存个人微信 iLink 渠道配置。
+type WeChatConfig struct {
+	ConfigSecret  string
+	BaseURL       string
+	CDNBaseURL    string
+	MediaMaxBytes int64
+}
+
 // LLMConfig 保存自定义 AI 提供商配置。
 type LLMConfig struct {
 	Provider     string
@@ -375,6 +384,10 @@ func Load() (Config, error) {
 	cfg.Slack.DefaultChannelID = envString("SLACK_DEFAULT_CHANNEL_ID", cfg.Slack.DefaultChannelID)
 	cfg.Slack.AllowedUserIDs = envStringList("SLACK_ALLOWED_USER_IDS", cfg.Slack.AllowedUserIDs)
 	cfg.Slack.APIBaseURL = envString("SLACK_API_BASE_URL", cfg.Slack.APIBaseURL)
+
+	cfg.WeChat.ConfigSecret = envString("WECHAT_CONFIG_SECRET", cfg.WeChat.ConfigSecret)
+	cfg.WeChat.BaseURL = strings.TrimRight(envString("WECHAT_ILINK_BASE_URL", cfg.WeChat.BaseURL), "/")
+	cfg.WeChat.CDNBaseURL = strings.TrimRight(envString("WECHAT_ILINK_CDN_BASE_URL", cfg.WeChat.CDNBaseURL), "/")
 
 	cfg.LLM.Provider = strings.ToLower(envString("LLM_PROVIDER", cfg.LLM.Provider))
 	cfg.LLM.APIKey = envString("LLM_API_KEY", cfg.LLM.APIKey)
@@ -466,7 +479,12 @@ func Defaults() Config {
 			OAuthStateTTL:    DefaultAuthOAuthStateTTL,
 			ApprovalTokenTTL: DefaultAuthApprovalTokenTTL,
 		},
-		Slack:          SlackConfig{},
+		Slack: SlackConfig{},
+		WeChat: WeChatConfig{
+			BaseURL:       "https://ilinkai.weixin.qq.com",
+			CDNBaseURL:    "https://novac2c.cdn.weixin.qq.com/c2c",
+			MediaMaxBytes: 12 << 20,
+		},
 		LLM:            LLMConfig{},
 		Embedding:      EmbeddingConfig{Dimension: 1536},
 		AgentEngine:    DefaultAgentEngine,

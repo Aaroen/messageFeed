@@ -141,4 +141,36 @@ echo "agent/models=$MODELS_STATUS reasoning-levels=$LEVELS_STATUS (config_id=$CO
 RECENT_CIPHER_ERRORS="$(sudo journalctl -u "$SERVICE_NAME" --since "-10min" --no-pager 2>/dev/null | grep -c 'ciphertext is invalid' || true)"
 [[ "$RECENT_CIPHER_ERRORS" == "0" ]] || fail "agent llm ciphertext errors in the last 10 minutes: $RECENT_CIPHER_ERRORS"
 
+echo "[probe 6/6] optional WECHAT_CONFIG_SECRET & bot_token_ciphertext check"
+WECHAT_DUPES="$(sudo grep -c '^WECHAT_CONFIG_SECRET=' "$ENV_FILE" || true)"
+if [[ "$WECHAT_DUPES" == "0" ]]; then
+  echo "WECHAT_CONFIG_SECRET unset (wechat_ilink disabled/fail-closed)"
+elif [[ "$WECHAT_DUPES" == "1" ]]; then
+  WECHAT_CIPHER="$(psql "$DATABASE_URL_VALUE" -At -c "select coalesce(bot_token_ciphertext, '') from wechat_settings where id = 1" 2>/dev/null || true)"
+  if [[ -z "$WECHAT_CIPHER" ]]; then
+    echo "WECHAT_CONFIG_SECRET defined once; wechat_settings bot_token not yet configured"
+  else
+    WECHAT_REPORT="$(printf '%s' "$WECHAT_CIPHER" | PROBE_ENV_FILE="$ENV_FILE" "$(bun_bin)" -e '
+const fs = require("node:fs");
+const crypto = require("node:crypto");
+let secret = "";
+for (const raw of fs.readFileSync(process.env.PROBE_ENV_FILE, "utf8").split("\n")) {
+  const m = /^WECHAT_CONFIG_SECRET=(.*)$/.exec(raw.replace(/\r$/, ""));
+  if (m && m[1].trim()) secret = m[1].trim();
+}
+const ciphertext = fs.readFileSync(0, "utf8").trim();
+if (!secret || !ciphertext.startsWith("v1.")) process.exit(1);
+const key = crypto.createHash("sha256").update("agent_llm_config:v1:wechat_ilink:" + secret).digest();
+const raw = Buffer.from(ciphertext.slice(3), "base64url");
+const decipher = crypto.createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+decipher.setAuthTag(raw.subarray(raw.length - 16));
+Buffer.concat([decipher.update(raw.subarray(12, raw.length - 16)), decipher.final()]);
+console.log("wechat bot_token ciphertext decrypt OK");
+')" || fail "wechat bot_token ciphertext not decryptable with active WECHAT_CONFIG_SECRET"
+    echo "$WECHAT_REPORT"
+  fi
+else
+  fail "WECHAT_CONFIG_SECRET defined ${WECHAT_DUPES} times in $ENV_FILE"
+fi
+
 echo "agent availability probe passed"

@@ -67,6 +67,16 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		return result, nil
 	}
 	slackSettings := service.NewSlackSettingsService(repository.NewSlackSettingsRepository(database), cfg)
+	authRepository := repository.NewAuthRepository(database)
+	authService := service.NewAuthService(authRepository, cfg)
+	taskLockRepository := repository.NewTaskLockRepository(database)
+	wechatSettings := service.NewWeChatSettingsService(
+		repository.NewWeChatSettingsRepository(database),
+		cfg,
+		service.WithWeChatSlackAlerter(slackSettings, cfg.Slack.DefaultChannelID),
+		service.WithWeChatAccountBinder(authService),
+		service.WithWeChatTaskLocker(taskLockRepository),
+	)
 	weChatRSS, err := service.NewWeChatRSS(cfg.WeChatRSSBindings)
 	if err != nil {
 		return dependencies{}, err
@@ -111,7 +121,8 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	}
 	if plan.NotificationWorker {
 		result.workers.notification = service.NewNotificationWorkerService(repository.NewNotificationRepository(database), nil,
-			service.WithNotificationWorkerSlackSender(slackSettings), service.WithNotificationWorkerSlackDefaultChannel(cfg.Slack.DefaultChannelID))
+			service.WithNotificationWorkerSlackSender(slackSettings), service.WithNotificationWorkerSlackDefaultChannel(cfg.Slack.DefaultChannelID),
+			service.WithNotificationWorkerWeChatILinkSender(wechatSettings))
 	}
 	if plan.AgentSchedulerWorker {
 		result.workers.agentScheduler = service.NewAgentScheduledTaskWorkerService(repository.NewAgentRepository(database))
@@ -135,9 +146,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	itemRepository := repository.NewItemRepository(database)
 	sourceFetchJobRepository := repository.NewSourceFetchJobRepository(database)
 	notificationRepository := repository.NewNotificationRepository(database)
-	taskLockRepository := repository.NewTaskLockRepository(database)
 	agentRepository := repository.NewAgentRepository(database)
-	authRepository := repository.NewAuthRepository(database)
 
 	sourceService := service.NewSourceService(sourceRepository,
 		service.WithSourceCatalogRepository(sourceCatalogRepository),
@@ -148,7 +157,6 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithSourceCatalogCheckHTTPClient(fetcher.NewPublicHTTPClient(5*time.Second)),
 	)
 
-	authService := service.NewAuthService(authRepository, cfg)
 	ownerChecker := func(ctx context.Context, userID int64) (bool, error) {
 		user, err := authRepository.GetUserByID(ctx, userID)
 		if err != nil {
@@ -214,6 +222,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithAgentConversationSlackDefaultChannel(cfg.Slack.DefaultChannelID),
 		service.WithAgentConversationSlackChannelResolver(agentRepository.ResolveUserSlackChannel),
 		service.WithAgentConversationSlackAllowedUsers(cfg.Slack.AllowedUserIDs),
+		service.WithAgentConversationWeChatILinkSender(wechatSettings),
 	)
 	if plan.API {
 		conversationOpts = append(conversationOpts, service.WithAgentConversationPersistentQueue(true))
@@ -226,11 +235,13 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		SlackSender:          slackSettings,
 		SlackDefaultChannel:  cfg.Slack.DefaultChannelID,
 		SlackChannelResolver: agentRepository.ResolveUserSlackChannel,
+		WeChatSender:         wechatSettings,
 	})
 	agentConversationService.SetProactiveService(agentProactiveService)
 	if plan.AgentWorker {
 		result.workers.agent = agentConversationService
 		result.workers.slackSocket = slackSettings
+		result.workers.wechatPoll = wechatSettings
 	}
 	if plan.AgentSchedulerWorker {
 		result.workers.agentProactive = agentProactiveService
@@ -240,8 +251,9 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	}
 	itemService := service.NewItemService(repository.NewUserItemStateRepository(database))
 	services := apiServices{
-		slackSettings: slackSettings,
-		auth:          authService, source: sourceService, timeline: timelineService,
+		slackSettings:  slackSettings,
+		wechatSettings: wechatSettings,
+		auth:           authService, source: sourceService, timeline: timelineService,
 		weChatRSS:         weChatRSS,
 		xConnector:        xConnector,
 		recommendation:    recommendationService,
@@ -270,6 +282,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 
 type apiServices struct {
 	slackSettings     *service.SlackSettingsService
+	wechatSettings    *service.WeChatSettingsService
 	auth              *service.AuthService
 	weChatRSS         *service.WeChatRSS
 	xConnector        *service.XConnector
@@ -300,8 +313,9 @@ func newRouter(cfg config.Config, logger *slog.Logger, database *gorm.DB, adminC
 		XConnector:            services.xConnector,
 		RecommendationService: services.recommendation, ItemService: services.item, FeedViewService: services.feedView,
 		AdminConfigService: adminConfigService, AgentApprovalService: services.agentApproval,
-		SlackSettingsService: services.slackSettings,
-		AgentSessionService:  services.agentSession, AgentTaskService: services.agentConversation,
+		SlackSettingsService:  services.slackSettings,
+		WeChatSettingsService: services.wechatSettings,
+		AgentSessionService:   services.agentSession, AgentTaskService: services.agentConversation,
 		AgentUploadService: services.agentConversation,
 		AgentEvalService:   services.agentSchedule, AgentLLMConfigService: services.agentLLMConfig,
 		AgentProactiveService:     services.agentProactive,

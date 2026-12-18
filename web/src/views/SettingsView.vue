@@ -10,6 +10,7 @@ import { appPushRouteKey } from '@/composables/useAppNavigationActions'
 const SettingsAccountProfileSection = defineAsyncComponent(() => import('@/components/settings/SettingsAccountProfileSection.vue'))
 const SettingsSecuritySection = defineAsyncComponent(() => import('@/components/settings/SettingsSecuritySection.vue'))
 const SettingsSlackSection = defineAsyncComponent(() => import('@/components/settings/SettingsSlackSection.vue'))
+const SettingsWeChatSection = defineAsyncComponent(() => import('@/components/settings/SettingsWeChatSection.vue'))
 const SettingsPreferencesSection = defineAsyncComponent(() => import('@/components/settings/SettingsPreferencesSection.vue'))
 const SettingsModelSection = defineAsyncComponent(() => import('@/components/settings/SettingsModelSection.vue'))
 const SettingsPersonaSection = defineAsyncComponent(() => import('@/components/settings/SettingsPersonaSection.vue'))
@@ -30,7 +31,10 @@ const activeSectionRef = ref<{ refresh?: () => Promise<void> | void } | null>(nu
 
 const isOwner = computed(() => authStatus.value?.user?.role === 'owner')
 const activeSettingsSection = computed(() => typeof route.meta.settingsSection === 'string' ? route.meta.settingsSection : 'account')
-const activeSettingsPanel = computed(() => activeSettingsSection.value === 'notifications' ? 'slack' : activeSettingsSection.value)
+const activeSettingsPanel = computed(() => {
+  if (activeSettingsSection.value !== 'notifications') return activeSettingsSection.value
+  return route.params.channel === 'wechat' ? 'wechat' : 'slack'
+})
 
 type SettingsTabItem = {
   id: string
@@ -53,10 +57,14 @@ const groupTabs = computed<SettingsTabItem[]>(() => {
     ]
   }
   if (['preferences', 'notifications'].includes(section)) {
-    return [
+    const tabs: SettingsTabItem[] = [
       { id: 'preferences', title: '阅读与提醒', path: '/settings/preferences' },
-      { id: 'notifications', title: 'Slack 通知', path: '/settings/notifications/slack' },
+      { id: 'slack', title: 'Slack 通知', path: '/settings/notifications/slack' },
     ]
+    if (isOwner.value) {
+      tabs.push({ id: 'wechat', title: '微信通知', path: '/settings/notifications/wechat' })
+    }
+    return tabs
   }
   if (['model', 'persona', 'agent-policy', 'usage', 'context'].includes(section)) {
     const tabs: SettingsTabItem[] = [
@@ -84,6 +92,7 @@ const groupTabs = computed<SettingsTabItem[]>(() => {
 
 function isTabActive(tabId: string) {
   if (tabId === 'account' && activeSettingsSection.value === 'profile') return true
+  if (activeSettingsSection.value === 'notifications') return activeSettingsPanel.value === tabId
   return activeSettingsSection.value === tabId
 }
 
@@ -178,6 +187,14 @@ defineExpose({ refreshPage })
       />
       <SettingsSlackSection
         v-else-if="activeSettingsPanel === 'slack'"
+        ref="activeSectionRef"
+        :auth-status="authStatus"
+        :is-owner="isOwner"
+        @updated="loadAuthStatus"
+        @error="authError = $event"
+      />
+      <SettingsWeChatSection
+        v-else-if="activeSettingsPanel === 'wechat'"
         ref="activeSectionRef"
         :auth-status="authStatus"
         :is-owner="isOwner"

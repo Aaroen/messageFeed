@@ -178,6 +178,9 @@ func (s *AgentConversationService) shouldSendWeChatWorkReply(input ReceiveChanne
 	if input.Provider == domain.AgentProviderSlack {
 		return s.slackSender != nil && strings.TrimSpace(input.ChatID) != ""
 	}
+	if input.Provider == domain.AgentProviderWeChatILink {
+		return s.wechatILinkSender != nil && strings.TrimSpace(input.ExternalUserID) != ""
+	}
 	return s.sender != nil &&
 		input.Provider == domain.AgentProviderWeChatWorkApp &&
 		strings.TrimSpace(input.ExternalUserID) != ""

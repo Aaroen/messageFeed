@@ -346,9 +346,10 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
       channel: Type.Optional(
         Type.Union([
           Type.Literal("slack"),
+          Type.Literal("wechat_ilink"),
           Type.Literal("wechat_work"),
           Type.Literal("webhook"),
-        ], { description: "推送平台，默认 slack；传入 webhook_url 时自动识别为 webhook。" }),
+        ], { description: "推送平台，默认 slack；传 wechat_ilink 推个人微信（异常时自动回落 Slack）；传入 webhook_url 时自动识别为 webhook。" }),
       ),
       title: Type.Optional(Type.String({ description: "消息或提醒标题（可选）。" })),
       message: Type.Optional(Type.String({ description: "要发送的正文内容（send 时必填，支持 Markdown/纯文本）。" })),

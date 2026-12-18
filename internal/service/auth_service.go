@@ -934,6 +934,52 @@ func (s *AuthService) BindSlackAccount(ctx context.Context, auth CurrentAuth, us
 	return bindingResponse(account), nil
 }
 
+func (s *AuthService) BindWeChatILinkAccount(ctx context.Context, userID int64, externalUserID string) (AuthBindingResponse, error) {
+	if s == nil || s.repository == nil {
+		return AuthBindingResponse{}, domain.NewAppError(domain.ErrorKindUnavailable, "auth_unavailable", "auth service is unavailable", "service.auth.bind_wechat_ilink", false, nil)
+	}
+	extID := strings.TrimSpace(externalUserID)
+	if userID < 1 || extID == "" {
+		return AuthBindingResponse{}, fmt.Errorf("%w: user id and external user id are required", domain.ErrInvalidInput)
+	}
+	user, err := s.repository.GetUserByID(ctx, userID)
+	if err != nil {
+		return AuthBindingResponse{}, err
+	}
+	if user.Status != domain.UserStatusActive {
+		return AuthBindingResponse{}, fmt.Errorf("%w: user is not active", domain.ErrInvalidInput)
+	}
+	now := s.now().UTC()
+	account, err := s.repository.BindExternalAccount(ctx, domain.ExternalAccount{
+		UserID: userID, Provider: domain.AgentProviderWeChatILink,
+		ExternalUserID: extID, DisplayName: "WeChat:" + extID,
+		BindingStatus: domain.ExternalAccountBindingStatusActive, VerifiedAt: &now,
+	})
+	if err != nil {
+		return AuthBindingResponse{}, err
+	}
+	return bindingResponse(account), nil
+}
+
+func (s *AuthService) DisableWeChatILinkBinding(ctx context.Context, userID int64, externalUserID string) error {
+	if s == nil || s.repository == nil || userID < 1 || strings.TrimSpace(externalUserID) == "" {
+		return nil
+	}
+	extID := strings.TrimSpace(externalUserID)
+	accounts, err := s.repository.ListExternalAccounts(ctx, userID)
+	if err != nil {
+		return err
+	}
+	for _, account := range accounts {
+		if account.Provider == domain.AgentProviderWeChatILink && account.ExternalUserID == extID && account.BindingStatus == domain.ExternalAccountBindingStatusActive {
+			if _, disErr := s.repository.DisableExternalAccount(ctx, account.UserID, account.ID, s.now().UTC()); disErr != nil {
+				return disErr
+			}
+		}
+	}
+	return nil
+}
+
 func (s *AuthService) ListBindings(ctx context.Context, userID int64) ([]AuthBindingResponse, error) {
 	if s == nil || s.repository == nil {
 		return nil, domain.NewAppError(domain.ErrorKindUnavailable, "auth_unavailable", "auth service is unavailable", "service.auth.bindings", false, nil)

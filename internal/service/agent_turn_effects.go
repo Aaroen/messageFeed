@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"messagefeed/internal/domain"
+	"strings"
 	"time"
 )
 
@@ -64,7 +65,7 @@ func (s *AgentConversationService) applyAgentTurnEffect(ctx context.Context, sto
 	if turn.DeliveryStatus == "succeeded" || turn.DeliveryStatus == "not_required" {
 		return nil
 	}
-	if s.sender == nil && s.slackSender == nil {
+	if s.sender == nil && s.slackSender == nil && s.wechatILinkSender == nil {
 		return fmt.Errorf("notification sender is unavailable")
 	}
 	var plan domain.AgentPlan
@@ -98,6 +99,8 @@ func (s *AgentConversationService) applyAgentTurnEffect(ctx context.Context, sto
 			} else {
 				_, _, err = s.sendSlackReply(ctx, input.ChatID, turn.OutputText)
 			}
+		} else if input.Provider == domain.AgentProviderWeChatILink {
+			_, _, err = s.sendWeChatILinkReply(ctx, input.ExternalUserID, turn.ID, turn.OutputText)
 		} else if plan.TurnID == turn.ID {
 			_, err = s.sendWeChatWorkFinalReportDelivery(ctx, input.ExternalUserID, plan, turn.OutputText, string(plan.Status))
 		} else {
@@ -107,6 +110,8 @@ func (s *AgentConversationService) applyAgentTurnEffect(ctx context.Context, sto
 		if err != nil {
 			status, message = "failed", err.Error()
 		}
+	} else if input.Provider == domain.AgentProviderWeChatILink && s.wechatILinkSender != nil && strings.TrimSpace(input.ExternalUserID) != "" {
+		s.wechatILinkSender.SendTyping(ctx, input.ExternalUserID, false)
 	}
 	_, writeErr := store.UpdateAgentTurnDelivery(ctx, effect.UserID, effect.TurnID, status, message, s.now().UTC())
 	return errors.Join(err, writeErr)

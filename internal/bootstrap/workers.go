@@ -29,6 +29,7 @@ type workerSet struct {
 	itemEvent            *service.ItemEventWorkerService
 	agent                *service.AgentConversationService
 	slackSocket          *service.SlackSettingsService
+	wechatPoll           *service.WeChatSettingsService
 }
 
 func (workers workerSet) validate(role config.AppRole, plan RolePlan) error {
@@ -113,6 +114,11 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 		if workers.slackSocket != nil {
 			start(config.AppRoleAgentWorker, func() {
 				workers.slackSocket.RunSocket(ctx, workers.agent.ReceiveSlackEvent, logger)
+			})
+		}
+		if workers.wechatPoll != nil {
+			start(config.AppRoleAgentWorker, func() {
+				workers.wechatPoll.RunPoll(ctx, workers.agent.ReceiveWeChatEvent, logger)
 			})
 		}
 	}

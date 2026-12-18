@@ -5,15 +5,16 @@ import "time"
 type NotificationChannel string
 
 const (
-	NotificationChannelWeChatWork NotificationChannel = "wechat_work"
-	NotificationChannelSlack      NotificationChannel = "slack"
-	NotificationChannelNtfy       NotificationChannel = "ntfy"
-	NotificationChannelInApp      NotificationChannel = "in_app"
+	NotificationChannelWeChatWork  NotificationChannel = "wechat_work"
+	NotificationChannelWeChatILink NotificationChannel = "wechat_ilink"
+	NotificationChannelSlack       NotificationChannel = "slack"
+	NotificationChannelNtfy        NotificationChannel = "ntfy"
+	NotificationChannelInApp       NotificationChannel = "in_app"
 )
 
 func (c NotificationChannel) Valid() bool {
 	switch c {
-	case NotificationChannelWeChatWork, NotificationChannelSlack, NotificationChannelNtfy, NotificationChannelInApp:
+	case NotificationChannelWeChatWork, NotificationChannelWeChatILink, NotificationChannelSlack, NotificationChannelNtfy, NotificationChannelInApp:
 		return true
 	default:
 		return false

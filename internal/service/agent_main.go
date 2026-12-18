@@ -38,6 +38,9 @@ type AgentConversationService struct {
 	embeddingModel         string
 	sender                 AgentConversationSender
 	slackSender            AgentSlackSender
+	wechatILinkSender      AgentWeChatILinkSender
+	wechatBurstMu          sync.Mutex
+	wechatBursts           map[string]*wechatInboundBurst
 	slackDefaultChannel    string
 	slackChannelResolver   func(ctx context.Context, userID int64) (string, error)
 	slackAllowedUsers      map[string]struct{}
@@ -187,6 +190,12 @@ func WithAgentConversationSourceManager(manager AgentSourceManager) AgentConvers
 func WithAgentConversationUploadDir(dir string) AgentConversationServiceOption {
 	return func(service *AgentConversationService) {
 		service.uploadDir = strings.TrimSpace(dir)
+	}
+}
+
+func WithAgentConversationWeChatILinkSender(sender AgentWeChatILinkSender) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.wechatILinkSender = sender
 	}
 }
 

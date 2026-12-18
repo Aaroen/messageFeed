@@ -1,0 +1,344 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"image/color"
+	"image/png"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	wechatchannel "messagefeed/internal/channel/wechat"
+	"messagefeed/internal/domain"
+	"messagefeed/internal/notifier"
+)
+
+type fakeWeChatILinkSender struct {
+	mu           sync.Mutex
+	textCalls    []fakeWeChatSendCall
+	proactive    []fakeWeChatProactiveCall
+	typingCalls  []fakeWeChatTypingCall
+	downloadData []byte
+	downloadMime string
+	downloadErr  error
+	sendErr      error
+	proactiveErr error
+}
+
+type fakeWeChatSendCall struct {
+	ToUserID string
+	Key      string
+	Text     string
+}
+
+type fakeWeChatProactiveCall struct {
+	UserID   int64
+	ToUserID string
+	Key      string
+	Text     string
+}
+
+type fakeWeChatTypingCall struct {
+	ToUserID string
+	Start    bool
+}
+
+func (f *fakeWeChatILinkSender) SendText(_ context.Context, toUserID, key, text string) (notifier.ChannelSendResult, int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.textCalls = append(f.textCalls, fakeWeChatSendCall{ToUserID: toUserID, Key: key, Text: text})
+	if f.sendErr != nil {
+		return notifier.ChannelSendResult{}, 0, f.sendErr
+	}
+	return notifier.ChannelSendResult{MessageID: "wx-msg-1"}, 1, nil
+}
+
+func (f *fakeWeChatILinkSender) SendProactive(_ context.Context, userID int64, toUserID, key, text string) (notifier.ChannelSendResult, int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.proactive = append(f.proactive, fakeWeChatProactiveCall{UserID: userID, ToUserID: toUserID, Key: key, Text: text})
+	if f.proactiveErr != nil {
+		return notifier.ChannelSendResult{}, 0, f.proactiveErr
+	}
+	return notifier.ChannelSendResult{MessageID: "wx-proactive-1"}, 1, nil
+}
+
+func (f *fakeWeChatILinkSender) SendTyping(_ context.Context, toUserID string, start bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.typingCalls = append(f.typingCalls, fakeWeChatTypingCall{ToUserID: toUserID, Start: start})
+}
+
+func (f *fakeWeChatILinkSender) DownloadInboundMedia(_ context.Context, _ wechatchannel.RawMessageItem) ([]byte, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.downloadErr != nil {
+		return nil, "", f.downloadErr
+	}
+	return f.downloadData, f.downloadMime, nil
+}
+
+func (f *fakeWeChatILinkSender) snapshot() ([]fakeWeChatSendCall, []fakeWeChatProactiveCall, []fakeWeChatTypingCall) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	tc := append([]fakeWeChatSendCall(nil), f.textCalls...)
+	pc := append([]fakeWeChatProactiveCall(nil), f.proactive...)
+	ty := append([]fakeWeChatTypingCall(nil), f.typingCalls...)
+	return tc, pc, ty
+}
+
+func makeTinyPNGBytes(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 12, G: 120, B: 220, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("png.Encode: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestReceiveWeChatEventCoalescingImageQuoteAndReply(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	repo := &fakeSlackAgentRepo{fakeAgentConversationRepository: newFakeAgentConversationRepository()}
+	sender := &fakeWeChatILinkSender{
+		downloadData: makeTinyPNGBytes(t),
+		downloadMime: "image/png",
+	}
+	uploadDir := t.TempDir()
+	svc := NewAgentConversationService(
+		repo,
+		WithAgentConversationWeChatILinkSender(sender),
+		WithAgentConversationUploadDir(uploadDir),
+		WithAgentConversationNow(func() time.Time { return now }),
+		WithAgentConversationInlineProcessing(true),
+		WithAgentConversationDirectReAct(true),
+		WithAgentConversationLLM(&directReActSpyLLM{}),
+	)
+
+	err := svc.ReceiveWeChatEvent(context.Background(), WeChatInboundDispatch{
+		UserID: 1,
+		Event: wechatchannel.InboundEvent{
+			ExternalUserID: "wx_owner@im.wechat",
+			MessageID:      "wx-m1",
+			Text:           "第一句问题",
+			Media: []wechatchannel.InboundMediaItem{
+				{ItemType: wechatchannel.ItemTypeImage, Raw: wechatchannel.RawMessageItem{Type: wechatchannel.ItemTypeImage}},
+			},
+		},
+		QuotedText:  "历史新闻摘要",
+		HasQuoteRef: true,
+	})
+	if err != nil {
+		t.Fatalf("first ReceiveWeChatEvent: %v", err)
+	}
+
+	err = svc.ReceiveWeChatEvent(context.Background(), WeChatInboundDispatch{
+		UserID: 1,
+		Event: wechatchannel.InboundEvent{
+			ExternalUserID: "wx_owner@im.wechat",
+			MessageID:      "wx-m2",
+			Text:           "第二句补充",
+		},
+	})
+	if err != nil {
+		t.Fatalf("second ReceiveWeChatEvent: %v", err)
+	}
+
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		tc, _, ty := sender.snapshot()
+		hasStop := false
+		for _, item := range ty {
+			if !item.Start {
+				hasStop = true
+			}
+		}
+		if len(tc) >= 1 && hasStop {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	tc, _, ty := sender.snapshot()
+	if len(tc) != 1 {
+		t.Fatalf("expected 1 coalesced reply via SendText, got %d (%+v)", len(tc), tc)
+	}
+	if tc[0].ToUserID != "wx_owner@im.wechat" || tc[0].Text == "" {
+		t.Fatalf("unexpected reply call: %+v", tc[0])
+	}
+	var hasStart, hasStop bool
+	for _, item := range ty {
+		if item.Start {
+			hasStart = true
+		} else {
+			hasStop = true
+		}
+	}
+	if !hasStart || !hasStop {
+		t.Fatalf("expected both typing start and typing stop, got %+v", ty)
+	}
+	if repo.session.ChannelSessionKey != primaryAgentSessionKey(1) {
+		t.Fatalf("expected unified primary session %q, got %q", primaryAgentSessionKey(1), repo.session.ChannelSessionKey)
+	}
+	if len(repo.turns) != 1 {
+		t.Fatalf("expected 2 burst messages coalesced into 1 turn, got %d", len(repo.turns))
+	}
+	if !strings.Contains(repo.inbound.TextContent, "[引用消息]\n历史新闻摘要") ||
+		!strings.Contains(repo.inbound.TextContent, "第一句问题") ||
+		!strings.Contains(repo.inbound.TextContent, "第二句补充") {
+		t.Fatalf("unexpected merged inbound text: %q", repo.inbound.TextContent)
+	}
+	imgs, _ := repo.inbound.Payload["images"].([]domain.AgentImageRef)
+	if len(imgs) != 1 || !strings.HasPrefix(imgs[0].URL, "/api/v1/agent/uploads/") {
+		t.Fatalf("expected persisted inbound image ref in payload, got %#v", repo.inbound.Payload["images"])
+	}
+}
+
+func TestWeChatILinkPushAndSlackFallbackAcrossAllDeliveryPaths(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 30, 0, 0, time.UTC)
+
+	t.Run("notification_send tool direct and fallback", func(t *testing.T) {
+		repo := newFakeAgentConversationRepository()
+		wechat := &fakeWeChatILinkSender{}
+		slack := &fakeSlackSender{}
+		svc := NewAgentConversationService(
+			repo,
+			WithAgentConversationWeChatILinkSender(wechat),
+			WithAgentConversationSlackSender(slack),
+			WithAgentConversationSlackDefaultChannel("C_FALLBACK"),
+			WithAgentConversationNow(func() time.Time { return now }),
+		)
+
+		res, err := svc.executeNotificationSend(context.Background(), ExecuteInternalToolInput{
+			UserID:   1,
+			TurnID:   90,
+			Provider: domain.AgentProviderWeb,
+		}, `{"channel":"wechat_ilink","title":"早报","message":"今日要点"}`)
+		if err != nil || !res.OK {
+			t.Fatalf("direct executeNotificationSend failed: res=%+v err=%v", res, err)
+		}
+		_, pc, _ := wechat.snapshot()
+		if len(pc) != 1 || len(slack.snapshot()) != 0 {
+			t.Fatalf("expected direct wechat send without slack fallback: wechat=%d slack=%d", len(pc), len(slack.snapshot()))
+		}
+
+		wechat.proactiveErr = ErrWeChatUnavailable
+		res2, err := svc.executeNotificationSend(context.Background(), ExecuteInternalToolInput{
+			UserID:   1,
+			TurnID:   91,
+			Provider: domain.AgentProviderWeb,
+		}, `{"channel":"wechat_ilink","title":"晚报","message":"回退内容"}`)
+		if err != nil || !res2.OK {
+			t.Fatalf("fallback executeNotificationSend failed: res=%+v err=%v", res2, err)
+		}
+		if len(slack.snapshot()) != 1 || res2.StructuredContent["fallback_channel"] != "slack" {
+			t.Fatalf("expected slack fallback, got slack=%+v structured=%+v", slack.snapshot(), res2.StructuredContent)
+		}
+	})
+
+	t.Run("proactive executeRule direct and fallback", func(t *testing.T) {
+		shanghai, _ := time.LoadLocation("Asia/Shanghai")
+		runNow := time.Date(2026, 12, 18, 12, 0, 0, 0, shanghai).UTC()
+		store := newFakeProactiveStore(domain.AgentNotificationPreference{UserID: 1, QuietHoursEnabled: false})
+		dueAt := runNow.Add(-time.Minute)
+		rule, _ := store.CreateAgentProactiveRule(context.Background(), domain.AgentProactiveRule{
+			UserID:        1,
+			Name:          "微信简报",
+			RuleType:      domain.AgentProactiveRuleTypeDailyDigest,
+			TriggerKind:   domain.AgentProactiveTriggerSchedule,
+			ScheduleCron:  "every:1h",
+			Timezone:      "Asia/Shanghai",
+			TargetChannel: domain.AgentProviderWeChatILink,
+			Enabled:       true,
+			NextRunAt:     &dueAt,
+		})
+		runner := &fakeProactiveTurnRunner{
+			result: ProactivePrimaryTurnResult{TurnID: 77, Reply: "今日重要动态汇总"},
+		}
+		wechat := &fakeWeChatILinkSender{}
+		slack := &fakeSlackSender{}
+		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			Store:               store,
+			Conversation:        runner,
+			WeChatSender:        wechat,
+			SlackSender:         slack,
+			SlackDefaultChannel: "C_PROACTIVE_FB",
+			Now:                 func() time.Time { return runNow },
+		})
+
+		run := svc.executeRule(context.Background(), rule, "schedule", nil, false)
+		if run.Status != domain.AgentProactiveRunStatusPushed || run.SlackChannel != domain.AgentProviderWeChatILink {
+			t.Fatalf("expected pushed via wechat_ilink, got run=%+v", run)
+		}
+		_, pc, _ := wechat.snapshot()
+		if len(pc) != 1 || len(slack.snapshot()) != 0 {
+			t.Fatalf("unexpected proactive calls: wechat=%d slack=%d", len(pc), len(slack.snapshot()))
+		}
+
+		wechat.proactiveErr = ErrWeChatUnavailable
+		run2 := svc.executeRule(context.Background(), rule, "manual", nil, false)
+		if run2.Status != domain.AgentProactiveRunStatusPushed || run2.SlackChannel != "C_PROACTIVE_FB" || len(slack.snapshot()) != 1 {
+			t.Fatalf("expected slack fallback on proactive rule, got run=%+v slack=%+v", run2, slack.snapshot())
+		}
+	})
+
+	t.Run("notification worker direct and fallback", func(t *testing.T) {
+		store := &fakeNotificationWorkerStore{
+			jobs: []domain.NotificationJob{
+				{
+					ID:          1,
+					UserID:      1,
+					Status:      domain.NotificationJobStatusQueued,
+					Channel:     domain.NotificationChannelWeChatILink,
+					DedupeKey:   "d-1",
+					Payload:     domain.NotificationPayload{"content": "微信工作流告警"},
+					ScheduledAt: now.Add(-time.Minute),
+					MaxAttempts: 2,
+					LockedBy:    "worker-1",
+				},
+				{
+					ID:          2,
+					UserID:      1,
+					Status:      domain.NotificationJobStatusQueued,
+					Channel:     domain.NotificationChannelWeChatILink,
+					DedupeKey:   "d-2",
+					Payload:     domain.NotificationPayload{"content": "微信不可用测试"},
+					ScheduledAt: now.Add(-time.Minute),
+					MaxAttempts: 2,
+					LockedBy:    "worker-1",
+				},
+			},
+		}
+		wechat := &fakeWeChatILinkSender{}
+		slack := &fakeSlackSender{}
+		worker := NewNotificationWorkerService(
+			store,
+			nil,
+			WithNotificationWorkerWeChatILinkSender(wechat),
+			WithNotificationWorkerSlackSender(slack),
+			WithNotificationWorkerSlackDefaultChannel("C_WORKER_FB"),
+			WithNotificationWorkerNow(func() time.Time { return now }),
+		)
+
+		res, err := worker.RunOnce(context.Background(), RunNotificationWorkerOnceInput{WorkerID: "worker-1", Limit: 1})
+		if err != nil || res.SucceededCount != 1 {
+			t.Fatalf("first RunOnce failed: res=%+v err=%v", res, err)
+		}
+		if len(store.deliveries) != 1 || store.deliveries[0].Channel != domain.NotificationChannelWeChatILink {
+			t.Fatalf("expected wechat_ilink delivery recorded, got %+v", store.deliveries)
+		}
+
+		wechat.proactiveErr = ErrWeChatUnavailable
+		res2, err := worker.RunOnce(context.Background(), RunNotificationWorkerOnceInput{WorkerID: "worker-1", Limit: 1})
+		if err != nil || res2.SucceededCount != 1 {
+			t.Fatalf("fallback RunOnce failed: res=%+v err=%v", res2, err)
+		}
+		if len(store.deliveries) != 2 || store.deliveries[1].Channel != domain.NotificationChannelSlack || len(slack.snapshot()) != 1 {
+			t.Fatalf("expected slack fallback delivery recorded, got deliveries=%+v slack=%+v", store.deliveries, slack.snapshot())
+		}
+	})
+}

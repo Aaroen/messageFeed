@@ -515,7 +515,7 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 				"action":         map[string]any{"type": "string", "enum": []string{"send", "history"}, "description": "send 发送消息（默认）；history 查询历史发送记录。"},
 				"limit":          map[string]any{"type": "integer", "minimum": 1, "maximum": 50},
 				"offset":         map[string]any{"type": "integer", "minimum": 0},
-				"channel":        map[string]any{"type": "string", "enum": []string{"slack", "wechat_work", "webhook"}},
+				"channel":        map[string]any{"type": "string", "enum": []string{"slack", "wechat_ilink", "wechat_work", "webhook"}},
 				"title":          map[string]any{"type": "string"},
 				"message":        map[string]any{"type": "string"},
 				"target":         map[string]any{"type": "string"},

@@ -104,6 +104,8 @@ func (s *AgentConversationService) executeNotificationSend(ctx context.Context, 
 	switch channel {
 	case "slack":
 		result = s.sendDirectSlackNotification(sendCtx, input, args, formatted, severity)
+	case "wechat_ilink":
+		result = s.sendDirectWeChatILinkNotification(sendCtx, input, args, formatted, severity)
 	case "wechat_work":
 		result = s.sendDirectWeChatNotification(sendCtx, input, args, formatted, severity)
 	case "webhook":
@@ -113,7 +115,7 @@ func (s *AgentConversationService) executeNotificationSend(ctx context.Context, 
 			OK:         false,
 			Tool:       PiToolNotificationSend,
 			Capability: "notification.send_message",
-			Content:    "不支持的推送渠道 channel，目前支持 slack、wechat_work、webhook。",
+			Content:    "不支持的推送渠道 channel，目前支持 slack、wechat_ilink、wechat_work、webhook。",
 			Error:      "unsupported notification channel",
 		}, nil
 	}
@@ -203,6 +205,61 @@ func (s *AgentConversationService) sendDirectSlackNotification(
 			"chunks":     len(chunks),
 			"severity":   severity,
 		},
+	}
+}
+
+func (s *AgentConversationService) sendDirectWeChatILinkNotification(
+	ctx context.Context,
+	input ExecuteInternalToolInput,
+	args notificationSendArgs,
+	formatted string,
+	severity string,
+) ExecuteInternalToolResult {
+	var err error
+	var res notifier.ChannelSendResult
+	var chunks int
+	key := fmt.Sprintf("pi-notify:%d:%d:%d", input.UserID, input.TurnID, s.now().UnixNano())
+	if s.wechatILinkSender == nil {
+		err = ErrWeChatUnavailable
+	} else {
+		res, chunks, err = s.wechatILinkSender.SendProactive(ctx, input.UserID, strings.TrimSpace(args.Target), key, formatted)
+	}
+	if err == nil {
+		return ExecuteInternalToolResult{
+			OK:         true,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    fmt.Sprintf("已成功推送消息到个人微信（共 %d 段）。", chunks),
+			StructuredContent: map[string]any{
+				"channel":    "wechat_ilink",
+				"message_id": res.MessageID,
+				"chunks":     chunks,
+				"severity":   severity,
+			},
+		}
+	}
+	if s.slackSender != nil {
+		fbArgs := args
+		if strings.Contains(fbArgs.Target, "@") {
+			fbArgs.Target = ""
+		}
+		fbRes := s.sendDirectSlackNotification(ctx, input, fbArgs, formatted, severity)
+		if fbRes.OK {
+			if fbRes.StructuredContent == nil {
+				fbRes.StructuredContent = map[string]any{}
+			}
+			fbRes.StructuredContent["fallback_channel"] = "slack"
+			fbRes.StructuredContent["fallback_reason"] = safeSummary(err.Error(), 200)
+			fbRes.Content += "（个人微信通道不可用，已自动回落到 Slack 发送）"
+			return fbRes
+		}
+	}
+	return ExecuteInternalToolResult{
+		OK:         false,
+		Tool:       PiToolNotificationSend,
+		Capability: "notification.send_message",
+		Content:    "个人微信消息推送失败: " + err.Error(),
+		Error:      err.Error(),
 	}
 }
 

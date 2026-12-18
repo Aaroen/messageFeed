@@ -34,6 +34,7 @@ type NotificationWorkerService struct {
 	sender              NotificationSender
 	slackSender         AgentSlackSender
 	slackDefaultChannel string
+	wechatILinkSender   AgentWeChatILinkSender
 	now                 func() time.Time
 }
 
@@ -56,6 +57,12 @@ func WithNotificationWorkerSlackSender(sender AgentSlackSender) NotificationWork
 func WithNotificationWorkerSlackDefaultChannel(channelID string) NotificationWorkerServiceOption {
 	return func(service *NotificationWorkerService) {
 		service.slackDefaultChannel = strings.TrimSpace(channelID)
+	}
+}
+
+func WithNotificationWorkerWeChatILinkSender(sender AgentWeChatILinkSender) NotificationWorkerServiceOption {
+	return func(service *NotificationWorkerService) {
+		service.wechatILinkSender = sender
 	}
 }
 
@@ -162,6 +169,10 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 		if slackChannel == "" || s.slackSender == nil {
 			unsupported = true
 		}
+	case domain.NotificationChannelWeChatILink:
+		if s.wechatILinkSender == nil && (slackChannel == "" || s.slackSender == nil) {
+			unsupported = true
+		}
 	default:
 		unsupported = true
 	}
@@ -182,6 +193,7 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 	}
 	var sendResult notifier.ChannelSendResult
 	var err error
+	deliveredChannel := job.Channel
 	if job.Channel == domain.NotificationChannelSlack {
 		res, sendErr := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
 			Channel: slackChannel,
@@ -189,6 +201,23 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 		})
 		sendResult = notifier.ChannelSendResult{MessageID: res.TS, ResponseBody: res.ResponseBody}
 		err = sendErr
+	} else if job.Channel == domain.NotificationChannelWeChatILink {
+		if s.wechatILinkSender != nil {
+			sendResult, _, err = s.wechatILinkSender.SendProactive(ctx, job.UserID, toUser, "notif:"+job.DedupeKey, content)
+		} else {
+			err = ErrWeChatUnavailable
+		}
+		if err != nil && s.slackSender != nil && slackChannel != "" {
+			res, fbErr := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
+				Channel: slackChannel,
+				Text:    content,
+			})
+			if fbErr == nil {
+				deliveredChannel = domain.NotificationChannelSlack
+				sendResult = notifier.ChannelSendResult{MessageID: res.TS, ResponseBody: res.ResponseBody}
+				err = nil
+			}
+		}
 	} else {
 		sendResult, err = s.sender.SendText(ctx, notifier.ChannelTextMessage{
 			ToUser:  toUser,
@@ -205,7 +234,7 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 	if _, deliveryErr := s.store.CreateDelivery(ctx, domain.NotificationDelivery{
 		NotificationJobID: job.ID,
 		UserID:            job.UserID,
-		Channel:           job.Channel,
+		Channel:           deliveredChannel,
 		Status:            deliveryStatus,
 		RequestID:         job.RequestID,
 		TraceID:           job.TraceID,

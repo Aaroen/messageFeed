@@ -58,7 +58,7 @@ const settingsRoutes = [
   { path: 'account', name: 'settings-account', title: '账户与安全', section: 'account' },
   { path: 'profile', name: 'settings-profile', title: '账户与安全', section: 'profile' },
   { path: 'security', name: 'settings-security', title: '账户与安全', section: 'security' },
-  { path: 'notifications/:channel(slack)?', name: 'settings-notifications', title: '阅读与通知', section: 'notifications' },
+  { path: 'notifications/:channel(slack|wechat)?', name: 'settings-notifications', title: '阅读与通知', section: 'notifications' },
   { path: 'preferences', name: 'settings-preferences', title: '阅读与通知', section: 'preferences' },
   { path: 'model', name: 'settings-model', title: '助理配置', section: 'model' },
   { path: 'persona', name: 'settings-persona', title: '助理配置', section: 'persona' },
@@ -178,6 +178,10 @@ const router = createRouter({
     {
       path: '/settings/slack',
       redirect: '/settings/notifications/slack',
+    },
+    {
+      path: '/settings/wechat',
+      redirect: '/settings/notifications/wechat',
     },
     ...settingsRoutes.map((route) => ({
       path: `/settings/${route.path}`,

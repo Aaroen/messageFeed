@@ -4,6 +4,7 @@ import "time"
 
 const (
 	AgentProviderWeChatWorkApp = "wechat_work_app"
+	AgentProviderWeChatILink   = "wechat_ilink"
 	AgentProviderWeb           = "web"
 	AgentProviderSlack         = "slack"
 )
