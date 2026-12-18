@@ -31,6 +31,10 @@ const (
 
 var ErrWeChatUnavailable = domain.NewAppError(domain.ErrorKindUnavailable, "wechat_ilink_unavailable", "个人微信渠道未启用或登录已失效", "service.wechat.send", false, nil)
 
+func shouldFallbackWeChatToSlack(err error) bool {
+	return errors.Is(err, ErrWeChatUnavailable) || errors.Is(err, wechatchannel.ErrTokenExpired)
+}
+
 type WeChatSettingsStore interface {
 	WeChatSettings(ctx context.Context) (domain.WeChatSettings, error)
 	SaveWeChatSettings(ctx context.Context, settings domain.WeChatSettings) error
@@ -1015,6 +1019,9 @@ func (s *WeChatSettingsService) SendProactive(ctx context.Context, userID int64,
 		return notifier.ChannelSendResult{}, 0, err
 	}
 	target := strings.TrimSpace(toUserID)
+	if target != "" && !strings.Contains(target, "@") {
+		target = ""
+	}
 	var contextToken string
 	if target == "" {
 		owner, oErr := s.store.GetOwnerWeChatContact(ctx, userID)
@@ -1094,18 +1101,18 @@ func (s *WeChatSettingsService) sendWithLedger(
 			return lastResult, sentCount, wechatchannel.ErrTokenExpired
 		}
 		if outcome != wechatchannel.SendOutcomeOK {
-			_ = s.store.UpdateWeChatSendLedger(ctx, partKey, domain.WeChatSendStatusUnknown, res.MessageID, s.now().UTC())
+			_ = s.store.UpdateWeChatSendLedger(ctx, partKey, domain.WeChatSendStatusUnknown, res.MessageID.String(), s.now().UTC())
 			return lastResult, sentCount, fmt.Errorf("wechat send rejected code=%d ret=%d msg=%s", res.Code, res.Ret, res.ErrMsg)
 		}
-		_ = s.store.UpdateWeChatSendLedger(ctx, partKey, domain.WeChatSendStatusSent, res.MessageID, s.now().UTC())
+		_ = s.store.UpdateWeChatSendLedger(ctx, partKey, domain.WeChatSendStatusSent, res.MessageID.String(), s.now().UTC())
 		_ = s.store.UpsertWeChatQuote(ctx, domain.WeChatQuoteEntry{
-			MessageID:   res.MessageID,
+			MessageID:   res.MessageID.String(),
 			FromRole:    "bot",
 			Kind:        "text",
 			TextContent: chunk,
 			CreatedAt:   s.now().UTC(),
 		})
-		lastResult = notifier.ChannelSendResult{MessageID: res.MessageID}
+		lastResult = notifier.ChannelSendResult{MessageID: res.MessageID.String()}
 		sentCount++
 	}
 	return lastResult, sentCount, nil

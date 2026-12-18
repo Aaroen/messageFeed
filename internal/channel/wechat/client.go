@@ -365,14 +365,14 @@ func ClassifySendResponse(res SendMessageResult, requireMessageID bool) SendOutc
 	if res.Code != 0 {
 		return SendOutcomeAppError
 	}
-	if requireMessageID && strings.TrimSpace(res.MessageID) == "" {
+	if requireMessageID && strings.TrimSpace(res.MessageID.String()) == "" {
 		return SendOutcomeAppError
 	}
 	return SendOutcomeOK
 }
 
 func NeedsTokenlessRetry(res SendMessageResult) bool {
-	if strings.TrimSpace(res.MessageID) != "" {
+	if strings.TrimSpace(res.MessageID.String()) != "" {
 		return false
 	}
 	if res.Code == -14 {
@@ -384,5 +384,5 @@ func NeedsTokenlessRetry(res SendMessageResult) bool {
 	if res.Ret == -2 || strings.Contains(strings.ToLower(res.ErrMsg), "prepare failed") {
 		return true
 	}
-	return strings.TrimSpace(res.MessageID) == ""
+	return strings.TrimSpace(res.MessageID.String()) == ""
 }

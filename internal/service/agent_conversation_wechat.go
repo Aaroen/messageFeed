@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -17,23 +18,47 @@ import (
 )
 
 const (
-	wechatCoalesceIdleWindow = 1200 * time.Millisecond
-	wechatCoalesceMaxWindow  = 4000 * time.Millisecond
-	wechatCoalesceMaxCount   = 3
-	wechatTypingCallTimeout  = 15 * time.Second
+	wechatCoalesceMaxCount  = 10
+	wechatMaxSteersPerCycle = 5
+	wechatTypingCallTimeout = 15 * time.Second
 )
 
-var wechatTypingRenewInterval = 8 * time.Second
+var (
+	wechatCoalesceIdleWindow  = 1500 * time.Millisecond
+	wechatCoalesceMaxWindow   = 4000 * time.Millisecond
+	wechatTypingRenewInterval = 8 * time.Second
+)
 
-type wechatInboundBurst struct {
+type wechatPendingConversation struct {
+	UserID       int64
+	ExtID        string
+	Generation   uint64
+	FirstMsgID   string
+	LastMsgID    string
+	Parts        []string
+	Images       []domain.AgentImageRef
+	StartedAt    time.Time
+	WindowStart  time.Time
+	WindowCount  int
+	ActiveTurnID int64
+	SteerCount   int
+	Flushed      bool
+	Timer        *time.Timer
+}
+
+type wechatBurstSnapshot struct {
 	UserID     int64
 	ExtID      string
+	Generation uint64
 	FirstMsgID string
+	LastMsgID  string
 	Parts      []string
 	Images     []domain.AgentImageRef
-	StartedAt  time.Time
-	Count      int
-	Timer      *time.Timer
+	Steered    bool
+}
+
+type wechatTurnCanceler interface {
+	RequestAgentTurnCancel(ctx context.Context, userID int64, turnID int64, reason string, now time.Time) (domain.AgentTurn, error)
 }
 
 func (s *AgentConversationService) ReceiveWeChatEvent(ctx context.Context, dispatch WeChatInboundDispatch) error {
@@ -105,76 +130,240 @@ func (s *AgentConversationService) ReceiveWeChatEvent(ctx context.Context, dispa
 
 func (s *AgentConversationService) enqueueCoalescedWeChatBurst(userID int64, extID string, msgID string, text string, images []domain.AgentImageRef) {
 	now := s.now().UTC()
-	var flushNow *wechatInboundBurst
+	var (
+		flushNow         *wechatBurstSnapshot
+		supersededTurnID int64
+		supersededUserID int64
+	)
 
 	s.wechatBurstMu.Lock()
-	if s.wechatBursts == nil {
-		s.wechatBursts = map[string]*wechatInboundBurst{}
+	if s.wechatPending == nil {
+		s.wechatPending = map[string]*wechatPendingConversation{}
 	}
-	burst, exists := s.wechatBursts[extID]
-	if !exists {
-		burst = &wechatInboundBurst{
-			UserID:     userID,
-			ExtID:      extID,
-			FirstMsgID: msgID,
-			StartedAt:  now,
+	if s.wechatSuperseded == nil {
+		s.wechatSuperseded = map[int64]bool{}
+	}
+
+	pending := s.wechatPending[extID]
+	if pending != nil && pending.Flushed && pending.SteerCount >= wechatMaxSteersPerCycle {
+		pending = nil
+	}
+
+	if pending == nil {
+		pending = &wechatPendingConversation{
+			UserID:      userID,
+			ExtID:       extID,
+			Generation:  1,
+			FirstMsgID:  msgID,
+			LastMsgID:   msgID,
+			StartedAt:   now,
+			WindowStart: now,
 		}
-		s.wechatBursts[extID] = burst
+		s.wechatPending[extID] = pending
+	} else {
+		if pending.Flushed {
+			pending.SteerCount++
+			pending.Generation++
+			pending.Flushed = false
+			pending.WindowStart = now
+			pending.WindowCount = 0
+			if pending.ActiveTurnID > 0 {
+				supersededTurnID = pending.ActiveTurnID
+				supersededUserID = pending.UserID
+				s.wechatSuperseded[supersededTurnID] = true
+				pending.ActiveTurnID = 0
+			}
+		} else {
+			pending.Generation++
+		}
+		pending.LastMsgID = msgID
 	}
-	burst.Parts = append(burst.Parts, text)
+
+	pending.Parts = append(pending.Parts, text)
 	for _, img := range images {
-		if len(burst.Images) < domain.AgentMaxImagesPerMessage {
-			burst.Images = append(burst.Images, img)
+		if len(pending.Images) < domain.AgentMaxImagesPerMessage {
+			pending.Images = append(pending.Images, img)
 		}
 	}
-	burst.Count++
-	if burst.Timer != nil {
-		burst.Timer.Stop()
+	pending.WindowCount++
+	if pending.Timer != nil {
+		pending.Timer.Stop()
 	}
-	if burst.Count >= wechatCoalesceMaxCount || now.Sub(burst.StartedAt) >= wechatCoalesceMaxWindow {
-		delete(s.wechatBursts, extID)
-		flushNow = burst
+
+	gen := pending.Generation
+	if pending.WindowCount >= wechatCoalesceMaxCount || now.Sub(pending.WindowStart) >= wechatCoalesceMaxWindow {
+		pending.Flushed = true
+		flushNow = snapshotWeChatBurst(pending)
 	} else {
 		delay := wechatCoalesceIdleWindow
-		remainingMax := wechatCoalesceMaxWindow - now.Sub(burst.StartedAt)
+		remainingMax := wechatCoalesceMaxWindow - now.Sub(pending.WindowStart)
 		if remainingMax < delay {
 			delay = remainingMax
 		}
 		if delay <= 0 {
-			delete(s.wechatBursts, extID)
-			flushNow = burst
+			pending.Flushed = true
+			flushNow = snapshotWeChatBurst(pending)
 		} else {
-			current := burst
+			current := pending
 			current.Timer = time.AfterFunc(delay, func() {
 				s.wechatBurstMu.Lock()
-				active, ok := s.wechatBursts[extID]
-				if !ok || active != current {
+				active, ok := s.wechatPending[extID]
+				if !ok || active != current || active.Generation != gen || active.Flushed {
 					s.wechatBurstMu.Unlock()
 					return
 				}
-				delete(s.wechatBursts, extID)
+				active.Flushed = true
+				snap := snapshotWeChatBurst(active)
 				s.wechatBurstMu.Unlock()
 				observability.SafeGo(nil, "service.agent.wechat_flush_burst", func() {
-					s.flushWeChatInboundBurst(context.Background(), current)
+					s.flushWeChatInboundBurst(context.Background(), snap)
 				})
 			})
 		}
 	}
 	s.wechatBurstMu.Unlock()
 
+	if supersededTurnID > 0 {
+		s.cancelSupersededWeChatTurn(supersededUserID, supersededTurnID)
+	}
 	if flushNow != nil {
 		s.flushWeChatInboundBurst(context.Background(), flushNow)
 	}
 }
 
-func (s *AgentConversationService) flushWeChatInboundBurst(ctx context.Context, burst *wechatInboundBurst) {
-	if burst == nil || len(burst.Parts) == 0 {
+func snapshotWeChatBurst(p *wechatPendingConversation) *wechatBurstSnapshot {
+	parts := append([]string(nil), p.Parts...)
+	images := append([]domain.AgentImageRef(nil), p.Images...)
+	return &wechatBurstSnapshot{
+		UserID:     p.UserID,
+		ExtID:      p.ExtID,
+		Generation: p.Generation,
+		FirstMsgID: p.FirstMsgID,
+		LastMsgID:  p.LastMsgID,
+		Parts:      parts,
+		Images:     images,
+		Steered:    p.SteerCount > 0,
+	}
+}
+
+func buildWeChatMergedPrompt(parts []string, steered bool) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	var b strings.Builder
+	if steered {
+		b.WriteString("（用户在你回复前又补充了引导消息，请结合以下全部内容一次性综合回复，不要分段重复作答：）\n")
+	}
+	b.WriteString(parts[0])
+	for _, part := range parts[1:] {
+		b.WriteString("\n[补充] ")
+		b.WriteString(part)
+	}
+	return b.String()
+}
+
+func (s *AgentConversationService) cancelSupersededWeChatTurn(userID int64, turnID int64) {
+	if s == nil || turnID < 1 {
 		return
 	}
+	slog.Info("wechat ilink canceling superseded turn", "turn_id", turnID)
+	if proc := s.lookupAgentProcess(domain.AgentPlan{TurnID: turnID}); proc != nil {
+		proc.requestStop()
+	}
+	if canceler, ok := s.repository.(wechatTurnCanceler); ok && userID > 0 {
+		cCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = canceler.RequestAgentTurnCancel(cCtx, userID, turnID, "已被后续微信消息引导合并", s.now().UTC())
+	}
+}
+
+func (s *AgentConversationService) isWeChatTurnSuperseded(turnID int64) bool {
+	if s == nil || turnID < 1 {
+		return false
+	}
+	s.wechatBurstMu.Lock()
+	defer s.wechatBurstMu.Unlock()
+	return s.wechatSuperseded[turnID]
+}
+
+func (s *AgentConversationService) isWeChatTurnStaleOrSuperseded(extID string, turnID int64) bool {
+	if s == nil || turnID < 1 {
+		return false
+	}
+	target := strings.TrimSpace(extID)
+	s.wechatBurstMu.Lock()
+	defer s.wechatBurstMu.Unlock()
+	if s.wechatSuperseded[turnID] {
+		return true
+	}
+	if target != "" && s.wechatPending != nil {
+		if cur, ok := s.wechatPending[target]; ok && cur != nil {
+			if cur.ActiveTurnID != turnID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *AgentConversationService) clearWeChatPendingGeneration(extID string, gen uint64) {
+	if s == nil {
+		return
+	}
+	target := strings.TrimSpace(extID)
+	s.wechatBurstMu.Lock()
+	defer s.wechatBurstMu.Unlock()
+	if cur, ok := s.wechatPending[target]; ok && cur != nil && cur.Generation == gen {
+		if cur.Timer != nil {
+			cur.Timer.Stop()
+		}
+		delete(s.wechatPending, target)
+	}
+}
+
+func (s *AgentConversationService) completeWeChatTurnDelivery(extID string, turnID int64) {
+	if s == nil || turnID < 1 {
+		return
+	}
+	target := strings.TrimSpace(extID)
+	s.wechatBurstMu.Lock()
+	defer s.wechatBurstMu.Unlock()
+	if target != "" && s.wechatPending != nil {
+		if cur, ok := s.wechatPending[target]; ok && cur != nil && cur.ActiveTurnID == turnID && cur.Flushed {
+			if cur.Timer != nil {
+				cur.Timer.Stop()
+			}
+			delete(s.wechatPending, target)
+		}
+	}
+	delete(s.wechatSuperseded, turnID)
+	if len(s.wechatSuperseded) > 256 {
+		s.wechatSuperseded = map[int64]bool{}
+	}
+}
+
+func (s *AgentConversationService) isWeChatGenerationCurrent(extID string, gen uint64) bool {
+	s.wechatBurstMu.Lock()
+	defer s.wechatBurstMu.Unlock()
+	cur, ok := s.wechatPending[extID]
+	return !ok || cur.Generation == gen
+}
+
+func (s *AgentConversationService) flushWeChatInboundBurst(ctx context.Context, snap *wechatBurstSnapshot) {
+	if snap == nil || len(snap.Parts) == 0 {
+		return
+	}
+	if !s.isWeChatGenerationCurrent(snap.ExtID, snap.Generation) {
+		return
+	}
+
 	startedAt := time.Now()
-	mergedText := strings.Join(burst.Parts, "\n")
+	mergedText := buildWeChatMergedPrompt(snap.Parts, snap.Steered)
 	msgType := "text"
-	if len(burst.Images) > 0 {
+	if len(snap.Images) > 0 {
 		msgType = "image"
 	}
 
@@ -193,24 +382,26 @@ func (s *AgentConversationService) flushWeChatInboundBurst(ctx context.Context, 
 	}()
 
 	account, err := s.repository.EnsureExternalAccount(ctx, domain.ExternalAccount{
-		UserID:         burst.UserID,
+		UserID:         snap.UserID,
 		Provider:       domain.AgentProviderWeChatILink,
-		ExternalUserID: burst.ExtID,
-		DisplayName:    "WeChat:" + burst.ExtID,
+		ExternalUserID: snap.ExtID,
+		DisplayName:    "WeChat:" + snap.ExtID,
 		BindingStatus:  domain.ExternalAccountBindingStatusActive,
 	})
 	if err != nil {
 		status = "failed"
 		opErr = err
+		s.clearWeChatPendingGeneration(snap.ExtID, snap.Generation)
 		return
 	}
 
 	admission := s.agentTaskAdmissionDecision(ctx, account.UserID, domain.AgentProviderWeChatILink, 0)
 	if !admission.Allowed {
 		status = "throttled"
+		s.clearWeChatPendingGeneration(snap.ExtID, snap.Generation)
 		if s.wechatILinkSender != nil {
-			_, _, _ = s.wechatILinkSender.SendText(ctx, burst.ExtID, "throttle:"+burst.FirstMsgID, "当前 Agent 任务达到用户级运行限制。\n原因："+admission.Reason)
-			s.wechatILinkSender.SendTyping(ctx, burst.ExtID, false)
+			_, _, _ = s.wechatILinkSender.SendText(ctx, snap.ExtID, "throttle:"+snap.LastMsgID, "当前 Agent 任务达到用户级运行限制。\n原因："+admission.Reason)
+			s.wechatILinkSender.SendTyping(ctx, snap.ExtID, false)
 		}
 		metrics.AgentInboundMessagesTotal.WithLabelValues(domain.AgentProviderWeChatILink, msgType, "throttled").Inc()
 		return
@@ -220,18 +411,19 @@ func (s *AgentConversationService) flushWeChatInboundBurst(ctx context.Context, 
 	if !ok {
 		status = "failed"
 		opErr = fmt.Errorf("wechat inbound queue is unavailable")
+		s.clearWeChatPendingGeneration(snap.ExtID, snap.Generation)
 		return
 	}
 
 	now := s.now().UTC()
-	providerMsgID := "wechat_ilink:" + burst.FirstMsgID
+	providerMsgID := fmt.Sprintf("wechat_ilink:%s:g%d", snap.FirstMsgID, snap.Generation)
 	payload := domain.AgentJSON{"channel": domain.AgentProviderWeChatILink}
-	if len(burst.Images) > 0 {
-		payload["images"] = burst.Images
+	if len(snap.Images) > 0 {
+		payload["images"] = snap.Images
 	}
 	transcriptMeta := domain.AgentJSON{"provider_message_id": providerMsgID}
-	if len(burst.Images) > 0 {
-		transcriptMeta["images"] = burst.Images
+	if len(snap.Images) > 0 {
+		transcriptMeta["images"] = snap.Images
 	}
 
 	inbound, session, turn, err := store.EnqueueSlackInbound(ctx, domain.AgentInboundMessage{
@@ -239,8 +431,8 @@ func (s *AgentConversationService) flushWeChatInboundBurst(ctx context.Context, 
 		ExternalAccountID: account.ID,
 		Provider:          domain.AgentProviderWeChatILink,
 		ProviderMessageID: providerMsgID,
-		ExternalUserID:    burst.ExtID,
-		ChatID:            burst.ExtID,
+		ExternalUserID:    snap.ExtID,
+		ChatID:            snap.ExtID,
 		ChatType:          "direct",
 		MsgType:           msgType,
 		TextContent:       mergedText,
@@ -270,25 +462,46 @@ func (s *AgentConversationService) flushWeChatInboundBurst(ctx context.Context, 
 	if err != nil {
 		status = "failed"
 		opErr = err
+		s.clearWeChatPendingGeneration(snap.ExtID, snap.Generation)
 		metrics.AgentInboundMessagesTotal.WithLabelValues(domain.AgentProviderWeChatILink, msgType, "failed").Inc()
 		return
 	}
 	if turn.ID == 0 {
+		s.clearWeChatPendingGeneration(snap.ExtID, snap.Generation)
 		metrics.AgentInboundMessagesTotal.WithLabelValues(domain.AgentProviderWeChatILink, msgType, "duplicate").Inc()
 		return
 	}
+
+	s.wechatBurstMu.Lock()
+	cur := s.wechatPending[snap.ExtID]
+	supersededBeforeEnqueue := cur != nil && cur.Generation != snap.Generation
+	if supersededBeforeEnqueue {
+		if s.wechatSuperseded == nil {
+			s.wechatSuperseded = map[int64]bool{}
+		}
+		s.wechatSuperseded[turn.ID] = true
+	} else if cur != nil {
+		cur.ActiveTurnID = turn.ID
+	}
+	s.wechatBurstMu.Unlock()
+
+	if supersededBeforeEnqueue {
+		s.cancelSupersededWeChatTurn(account.UserID, turn.ID)
+		return
+	}
+
 	metrics.AgentInboundMessagesTotal.WithLabelValues(domain.AgentProviderWeChatILink, msgType, "received").Inc()
 	span.SetAttributes(attribute.Int64("agent.session_id", session.ID))
 	span.SetAttributes(attribute.Int64("agent.turn_id", turn.ID))
 
 	if s.processInline || !s.persistentQueue {
-		stopTyping := s.startWeChatTypingKeepalive(ctx, burst.ExtID)
+		stopTyping := s.startWeChatTypingKeepalive(ctx, snap.ExtID)
 		defer stopTyping()
 		_, _ = s.processTurn(context.WithoutCancel(ctx), account, inbound, session, turn, ReceiveChannelMessageInput{
 			Provider:          domain.AgentProviderWeChatILink,
 			ProviderMessageID: providerMsgID,
-			ExternalUserID:    burst.ExtID,
-			ChatID:            burst.ExtID,
+			ExternalUserID:    snap.ExtID,
+			ChatID:            snap.ExtID,
 			ChatType:          "direct",
 			MsgType:           msgType,
 			TextContent:       mergedText,
@@ -345,10 +558,17 @@ func (s *AgentConversationService) sendWeChatILinkReply(ctx context.Context, toU
 	if s == nil || s.wechatILinkSender == nil {
 		return notifier.ChannelSendResult{}, 0, ErrWeChatUnavailable
 	}
+	target := strings.TrimSpace(toUserID)
+	if s.isWeChatTurnStaleOrSuperseded(target, turnID) {
+		return notifier.ChannelSendResult{}, 0, nil
+	}
 	sendCtx, cancel := s.outboundNotificationContext(ctx)
 	defer cancel()
 	key := fmt.Sprintf("turn:%d", turnID)
-	res, count, err := s.wechatILinkSender.SendText(sendCtx, strings.TrimSpace(toUserID), key, reply)
-	s.wechatILinkSender.SendTyping(sendCtx, strings.TrimSpace(toUserID), false)
+	res, count, err := s.wechatILinkSender.SendText(sendCtx, target, key, reply)
+	if !s.isWeChatTurnStaleOrSuperseded(target, turnID) {
+		s.wechatILinkSender.SendTyping(sendCtx, target, false)
+		s.completeWeChatTurnDelivery(target, turnID)
+	}
 	return res, count, err
 }

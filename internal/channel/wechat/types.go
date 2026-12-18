@@ -1,9 +1,37 @@
 package wechat
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
+
+// FlexString tolerates iLink IDs encoded as either JSON string or JSON number.
+type FlexString string
+
+func (f *FlexString) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*f = ""
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return err
+		}
+		*f = FlexString(strings.TrimSpace(s))
+		return nil
+	}
+	*f = FlexString(string(trimmed))
+	return nil
+}
+
+func (f FlexString) String() string {
+	return string(f)
+}
 
 const (
 	DefaultBaseURL        = "https://ilinkai.weixin.qq.com"
@@ -96,10 +124,10 @@ type RawVideoItem struct {
 }
 
 type RefMsgPayload struct {
-	MsgID       string `json:"msg_id"`
-	SvrID       string `json:"svr_id"`
+	MsgID       FlexString `json:"msg_id"`
+	SvrID       FlexString `json:"svr_id"`
 	MessageItem *struct {
-		MsgID string `json:"msg_id"`
+		MsgID FlexString `json:"msg_id"`
 	} `json:"message_item"`
 	PartialText *struct {
 		Start string `json:"start"`
@@ -136,10 +164,10 @@ type GetUpdatesResponse struct {
 }
 
 type SendMessageResult struct {
-	Code      int    `json:"code"`
-	Ret       int    `json:"ret"`
-	ErrMsg    string `json:"errmsg"`
-	MessageID string `json:"message_id"`
+	Code      int        `json:"code"`
+	Ret       int        `json:"ret"`
+	ErrMsg    string     `json:"errmsg"`
+	MessageID FlexString `json:"message_id"`
 }
 
 type SendOutcome string

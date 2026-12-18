@@ -169,6 +169,26 @@ func TestClassifySendResponseAndTokenlessRetry(t *testing.T) {
 	}
 }
 
+func TestSendMessageDecodesNumericMessageID(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"ret":0,"message_id":9876543210123}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient(ClientOptions{BaseURL: srv.URL, AllowLoopback: true})
+	res, err := client.SendText(context.Background(), "tok", "u1@im.wechat", "ctx-1", "cid-1", "hello")
+	if err != nil {
+		t.Fatalf("SendText() numeric message_id error = %v", err)
+	}
+	if got := res.MessageID.String(); got != "9876543210123" {
+		t.Fatalf("MessageID = %q, want 9876543210123", got)
+	}
+	if got := ClassifySendResponse(res, true); got != SendOutcomeOK {
+		t.Fatalf("ClassifySendResponse = %v, want ok", got)
+	}
+}
+
 func TestPollRunnerTwoStageExpiryAndNormalize(t *testing.T) {
 	var round atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

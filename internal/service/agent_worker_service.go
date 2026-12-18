@@ -129,6 +129,11 @@ func (s *AgentConversationService) processClaimedAgentTurnUnlocked(ctx context.C
 		}
 		return s.failClaimedAgentTurn(ctx, repository, turn, fmt.Errorf("%s", reason))
 	}
+	if s.isWeChatTurnSuperseded(turn.ID) {
+		turn.CancelRequested = true
+		turn.CancelReason = "已被后续微信消息引导合并"
+		return s.failClaimedAgentTurn(ctx, repository, turn, fmt.Errorf("%s", turn.CancelReason))
+	}
 	ctx, _, stopWatch := s.watchAgentProcess(ctx, turn)
 	defer stopWatch()
 	inbound, err := repository.GetInboundMessage(ctx, turn.UserID, turn.InboundMessageID)
@@ -188,6 +193,11 @@ func (s *AgentConversationService) processClaimedAgentTurnUnlocked(ctx context.C
 			}
 		}
 		if processErr != nil {
+			if s.isWeChatTurnSuperseded(turn.ID) {
+				turn.CancelRequested = true
+				turn.CancelReason = "已被后续微信消息引导合并"
+				s.completeWeChatTurnDelivery("", turn.ID)
+			}
 			return s.failClaimedAgentTurn(ctx, repository, turn, processErr)
 		}
 	}

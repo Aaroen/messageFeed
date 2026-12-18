@@ -304,6 +304,12 @@ func TestWeChatSettingsServiceFailClosedAndLifecycle(t *testing.T) {
 		t.Fatalf("expected ledger dedupe to skip duplicate send; sentTexts before=%d after=%d", prevSends, len(sentTexts))
 	}
 
+	// Non-@ placeholder target ("primary:user:1") must automatically route to bound owner
+	_, placeholderCount, err := svc.SendProactive(context.Background(), 1, "primary:user:1", "daily-key-placeholder", "占位符目标归一化测试")
+	if err != nil || placeholderCount != 1 {
+		t.Fatalf("SendProactive with non-@ placeholder target failed: count=%d err=%v", placeholderCount, err)
+	}
+
 	// Test expiry alert during daytime window
 	svc.handleTokenExpired(context.Background())
 	if len(slackAlerter.msgs) != 1 || !strings.Contains(slackAlerter.msgs[0], "已过期") {

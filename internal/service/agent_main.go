@@ -42,7 +42,8 @@ type AgentConversationService struct {
 	slackSender            AgentSlackSender
 	wechatILinkSender      AgentWeChatILinkSender
 	wechatBurstMu          sync.Mutex
-	wechatBursts           map[string]*wechatInboundBurst
+	wechatPending          map[string]*wechatPendingConversation
+	wechatSuperseded       map[int64]bool
 	slackDefaultChannel    string
 	slackChannelResolver   func(ctx context.Context, userID int64) (string, error)
 	slackAllowedUsers      map[string]struct{}

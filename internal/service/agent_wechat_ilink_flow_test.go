@@ -3,6 +3,8 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -13,6 +15,7 @@ import (
 
 	wechatchannel "messagefeed/internal/channel/wechat"
 	"messagefeed/internal/domain"
+	"messagefeed/internal/llm"
 	"messagefeed/internal/notifier"
 )
 
@@ -102,6 +105,14 @@ func makeTinyPNGBytes(t *testing.T) []byte {
 }
 
 func TestReceiveWeChatEventCoalescingImageQuoteAndReply(t *testing.T) {
+	prevIdle, prevMax := wechatCoalesceIdleWindow, wechatCoalesceMaxWindow
+	wechatCoalesceIdleWindow = 60 * time.Millisecond
+	wechatCoalesceMaxWindow = 250 * time.Millisecond
+	defer func() {
+		wechatCoalesceIdleWindow = prevIdle
+		wechatCoalesceMaxWindow = prevMax
+	}()
+
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	repo := &fakeSlackAgentRepo{fakeAgentConversationRepository: newFakeAgentConversationRepository()}
 	sender := &fakeWeChatILinkSender{
@@ -237,6 +248,20 @@ func TestWeChatILinkPushAndSlackFallbackAcrossAllDeliveryPaths(t *testing.T) {
 		}
 		if len(slack.snapshot()) != 1 || res2.StructuredContent["fallback_channel"] != "slack" {
 			t.Fatalf("expected slack fallback, got slack=%+v structured=%+v", slack.snapshot(), res2.StructuredContent)
+		}
+
+		// Ambiguous / invalid-arg error must NOT duplicate-send to Slack when WeChat channel itself is active
+		wechat.proactiveErr = errors.New("wechat send rejected code=0 ret=-3 msg=invalid arguments")
+		res3, err := svc.executeNotificationSend(context.Background(), ExecuteInternalToolInput{
+			UserID:   1,
+			TurnID:   92,
+			Provider: domain.AgentProviderWeb,
+		}, `{"channel":"wechat_ilink","title":"晚报","message":"不应回落"}`)
+		if err != nil || res3.OK {
+			t.Fatalf("expected OK=false without silent slack duplicate on ret=-3, got res=%+v err=%v", res3, err)
+		}
+		if len(slack.snapshot()) != 1 {
+			t.Fatalf("expected NO additional slack fallback on non-unavailable error, got %d", len(slack.snapshot()))
 		}
 	})
 
@@ -377,4 +402,174 @@ func TestWeChatTypingKeepaliveRenewsAndStops(t *testing.T) {
 	if len(afterStop) != len(beforeCount) {
 		t.Fatalf("expected no typing calls after stop, before=%d after=%d", len(beforeCount), len(afterStop))
 	}
+}
+
+type blockingThenSynthesizingLLM struct {
+	mu          sync.Mutex
+	calls       int
+	startedCh   chan struct{}
+	canceledCh  chan struct{}
+	lastPrompts []string
+}
+
+func (l *blockingThenSynthesizingLLM) Chat(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
+	l.mu.Lock()
+	l.calls++
+	callNum := l.calls
+	var userMsgs []string
+	for _, m := range req.Messages {
+		if m.Role == "user" {
+			userMsgs = append(userMsgs, m.Content)
+		}
+	}
+	l.lastPrompts = append(l.lastPrompts, strings.Join(userMsgs, "\n"))
+	l.mu.Unlock()
+
+	if callNum == 1 {
+		select {
+		case l.startedCh <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		select {
+		case l.canceledCh <- struct{}{}:
+		default:
+		}
+		return llm.ChatResponse{}, ctx.Err()
+	}
+	return llm.ChatResponse{Content: "综合回复：NVDA、AAPL、MSFT PE 数据如下"}, nil
+}
+
+func TestWeChatInFlightSteerCancelsOldTurnAndSendsSingleSynthesizedReply(t *testing.T) {
+	prevIdle, prevMax, prevTyping := wechatCoalesceIdleWindow, wechatCoalesceMaxWindow, wechatTypingRenewInterval
+	wechatCoalesceIdleWindow = 50 * time.Millisecond
+	wechatCoalesceMaxWindow = 200 * time.Millisecond
+	wechatTypingRenewInterval = 50 * time.Millisecond
+	defer func() {
+		wechatCoalesceIdleWindow = prevIdle
+		wechatCoalesceMaxWindow = prevMax
+		wechatTypingRenewInterval = prevTyping
+	}()
+
+	repo := &fakeSlackAgentRepo{fakeAgentConversationRepository: newFakeAgentConversationRepository()}
+	sender := &fakeWeChatILinkSender{}
+	fakeLLM := &blockingThenSynthesizingLLM{
+		startedCh:  make(chan struct{}, 1),
+		canceledCh: make(chan struct{}, 1),
+	}
+	svc := NewAgentConversationService(
+		repo,
+		WithAgentConversationWeChatILinkSender(sender),
+		WithAgentConversationInlineProcessing(true),
+		WithAgentConversationDirectReAct(true),
+		WithAgentConversationLLM(fakeLLM),
+	)
+
+	if err := svc.ReceiveWeChatEvent(context.Background(), WeChatInboundDispatch{
+		UserID: 1,
+		Event: wechatchannel.InboundEvent{
+			ExternalUserID: "wx_owner@im.wechat",
+			MessageID:      "steer-m1",
+			Text:           "查英伟达股价",
+		},
+	}); err != nil {
+		t.Fatalf("first ReceiveWeChatEvent: %v", err)
+	}
+
+	select {
+	case <-fakeLLM.startedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Turn 1 to enter LLM")
+	}
+
+	// User sends follow-up steer message BEFORE Turn 1 replies!
+	if err := svc.ReceiveWeChatEvent(context.Background(), WeChatInboundDispatch{
+		UserID: 1,
+		Event: wechatchannel.InboundEvent{
+			ExternalUserID: "wx_owner@im.wechat",
+			MessageID:      "steer-m2",
+			Text:           "顺便加上苹果和微软，只看PE",
+		},
+	}); err != nil {
+		t.Fatalf("second ReceiveWeChatEvent: %v", err)
+	}
+
+	select {
+	case <-fakeLLM.canceledCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected Turn 1 context to be canceled by in-flight steer")
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		tc, _, ty := sender.snapshot()
+		hasStop := false
+		for _, item := range ty {
+			if !item.Start {
+				hasStop = true
+			}
+		}
+		if len(tc) >= 1 && hasStop {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Allow any stray background goroutine a brief moment so duplicate sends would show up
+	time.Sleep(80 * time.Millisecond)
+
+	tc, _, ty := sender.snapshot()
+	if len(tc) != 1 {
+		t.Fatalf("expected EXACTLY 1 synthesized reply, got %d (%+v)", len(tc), tc)
+	}
+	if !strings.Contains(tc[0].Text, "综合回复：NVDA、AAPL、MSFT PE 数据如下") {
+		t.Fatalf("unexpected reply text: %q", tc[0].Text)
+	}
+
+	fakeLLM.mu.Lock()
+	prompts := append([]string(nil), fakeLLM.lastPrompts...)
+	fakeLLM.mu.Unlock()
+	if len(prompts) != 2 {
+		t.Fatalf("expected 2 LLM calls (1 canceled, 1 synthesized), got %d", len(prompts))
+	}
+	if !strings.Contains(prompts[1], "查英伟达股价") || !strings.Contains(prompts[1], "顺便加上苹果和微软，只看PE") {
+		t.Fatalf("Turn 2 prompt missing combined steer messages: %q", prompts[1])
+	}
+
+	stopCount := 0
+	for _, item := range ty {
+		if !item.Start {
+			stopCount++
+		}
+	}
+	if stopCount != 1 {
+		t.Fatalf("expected typing stop exactly once at final reply, got %d", stopCount)
+	}
+}
+
+func TestWeChatPreDeliverySteerSuppressesStaleReply(t *testing.T) {
+	sender := &fakeWeChatILinkSender{}
+	svc := &AgentConversationService{
+		wechatILinkSender: sender,
+		wechatPending: map[string]*wechatPendingConversation{
+			"wx_owner@im.wechat": {
+				UserID:       1,
+				ExtID:        "wx_owner@im.wechat",
+				Generation:   2,
+				ActiveTurnID: 0,
+				Flushed:      false,
+			},
+		},
+		wechatSuperseded: map[int64]bool{1: true},
+	}
+
+	_, count, err := svc.sendWeChatILinkReply(context.Background(), "wx_owner@im.wechat", 1, "过时的旧回复")
+	if err != nil || count != 0 {
+		t.Fatalf("expected suppressed stale reply, got count=%d err=%v", count, err)
+	}
+	tc, _, ty := sender.snapshot()
+	if len(tc) != 0 || len(ty) != 0 {
+		t.Fatalf("expected 0 sends and 0 typing stops for stale turn, got tc=%+v ty=%+v", tc, ty)
+	}
+	_ = fmt.Sprintf("verified")
 }

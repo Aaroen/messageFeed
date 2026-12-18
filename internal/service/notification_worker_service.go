@@ -207,7 +207,7 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 		} else {
 			err = ErrWeChatUnavailable
 		}
-		if err != nil && s.slackSender != nil && slackChannel != "" {
+		if err != nil && shouldFallbackWeChatToSlack(err) && s.slackSender != nil && slackChannel != "" {
 			res, fbErr := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
 				Channel: slackChannel,
 				Text:    content,

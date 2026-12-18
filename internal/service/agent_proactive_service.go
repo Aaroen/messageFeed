@@ -512,10 +512,10 @@ func (s *AgentProactiveService) executeRule(
 		} else {
 			weErr = ErrWeChatUnavailable
 		}
-		targetChannel = ""
-		if s.slackSender == nil {
+		if !shouldFallbackWeChatToSlack(weErr) || s.slackSender == nil {
 			return finishRun(domain.AgentProactiveRunStatusFailed, domain.AgentProviderWeChatILink, "", turnRes.Reply, weErr.Error(), turnRes.TurnID, false)
 		}
+		targetChannel = ""
 	}
 
 	channelID := targetChannel

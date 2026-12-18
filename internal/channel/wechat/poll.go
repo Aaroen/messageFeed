@@ -220,9 +220,9 @@ func NormalizeUpdateBatch(resp GetUpdatesResponse, prevCursor string, now time.T
 		var textParts []string
 		for _, item := range msg.ItemList {
 			if item.RefMsg != nil {
-				refID := strings.TrimSpace(item.RefMsg.MsgID)
-				if item.RefMsg.MessageItem != nil && strings.TrimSpace(item.RefMsg.MessageItem.MsgID) != "" {
-					refID = strings.TrimSpace(item.RefMsg.MessageItem.MsgID)
+				refID := strings.TrimSpace(item.RefMsg.MsgID.String())
+				if item.RefMsg.MessageItem != nil && strings.TrimSpace(item.RefMsg.MessageItem.MsgID.String()) != "" {
+					refID = strings.TrimSpace(item.RefMsg.MessageItem.MsgID.String())
 				}
 				var start, end string
 				if item.RefMsg.PartialText != nil {
@@ -231,7 +231,7 @@ func NormalizeUpdateBatch(resp GetUpdatesResponse, prevCursor string, now time.T
 				}
 				event.Quotes = append(event.Quotes, InboundQuoteRef{
 					TargetMessageID: refID,
-					TargetSvrID:     strings.TrimSpace(item.RefMsg.SvrID),
+					TargetSvrID:     strings.TrimSpace(item.RefMsg.SvrID.String()),
 					FragmentStart:   start,
 					FragmentEnd:     end,
 				})

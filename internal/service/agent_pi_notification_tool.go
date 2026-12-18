@@ -238,7 +238,7 @@ func (s *AgentConversationService) sendDirectWeChatILinkNotification(
 			},
 		}
 	}
-	if s.slackSender != nil {
+	if shouldFallbackWeChatToSlack(err) && s.slackSender != nil {
 		fbArgs := args
 		if strings.Contains(fbArgs.Target, "@") {
 			fbArgs.Target = ""
