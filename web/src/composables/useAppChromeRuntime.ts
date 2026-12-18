@@ -149,6 +149,7 @@ export function useAppChromeRuntime(options: AppChromeRuntimeOptions) {
       feedRefreshSettling: feedRefreshCompletion.feedRefreshSettling,
       feedTopPulling: options.feedPull.topPulling,
       feedCornerHidden: feedChrome.feedCornerHidden,
+      navOpenButtonPinned: options.visual.navOpenButtonPinned,
     },
     mainClass: options.mainClass,
   })

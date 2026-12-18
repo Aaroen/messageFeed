@@ -41,6 +41,105 @@ func TestAgentWorkspacePublicActivity(test *testing.T) {
 	}
 }
 
+type fakeAgentWorkspaceRepository struct {
+	*fakeAgentProgressRepository
+	session     domain.AgentSession
+	workspace   domain.AgentWorkspaceData
+	events      []domain.AgentStreamEvent
+	transcripts []domain.AgentTranscriptEntry
+}
+
+func (r *fakeAgentWorkspaceRepository) GetAgentSession(_ context.Context, userID, sessionID int64) (domain.AgentSession, error) {
+	if r.session.ID == sessionID && r.session.UserID == userID {
+		return r.session, nil
+	}
+	return domain.AgentSession{}, domain.ErrNotFound
+}
+
+func (r *fakeAgentWorkspaceRepository) ListRecentTranscriptEntries(context.Context, domain.AgentTranscriptListOptions) ([]domain.AgentTranscriptEntry, error) {
+	return r.transcripts, nil
+}
+
+func (r *fakeAgentWorkspaceRepository) GetAgentWorkspace(context.Context, int64, int64, int64) (domain.AgentWorkspaceData, error) {
+	return r.workspace, nil
+}
+
+func (r *fakeAgentWorkspaceRepository) GetAgentWorkspaceState(context.Context, int64, int64) (domain.AgentWorkspaceData, error) {
+	return r.workspace, nil
+}
+
+func (r *fakeAgentWorkspaceRepository) ListAgentStreamEvents(context.Context, int64, int64, int64, int) ([]domain.AgentStreamEvent, error) {
+	return r.events, nil
+}
+
+func TestAgentWorkspaceHidesProactiveTurnsFromMainConversation(test *testing.T) {
+	now := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	session := domain.AgentSession{ID: 12, UserID: 34, Title: "主会话"}
+	repository := &fakeAgentWorkspaceRepository{
+		fakeAgentProgressRepository: &fakeAgentProgressRepository{},
+		session:                     session,
+		workspace: domain.AgentWorkspaceData{
+			Session: session,
+			Turns: []domain.AgentTurn{
+				{ID: 101, SessionID: 12, UserID: 34, InputText: "普通提问", OutputText: "普通回答", Status: domain.AgentTurnStatusSucceeded, StartedAt: now, CreatedAt: now, UpdatedAt: now},
+				{ID: 102, SessionID: 12, UserID: 34, InputText: "[主动引擎 · 每日早报]", OutputText: "推送正文", Status: domain.AgentTurnStatusSucceeded, StartedAt: now, CreatedAt: now, UpdatedAt: now},
+				{ID: 103, SessionID: 12, UserID: 34, InputText: "[主动引擎 · 每日晚报]", OutputText: "历史推送正文", Status: domain.AgentTurnStatusSucceeded, StartedAt: now, CreatedAt: now, UpdatedAt: now},
+			},
+			Runs: []domain.AgentRun{
+				{ID: 201, SessionID: 12, TurnID: 101, Role: "controller", Status: domain.AgentRunStatusSucceeded},
+				{ID: 202, SessionID: 12, TurnID: 102, Role: "controller", Status: domain.AgentRunStatusSucceeded},
+			},
+			Plans: []domain.AgentPlan{
+				{ID: 301, SessionID: 12, TurnID: 101, UserID: 34, Status: domain.AgentPlanStatusCompleted},
+				{ID: 302, SessionID: 12, TurnID: 103, UserID: 34, Status: domain.AgentPlanStatusCompleted},
+			},
+			Events: []domain.AgentStreamEvent{
+				{ID: 401, SessionID: 12, TurnID: 101, RunID: 201, UserID: 34, Kind: "text", ItemID: "answer", Delta: "普通回答"},
+				{ID: 402, SessionID: 12, TurnID: 102, RunID: 202, UserID: 34, Kind: "text", ItemID: "answer", Delta: "推送正文"},
+			},
+			Cursor: 402,
+		},
+		transcripts: []domain.AgentTranscriptEntry{
+			{ID: 1, SessionID: 12, TurnID: 101, UserID: 34, Role: domain.AgentTranscriptRoleUser, Content: "普通提问"},
+			{ID: 2, SessionID: 12, TurnID: 101, UserID: 34, Role: domain.AgentTranscriptRoleAssistant, Content: "普通回答"},
+			{ID: 3, SessionID: 12, TurnID: 102, UserID: 34, Role: domain.AgentTranscriptRoleAssistant, Content: "推送正文", Metadata: domain.AgentJSON{"proactive": true}},
+			{ID: 4, SessionID: 12, TurnID: 103, UserID: 34, Role: domain.AgentTranscriptRoleUser, Content: "[主动引擎 · 每日晚报]"},
+		},
+	}
+	service := NewAgentSessionService(repository)
+	auth := CurrentAuth{Authenticated: true, User: domain.User{ID: 34}}
+	workspace, err := service.GetWorkspace(context.Background(), auth, 12, 0)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if len(workspace.Turns) != 1 || workspace.Turns[0].ID != 101 || workspace.Turns[0].InputText != "普通提问" {
+		test.Fatalf("主对话仍包含主动引擎轮次：%+v", workspace.Turns)
+	}
+	if len(workspace.Runs) != 1 || workspace.Runs[0].TurnID != 101 {
+		test.Fatalf("主对话运行记录未过滤主动引擎轮次：%+v", workspace.Runs)
+	}
+	if len(workspace.Plans) != 1 || workspace.Plans[0].TurnID != 101 {
+		test.Fatalf("主对话计划未过滤主动引擎轮次：%+v", workspace.Plans)
+	}
+	if len(workspace.Items) != 1 || workspace.Items[0].TurnID != 101 {
+		test.Fatalf("主对话事件项未过滤主动引擎轮次：%+v", workspace.Items)
+	}
+	state, err := service.GetWorkspaceState(context.Background(), auth, 12)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if len(state.Turns) != 1 || state.Turns[0].ID != 101 {
+		test.Fatalf("实时状态未过滤主动引擎轮次：%+v", state.Turns)
+	}
+	transcripts, err := service.ListTranscripts(context.Background(), auth, 12, 0, 80)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if len(transcripts.Entries) != 2 || transcripts.Entries[0].ID != 1 || transcripts.Entries[1].ID != 2 {
+		test.Fatalf("历史消息查询未过滤主动引擎记录：%+v", transcripts.Entries)
+	}
+}
+
 func TestAgentToolRoutesStayInMainProcess(test *testing.T) {
 	route := guardAgentTaskRoute(agentTaskRouteClassification{
 		TaskType: agentTaskRouteRAGAnswer, Confidence: 0.95, RequiresSubAgent: true,

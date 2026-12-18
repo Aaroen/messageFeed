@@ -1,5 +1,7 @@
+import { ref } from 'vue'
 import { describe, expect, it } from 'vitest'
 
+import { useAppChromeLayerState } from '@/composables/useAppChromeLayerState'
 import { useChromeLayerMotion } from '@/composables/useChromeLayerMotion'
 
 describe('useChromeLayerMotion 覆层顶栏', () => {
@@ -40,5 +42,56 @@ describe('useChromeLayerMotion 覆层顶栏', () => {
     const motion = useChromeLayerMotion()
 
     expect(motion.navOpenButtonStyle(1, 56, true).top).toBe('calc(var(--mf-safe-top, 0px) + 6.00px)')
+  })
+
+  it('固定导航按钮在顶栏进度为零时仍保持可见和可点击', () => {
+    const motion = useChromeLayerMotion()
+
+    const pinned = motion.navOpenButtonStyle(0, 56, false, true)
+    expect(pinned.opacity).toBe('1.000')
+    expect(pinned.pointerEvents).toBe('auto')
+    expect(pinned.visibility).toBe('visible')
+    expect(pinned.transform).toContain('0.00px')
+    expect(pinned.transform).toContain('scale(1.000)')
+
+    const hidden = motion.navOpenButtonStyle(0, 56, false, false)
+    expect(hidden.opacity).toBe('0.000')
+    expect(hidden.pointerEvents).toBe('none')
+    expect(hidden.visibility).toBe('hidden')
+  })
+
+  it('助理桌面视图固定导航按钮，不随页面自动隐藏', () => {
+    const layerState = (pinned: boolean, hidden: boolean) => useAppChromeLayerState({
+      feedPullActive: ref(false),
+      feedPullRefreshing: () => false,
+      pullProgress: ref(0),
+      pagePullActive: ref(false),
+      pagePullRefreshing: ref(false),
+      pagePullProgress: ref(0),
+      detailReaderOpen: ref(false),
+      feedHeaderReturnProgress: ref(0),
+      readerBackDragging: ref(false),
+      detailBlocksGestures: () => false,
+      feedHeaderProgress: ref(0),
+      sourcePullActive: ref(false),
+      sourcePullRefreshing: () => false,
+      sourcePullProgress: ref(0),
+      topChromeProgress: ref(0),
+      feedHeaderHeight: ref(56),
+      feedChromeSettling: ref(false),
+      feedRefreshSettling: ref(false),
+      feedTopPulling: ref(false),
+      feedCornerHidden: ref(hidden),
+      navOpenButtonPinned: ref(pinned),
+    })
+
+    const pinned = layerState(true, true).navOpenButtonStyle.value
+    expect(pinned.opacity).toBe('1.000')
+    expect(pinned.pointerEvents).toBe('auto')
+    expect(pinned.visibility).toBe('visible')
+
+    const hidden = layerState(false, true).navOpenButtonStyle.value
+    expect(hidden.opacity).toBe('0.000')
+    expect(hidden.visibility).toBe('hidden')
   })
 })

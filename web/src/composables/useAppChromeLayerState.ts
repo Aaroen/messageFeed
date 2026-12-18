@@ -27,6 +27,7 @@ type AppChromeLayerStateOptions = {
   feedRefreshSettling: ReadableRef<boolean>
   feedTopPulling: ReadableRef<boolean>
   feedCornerHidden: ReadableRef<boolean>
+  navOpenButtonPinned: ReadableRef<boolean>
 }
 
 export function useAppChromeLayerState(options: AppChromeLayerStateOptions) {
@@ -91,13 +92,15 @@ export function useAppChromeLayerState(options: AppChromeLayerStateOptions) {
       inactive: headerInactive.value,
     }),
   )
-  const navOpenButtonStyle = computed(() =>
-    chromeLayerMotion.navOpenButtonStyle(
+  const navOpenButtonStyle = computed(() => {
+    const pinned = options.navOpenButtonPinned.value
+    return chromeLayerMotion.navOpenButtonStyle(
       options.feedHeaderProgress.value,
       options.feedHeaderHeight.value,
-      !options.feedCornerHidden.value,
-    ),
-  )
+      pinned || !options.feedCornerHidden.value,
+      pinned,
+    )
+  })
 
   return {
     pullStatusStyle,

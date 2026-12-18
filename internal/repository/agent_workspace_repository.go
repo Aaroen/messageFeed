@@ -38,9 +38,26 @@ func (r *AgentRepository) AppendAgentStreamEvents(ctx context.Context, events []
 	})
 }
 
+const proactiveInboundTurnCondition = `(
+	COALESCE(inbound.chat_type, '') = 'proactive'
+	OR COALESCE(inbound.msg_type, '') = 'proactive'
+	OR COALESCE(inbound.payload_json->>'proactive', '') = 'true'
+	OR COALESCE(agent_turns.input_text, '') LIKE ?
+)`
+
 func (r *AgentRepository) ListAgentStreamEvents(ctx context.Context, userID, sessionID, afterID int64, limit int) ([]domain.AgentStreamEvent, error) {
 	var events []domain.AgentStreamEvent
-	err := r.db.WithContext(ctx).Table("agent_stream_events").Where("user_id = ? AND session_id = ? AND id > ?", userID, sessionID, afterID).Order("id ASC").Limit(limit).Find(&events).Error
+	err := r.db.WithContext(ctx).Table("agent_stream_events").
+		Where("user_id = ? AND session_id = ? AND id > ?", userID, sessionID, afterID).
+		Where(`NOT EXISTS (
+			SELECT 1 FROM agent_turns
+			LEFT JOIN agent_inbound_messages AS inbound ON inbound.id = agent_turns.inbound_message_id AND inbound.user_id = agent_turns.user_id AND inbound.provider = 'web'
+			WHERE agent_turns.id = agent_stream_events.turn_id
+				AND agent_turns.session_id = agent_stream_events.session_id
+				AND agent_turns.user_id = agent_stream_events.user_id
+				AND `+proactiveInboundTurnCondition+`
+		)`, domain.AgentProactiveTurnPrefix+"%").
+		Order("id ASC").Limit(limit).Find(&events).Error
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
@@ -66,7 +83,8 @@ func (r *AgentRepository) getAgentWorkspace(ctx context.Context, userID, session
 		var turns []agentTurnModel
 		query := transaction.Select("agent_turns.*, (inbound.payload_json #>> '{model_selection,config_id}')::bigint AS model_config_id, (inbound.payload_json -> 'images')::text AS images_json").
 			Joins("LEFT JOIN agent_inbound_messages AS inbound ON inbound.id = agent_turns.inbound_message_id AND inbound.user_id = agent_turns.user_id AND inbound.provider = 'web'").
-			Where("agent_turns.session_id = ? AND agent_turns.user_id = ?", sessionID, userID)
+			Where("agent_turns.session_id = ? AND agent_turns.user_id = ?", sessionID, userID).
+			Where("NOT "+proactiveInboundTurnCondition, domain.AgentProactiveTurnPrefix+"%")
 		if beforeTurnID > 0 {
 			query = query.Where("agent_turns.id < ?", beforeTurnID)
 		}

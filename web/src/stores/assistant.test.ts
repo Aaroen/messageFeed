@@ -132,6 +132,44 @@ describe('assistant store session cache', () => {
     expect(store.workspace?.session.id).toBe(9)
   })
 
+  it('filters proactive turns out of loaded and older workspace history', async () => {
+    const workspace = makeWorkspace(7)
+    workspace.turns.push({
+      ...workspace.turns[0]!,
+      id: 71,
+      input_text: '[主动引擎 · 每日早报]',
+      output_text: '早报推送',
+    })
+    workspace.runs = [
+      { id: 1, parent_run_id: 0, turn_id: 70, kind: 'controller', status: 'succeeded', started_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+      { id: 2, parent_run_id: 0, turn_id: 71, kind: 'controller', status: 'succeeded', started_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+    ]
+    workspace.items = [
+      { run_id: 1, turn_id: 70, item_id: 'answer', kind: 'text', name: 'assistant', content: '已完成', stage: 'generation', phase: 'final_answer', model_key: '' },
+      { run_id: 2, turn_id: 71, item_id: 'digest', kind: 'text', name: 'assistant', content: '早报推送', stage: 'generation', phase: 'final_answer', model_key: '' },
+    ]
+    workspace.has_more = true
+    vi.mocked(getAgentWorkspace).mockResolvedValue(workspace)
+    const store = useAssistantStore()
+
+    await store.selectSession(7)
+
+    expect(store.workspace?.turns.map((turn) => turn.id)).toEqual([70])
+    expect(store.workspace?.runs.map((run) => run.id)).toEqual([1])
+    expect(store.workspace?.items.map((item) => item.item_id)).toEqual(['answer'])
+
+    const older = makeWorkspace(7)
+    older.turns = [
+      { ...older.turns[0]!, id: 60, input_text: '更早提问' },
+      { ...older.turns[0]!, id: 61, input_text: '[主动引擎 · 每日晚报]' },
+    ]
+    vi.mocked(getAgentWorkspace).mockResolvedValue(older)
+    await store.loadOlder()
+
+    expect(getAgentWorkspace).toHaveBeenLastCalledWith(7, 70)
+    expect(store.workspace?.turns.map((turn) => turn.id)).toEqual([60, 70])
+  })
+
   it('keeps cached workspaces when the workspace view deactivates', async () => {
     vi.mocked(getAgentWorkspace).mockResolvedValue(makeWorkspace(7))
     const store = useAssistantStore()

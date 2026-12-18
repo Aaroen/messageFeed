@@ -1,4 +1,5 @@
-import type { AgentActivity, AgentStreamEvent, AgentStreamItem } from '@/api/assistant'
+import type { AgentTurn } from '@/api/agent'
+import type { AgentActivity, AgentStreamEvent, AgentStreamItem, AgentWorkspace } from '@/api/assistant'
 
 const stageLabels: Record<string, string> = {
   route: '理解请求', planning: '制定计划', generation: '生成回答', followup_answer: '回答追问',
@@ -65,6 +66,24 @@ export function flattenRuns(runs: AgentActivity[]) {
   for (const run of byParent.get(0) || []) visit(run, 0)
   for (const run of runs) if (!visited.has(run.id)) visit(run, 0)
   return result
+}
+
+const PROACTIVE_TURN_PREFIX = '[主动引擎'
+
+export function isProactiveTurn(turn: Pick<AgentTurn, 'input_text'>): boolean {
+  return (turn.input_text || '').trimStart().startsWith(PROACTIVE_TURN_PREFIX)
+}
+
+export function withoutProactiveTurns(workspace: AgentWorkspace): AgentWorkspace {
+  const hiddenTurnIDs = new Set(workspace.turns.filter(isProactiveTurn).map((turn) => turn.id))
+  if (!hiddenTurnIDs.size) return workspace
+  return {
+    ...workspace,
+    turns: workspace.turns.filter((turn) => !hiddenTurnIDs.has(turn.id)),
+    runs: workspace.runs.filter((run) => !hiddenTurnIDs.has(run.turn_id)),
+    plans: workspace.plans.filter((plan) => !hiddenTurnIDs.has(plan.turn_id)),
+    items: workspace.items.filter((item) => !hiddenTurnIDs.has(item.turn_id)),
+  }
 }
 
 export function applyStreamEvent(items: AgentStreamItem[], event: AgentStreamEvent) {

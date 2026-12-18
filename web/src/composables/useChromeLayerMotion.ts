@@ -106,12 +106,13 @@ export function useChromeLayerMotion(options: ChromeLayerMotionOptions = {}) {
     })
   }
 
-  function navOpenButtonStyle(progress: number, headerHeight: number, visible: boolean) {
-    const safeProgress = clampProgress(visible ? progress : 0)
+  function navOpenButtonStyle(progress: number, headerHeight: number, visible: boolean, pinned = false) {
+    const shown = pinned || visible
+    const safeProgress = clampProgress(shown ? (pinned ? 1 : progress) : 0)
     return {
       top: `calc(var(--mf-safe-top, 0px) + ${cssPx((headerHeight - 44) / 2)})`,
       opacity: safeProgress.toFixed(3),
-      pointerEvents: safeProgress > 0.86 && visible ? ('auto' as const) : ('none' as const),
+      pointerEvents: safeProgress > 0.86 && shown ? ('auto' as const) : ('none' as const),
       transform: `${cssTranslate3d(0, (safeProgress - 1) * headerHeight)} scale(${(
         0.92 +
         safeProgress * 0.08
@@ -119,7 +120,7 @@ export function useChromeLayerMotion(options: ChromeLayerMotionOptions = {}) {
       transition: options.isSettling?.()
         ? 'transform var(--motion-chrome) var(--ease-emphasized), opacity var(--motion-chrome) var(--ease-standard), visibility var(--motion-chrome) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard)'
         : undefined,
-      visibility: safeProgress > 0.01 && visible ? ('visible' as const) : ('hidden' as const),
+      visibility: safeProgress > 0.01 && shown ? ('visible' as const) : ('hidden' as const),
     }
   }
 

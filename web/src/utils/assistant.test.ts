@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, reactive } from 'vue'
-import type { AgentActivity, AgentStreamItem } from '@/api/assistant'
+import type { AgentActivity, AgentStreamItem, AgentWorkspace } from '@/api/assistant'
 import AgentComposer from '@/components/agent/AgentComposer.vue'
 import AgentReasoningStream from '@/components/agent/AgentReasoningStream.vue'
 import AgentTurnActivity from '@/components/agent/AgentTurnActivity.vue'
-import { applyStreamEvent, assistantErrorMessage, flattenRuns, liveTurnText, readableActivityText, runLabel, runRoleLabel, subagentRuns , extractApprovalTokens, formatCompactDuration, isReasoningStreamItem, stripApprovalURLs } from './assistant'
+import { applyStreamEvent, assistantErrorMessage, flattenRuns, isProactiveTurn, liveTurnText, readableActivityText, runLabel, runRoleLabel, subagentRuns , extractApprovalTokens, formatCompactDuration, isReasoningStreamItem, stripApprovalURLs, withoutProactiveTurns } from './assistant'
 
 describe('助理事件与执行树', () => {
   it('以用户可读提示展示模型繁忙和核验失败', () => {
@@ -50,6 +50,30 @@ describe('助理事件与执行树', () => {
     applyStreamEvent(items, { id: 4, session_id: 1, turn_id: 2, run_id: 6, kind: 'text', item_id: 'message', name: '', delta: '{"should_capture":false}', metadata: { stage: 'repair' } })
     expect(liveTurnText(items, 2)).toBe('完整回答')
     expect(items).toHaveLength(3)
+  })
+
+  it('识别并过滤主动引擎轮次及其运行记录、计划和事件项', () => {
+    expect(isProactiveTurn({ input_text: '[主动引擎 · 每日早报]' })).toBe(true)
+    expect(isProactiveTurn({ input_text: '  [主动引擎 · 每日晚报]' })).toBe(true)
+    expect(isProactiveTurn({ input_text: '普通提问' })).toBe(false)
+    const workspace = {
+      session: { id: 1 },
+      turns: [
+        { id: 1, input_text: '普通提问' },
+        { id: 2, input_text: '[主动引擎 · 每日早报]' },
+      ],
+      runs: [{ id: 10, turn_id: 1 }, { id: 11, turn_id: 2 }],
+      plans: [{ id: 20, turn_id: 1 }, { id: 21, turn_id: 2 }],
+      items: [{ turn_id: 1, item_id: 'answer' }, { turn_id: 2, item_id: 'digest' }],
+      cursor: 9,
+      has_more: false,
+    } as unknown as AgentWorkspace
+    const filtered = withoutProactiveTurns(workspace)
+    expect(filtered.turns.map((turn) => turn.id)).toEqual([1])
+    expect(filtered.runs.map((run) => run.id)).toEqual([10])
+    expect(filtered.plans.map((plan) => plan.id)).toEqual([20])
+    expect(filtered.items.map((item) => item.item_id)).toEqual(['answer'])
+    expect(withoutProactiveTurns(filtered)).toBe(filtered)
   })
 
   it('在执行树中保留父子关系并处理缺失父节点和循环', () => {

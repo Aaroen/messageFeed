@@ -492,6 +492,9 @@ func (s *AgentSessionService) ListTranscripts(ctx context.Context, auth CurrentA
 	}
 	responses := make([]AgentTranscriptEntryResponse, 0, len(entries))
 	for _, entry := range entries {
+		if domain.IsProactiveTranscriptEntry(entry) {
+			continue
+		}
 		responses = append(responses, AgentTranscriptEntryResponse{
 			ID:        entry.ID,
 			TurnID:    entry.TurnID,

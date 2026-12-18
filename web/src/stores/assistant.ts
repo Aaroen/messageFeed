@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { createAgentSession, createAgentTask, listAgentSessions, type AgentContextItemInput, type AgentImagePayload, type AgentImageRef, type AgentSession, type WebSearchMode } from '@/api/agent'
 import { clearAgentSessionContext, deleteAgentSessionWorkspace, getAgentWorkspace, renameAgentSession, type AgentStreamEvent, type AgentWorkspace } from '@/api/assistant'
 import { apiUrl, formatAPIError } from '@/api/client'
-import { applyStreamEvent, isActiveStatus } from '@/utils/assistant'
+import { applyStreamEvent, isActiveStatus, withoutProactiveTurns } from '@/utils/assistant'
 import { listAssistantModels, modelSelectionKey, type AgentModel } from '@/api/agentModels'
 
 const MAX_RECONNECT_ATTEMPTS = 3
@@ -78,27 +78,28 @@ export const useAssistantStore = defineStore('assistant', () => {
   }
 
   function applySnapshot(snapshot: AgentWorkspace) {
-    const previous = workspaces.value[snapshot.session.id]
+    const incoming = withoutProactiveTurns(snapshot)
+    const previous = workspaces.value[incoming.session.id]
     const previousLatest = previous?.turns[previous.turns.length - 1]
-    const snapshotLatest = snapshot.turns[snapshot.turns.length - 1]
+    const snapshotLatest = incoming.turns[incoming.turns.length - 1]
     if (previousLatest && isActiveStatus(previousLatest.status) && previousLatest.id > (snapshotLatest?.id || 0)) return
-    const earlierTurns = previous?.turns.filter((turn) => turn.id < (snapshot.turns[0]?.id || 0)) || []
+    const earlierTurns = previous?.turns.filter((turn) => turn.id < (incoming.turns[0]?.id || 0)) || []
     if (earlierTurns.length) {
-      snapshot.turns = [...earlierTurns, ...snapshot.turns]
+      incoming.turns = [...earlierTurns, ...incoming.turns]
       const turnIDs = new Set(earlierTurns.map((turn) => turn.id))
-      snapshot.runs = [...previous!.runs.filter((run) => turnIDs.has(run.turn_id)), ...snapshot.runs]
-      snapshot.plans = [...previous!.plans.filter((plan) => turnIDs.has(plan.turn_id)), ...snapshot.plans]
-      snapshot.items = [...previous!.items.filter((item) => turnIDs.has(item.turn_id)), ...snapshot.items]
-      snapshot.has_more = previous!.has_more
+      incoming.runs = [...previous!.runs.filter((run) => turnIDs.has(run.turn_id)), ...incoming.runs]
+      incoming.plans = [...previous!.plans.filter((plan) => turnIDs.has(plan.turn_id)), ...incoming.plans]
+      incoming.items = [...previous!.items.filter((item) => turnIDs.has(item.turn_id)), ...incoming.items]
+      incoming.has_more = previous!.has_more
     }
-    if (previous && previous.cursor > snapshot.cursor) {
-      snapshot.items = previous.items
-      snapshot.cursor = previous.cursor
+    if (previous && previous.cursor > incoming.cursor) {
+      incoming.items = previous.items
+      incoming.cursor = previous.cursor
     }
-    workspaces.value[snapshot.session.id] = snapshot
-    const index = sessions.value.findIndex((session) => session.id === snapshot.session.id)
-    if (index >= 0) sessions.value[index] = snapshot.session
-    else sessions.value.unshift(snapshot.session)
+    workspaces.value[incoming.session.id] = incoming
+    const index = sessions.value.findIndex((session) => session.id === incoming.session.id)
+    if (index >= 0) sessions.value[index] = incoming.session
+    else sessions.value.unshift(incoming.session)
   }
 
   async function refreshWorkspace(id: number, version: number) {
@@ -163,10 +164,11 @@ export const useAssistantStore = defineStore('assistant', () => {
       if (!update) return
       const current = workspaces.value[id]
       if (!current) return
-      const visibleTurns = new Set(update.turns.map((turn) => turn.id))
-      update.items = current.items.filter((item) => visibleTurns.has(item.turn_id))
-      update.cursor = current.cursor
-      applySnapshot(update)
+      const incoming = withoutProactiveTurns(update)
+      const visibleTurns = new Set(incoming.turns.map((turn) => turn.id))
+      incoming.items = current.items.filter((item) => visibleTurns.has(item.turn_id))
+      incoming.cursor = current.cursor
+      applySnapshot(incoming)
       if (!active.value && !sending.value) {
         disconnect()
         void refreshWorkspace(id, version).catch((cause) => {
@@ -307,7 +309,7 @@ export const useAssistantStore = defineStore('assistant', () => {
   async function loadOlder() {
     const current = workspace.value
     if (!current?.has_more || !current.turns.length) return
-    const snapshot = await getAgentWorkspace(current.session.id, current.turns[0]!.id)
+    const snapshot = withoutProactiveTurns(await getAgentWorkspace(current.session.id, current.turns[0]!.id))
     const latest = workspaces.value[current.session.id]
     if (!latest) return
     const identifiers = new Set(latest.turns.map((turn) => turn.id))

@@ -472,6 +472,7 @@ const {
   detailBlocksGestures,
   feedPullBusy: feedPullInteraction.feedPullBusy,
 })
+const desktopAgentNavPinned = computed(() => route.meta.section === 'agent' && windowWidth.value >= 800)
 const chromeRuntime = useAppChromeRuntime({
   feed: {
     pullActivity: {
@@ -514,6 +515,7 @@ const chromeRuntime = useAppChromeRuntime({
     sourceReaderUnderDetail,
     topChromeProgress,
     feedChromeSettling,
+    navOpenButtonPinned: desktopAgentNavPinned,
   },
   feedRefreshCompletion: {
     isFeedRoute,

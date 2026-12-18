@@ -1,6 +1,31 @@
 package domain
 
-import "time"
+import (
+	"strings"
+	"time"
+)
+
+const AgentProactiveTurnPrefix = "[主动引擎"
+
+func IsProactiveTurnText(text string) bool {
+	return strings.HasPrefix(strings.TrimSpace(text), AgentProactiveTurnPrefix)
+}
+
+func IsProactiveTranscriptEntry(entry AgentTranscriptEntry) bool {
+	if entry.Metadata != nil {
+		switch flag := entry.Metadata["proactive"].(type) {
+		case bool:
+			if flag {
+				return true
+			}
+		case string:
+			if strings.EqualFold(strings.TrimSpace(flag), "true") {
+				return true
+			}
+		}
+	}
+	return IsProactiveTurnText(entry.Content)
+}
 
 const (
 	AgentProactiveRuleTypeDailyDigest  = "daily_digest"

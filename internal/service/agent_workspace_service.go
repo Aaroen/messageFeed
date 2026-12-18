@@ -141,16 +141,35 @@ func (s *AgentSessionService) GetWorkspaceState(ctx context.Context, auth Curren
 }
 
 func agentWorkspaceResponse(data domain.AgentWorkspaceData) AgentWorkspaceResponse {
-	result := AgentWorkspaceResponse{Session: agentSessionResponse(data.Session, domain.AgentSessionStats{}, false), Turns: []AgentTurnResponse{}, Runs: []AgentActivity{}, Plans: []AgentPlanResponse{}, Items: agentStreamItems(data.Events), Cursor: data.Cursor, HasMore: data.HasMore}
+	result := AgentWorkspaceResponse{Session: agentSessionResponse(data.Session, domain.AgentSessionStats{}, false), Turns: []AgentTurnResponse{}, Runs: []AgentActivity{}, Plans: []AgentPlanResponse{}, Items: []AgentStreamItem{}, Cursor: data.Cursor, HasMore: data.HasMore}
+	hiddenTurns := map[int64]struct{}{}
 	for _, turn := range data.Turns {
+		if domain.IsProactiveTurnText(turn.InputText) {
+			hiddenTurns[turn.ID] = struct{}{}
+			continue
+		}
 		result.Turns = append(result.Turns, agentTurnResponse(turn))
 	}
 	for _, run := range data.Runs {
+		if _, hidden := hiddenTurns[run.TurnID]; hidden {
+			continue
+		}
 		result.Runs = append(result.Runs, PublicAgentActivity(agentRunResponse(run, false)))
 	}
 	for _, plan := range data.Plans {
+		if _, hidden := hiddenTurns[plan.TurnID]; hidden {
+			continue
+		}
 		result.Plans = append(result.Plans, agentPlanResponse(plan, false))
 	}
+	events := make([]domain.AgentStreamEvent, 0, len(data.Events))
+	for _, event := range data.Events {
+		if _, hidden := hiddenTurns[event.TurnID]; hidden {
+			continue
+		}
+		events = append(events, event)
+	}
+	result.Items = agentStreamItems(events)
 	return result
 }
 
