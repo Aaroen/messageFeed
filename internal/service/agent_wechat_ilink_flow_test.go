@@ -263,6 +263,23 @@ func TestWeChatILinkPushAndSlackFallbackAcrossAllDeliveryPaths(t *testing.T) {
 		if len(slack.snapshot()) != 1 {
 			t.Fatalf("expected NO additional slack fallback on non-unavailable error, got %d", len(slack.snapshot()))
 		}
+
+		// Same-channel guard: interactive WeChat turns must NOT send a duplicate notification_send(wechat_ilink)
+		wechat.proactiveErr = nil
+		_, pcBefore, _ := wechat.snapshot()
+		res4, err := svc.executeNotificationSend(context.Background(), ExecuteInternalToolInput{
+			UserID:         1,
+			TurnID:         93,
+			Provider:       domain.AgentProviderWeChatILink,
+			ExternalUserID: "wx_owner@im.wechat",
+		}, `{"channel":"wechat_ilink","message":"重复测试"}`)
+		if err != nil || !res4.OK || res4.StructuredContent["skipped_same_channel"] != true {
+			t.Fatalf("expected same-channel notification_send to skip cleanly, got res=%+v err=%v", res4, err)
+		}
+		_, pcAfter, _ := wechat.snapshot()
+		if len(pcAfter) != len(pcBefore) {
+			t.Fatalf("expected 0 extra SendProactive calls during wechat_ilink interactive turn, before=%d after=%d", len(pcBefore), len(pcAfter))
+		}
 	})
 
 	t.Run("proactive executeRule direct and fallback", func(t *testing.T) {
@@ -572,4 +589,55 @@ func TestWeChatPreDeliverySteerSuppressesStaleReply(t *testing.T) {
 		t.Fatalf("expected 0 sends and 0 typing stops for stale turn, got tc=%+v ty=%+v", tc, ty)
 	}
 	_ = fmt.Sprintf("verified")
+}
+
+func TestWeChatAtomicClaimPreventsRemergingDuringSendText(t *testing.T) {
+	sender := &fakeWeChatILinkSender{}
+	svc := &AgentConversationService{
+		wechatILinkSender: sender,
+		wechatPending: map[string]*wechatPendingConversation{
+			"wx_owner@im.wechat": {
+				UserID:       1,
+				ExtID:        "wx_owner@im.wechat",
+				Generation:   1,
+				FirstMsgID:   "m1",
+				LastMsgID:    "m1",
+				Parts:        []string{"上一条已经发出的请求"},
+				ActiveTurnID: 101,
+				Flushed:      true,
+			},
+		},
+		wechatSuperseded: map[int64]bool{},
+	}
+
+	if !svc.claimWeChatTurnDelivery("wx_owner@im.wechat", 101) {
+		t.Fatal("expected turn 101 to claim delivery atomically")
+	}
+	if svc.hasActiveWeChatPending("wx_owner@im.wechat") {
+		t.Fatal("expected wechatPending to be cleared before SendText network call")
+	}
+
+	prevIdle, prevMax := wechatCoalesceIdleWindow, wechatCoalesceMaxWindow
+	wechatCoalesceIdleWindow = 500 * time.Millisecond
+	wechatCoalesceMaxWindow = time.Second
+	defer func() {
+		wechatCoalesceIdleWindow = prevIdle
+		wechatCoalesceMaxWindow = prevMax
+	}()
+
+	svc.enqueueCoalescedWeChatBurst(1, "wx_owner@im.wechat", "m2", "新的第二轮请求", nil)
+	svc.wechatBurstMu.Lock()
+	cur := svc.wechatPending["wx_owner@im.wechat"]
+	var gotParts []string
+	if cur != nil {
+		gotParts = append([]string(nil), cur.Parts...)
+		if cur.Timer != nil {
+			cur.Timer.Stop()
+		}
+	}
+	svc.wechatBurstMu.Unlock()
+
+	if len(gotParts) != 1 || gotParts[0] != "新的第二轮请求" {
+		t.Fatalf("expected clean new cycle without previous turn parts, got %+v", gotParts)
+	}
 }

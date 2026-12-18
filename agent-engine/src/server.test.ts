@@ -395,6 +395,7 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
     expect(prompt).toContain("不要提及系统内部编号");
     expect(prompt).toContain("rule_id");
     expect(prompt).toContain("market_quote");
+    expect(prompt).toContain("同渠道去重");
   });
 
   test("createAllowedTools exposes all four financial market tools", () => {

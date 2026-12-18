@@ -215,6 +215,21 @@ func (s *AgentConversationService) sendDirectWeChatILinkNotification(
 	formatted string,
 	severity string,
 ) ExecuteInternalToolResult {
+	if strings.EqualFold(strings.TrimSpace(input.Provider), domain.AgentProviderWeChatILink) {
+		reqTarget := strings.TrimSpace(args.Target)
+		if reqTarget == "" || !strings.Contains(reqTarget, "@") || strings.EqualFold(reqTarget, strings.TrimSpace(input.ExternalUserID)) {
+			return ExecuteInternalToolResult{
+				OK:         true,
+				Tool:       PiToolNotificationSend,
+				Capability: "notification.send_message",
+				Content:    "当前对话本身就在个人微信中，系统会自动把你的本轮最终回复发到当前微信聊天，无需再调用 notification_send 重复推送；请直接将完整结果作为最终回复输出即可。",
+				StructuredContent: map[string]any{
+					"channel":              "wechat_ilink",
+					"skipped_same_channel": true,
+				},
+			}
+		}
+	}
 	var err error
 	var res notifier.ChannelSendResult
 	var chunks int

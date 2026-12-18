@@ -336,7 +336,7 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
     name: "notification_send",
     label: "发送消息推送",
     description:
-      "send 动作直接向 Slack、企业微信或通用 Webhook（支持飞书、钉钉、Discord、Slack Incoming Webhook）实时发送消息、简报或大事件提醒，无需创建定时规则或等待审批；history 动作查询历史发送记录。",
+      "send 动作直接向 Slack、个人微信（wechat_ilink）、企业微信或通用 Webhook 实时发送消息、简报或大事件提醒；history 动作查询历史发送记录。注意：当当前对话本身已在个人微信（wechat_ilink）中进行时，回复当前用户请直接输出最终内容，不要再调用 notification_send(channel=\"wechat_ilink\")，否则会导致重复发信。",
     promptSnippet:
       "Send an immediate notification or alert to Slack, WeChat Work, or a Webhook, or query past notification records via action=history.",
     parameters: Type.Object({
