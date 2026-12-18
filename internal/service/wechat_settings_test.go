@@ -315,3 +315,83 @@ func TestWeChatSettingsServiceFailClosedAndLifecycle(t *testing.T) {
 		t.Fatalf("expected recovery alert via slack, got %v", slackAlerter.msgs)
 	}
 }
+
+func TestWeChatSendTypingRetriesOnStaleTicket(t *testing.T) {
+	store := newMemoryWeChatStore()
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+
+	var getConfigCalls atomic.Int32
+	var sendTypingTickets []string
+	var mu sync.Mutex
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ilink/bot/getconfig":
+			n := getConfigCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "typing_ticket": "fresh-ticket-" + string(rune('0'+n))})
+		case "/ilink/bot/sendtyping":
+			var body struct {
+				TypingTicket string `json:"typing_ticket"`
+				Status       int    `json:"status"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			sendTypingTickets = append(sendTypingTickets, body.TypingTicket)
+			mu.Unlock()
+			if body.TypingTicket == "stale-cached-ticket" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"ret": -1, "code": 0})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "code": 0})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := config.Defaults()
+	cfg.WeChat.ConfigSecret = "test-wechat-secret"
+	cfg.WeChat.BaseURL = srv.URL
+
+	svc := NewWeChatSettingsService(
+		store,
+		cfg,
+		WithWeChatClient(wechatchannel.NewClient(wechatchannel.ClientOptions{BaseURL: srv.URL, AllowLoopback: true})),
+		WithWeChatNow(func() time.Time { return now }),
+	)
+	botCipher, _ := svc.codec.Seal("bot-tok")
+	ctxCipher, _ := svc.codec.Seal("ctx-tok")
+	_ = store.SaveWeChatSettings(context.Background(), domain.WeChatSettings{
+		ID:                  1,
+		Enabled:             true,
+		BotTokenCiphertext:  botCipher,
+		BaseURL:             srv.URL,
+		Status:              domain.WeChatStatusActive,
+		OwnerUserID:         1,
+		OwnerExternalUserID: "owner@im.wechat",
+	})
+	_ = store.UpsertWeChatContact(context.Background(), domain.WeChatContact{
+		ExternalUserID:         "owner@im.wechat",
+		UserID:                 1,
+		Role:                   domain.WeChatContactRoleOwner,
+		ContextTokenCiphertext: ctxCipher,
+	})
+	svc.mu.Lock()
+	svc.typingCache["owner@im.wechat"] = wechatTypingCacheEntry{
+		Ticket:    "stale-cached-ticket",
+		FetchedAt: now.Add(-time.Minute),
+	}
+	svc.mu.Unlock()
+
+	svc.SendTyping(context.Background(), "owner@im.wechat", true)
+
+	mu.Lock()
+	gotTickets := append([]string(nil), sendTypingTickets...)
+	mu.Unlock()
+	if getConfigCalls.Load() != 1 {
+		t.Fatalf("expected 1 getconfig refresh after stale ticket failure, got %d", getConfigCalls.Load())
+	}
+	if len(gotTickets) != 2 || gotTickets[0] != "stale-cached-ticket" || gotTickets[1] != "fresh-ticket-1" {
+		t.Fatalf("expected stale ticket then fresh ticket retry, got %+v", gotTickets)
+	}
+}

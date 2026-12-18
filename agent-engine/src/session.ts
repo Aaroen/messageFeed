@@ -162,10 +162,11 @@ export function resolvePromptText(req: { message?: string; images?: PiTurnImageI
   return toPiImages(req.images).length > 0 ? EMPTY_MESSAGE_WITH_IMAGES_PROMPT : "";
 }
 
-function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolean, skills: readonly Skill[]): string {
+export function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolean, skills: readonly Skill[]): string {
   const lines = [
     "你是 messageFeed 个人资讯与知识助手（Pi 引擎运行态）。",
     "回答准则：简洁、准确、诚实、引用真实查到的条目与来源；无法获取的信息明确说明原因，不要编造。",
+    "表达规范：向用户汇报或确认操作结果时，不要提及系统内部编号、数据库 ID 或技术字段（例如 #9、#10、#16、#18、rule_id、memory_id、importance=95、target_channel、wechat_ilink 等），一律用自然语言名称描述（如“每日早报”“每日晚报”“推送偏好记忆”“个人微信”），除非用户明确要求查看内部编号。",
     "仅使用当前注册给你的资讯、历史记忆、主动规则、订阅管理、收藏、笔记与联网工具；若需要最新订阅条目优先调用 feed_recent 或 source_latest，需要正文用 item_get，需要互联网资料调用 web_search / web_extract。",
     "长期记忆可用 memory_recall（action=recall 召回，action=list 查看，action=save 新增，action=delete 删除）；用户告知需要长期记住的偏好时应主动保存。",
     "主动推送规则修改请使用 proactive_rules_manage 的 update 动作，而不是删除后重建，以保留运行历史。",
@@ -189,7 +190,7 @@ function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolean, skil
   }
   if (req.proactive) {
     lines.push(
-      `\n<proactive_context>\n本次为主动引擎触发（trigger_kind=${req.proactive.trigger_kind || "schedule"}, rule=${req.proactive.rule_name || ""}, rule_id=${req.proactive.rule_id || 0}）。\n如需向 Slack 推送内容，请调用 \`notification_send\` 发送纯净正文（不要附加元信息、抓取统计或寒暄）。调用后你的最终回复**仅展示在网页主会话**，可用来汇报执行过程、源异常与优化建议，不会再次推送到 Slack。\n若无值得推送的新进展，请直接回复 \`NO_PUSH: <原因>\`。\n</proactive_context>`,
+      `\n<proactive_context>\n本次为主动引擎触发（trigger_kind=${req.proactive.trigger_kind || "schedule"}, rule=${req.proactive.rule_name || ""}, rule_id=${req.proactive.rule_id || 0}）。\n如需向目标渠道（个人微信或 Slack）推送内容，请调用 \`notification_send\` 发送纯净正文（不要附加元信息、抓取统计或寒暄）。调用后你的最终回复**仅展示在网页主会话**，可用来汇报执行过程、源异常与优化建议，不会再次重复推送。\n若无值得推送的新进展，请直接回复 \`NO_PUSH: <原因>\`。\n</proactive_context>`,
     );
   }
   if (req.user_context && req.user_context.trim()) {

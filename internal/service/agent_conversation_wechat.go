@@ -20,7 +20,10 @@ const (
 	wechatCoalesceIdleWindow = 1200 * time.Millisecond
 	wechatCoalesceMaxWindow  = 4000 * time.Millisecond
 	wechatCoalesceMaxCount   = 3
+	wechatTypingCallTimeout  = 15 * time.Second
 )
+
+var wechatTypingRenewInterval = 8 * time.Second
 
 type wechatInboundBurst struct {
 	UserID     int64
@@ -50,7 +53,7 @@ func (s *AgentConversationService) ReceiveWeChatEvent(ctx context.Context, dispa
 	if s.wechatILinkSender != nil {
 		sender := s.wechatILinkSender
 		observability.SafeGo(nil, "service.agent.wechat_typing_start", func() {
-			tCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			tCtx, cancel := context.WithTimeout(context.Background(), wechatTypingCallTimeout)
 			defer cancel()
 			sender.SendTyping(tCtx, extID, true)
 		})
@@ -279,6 +282,8 @@ func (s *AgentConversationService) flushWeChatInboundBurst(ctx context.Context, 
 	span.SetAttributes(attribute.Int64("agent.turn_id", turn.ID))
 
 	if s.processInline || !s.persistentQueue {
+		stopTyping := s.startWeChatTypingKeepalive(ctx, burst.ExtID)
+		defer stopTyping()
 		_, _ = s.processTurn(context.WithoutCancel(ctx), account, inbound, session, turn, ReceiveChannelMessageInput{
 			Provider:          domain.AgentProviderWeChatILink,
 			ProviderMessageID: providerMsgID,
@@ -288,6 +293,51 @@ func (s *AgentConversationService) flushWeChatInboundBurst(ctx context.Context, 
 			MsgType:           msgType,
 			TextContent:       mergedText,
 		})
+	}
+}
+
+func (s *AgentConversationService) startWeChatTypingKeepalive(ctx context.Context, extID string) func() {
+	if s == nil || s.wechatILinkSender == nil {
+		return func() {}
+	}
+	target := strings.TrimSpace(extID)
+	if target == "" {
+		return func() {}
+	}
+	sender := s.wechatILinkSender
+	keepCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	interval := wechatTypingRenewInterval
+	if interval <= 0 {
+		interval = 8 * time.Second
+	}
+
+	observability.SafeGo(nil, "service.agent.wechat_typing_keepalive", func() {
+		defer close(done)
+		fire := func() {
+			tCtx, tCancel := context.WithTimeout(keepCtx, wechatTypingCallTimeout)
+			defer tCancel()
+			sender.SendTyping(tCtx, target, true)
+		}
+		fire()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-keepCtx.Done():
+				return
+			case <-ticker.C:
+				fire()
+			}
+		}
+	})
+
+	return func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(300 * time.Millisecond):
+		}
 	}
 }
 

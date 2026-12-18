@@ -154,6 +154,10 @@ func (s *AgentConversationService) processClaimedAgentTurnUnlocked(ctx context.C
 		BindingStatus:  domain.ExternalAccountBindingStatusActive,
 	}
 	input := agentInputFromInbound(inbound)
+	if input.Provider == domain.AgentProviderWeChatILink && s.wechatILinkSender != nil && strings.TrimSpace(input.ExternalUserID) != "" {
+		stopTyping := s.startWeChatTypingKeepalive(ctx, input.ExternalUserID)
+		defer stopTyping()
+	}
 	s.sendWeChatWorkTaskAcceptedFeedback(ctx, account, session, turn, input)
 
 	ctx = context.WithValue(ctx, agentTurnRoutingKey{}, &agentTurnRouting{})

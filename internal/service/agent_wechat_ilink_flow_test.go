@@ -342,3 +342,39 @@ func TestWeChatILinkPushAndSlackFallbackAcrossAllDeliveryPaths(t *testing.T) {
 		}
 	})
 }
+
+func TestWeChatTypingKeepaliveRenewsAndStops(t *testing.T) {
+	prevInterval := wechatTypingRenewInterval
+	wechatTypingRenewInterval = 30 * time.Millisecond
+	defer func() { wechatTypingRenewInterval = prevInterval }()
+
+	sender := &fakeWeChatILinkSender{}
+	svc := &AgentConversationService{wechatILinkSender: sender}
+
+	stop := svc.startWeChatTypingKeepalive(context.Background(), "owner@im.wechat")
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		_, _, ty := sender.snapshot()
+		if len(ty) >= 3 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	stop()
+
+	_, _, beforeCount := sender.snapshot()
+	if len(beforeCount) < 3 {
+		t.Fatalf("expected keepalive to fire multiple Start:true typing calls, got %d", len(beforeCount))
+	}
+	for _, call := range beforeCount {
+		if !call.Start || call.ToUserID != "owner@im.wechat" {
+			t.Fatalf("unexpected typing call: %+v", call)
+		}
+	}
+
+	time.Sleep(80 * time.Millisecond)
+	_, _, afterStop := sender.snapshot()
+	if len(afterStop) != len(beforeCount) {
+		t.Fatalf("expected no typing calls after stop, before=%d after=%d", len(beforeCount), len(afterStop))
+	}
+}

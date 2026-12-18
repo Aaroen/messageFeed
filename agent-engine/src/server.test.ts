@@ -7,7 +7,7 @@ import { loadMcpConfigSummary } from "./mcp.ts";
 import { WebDAVNoteAdapter } from "./notes.ts";
 import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
 import { createAgentPiServer } from "./server.ts";
-import { DEFAULT_PI_USER_AGENT, EMPTY_MESSAGE_WITH_IMAGES_PROMPT, resolvePromptText, runPiTurn, toPiImages } from "./session.ts";
+import { buildSystemPrompt, DEFAULT_PI_USER_AGENT, EMPTY_MESSAGE_WITH_IMAGES_PROMPT, resolvePromptText, runPiTurn, toPiImages } from "./session.ts";
 import { createAllowedTools, createSkillReadTool, invokeGoInternalTool } from "./tools.ts";
 
 describe("phase1/2 tool allowlist and proxy", () => {
@@ -374,5 +374,25 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
       mockLLM.stop(true);
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  test("buildSystemPrompt forbids exposing internal IDs and technical fields", () => {
+    const prompt = buildSystemPrompt(
+      {
+        session_key: "primary:user:1",
+        session_id: 1,
+        turn_id: 1,
+        user_id: 1,
+        controller_run_id: 1,
+        channel: "wechat_ilink",
+        message: "hi",
+        enabled_tools: [],
+        llm: { provider: "magpie", base_url: "http://127.0.0.1:1/v1", api_key: "k", model: "m" },
+      },
+      false,
+      [],
+    );
+    expect(prompt).toContain("不要提及系统内部编号");
+    expect(prompt).toContain("rule_id");
   });
 });

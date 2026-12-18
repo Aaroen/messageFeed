@@ -989,6 +989,8 @@ func (r *TurnRunner) buildSystemPrompt(snapshot ContextSnapshot, currentMessage 
 	}
 	builder.WriteString("任务规格：由主 Agent 的结构化 PlanSpec 和当前工具观察确定；不要根据固定关键词自行改写用户意图。")
 	builder.WriteString("\n\n")
+	builder.WriteString("表达规范：回复用户时不要提及系统内部编号、数据库 ID 或技术字段（如 #9、#10、rule_id、memory_id 等），用自然语言名称说明即可，除非用户明确要求查看。")
+	builder.WriteString("\n\n")
 	now := r.now().In(time.FixedZone("Asia/Shanghai", 8*60*60))
 	builder.WriteString("当前时间：")
 	builder.WriteString(now.Format("2006-01-02 15:04:05"))

@@ -1122,37 +1122,82 @@ func (s *WeChatSettingsService) SendTyping(ctx context.Context, toUserID string,
 	}
 	now := s.now().UTC()
 
+	var ctxTok string
+	loadCtxToken := func() string {
+		if ctxTok != "" {
+			return ctxTok
+		}
+		contact, cErr := s.store.GetWeChatContact(ctx, target)
+		if cErr != nil || strings.TrimSpace(contact.ContextTokenCiphertext) == "" {
+			return ""
+		}
+		plain, decErr := s.codec.Open(contact.ContextTokenCiphertext)
+		if decErr != nil {
+			return ""
+		}
+		ctxTok = strings.TrimSpace(plain)
+		return ctxTok
+	}
+
+	fetchTicket := func() (string, error) {
+		tok := loadCtxToken()
+		if tok == "" {
+			return "", fmt.Errorf("missing context token")
+		}
+		fetched, cfgErr := client.GetConfig(ctx, token, target, tok)
+		if cfgErr != nil {
+			return "", cfgErr
+		}
+		if fetched == "" {
+			return "", fmt.Errorf("empty typing ticket")
+		}
+		s.mu.Lock()
+		s.typingCache[target] = wechatTypingCacheEntry{Ticket: fetched, FetchedAt: now}
+		s.mu.Unlock()
+		return fetched, nil
+	}
+
 	s.mu.Lock()
 	cached, ok := s.typingCache[target]
 	s.mu.Unlock()
 
-	var ticket string
+	var (
+		ticket    string
+		fromCache bool
+	)
 	if ok && cached.Ticket != "" && now.Sub(cached.FetchedAt) < wechatTypingTicketTTL {
 		ticket = cached.Ticket
+		fromCache = true
 	} else {
-		contact, cErr := s.store.GetWeChatContact(ctx, target)
-		if cErr != nil || strings.TrimSpace(contact.ContextTokenCiphertext) == "" {
+		var fErr error
+		ticket, fErr = fetchTicket()
+		if fErr != nil {
+			slog.Warn("wechat ilink sendtyping failed", "stage", "getconfig", "start", start, "error", fErr)
 			return
 		}
-		ctxTok, decErr := s.codec.Open(contact.ContextTokenCiphertext)
-		if decErr != nil || ctxTok == "" {
-			return
-		}
-		fetched, cfgErr := client.GetConfig(ctx, token, target, ctxTok)
-		if cfgErr != nil || fetched == "" {
-			return
-		}
-		ticket = fetched
-		s.mu.Lock()
-		s.typingCache[target] = wechatTypingCacheEntry{Ticket: ticket, FetchedAt: now}
-		s.mu.Unlock()
 	}
 
 	status := wechatchannel.TypingStop
 	if start {
 		status = wechatchannel.TypingStart
 	}
-	_ = client.SendTyping(ctx, token, target, ticket, status)
+	if sendErr := client.SendTyping(ctx, token, target, ticket, status); sendErr != nil {
+		if fromCache {
+			s.mu.Lock()
+			delete(s.typingCache, target)
+			s.mu.Unlock()
+			refreshed, fErr := fetchTicket()
+			if fErr != nil {
+				slog.Warn("wechat ilink sendtyping failed", "stage", "getconfig_retry", "start", start, "error", fErr)
+				return
+			}
+			if retryErr := client.SendTyping(ctx, token, target, refreshed, status); retryErr != nil {
+				slog.Warn("wechat ilink sendtyping failed", "stage", "send_retry", "start", start, "error", retryErr)
+			}
+			return
+		}
+		slog.Warn("wechat ilink sendtyping failed", "stage", "send", "start", start, "error", sendErr)
+	}
 }
 
 func (s *WeChatSettingsService) DownloadInboundMedia(ctx context.Context, item wechatchannel.RawMessageItem) ([]byte, string, error) {
