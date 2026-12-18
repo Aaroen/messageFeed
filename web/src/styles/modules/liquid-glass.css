@@ -288,8 +288,8 @@ html:not(.feed-header-hidden) .app-main--feed:not(:has(.feed-list-page--pulling)
 }
 
 html.feed-header-hidden .app-main--feed > .app-header .app-header-slot--feed,
-html.feed-header-hidden .app-shell:has(> .app-main--feed) .nav-open-button,
-html.agent-header-hidden .app-shell:has(> .app-main--feed) .nav-open-button,
+html.feed-header-hidden .app-shell:has(> .app-main--feed) .nav-open-button:not(.nav-open-button--pinned),
+html.agent-header-hidden .app-shell:has(> .app-main--feed) .nav-open-button:not(.nav-open-button--pinned),
 html.agent-header-hidden .app-main--feed > .app-header .app-header-slot--feed {
   transform: translate3d(0, -76px, 0) !important;
   opacity: 0 !important;
@@ -317,8 +317,8 @@ html.agent-header-hidden .app-main--feed > .app-header .app-header-slot--feed {
     top: calc(var(--mf-safe-top, 0px) + (var(--feed-header-height, 56px) - 44px) / 2);
   }
 
-  html.feed-header-hidden .app-shell:has(.assistant-shell) .nav-open-button,
-  html.agent-header-hidden .app-shell:has(.assistant-shell) .nav-open-button {
+  html.feed-header-hidden .app-shell .nav-open-button.nav-open-button--pinned,
+  html.agent-header-hidden .app-shell .nav-open-button.nav-open-button--pinned {
     transform: none !important;
     opacity: 1 !important;
     pointer-events: auto !important;

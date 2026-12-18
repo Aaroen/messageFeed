@@ -14,6 +14,7 @@ const props = withDefaults(
     navigationVisible?: boolean
     navOpenButtonStyle?: StyleValue
     navOpenButtonInteractive?: boolean
+    navOpenButtonPinned?: boolean
     cornerButtonLabel?: string
     navigationScrimStyle?: StyleValue
     navigationPanelStyle?: StyleValue
@@ -27,6 +28,7 @@ const props = withDefaults(
     navigationVisible: false,
     navOpenButtonStyle: undefined,
     navOpenButtonInteractive: true,
+    navOpenButtonPinned: false,
     cornerButtonLabel: '打开导航',
     navigationScrimStyle: undefined,
     navigationPanelStyle: undefined,
@@ -89,6 +91,7 @@ function keepFocusInPanel(event: KeyboardEvent) {
     v-if="!navigationVisible"
     ref="opener"
     class="nav-open-button"
+    :class="{ 'nav-open-button--pinned': navOpenButtonPinned }"
     :style="navOpenButtonStyle"
     type="button"
     :aria-label="cornerButtonLabel"

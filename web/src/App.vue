@@ -1482,6 +1482,7 @@ useAppRuntimeEffects({
       :navigation-visible="navigationVisible"
       :nav-open-button-style="navOpenButtonStyle"
       :nav-open-button-interactive="navOpenButtonInteractive"
+      :nav-open-button-pinned="desktopAgentNavPinned"
       :corner-button-label="cornerButtonLabel"
       :navigation-scrim-style="navigationScrimStyle"
       :navigation-panel-style="navigationPanelStyle"
