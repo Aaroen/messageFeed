@@ -51,6 +51,7 @@ const (
 	// defaultAgentUploadDir 是上传图片的默认落盘目录，生产环境应用 AGENT_UPLOAD_DIR 指向持久卷。
 	defaultAgentUploadDir       = "./data/agent-uploads"
 	DefaultAgentPiTimeout       = 180 * time.Second
+	DefaultMarketUserAgent      = "messageFeed/0.3 (https://aroen.eu.cc; contact@aroen.eu.cc)"
 	DefaultSourcePollInterval   = 2 * time.Second
 	DefaultBackgroundPoll       = 5 * time.Second
 	DefaultAgentPollInterval    = 2 * time.Second
@@ -98,6 +99,7 @@ type Config struct {
 	Auth                   AuthConfig
 	Slack                  SlackConfig
 	WeChat                 WeChatConfig
+	Market                 MarketConfig
 	LLM                    LLMConfig
 	Embedding              EmbeddingConfig
 	FirecrawlAPIKey        string
@@ -300,6 +302,13 @@ type WeChatConfig struct {
 	MediaMaxBytes int64
 }
 
+// MarketConfig 保存金融与宏观数据接口配置。
+type MarketConfig struct {
+	FinnhubAPIKey string
+	FREDAPIKey    string
+	UserAgent     string
+}
+
 // LLMConfig 保存自定义 AI 提供商配置。
 type LLMConfig struct {
 	Provider     string
@@ -388,6 +397,10 @@ func Load() (Config, error) {
 	cfg.WeChat.ConfigSecret = envString("WECHAT_CONFIG_SECRET", cfg.WeChat.ConfigSecret)
 	cfg.WeChat.BaseURL = strings.TrimRight(envString("WECHAT_ILINK_BASE_URL", cfg.WeChat.BaseURL), "/")
 	cfg.WeChat.CDNBaseURL = strings.TrimRight(envString("WECHAT_ILINK_CDN_BASE_URL", cfg.WeChat.CDNBaseURL), "/")
+
+	cfg.Market.FinnhubAPIKey = envString("FINNHUB_API_KEY", cfg.Market.FinnhubAPIKey)
+	cfg.Market.FREDAPIKey = envString("FRED_API_KEY", cfg.Market.FREDAPIKey)
+	cfg.Market.UserAgent = envString("MARKET_USER_AGENT", cfg.Market.UserAgent)
 
 	cfg.LLM.Provider = strings.ToLower(envString("LLM_PROVIDER", cfg.LLM.Provider))
 	cfg.LLM.APIKey = envString("LLM_API_KEY", cfg.LLM.APIKey)
@@ -484,6 +497,9 @@ func Defaults() Config {
 			BaseURL:       "https://ilinkai.weixin.qq.com",
 			CDNBaseURL:    "https://novac2c.cdn.weixin.qq.com/c2c",
 			MediaMaxBytes: 12 << 20,
+		},
+		Market: MarketConfig{
+			UserAgent: DefaultMarketUserAgent,
 		},
 		LLM:            LLMConfig{},
 		Embedding:      EmbeddingConfig{Dimension: 1536},

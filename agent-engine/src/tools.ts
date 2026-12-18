@@ -33,6 +33,10 @@ export const PHASE_TOOL_ALLOWLIST = [
   "item_favorite",
   "note_export_markdown",
   "notification_send",
+  "market_quote",
+  "market_history",
+  "market_fundamentals",
+  "market_macro",
 ] as const;
 
 export const PHASE1_TOOL_ALLOWLIST = PHASE_TOOL_ALLOWLIST;
@@ -373,6 +377,87 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
         ], { description: "提醒级别：info / warning / critical，默认 info。" }),
       ),
       thread_ts: Type.Optional(Type.String({ description: "可选：Slack 线程时间戳，用于回复到指定线程。" })),
+    }),
+  },
+  market_quote: {
+    name: "market_quote",
+    label: "查询金融实时报价与代码",
+    description:
+      "查询美股、港股、A股、全球指数（标普500/纳指/恒指/上证）、黄金原油、外汇和加密货币的最新报价与时间戳；也可通过 action=search 搜索股票代码。支持中文别名如 英伟达、腾讯、茅台、黄金、比特币。",
+    promptSnippet:
+      "Fetch live or latest closing quotes for US/HK/CN stocks, indices, commodities, FX, and crypto (or search ticker symbols).",
+    parameters: Type.Object({
+      action: Type.Optional(
+        Type.Union([Type.Literal("quote"), Type.Literal("search")], {
+          description: "quote 查询行情（默认）；search 搜索代码。",
+        }),
+      ),
+      symbols: Type.Optional(
+        Type.Array(Type.String(), {
+          description: "要批量查询的代码或中文名称列表（最多 10 个），例如 [\"NVDA\", \"0700.HK\", \"茅台\", \"^GSPC\", \"黄金\"]。",
+        }),
+      ),
+      query: Type.Optional(Type.String({ description: "单个代码/名称或 search 关键词。" })),
+      limit: Type.Optional(Type.Integer({ description: "search 返回条数上限，默认 6。" })),
+    }),
+  },
+  market_history: {
+    name: "market_history",
+    label: "查询金融历史K线",
+    description: "查询股票、指数、黄金/原油或加密货币在指定时间窗与周期的历史 K 线及区间涨跌幅。",
+    promptSnippet: "Fetch historical OHLCV bars and period return for a financial symbol.",
+    parameters: Type.Object({
+      symbol: Type.String({ description: "股票代码或常见中文名称（必填），例如 NVDA、0700.HK、600519.SS、^GSPC、BTC-USD。" }),
+      range: Type.Optional(
+        Type.Union([
+          Type.Literal("1d"),
+          Type.Literal("5d"),
+          Type.Literal("1mo"),
+          Type.Literal("3mo"),
+          Type.Literal("6mo"),
+          Type.Literal("1y"),
+          Type.Literal("2y"),
+          Type.Literal("5y"),
+        ], { description: "时间范围，默认 1mo。" }),
+      ),
+      interval: Type.Optional(
+        Type.Union([
+          Type.Literal("5m"),
+          Type.Literal("15m"),
+          Type.Literal("1h"),
+          Type.Literal("1d"),
+          Type.Literal("1wk"),
+          Type.Literal("1mo"),
+        ], { description: "K 线周期，留空时按 range 自动匹配（日内 15m/1h，多日 1d/1wk）。" }),
+      ),
+    }),
+  },
+  market_fundamentals: {
+    name: "market_fundamentals",
+    label: "查询公司基本面与官方财报",
+    description: "查询美股估值指标（市值/PE/PB/ROE/52周高低）、最近财报日程以及 SEC EDGAR 官方 10-K/10-Q 财务报表；港股/A股返回基础估值与市值。",
+    promptSnippet: "Fetch company valuation metrics, earnings calendar, and SEC EDGAR official 10-K/10-Q financial statements.",
+    parameters: Type.Object({
+      symbol: Type.String({ description: "公司代码或名称（必填），例如 NVDA、AAPL、腾讯、茅台。" }),
+    }),
+  },
+  market_macro: {
+    name: "market_macro",
+    label: "查询宏观经济与官方汇率",
+    description:
+      "查询美联储 FRED 官方宏观经济指标（如 DFF 联邦基金利率、CPIAUCSL/美国CPI、PCEPILFE 核心PCE、PAYEMS 非农就业、UNRATE 失业率、DGS10 十年期美债收益率、GDP、M2SL），或查询央行官方汇率（action=fx）。",
+    promptSnippet: "Fetch Federal Reserve (FRED) macroeconomic series or official ECB foreign exchange rates.",
+    parameters: Type.Object({
+      action: Type.Optional(
+        Type.Union([Type.Literal("series"), Type.Literal("search"), Type.Literal("fx")], {
+          description: "series 查询指定指标（默认）；search 搜索指标编号；fx 查询官方汇率。",
+        }),
+      ),
+      series_id: Type.Optional(Type.String({ description: "FRED 指标 ID 或中文别名，例如 CPI、利率、DGS10、UNRATE、PAYEMS。" })),
+      query: Type.Optional(Type.String({ description: "search 搜索词，或指标别名。" })),
+      limit: Type.Optional(Type.Integer({ description: "返回最近观测期数，默认 12。" })),
+      base: Type.Optional(Type.String({ description: "fx 基准币种，默认 USD。" })),
+      targets: Type.Optional(Type.Array(Type.String(), { description: "fx 目标币种列表，如 [\"CNY\", \"HKD\", \"JPY\"]。" })),
     }),
   },
 };

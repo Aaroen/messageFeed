@@ -991,6 +991,8 @@ func (r *TurnRunner) buildSystemPrompt(snapshot ContextSnapshot, currentMessage 
 	builder.WriteString("\n\n")
 	builder.WriteString("表达规范：回复用户时不要提及系统内部编号、数据库 ID 或技术字段（如 #9、#10、rule_id、memory_id 等），用自然语言名称说明即可，除非用户明确要求查看。")
 	builder.WriteString("\n\n")
+	builder.WriteString("金融数据规范：凡涉及实时股价、指数点位、涨跌幅、汇率、黄金/加密货币价格、估值/财报或宏观指标（CPI、联邦基金利率、美债收益率、非农/GDP 等），必须调用金融工具获取实时或官方权威数据并标明时间戳、币种与市场状态，禁止用新闻报道片段或历史记忆猜测最新报价。")
+	builder.WriteString("\n\n")
 	now := r.now().In(time.FixedZone("Asia/Shanghai", 8*60*60))
 	builder.WriteString("当前时间：")
 	builder.WriteString(now.Format("2006-01-02 15:04:05"))

@@ -1,0 +1,251 @@
+package market
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/transform"
+)
+
+func TestNormalizeSymbolAndMacroAliases(t *testing.T) {
+	cases := []struct {
+		in      string
+		wantSym string
+		wantCls string
+	}{
+		{"英伟达", "NVDA", "us"},
+		{"茅台", "600519.SS", "cn"},
+		{"600519", "600519.SS", "cn"},
+		{"300750", "300750.SZ", "cn"},
+		{"00700", "0700.HK", "hk"},
+		{"腾讯", "0700.HK", "hk"},
+		{"标普500", "^GSPC", "index"},
+		{"黄金", "GC=F", "commodity"},
+		{"比特币", "BTC-USD", "crypto"},
+		{"USDCNY", "USDCNY=X", "fx"},
+	}
+	for _, tc := range cases {
+		sym, cls, ok := NormalizeSymbol(tc.in)
+		if !ok || sym != tc.wantSym || cls != tc.wantCls {
+			t.Fatalf("NormalizeSymbol(%q) = (%q, %q, %v), want (%q, %q, true)", tc.in, sym, cls, ok, tc.wantSym, tc.wantCls)
+		}
+	}
+
+	if id, ok := NormalizeMacroSeries("美国CPI"); !ok || id != "CPIAUCSL" {
+		t.Fatalf("NormalizeMacroSeries(美国CPI) = (%q, %v), want (CPIAUCSL, true)", id, ok)
+	}
+	if id, ok := NormalizeMacroSeries("联邦基金利率"); !ok || id != "DFF" {
+		t.Fatalf("NormalizeMacroSeries(联邦基金利率) = (%q, %v), want (DFF, true)", id, ok)
+	}
+}
+
+func TestMarketServiceQuotesHistoryFundamentalsMacroFX(t *testing.T) {
+	var quoteCalls atomic.Int32
+
+	tencentSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := strings.TrimPrefix(r.URL.Path, "/q=")
+		if q != "sh600519" {
+			http.NotFound(w, r)
+			return
+		}
+		fields := make([]string, 47)
+		fields[0] = "1"
+		fields[1] = "贵州茅台"
+		fields[2] = "600519"
+		fields[3] = "1516.44"
+		fields[4] = "1486.40"
+		fields[5] = "1490.00"
+		fields[6] = "33470"
+		fields[30] = "20261218150000"
+		fields[31] = "30.04"
+		fields[32] = "2.02"
+		fields[33] = "1522.00"
+		fields[34] = "1486.60"
+		fields[37] = "504443"
+		fields[39] = "23.07"
+		fields[45] = "18956.74"
+		payload := `v_sh600519="` + strings.Join(fields, "~") + `";`
+		gbkBytes, _ := io.ReadAll(transform.NewReader(bytes.NewBufferString(payload), simplifiedchinese.GBK.NewEncoder()))
+		_, _ = w.Write(gbkBytes)
+	}))
+	defer tencentSrv.Close()
+
+	finnhubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Finnhub-Token") != "fh-test-key" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/quote":
+			quoteCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"c": 182.5, "d": 3.5, "dp": 1.955, "h": 184.0, "l": 179.0, "o": 180.0, "pc": 179.0, "t": 1797600000})
+		case "/stock/profile2":
+			_ = json.NewEncoder(w).Encode(map[string]any{"name": "NVIDIA Corp", "exchange": "NASDAQ", "finnhubIndustry": "Semiconductors", "currency": "USD", "marketCapitalization": 4450000.0})
+		case "/stock/metric":
+			_ = json.NewEncoder(w).Encode(map[string]any{"metric": map[string]any{"peBasicExclExtraTTM": 48.2, "pbQuarterly": 35.1, "52WeekHigh": 212.0, "52WeekLow": 108.0}})
+		case "/calendar/earnings":
+			_ = json.NewEncoder(w).Encode(map[string]any{"earningsCalendar": []map[string]any{{"date": "2026-11-20", "quarter": 3, "year": 2027, "epsEstimate": 1.15, "epsActual": 1.24}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer finnhubSrv.Close()
+
+	yahooSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"chart": map[string]any{
+				"result": []map[string]any{{
+					"meta": map[string]any{
+						"currency":                "USD",
+						"symbol":                  "NVDA",
+						"exchangeName":            "NMS",
+						"fullExchangeName":        "NasdaqGS",
+						"shortName":               "NVIDIA Corporation",
+						"instrumentType":          "EQUITY",
+						"regularMarketPrice":      181.0,
+						"previousClose":           179.0,
+						"regularMarketDayHigh":    184.0,
+						"regularMarketDayLow":     179.0,
+						"regularMarketVolume":     42000000,
+						"regularMarketTime":       1797590000,
+						"marketState":             "POST",
+						"postMarketPrice":         183.1,
+						"postMarketChangePercent": 0.33,
+					},
+					"timestamp": []int64{1797400000, 1797500000},
+					"indicators": map[string]any{
+						"quote": []map[string]any{{
+							"open":   []float64{175.0, 180.0},
+							"high":   []float64{178.0, 184.0},
+							"low":    []float64{174.0, 178.5},
+							"close":  []float64{179.0, 182.5},
+							"volume": []int64{30000000, 42000000},
+						}},
+						"adjclose": []map[string]any{{
+							"adjclose": []float64{179.0, 182.5},
+						}},
+					},
+				}},
+			},
+		})
+	}))
+	defer yahooSrv.Close()
+
+	secSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/files/company_tickers.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"0": map[string]any{"cik_str": 1045810, "ticker": "NVDA", "title": "NVIDIA CORP"}})
+		case "/api/xbrl/companyfacts/CIK0001045810.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"entityName": "NVIDIA CORP",
+				"facts": map[string]any{
+					"us-gaap": map[string]any{
+						"Revenues": map[string]any{
+							"units": map[string]any{
+								"USD": []map[string]any{
+									{"start": "2025-01-27", "end": "2026-01-25", "val": 130497000000, "fy": 2026, "fp": "FY", "form": "10-K", "filed": "2026-02-26"},
+								},
+							},
+						},
+						"NetIncomeLoss": map[string]any{
+							"units": map[string]any{
+								"USD": []map[string]any{
+									{"start": "2025-01-27", "end": "2026-01-25", "val": 72880000000, "fy": 2026, "fp": "FY", "form": "10-K", "filed": "2026-02-26"},
+								},
+							},
+						},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer secSrv.Close()
+
+	fredSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("api_key") != "fred-test-key" {
+			http.Error(w, "bad key", http.StatusBadRequest)
+			return
+		}
+		switch r.URL.Path {
+		case "/series":
+			_ = json.NewEncoder(w).Encode(map[string]any{"seriess": []map[string]any{{"id": "CPIAUCSL", "title": "Consumer Price Index", "frequency": "Monthly", "units": "Index 1982-1984=100"}}})
+		case "/series/observations":
+			_ = json.NewEncoder(w).Encode(map[string]any{"observations": []map[string]any{
+				{"date": "2026-12-01", "value": "."},
+				{"date": "2026-11-01", "value": "315.49"},
+				{"date": "2026-10-01", "value": "314.80"},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer fredSrv.Close()
+
+	fxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"base": "USD", "date": "2026-12-18", "rates": map[string]float64{"CNY": 6.7051, "HKD": 7.8334}})
+	}))
+	defer fxSrv.Close()
+
+	svc := NewService(Options{
+		FinnhubAPIKey:      "fh-test-key",
+		FREDAPIKey:         "fred-test-key",
+		AllowLoopback:      true,
+		TencentBaseURL:     tencentSrv.URL,
+		FinnhubBaseURL:     finnhubSrv.URL,
+		YahooBaseURL:       yahooSrv.URL,
+		YahooSearchURL:     yahooSrv.URL,
+		SECBrowseURL:       secSrv.URL,
+		SECDataURL:         secSrv.URL,
+		FREDBaseURL:        fredSrv.URL,
+		FrankfurterBaseURL: fxSrv.URL,
+		Now:                func() time.Time { return time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC) },
+	})
+
+	quotes, errs := svc.GetQuotes(context.Background(), []string{"茅台", "英伟达"})
+	if len(errs) != 0 || len(quotes) != 2 {
+		t.Fatalf("GetQuotes got quotes=%+v errs=%+v", quotes, errs)
+	}
+	if quotes[0].Name != "贵州茅台" || quotes[0].Price != 1516.44 || quotes[0].Source != "tencent" {
+		t.Fatalf("unexpected CN quote: %+v", quotes[0])
+	}
+	if quotes[1].Symbol != "NVDA" || quotes[1].Price != 182.5 || quotes[1].Source != "finnhub+yahoo" || quotes[1].PostPrice == nil {
+		t.Fatalf("unexpected US quote: %+v", quotes[1])
+	}
+
+	// Second call must hit cache (quoteCalls stays 1)
+	quotes2, errs2 := svc.GetQuotes(context.Background(), []string{"NVDA"})
+	if len(errs2) != 0 || len(quotes2) != 1 || quoteCalls.Load() != 1 {
+		t.Fatalf("expected TTL cache hit, quoteCalls=%d errs=%v", quoteCalls.Load(), errs2)
+	}
+
+	hist, err := svc.GetHistory(context.Background(), "NVDA", "5d", "1d")
+	if err != nil || len(hist.Bars) != 2 || hist.PeriodChangePct == nil {
+		t.Fatalf("GetHistory = %+v, err=%v", hist, err)
+	}
+
+	fund, err := svc.GetFundamentals(context.Background(), "NVDA")
+	if err != nil || fund.PERatioTTM == nil || len(fund.AnnualReports) != 1 || len(fund.RecentEarnings) != 1 {
+		t.Fatalf("GetFundamentals = %+v, err=%v", fund, err)
+	}
+
+	macro, err := svc.GetMacro(context.Background(), "CPI", 5)
+	if err != nil || macro.Latest == nil || macro.Latest.Value != 315.49 || macro.Delta == nil {
+		t.Fatalf("GetMacro = %+v, err=%v", macro, err)
+	}
+
+	fx, err := svc.GetFXRates(context.Background(), "USD", []string{"CNY", "HKD"})
+	if err != nil || fx.Rates["CNY"] != 6.7051 {
+		t.Fatalf("GetFXRates = %+v, err=%v", fx, err)
+	}
+}

@@ -394,5 +394,28 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
     );
     expect(prompt).toContain("不要提及系统内部编号");
     expect(prompt).toContain("rule_id");
+    expect(prompt).toContain("market_quote");
+  });
+
+  test("createAllowedTools exposes all four financial market tools", () => {
+    const tools = createAllowedTools(
+      {
+        userId: 1,
+        sessionId: 2,
+        turnId: 3,
+        controllerRunId: 4,
+        channel: "wechat_ilink",
+        message: "查英伟达股价",
+        toolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
+        internalToken: "tok",
+      },
+      ["market_quote", "market_history", "market_fundamentals", "market_macro"],
+    );
+    expect(tools.map((t) => t.name)).toEqual([
+      "market_quote",
+      "market_history",
+      "market_fundamentals",
+      "market_macro",
+    ]);
   });
 });

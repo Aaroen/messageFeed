@@ -10,6 +10,7 @@ import (
 	"messagefeed/internal/fetcher"
 	"messagefeed/internal/handler"
 	"messagefeed/internal/llm"
+	"messagefeed/internal/market"
 	"messagefeed/internal/repository"
 	appRuntime "messagefeed/internal/runtime"
 	"messagefeed/internal/service"
@@ -196,7 +197,13 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		WakeCmd:         cfg.AgentPiWakeCmd,
 		Timeout:         cfg.AgentPiTimeout,
 	})
+	marketService := market.NewService(market.Options{
+		FinnhubAPIKey: cfg.Market.FinnhubAPIKey,
+		FREDAPIKey:    cfg.Market.FREDAPIKey,
+		UserAgent:     cfg.Market.UserAgent,
+	})
 	conversationOpts := []service.AgentConversationServiceOption{
+		service.WithAgentConversationMarketService(marketService),
 		service.WithAgentConversationLLM(agentLLMRuntime),
 		service.WithAgentConversationOwnerChecker(ownerChecker),
 		service.WithAgentConversationFirecrawl(cfg.FirecrawlAPIKey),

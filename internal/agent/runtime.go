@@ -668,6 +668,84 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 		Risk:        CapabilityRiskLow,
 		DataDomain:  "agent_internal",
 	})
+	registry.Register(Capability{
+		Key:            "market.get_quote",
+		Name:           "查询金融实时报价与代码",
+		Description:    "查询美股、港股、A股、全球指数、黄金/原油期货、外汇及加密货币实时或最新收盘报价，也可搜索股票代码。",
+		Mode:           CapabilityModeCore,
+		Risk:           CapabilityRiskLow,
+		DataDomain:     "external_market",
+		ExternalAccess: true,
+		Reusable:       true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"action":  map[string]any{"type": "string", "enum": []string{"quote", "search"}},
+				"symbols": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 10},
+				"query":   map[string]any{"type": "string"},
+				"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 15},
+			},
+			"required": []string{},
+		},
+	})
+	registry.Register(Capability{
+		Key:            "market.get_history",
+		Name:           "查询金融历史K线",
+		Description:    "查询股票、指数、大宗商品、汇率或加密货币的历史 K 线与区间涨跌幅。",
+		Mode:           CapabilityModeCore,
+		Risk:           CapabilityRiskLow,
+		DataDomain:     "external_market",
+		ExternalAccess: true,
+		Reusable:       true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"symbol":   map[string]any{"type": "string"},
+				"range":    map[string]any{"type": "string", "enum": []string{"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y"}},
+				"interval": map[string]any{"type": "string", "enum": []string{"5m", "15m", "1h", "1d", "1wk", "1mo"}},
+			},
+			"required": []string{"symbol"},
+		},
+	})
+	registry.Register(Capability{
+		Key:            "market.get_fundamentals",
+		Name:           "查询公司基本面与官方财报",
+		Description:    "查询美股公司估值、财报日程、SEC EDGAR 官方 10-K/10-Q 财务报表，以及港股/A股基础估值。",
+		Mode:           CapabilityModeCore,
+		Risk:           CapabilityRiskLow,
+		DataDomain:     "external_market",
+		ExternalAccess: true,
+		Reusable:       true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"symbol": map[string]any{"type": "string"},
+			},
+			"required": []string{"symbol"},
+		},
+	})
+	registry.Register(Capability{
+		Key:            "market.get_macro",
+		Name:           "查询宏观经济与官方汇率",
+		Description:    "通过美联储 FRED 官方接口查询利率、CPI、非农就业、美债收益率、GDP 等宏观指标，或通过 ECB 查询官方汇率。",
+		Mode:           CapabilityModeCore,
+		Risk:           CapabilityRiskLow,
+		DataDomain:     "external_market",
+		ExternalAccess: true,
+		Reusable:       true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"action":    map[string]any{"type": "string", "enum": []string{"series", "search", "fx"}},
+				"series_id": map[string]any{"type": "string"},
+				"query":     map[string]any{"type": "string"},
+				"limit":     map[string]any{"type": "integer", "minimum": 1, "maximum": 30},
+				"base":      map[string]any{"type": "string"},
+				"targets":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 10},
+			},
+			"required": []string{},
+		},
+	})
 	return registry
 }
 

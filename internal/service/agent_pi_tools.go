@@ -12,20 +12,24 @@ import (
 )
 
 const (
-	PiToolFeedRecent       = "feed_recent"
-	PiToolSourceLatest     = "source_latest"
-	PiToolItemGet          = "item_get"
-	PiToolSourceRefresh    = "source_refresh"
-	PiToolHistoryQuery     = "history_query"
-	PiToolMemoryRecall     = "memory_recall"
-	PiToolWebSearch        = "web_search"
-	PiToolWebExtract       = "web_extract"
-	PiToolProactiveRules   = "proactive_rules_manage"
-	PiToolSourceManage     = "source_manage"
-	PiToolMCPManage        = "mcp_manage"
-	PiToolItemFavorite     = "item_favorite"
-	PiToolNoteExport       = "note_export_markdown"
-	PiToolNotificationSend = "notification_send"
+	PiToolFeedRecent         = "feed_recent"
+	PiToolSourceLatest       = "source_latest"
+	PiToolItemGet            = "item_get"
+	PiToolSourceRefresh      = "source_refresh"
+	PiToolHistoryQuery       = "history_query"
+	PiToolMemoryRecall       = "memory_recall"
+	PiToolWebSearch          = "web_search"
+	PiToolWebExtract         = "web_extract"
+	PiToolProactiveRules     = "proactive_rules_manage"
+	PiToolSourceManage       = "source_manage"
+	PiToolMCPManage          = "mcp_manage"
+	PiToolItemFavorite       = "item_favorite"
+	PiToolNoteExport         = "note_export_markdown"
+	PiToolNotificationSend   = "notification_send"
+	PiToolMarketQuote        = "market_quote"
+	PiToolMarketHistory      = "market_history"
+	PiToolMarketFundamentals = "market_fundamentals"
+	PiToolMarketMacro        = "market_macro"
 )
 
 type AgentProactiveRuleManager interface {
@@ -52,6 +56,10 @@ var phase1PiToolMappings = []piToolMapping{
 	{PiName: PiToolItemFavorite, CapabilityKey: "item.set_favorite"},
 	{PiName: PiToolNoteExport, CapabilityKey: "note.export_markdown"},
 	{PiName: PiToolNotificationSend, CapabilityKey: "notification.send_message"},
+	{PiName: PiToolMarketQuote, CapabilityKey: "market.get_quote"},
+	{PiName: PiToolMarketHistory, CapabilityKey: "market.get_history"},
+	{PiName: PiToolMarketFundamentals, CapabilityKey: "market.get_fundamentals"},
+	{PiName: PiToolMarketMacro, CapabilityKey: "market.get_macro"},
 }
 
 type ExecuteInternalToolInput struct {
@@ -98,6 +106,10 @@ func piPhase1ToolsForWebSearchMode(webSearchMode string) []string {
 		PiToolSourceRefresh,
 		PiToolHistoryQuery,
 		PiToolMemoryRecall,
+		PiToolMarketQuote,
+		PiToolMarketHistory,
+		PiToolMarketFundamentals,
+		PiToolMarketMacro,
 	}
 	if !strings.EqualFold(strings.TrimSpace(webSearchMode), "off") {
 		tools = append(tools, PiToolWebSearch, PiToolWebExtract)
@@ -264,6 +276,22 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 	case PiToolItemGet:
 		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
 			return s.executeItemGet(ctx, input, rawArgs)
+		})
+	case PiToolMarketQuote:
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeMarketQuote(ctx, rawArgs)
+		})
+	case PiToolMarketHistory:
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeMarketHistory(ctx, rawArgs)
+		})
+	case PiToolMarketFundamentals:
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeMarketFundamentals(ctx, rawArgs)
+		})
+	case PiToolMarketMacro:
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeMarketMacro(ctx, rawArgs)
 		})
 	}
 

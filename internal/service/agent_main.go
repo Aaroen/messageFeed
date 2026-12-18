@@ -5,6 +5,7 @@ import (
 	"messagefeed/internal/agent"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/llm"
+	"messagefeed/internal/market"
 	"net/http"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ type AgentConversationService struct {
 	llmClient              AgentConversationLLM
 	embeddingClient        llm.EmbeddingClient
 	embeddingModel         string
+	marketService          *market.Service
 	sender                 AgentConversationSender
 	slackSender            AgentSlackSender
 	wechatILinkSender      AgentWeChatILinkSender
@@ -196,6 +198,12 @@ func WithAgentConversationUploadDir(dir string) AgentConversationServiceOption {
 func WithAgentConversationWeChatILinkSender(sender AgentWeChatILinkSender) AgentConversationServiceOption {
 	return func(service *AgentConversationService) {
 		service.wechatILinkSender = sender
+	}
+}
+
+func WithAgentConversationMarketService(svc *market.Service) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.marketService = svc
 	}
 }
 
