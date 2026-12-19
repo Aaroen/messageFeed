@@ -961,6 +961,20 @@ func (s *AuthService) BindWeChatILinkAccount(ctx context.Context, userID int64, 
 	return bindingResponse(account), nil
 }
 
+func (s *AuthService) IsUserActive(ctx context.Context, userID int64) (bool, error) {
+	if s == nil || s.repository == nil || userID < 1 {
+		return false, nil
+	}
+	user, err := s.repository.GetUserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return user.Status == domain.UserStatusActive, nil
+}
+
 func (s *AuthService) DisableWeChatILinkBinding(ctx context.Context, userID int64, externalUserID string) error {
 	if s == nil || s.repository == nil || userID < 1 || strings.TrimSpace(externalUserID) == "" {
 		return nil

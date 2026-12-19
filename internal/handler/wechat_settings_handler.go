@@ -157,6 +157,58 @@ func registerWeChatSettingsRoutes(router *gin.RouterGroup, settings *service.WeC
 		}
 		Success(c, gin.H{"sent": true})
 	})
+
+	user := router.Group("/wechat", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Next()
+	})
+
+	user.GET("/me", func(c *gin.Context) {
+		auth := currentAuth(c)
+		result, err := settings.UserStatus(c.Request.Context(), auth.User.ID)
+		if err != nil {
+			RenderError(c, err, "load WeChat user binding status failed")
+			return
+		}
+		Success(c, result)
+	})
+
+	user.POST("/bind/start", func(c *gin.Context) {
+		auth := currentAuth(c)
+		result, err := settings.StartUserBindCode(c.Request.Context(), auth.User.ID)
+		if err != nil {
+			RenderError(c, err, "start WeChat user bind code failed")
+			return
+		}
+		Success(c, result)
+	})
+
+	user.POST("/unbind", func(c *gin.Context) {
+		auth := currentAuth(c)
+		result, err := settings.UnbindUser(c.Request.Context(), auth.User.ID)
+		if err != nil {
+			RenderError(c, err, "unbind WeChat user failed")
+			return
+		}
+		Success(c, result)
+	})
+
+	user.POST("/test-push", func(c *gin.Context) {
+		auth := currentAuth(c)
+		var input struct {
+			Message string `json:"message"`
+		}
+		if !bindWeChatAdminJSON(c, &input) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
+		defer cancel()
+		if err := settings.SendUserTestPush(ctx, auth.User.ID, input.Message); err != nil {
+			RenderError(c, err, "send WeChat user test push failed")
+			return
+		}
+		Success(c, gin.H{"sent": true})
+	})
 }
 
 func bindWeChatAdminJSON(c *gin.Context, dst any) bool {

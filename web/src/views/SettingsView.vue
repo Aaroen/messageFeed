@@ -60,10 +60,8 @@ const groupTabs = computed<SettingsTabItem[]>(() => {
     const tabs: SettingsTabItem[] = [
       { id: 'preferences', title: '阅读与提醒', path: '/settings/preferences' },
       { id: 'slack', title: 'Slack 通知', path: '/settings/notifications/slack' },
+      { id: 'wechat', title: '微信通知', path: '/settings/notifications/wechat' },
     ]
-    if (isOwner.value) {
-      tabs.push({ id: 'wechat', title: '微信通知', path: '/settings/notifications/wechat' })
-    }
     return tabs
   }
   if (['model', 'persona', 'agent-policy', 'usage', 'context'].includes(section)) {

@@ -34,6 +34,19 @@ export interface WeChatSettingsStatus {
   contacts: WeChatContactView[]
 }
 
+export interface WeChatUserBindingStatus {
+  channel_configured: boolean
+  channel_enabled: boolean
+  channel_status: string
+  bound: boolean
+  external_user_id?: string
+  role?: string
+  has_context_token: boolean
+  last_seen_at?: string
+  bind_code?: string
+  bind_code_expires_at?: string
+}
+
 export interface WeChatLoginSessionResponse {
   state: string
   qr_image_uri?: string
@@ -99,6 +112,28 @@ export async function clearWeChatLogin() {
 
 export async function sendWeChatTestPush(message?: string) {
   const response = await apiClient.post<APIEnvelope<{ sent: boolean }>>('/api/v1/admin/config/wechat/test-push', {
+    message: message?.trim() ?? '',
+  }, { timeout: 25000 })
+  return response.data.data
+}
+
+export async function getMyWeChatBinding() {
+  const response = await apiClient.get<APIEnvelope<WeChatUserBindingStatus>>('/api/v1/wechat/me')
+  return response.data.data
+}
+
+export async function startMyWeChatBindCode() {
+  const response = await apiClient.post<APIEnvelope<WeChatUserBindingStatus>>('/api/v1/wechat/bind/start')
+  return response.data.data
+}
+
+export async function unbindMyWeChat() {
+  const response = await apiClient.post<APIEnvelope<WeChatUserBindingStatus>>('/api/v1/wechat/unbind')
+  return response.data.data
+}
+
+export async function sendMyWeChatTestPush(message?: string) {
+  const response = await apiClient.post<APIEnvelope<{ sent: boolean }>>('/api/v1/wechat/test-push', {
     message: message?.trim() ?? '',
   }, { timeout: 25000 })
   return response.data.data

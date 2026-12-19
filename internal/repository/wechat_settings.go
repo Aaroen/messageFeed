@@ -239,6 +239,18 @@ func (r *WeChatSettingsRepository) GetOwnerWeChatContact(ctx context.Context, us
 	return row.toDomain(), nil
 }
 
+func (r *WeChatSettingsRepository) GetWeChatContactByUserID(ctx context.Context, userID int64) (domain.WeChatContact, error) {
+	var row wechatContactModel
+	err := r.database.WithContext(ctx).
+		Where("user_id = ? AND role IN ?", userID, []string{domain.WeChatContactRoleOwner, domain.WeChatContactRoleAllowed}).
+		Order("CASE WHEN role = 'owner' THEN 0 ELSE 1 END, last_seen_at DESC").
+		First(&row).Error
+	if err != nil {
+		return domain.WeChatContact{}, mapRepositoryError(err)
+	}
+	return row.toDomain(), nil
+}
+
 func (r *WeChatSettingsRepository) UpsertWeChatContact(ctx context.Context, contact domain.WeChatContact) error {
 	now := contact.UpdatedAt
 	if now.IsZero() {
