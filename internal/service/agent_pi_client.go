@@ -74,7 +74,7 @@ func NewAgentPiClient(options AgentPiClientOptions) *AgentPiClient {
 	callbackBaseURL := strings.TrimRight(strings.TrimSpace(options.CallbackBaseURL), "/")
 	timeout := options.Timeout
 	if timeout <= 0 {
-		timeout = 180 * time.Second
+		timeout = 480 * time.Second
 	}
 	httpClient := options.HTTPClient
 	compactClient := options.HTTPClient

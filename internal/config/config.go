@@ -50,7 +50,7 @@ const (
 	DefaultAgentPiBaseURL    = "http://127.0.0.1:60010"
 	// defaultAgentUploadDir 是上传图片的默认落盘目录，生产环境应用 AGENT_UPLOAD_DIR 指向持久卷。
 	defaultAgentUploadDir       = "./data/agent-uploads"
-	DefaultAgentPiTimeout       = 180 * time.Second
+	DefaultAgentPiTimeout       = 480 * time.Second
 	DefaultMarketUserAgent      = "messageFeed/0.3 (https://aroen.eu.cc; contact@aroen.eu.cc)"
 	DefaultSourcePollInterval   = 2 * time.Second
 	DefaultBackgroundPoll       = 5 * time.Second

@@ -516,7 +516,7 @@ func (s *AgentProactiveService) executeRule(
 	if recentBreaking != "" {
 		prompt += "\n\n<recent_breaking_pushes>\n过去 24 小时事件边缘引擎已向用户微信推送过以下突发快报；若无实质新进展（新数字/官方定性/政策变化），请不要重复占用篇幅，最多在文末用一句“今日已快报”收口：\n" + recentBreaking + "\n</recent_breaking_pushes>"
 	}
-	ruleCtx, ruleCancel := context.WithTimeout(ctx, 180*time.Second)
+	ruleCtx, ruleCancel := context.WithTimeout(ctx, 420*time.Second)
 	defer ruleCancel()
 	turnRes, err := s.conversation.RunProactivePrimaryTurn(ruleCtx, ProactivePrimaryTurnInput{
 		UserID:        rule.UserID,
