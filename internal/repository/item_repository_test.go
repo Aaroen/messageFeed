@@ -255,3 +255,43 @@ func TestGlobalItemListFiltersAgentOperationLogs(t *testing.T) {
 		t.Fatalf("hidden agent operation log URL pattern = %q, want %q", got, want)
 	}
 }
+
+func TestItemBatchUpsertHelpers(t *testing.T) {
+	t0 := time.Date(2026, 12, 19, 1, 0, 0, 123456, time.UTC)
+	t1 := t0.Add(500 * time.Nanosecond)
+	base := itemModel{
+		ID:             10,
+		SourceID:       20,
+		Title:          "OpenAI News",
+		URL:            "https://openai.com/news/a",
+		NormalizedURL:  "https://openai.com/news/a",
+		RawGUID:        "https://openai.com/news/a",
+		ContentHash:    "abc",
+		Summary:        "s",
+		ContentSnippet: "snip",
+		Author:         "author",
+		PublishedAt:    &t0,
+	}
+	same := base
+	same.PublishedAt = &t1 // truncated to microsecond -> equal
+	if !itemRecordUnchanged(base, same) {
+		t.Fatal("expected microsecond-equivalent item to be treated as unchanged")
+	}
+	changed := base
+	changed.ContentHash = "def"
+	if itemRecordUnchanged(base, changed) {
+		t.Fatal("expected modified ContentHash to be detected as changed")
+	}
+
+	cache := newItemLookupCache()
+	cache.store(base)
+	if got, ok := cache.find(20, "https://openai.com/news/a", ""); !ok || got.ID != 10 {
+		t.Fatalf("expected cache hit by GUID, got ok=%v item=%+v", ok, got)
+	}
+	if got, ok := cache.find(20, "", "https://openai.com/news/a"); !ok || got.ID != 10 {
+		t.Fatalf("expected cache hit by URL, got ok=%v item=%+v", ok, got)
+	}
+	if chunks := chunkStrings([]string{"a", "b", "c", "d", "e"}, 2); len(chunks) != 3 || len(chunks[2]) != 1 {
+		t.Fatalf("unexpected chunks: %#v", chunks)
+	}
+}

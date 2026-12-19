@@ -265,7 +265,9 @@ func (s *SourceSyncService) runOnceAfterEnqueue(ctx context.Context, input RunSo
 		wg.Add(1)
 		observability.SafeGo(nil, "service.source_sync.job", func() {
 			defer wg.Done()
-			execution, err := s.ExecuteFetchJob(ctx, ExecuteSourceFetchJobInput{Job: job})
+			jobCtx, jobCancel := context.WithTimeout(ctx, 45*time.Second)
+			defer jobCancel()
+			execution, err := s.ExecuteFetchJob(jobCtx, ExecuteSourceFetchJobInput{Job: job})
 			resultMu.Lock()
 			defer resultMu.Unlock()
 			if err != nil {

@@ -139,14 +139,21 @@ function findLatestSessionFile(sessionDir: string): string | null {
   return latestPath;
 }
 
-function estimateSessionTokens(entries: readonly unknown[], fileBytes: number): number {
+function measureActiveSession(entries: readonly unknown[]): { tokens: number; activeBytes: number } {
+  let latestTokens = 0;
+  let activeBytes = 0;
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i] as { type?: string; message?: { role?: string; usage?: Record<string, unknown> } } | undefined;
     if (!entry) continue;
     if (entry.type === "compaction") {
       break;
     }
-    if (entry.type === "message" && entry.message?.role === "assistant") {
+    try {
+      activeBytes += JSON.stringify(entry).length;
+    } catch {
+      // ignore unserializable entry
+    }
+    if (latestTokens === 0 && entry.type === "message" && entry.message?.role === "assistant") {
       const usage = entry.message.usage ?? {};
       const total =
         extractNumber(usage, "totalTokens", "total_tokens") ||
@@ -155,11 +162,14 @@ function estimateSessionTokens(entries: readonly unknown[], fileBytes: number): 
           extractNumber(usage, "cacheRead", "cache_read", "cached_tokens") +
           extractNumber(usage, "cacheWrite", "cache_write");
       if (total > 0) {
-        return Math.round(total);
+        latestTokens = Math.round(total);
       }
     }
   }
-  return Math.round(fileBytes / 4);
+  return {
+    tokens: latestTokens > 0 ? latestTokens : Math.round(activeBytes / 4),
+    activeBytes,
+  };
 }
 
 export interface PiSessionRuntimeOptions {
@@ -751,13 +761,14 @@ export async function compactPiSession(
 
     const sessionManager = SessionManager.continueRecent(sessionDir, sessionDir);
     const entries = typeof sessionManager.getEntries === "function" ? sessionManager.getEntries() : [];
-    const tokensBefore = estimateSessionTokens(entries, fileBytesBefore);
+    const active = measureActiveSession(entries);
+    const tokensBefore = active.tokens;
 
     if (!req.force) {
       const minTokens = req.min_tokens ?? 80_000;
       const minFileBytes = req.min_file_bytes ?? 0;
       const belowTokens = minTokens <= 0 || tokensBefore < minTokens;
-      const belowBytes = minFileBytes <= 0 || fileBytesBefore < minFileBytes;
+      const belowBytes = minFileBytes <= 0 || active.activeBytes < minFileBytes;
       if (belowTokens && belowBytes) {
         return {
           status: "skipped",

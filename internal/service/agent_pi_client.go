@@ -597,7 +597,7 @@ func (s *AgentConversationService) processPiEngineTurn(
 			Summary:            "Pi 主会话引擎执行",
 			ImpactSummary:      "只读资讯、历史记忆与联网检索能力",
 			RiskLevel:          "low",
-			ConfirmationPolicy: "none",
+			ConfirmationPolicy: "auto",
 			AllowedScopes:      enabledTools,
 			PolicyDecision:     string(agent.PolicyDecisionAllow),
 			PolicyReason:       "phase1_pi_read_only_tools",
@@ -610,7 +610,9 @@ func (s *AgentConversationService) processPiEngineTurn(
 			CreatedAt: now,
 			UpdatedAt: now,
 		}, nil)
-		if createErr == nil && created.ID > 0 {
+		if createErr != nil {
+			slog.Warn("create pi agent plan failed", "turn_id", turn.ID, "session_id", session.ID, "error", createErr)
+		} else if created.ID > 0 {
 			plan = created
 			s.bindAgentProcessPlan(turn.ID, plan.ID)
 		}
@@ -843,7 +845,11 @@ func (s *AgentConversationService) processPiEngineTurn(
 
 	reply := strings.TrimSpace(result.Reply)
 	if reply == "" {
-		return ReceiveChannelMessageResult{}, fmt.Errorf("pi engine produced empty reply")
+		emptyErr := fmt.Errorf("pi engine produced empty reply")
+		if s.runManager != nil && controllerRun.ID > 0 {
+			_, _ = s.runManager.FailRun(context.WithoutCancel(ctx), controllerRun, emptyErr)
+		}
+		return ReceiveChannelMessageResult{}, emptyErr
 	}
 
 	if span != nil {

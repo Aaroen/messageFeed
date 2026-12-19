@@ -7,6 +7,8 @@ import (
 	"messagefeed/internal/domain"
 	"strings"
 	"time"
+
+	"gorm.io/gorm/clause"
 )
 
 type agentMemoryTopicModel struct {
@@ -168,9 +170,29 @@ func (r *AgentRepository) CreateAgentMemoryChunk(ctx context.Context, chunk doma
 		return domain.AgentMemoryChunk{}, opErr
 	}
 	model := agentMemoryChunkModelFromDomain(chunk)
-	if err := r.db.WithContext(ctx).Create(&model).Error; err != nil {
-		opErr = mapRepositoryError(err)
+	tx := r.db.WithContext(ctx)
+	if model.ContentHash != "" {
+		tx = tx.Clauses(clause.OnConflict{
+			Columns:     []clause.Column{{Name: "user_id"}, {Name: "content_hash"}},
+			TargetWhere: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "content_hash <> ''"}}},
+			DoNothing:   true,
+		})
+	}
+	res := tx.Create(&model)
+	if res.Error != nil {
+		opErr = mapRepositoryError(res.Error)
 		return domain.AgentMemoryChunk{}, opErr
+	}
+	if model.ContentHash != "" && res.RowsAffected == 0 {
+		var existing agentMemoryChunkModel
+		if err := r.db.WithContext(ctx).
+			Where("user_id = ? AND content_hash = ?", model.UserID, model.ContentHash).
+			Order("id ASC").
+			First(&existing).Error; err != nil {
+			opErr = mapRepositoryError(err)
+			return domain.AgentMemoryChunk{}, opErr
+		}
+		return agentMemoryChunkModelToDomain(existing), nil
 	}
 	persisted := agentMemoryChunkModelToDomain(model)
 	r.indexMemoryChunkFact(ctx, persisted)

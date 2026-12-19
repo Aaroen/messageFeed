@@ -96,12 +96,18 @@ func (r *ItemRepository) UpsertMany(ctx context.Context, items []domain.Item) (d
 	}
 
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		cache, loadErr := preloadExistingItems(ctx, tx, items)
+		if loadErr != nil {
+			return loadErr
+		}
 		for _, item := range items {
-			upserted, created, err := upsertItem(ctx, tx, item)
+			upserted, created, changed, err := upsertItemWithCache(ctx, tx, item, cache)
 			if err != nil {
 				return err
 			}
-			appendItemUpsertResult(&result, upserted, created)
+			if created || changed {
+				appendItemUpsertResult(&result, upserted, created)
+			}
 		}
 		return nil
 	})
@@ -381,25 +387,186 @@ func itemSourceFilterRequiresActive(options domain.ItemListOptions) bool {
 	return options.SourceID <= 0
 }
 
-func upsertItem(ctx context.Context, db *gorm.DB, item domain.Item) (domain.Item, bool, error) {
+type itemLookupCache struct {
+	byGUID map[int64]map[string]itemModel
+	byURL  map[int64]map[string]itemModel
+}
+
+func newItemLookupCache() *itemLookupCache {
+	return &itemLookupCache{
+		byGUID: make(map[int64]map[string]itemModel),
+		byURL:  make(map[int64]map[string]itemModel),
+	}
+}
+
+func (c *itemLookupCache) store(model itemModel) {
+	if model.RawGUID != "" {
+		m := c.byGUID[model.SourceID]
+		if m == nil {
+			m = make(map[string]itemModel)
+			c.byGUID[model.SourceID] = m
+		}
+		m[model.RawGUID] = model
+	}
+	if model.NormalizedURL != "" {
+		m := c.byURL[model.SourceID]
+		if m == nil {
+			m = make(map[string]itemModel)
+			c.byURL[model.SourceID] = m
+		}
+		m[model.NormalizedURL] = model
+	}
+}
+
+func (c *itemLookupCache) find(sourceID int64, rawGUID, normalizedURL string) (itemModel, bool) {
+	if rawGUID != "" {
+		if m, ok := c.byGUID[sourceID]; ok {
+			if existing, hit := m[rawGUID]; hit {
+				return existing, true
+			}
+		}
+	}
+	if normalizedURL != "" {
+		if m, ok := c.byURL[sourceID]; ok {
+			if existing, hit := m[normalizedURL]; hit {
+				return existing, true
+			}
+		}
+	}
+	return itemModel{}, false
+}
+
+func preloadExistingItems(ctx context.Context, db *gorm.DB, items []domain.Item) (*itemLookupCache, error) {
+	cache := newItemLookupCache()
+	guidsBySource := make(map[int64]map[string]struct{})
+	urlsBySource := make(map[int64]map[string]struct{})
+	for _, raw := range items {
+		model := itemModelFromDomain(raw)
+		if model.SourceID < 1 {
+			continue
+		}
+		if model.RawGUID != "" {
+			set := guidsBySource[model.SourceID]
+			if set == nil {
+				set = make(map[string]struct{})
+				guidsBySource[model.SourceID] = set
+			}
+			set[model.RawGUID] = struct{}{}
+		}
+		if model.NormalizedURL != "" {
+			set := urlsBySource[model.SourceID]
+			if set == nil {
+				set = make(map[string]struct{})
+				urlsBySource[model.SourceID] = set
+			}
+			set[model.NormalizedURL] = struct{}{}
+		}
+	}
+	const batchSize = 500
+	for sourceID, guidSet := range guidsBySource {
+		keys := mapKeys(guidSet)
+		for _, chunk := range chunkStrings(keys, batchSize) {
+			var rows []itemModel
+			if err := db.WithContext(ctx).
+				Where("source_id = ? AND raw_guid IN ?", sourceID, chunk).
+				Find(&rows).Error; err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				cache.store(row)
+			}
+		}
+	}
+	for sourceID, urlSet := range urlsBySource {
+		keys := mapKeys(urlSet)
+		for _, chunk := range chunkStrings(keys, batchSize) {
+			var rows []itemModel
+			if err := db.WithContext(ctx).
+				Where("source_id = ? AND normalized_url IN ?", sourceID, chunk).
+				Find(&rows).Error; err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				cache.store(row)
+			}
+		}
+	}
+	return cache, nil
+}
+
+func mapKeys(set map[string]struct{}) []string {
+	keys := make([]string, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	return keys
+}
+
+func chunkStrings(values []string, size int) [][]string {
+	if len(values) == 0 || size < 1 {
+		return nil
+	}
+	chunks := make([][]string, 0, (len(values)+size-1)/size)
+	for start := 0; start < len(values); start += size {
+		end := start + size
+		if end > len(values) {
+			end = len(values)
+		}
+		chunks = append(chunks, values[start:end])
+	}
+	return chunks
+}
+
+func timePtrEqual(a, b *time.Time) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.UTC().Truncate(time.Microsecond).Equal(b.UTC().Truncate(time.Microsecond))
+}
+
+func itemRecordUnchanged(existing, next itemModel) bool {
+	return existing.Title == next.Title &&
+		existing.URL == next.URL &&
+		existing.NormalizedURL == next.NormalizedURL &&
+		existing.RawGUID == next.RawGUID &&
+		existing.ContentHash == next.ContentHash &&
+		existing.Summary == next.Summary &&
+		existing.ContentSnippet == next.ContentSnippet &&
+		existing.Author == next.Author &&
+		existing.PublicationVerified == next.PublicationVerified &&
+		timePtrEqual(existing.PublishedAt, next.PublishedAt) &&
+		timePtrEqual(existing.SourceUpdatedAt, next.SourceUpdatedAt)
+}
+
+func upsertItemWithCache(ctx context.Context, db *gorm.DB, item domain.Item, cache *itemLookupCache) (domain.Item, bool, bool, error) {
 	item = sanitizeItemText(item)
 	model := itemModelFromDomain(item)
 
-	existing, found, err := findExistingItem(ctx, db, item)
-	if err != nil {
-		return domain.Item{}, false, err
+	var (
+		existing itemModel
+		found    bool
+		err      error
+	)
+	if cache != nil {
+		existing, found = cache.find(model.SourceID, model.RawGUID, model.NormalizedURL)
 	}
 	if !found {
 		result := db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&model)
 		if result.Error != nil {
-			return domain.Item{}, false, result.Error
+			return domain.Item{}, false, false, result.Error
 		}
 		if result.RowsAffected == 1 {
-			return itemModelToDomain(model), true, nil
+			if cache != nil {
+				cache.store(model)
+			}
+			return itemModelToDomain(model), true, true, nil
 		}
 		existing, found, err = findExistingItem(ctx, db, item)
 		if err != nil {
-			return domain.Item{}, false, err
+			return domain.Item{}, false, false, err
 		}
 	}
 	if found {
@@ -410,17 +577,26 @@ func upsertItem(ctx context.Context, db *gorm.DB, item domain.Item) (domain.Item
 			model.PublishedAt = existing.PublishedAt
 			model.PublicationVerified = existing.PublicationVerified
 		}
+		if itemRecordUnchanged(existing, model) {
+			if cache != nil {
+				cache.store(existing)
+			}
+			return itemModelToDomain(existing), false, false, nil
+		}
 		if err := db.WithContext(ctx).
 			Model(&itemModel{}).
 			Where("id = ?", existing.ID).
 			Select("Title", "URL", "NormalizedURL", "RawGUID", "ContentHash", "Summary", "ContentSnippet", "Author", "PublishedAt", "SourceUpdatedAt", "PublicationVerified", "FetchedAt").
 			Updates(&model).Error; err != nil {
-			return domain.Item{}, false, err
+			return domain.Item{}, false, false, err
 		}
-		return itemModelToDomain(model), false, nil
+		if cache != nil {
+			cache.store(model)
+		}
+		return itemModelToDomain(model), false, true, nil
 	}
 
-	return domain.Item{}, false, domain.ErrConflict
+	return domain.Item{}, false, false, domain.ErrConflict
 }
 
 func findExistingItem(ctx context.Context, db *gorm.DB, item domain.Item) (itemModel, bool, error) {

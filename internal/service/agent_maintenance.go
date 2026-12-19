@@ -15,10 +15,10 @@ import (
 
 const (
 	maintenanceIdleMinTokens     = 120000
-	maintenanceIdleMinFileBytes  = int64(2 * 1024 * 1024)
+	maintenanceIdleMinFileBytes  = int64(0)
 	maintenanceIdleMinIdleMs     = int64(20 * 60 * 1000)
 	maintenanceDailyMinTokens    = 80000
-	maintenanceDailyMinFileBytes = int64(1536 * 1024)
+	maintenanceDailyMinFileBytes = int64(0)
 	maintenanceDailyMinIdleMs    = int64(5 * 60 * 1000)
 	maintenanceCandidateMaxAge   = 14 * 24 * time.Hour
 	maintenanceMemoryInterval    = 6 * time.Hour

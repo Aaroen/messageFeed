@@ -60,7 +60,27 @@ fi
 ATTEMPTS_DELETED="$(psql "$DSN" -At -c "WITH d AS (DELETE FROM source_fetch_attempts WHERE created_at < '${AUDIT_CUTOFF}'::timestamptz RETURNING 1) SELECT count(*) FROM d;")"
 echo "pruned source_fetch_attempts=${ATTEMPTS_DELETED:-0}"
 
+JOBS_DELETED="$(psql "$DSN" -At -c "WITH d AS (DELETE FROM source_fetch_jobs WHERE status IN ('succeeded', 'failed') AND updated_at < '${AUDIT_CUTOFF}'::timestamptz RETURNING 1) SELECT count(*) FROM d;")"
+echo "pruned source_fetch_jobs=${JOBS_DELETED:-0}"
+
+STREAM_EVENTS_DELETED="$(psql "$DSN" -At -c "WITH d AS (DELETE FROM agent_stream_events WHERE created_at < '${AUDIT_CUTOFF}'::timestamptz RETURNING 1) SELECT count(*) FROM d;")"
+echo "pruned agent_stream_events=${STREAM_EVENTS_DELETED:-0}"
+
+CONTEXT_TRACES_DELETED="$(psql "$DSN" -At -c "WITH d AS (DELETE FROM agent_run_context_traces WHERE created_at < '${AUDIT_CUTOFF}'::timestamptz RETURNING 1) SELECT count(*) FROM d;")"
+echo "pruned agent_run_context_traces=${CONTEXT_TRACES_DELETED:-0}"
+
+ITEM_EVENTS_DELETED="$(psql "$DSN" -At -c "WITH d AS (DELETE FROM item_events WHERE status IN ('processed', 'failed') AND created_at < '${AUDIT_CUTOFF}'::timestamptz RETURNING 1) SELECT count(*) FROM d;")"
+echo "pruned item_events=${ITEM_EVENTS_DELETED:-0}"
+
+FACT_JOBS_DELETED="$(psql "$DSN" -At -c "WITH d AS (DELETE FROM agent_fact_index_jobs WHERE status IN ('succeeded', 'failed', 'cancelled') AND updated_at < '${AUDIT_CUTOFF}'::timestamptz RETURNING 1) SELECT count(*) FROM d;")"
+echo "pruned agent_fact_index_jobs=${FACT_JOBS_DELETED:-0}"
+
 psql "$DSN" -v ON_ERROR_STOP=1 -c "VACUUM (ANALYZE) items;"
 psql "$DSN" -v ON_ERROR_STOP=1 -c "VACUUM (ANALYZE) agent_audit_logs;"
 psql "$DSN" -v ON_ERROR_STOP=1 -c "VACUUM (ANALYZE) source_fetch_attempts;"
+psql "$DSN" -v ON_ERROR_STOP=1 -c "VACUUM (ANALYZE) source_fetch_jobs;"
+psql "$DSN" -v ON_ERROR_STOP=1 -c "VACUUM (ANALYZE) agent_stream_events;"
+psql "$DSN" -v ON_ERROR_STOP=1 -c "VACUUM (ANALYZE) agent_run_context_traces;"
+psql "$DSN" -v ON_ERROR_STOP=1 -c "VACUUM (ANALYZE) item_events;"
+psql "$DSN" -v ON_ERROR_STOP=1 -c "VACUUM (ANALYZE) agent_fact_index_jobs;"
 echo "post-archive db_size=$(psql "$DSN" -At -c "SELECT pg_size_pretty(pg_database_size(current_database()));")"

@@ -65,5 +65,14 @@ func (repo *FeedRecommendationRepository) Complete(ctx context.Context, key, gen
 		WHERE cache_key = ? AND generation = ? AND status = 'running'`, status, string(encoded), key, generation).Error; err != nil {
 		return err
 	}
+	if err := repo.db.WithContext(ctx).Exec(`DELETE FROM feed_recommendation_snapshots
+		WHERE cache_key = ? AND generation NOT IN (
+			SELECT generation FROM feed_recommendation_snapshots
+			WHERE cache_key = ?
+			ORDER BY updated_at DESC
+			LIMIT 2
+		)`, key, key).Error; err != nil {
+		return err
+	}
 	return repo.db.WithContext(ctx).Exec(`DELETE FROM feed_recommendation_snapshots WHERE updated_at < now() - interval '1 day'`).Error
 }

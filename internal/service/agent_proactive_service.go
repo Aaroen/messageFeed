@@ -502,7 +502,9 @@ func (s *AgentProactiveService) executeRule(
 	}
 
 	prompt := buildProactiveRulePrompt(rule, triggerKind, matchedItems)
-	turnRes, err := s.conversation.RunProactivePrimaryTurn(ctx, ProactivePrimaryTurnInput{
+	ruleCtx, ruleCancel := context.WithTimeout(ctx, 180*time.Second)
+	defer ruleCancel()
+	turnRes, err := s.conversation.RunProactivePrimaryTurn(ruleCtx, ProactivePrimaryTurnInput{
 		UserID:        rule.UserID,
 		RuleID:        rule.ID,
 		RuleName:      rule.Name,

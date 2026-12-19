@@ -109,7 +109,7 @@ func (r *SourceRepository) ListDueForFetch(ctx context.Context, options domain.S
 	options = normalizeSourceDueFetchOptions(options)
 	var models []sourceModel
 	if err := r.db.WithContext(ctx).
-		Where("status = ? AND fetch_interval_seconds > 0", string(domain.SourceStatusActive)).
+		Where("status = ? AND fetch_interval_seconds > 0 AND url NOT LIKE ?", string(domain.SourceStatusActive), "messagefeed://ai/%").
 		Where("next_fetch_at IS NULL OR next_fetch_at <= ?", options.Now).
 		Order("fetch_priority DESC, next_fetch_at ASC NULLS FIRST, id ASC").
 		Limit(options.Limit).

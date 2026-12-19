@@ -222,7 +222,7 @@ func runSourceSyncWorker(ctx context.Context, logger *slog.Logger, workerID stri
 			}
 		}
 
-		runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		runCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		result, err := sourceSyncService.RunOnce(runCtx, service.RunSourceSyncOnceInput{
 			WorkerID: workerID, LockName: "source-sync", LockTTL: 30 * time.Second,
 			EnqueueLimit: 50, ClaimLimit: 50, DefaultMaxAttempts: 3,
@@ -298,7 +298,7 @@ func runAgentProactiveWorker(ctx context.Context, logger *slog.Logger, workerSer
 	ticker := time.NewTicker(positiveDurationOrDefault(pollInterval, 30*time.Second))
 	defer ticker.Stop()
 	for {
-		runCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
+		runCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		result, err := workerService.RunDueOnce(runCtx, 10)
 		cancel()
 		if err != nil && ctx.Err() == nil {

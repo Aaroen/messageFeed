@@ -105,6 +105,14 @@ func (s *AgentConversationService) sourceRefreshReady(key string, cooldown time.
 			return false, cooldown - elapsed
 		}
 	}
+	if len(s.sourceRefreshAt) > 128 {
+		cutoff := now.Add(-time.Hour)
+		for k, ts := range s.sourceRefreshAt {
+			if ts.Before(cutoff) {
+				delete(s.sourceRefreshAt, k)
+			}
+		}
+	}
 	s.sourceRefreshAt[key] = now
 	return true, 0
 }

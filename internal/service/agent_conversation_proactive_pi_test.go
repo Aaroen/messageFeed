@@ -189,6 +189,9 @@ func TestProactivePrimaryTurnPiModeSucceedsWithoutChat(t *testing.T) {
 	if chat.calls != 0 {
 		t.Fatalf("pi 模式下不得调用 Chat，实际调用 %d 次", chat.calls)
 	}
+	if len(repo.transcripts) == 0 || repo.transcripts[len(repo.transcripts)-1].UserID != 1 {
+		t.Fatalf("主动汇报 transcript 必须写入正确的 UserID=1，实际 %+v", repo.transcripts)
+	}
 }
 
 func proactiveTurnInput() ProactivePrimaryTurnInput {

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -331,9 +332,10 @@ func (s *AgentConversationService) RunProactivePrimaryTurn(ctx context.Context, 
 			NotifyTS:      notify.TS,
 		}, nil
 	}
-	_, _ = s.repository.AppendTranscriptEntry(ctx, domain.AgentTranscriptEntry{
+	if _, trErr := s.repository.AppendTranscriptEntry(ctx, domain.AgentTranscriptEntry{
 		SessionID: session.ID,
 		TurnID:    turn.ID,
+		UserID:    input.UserID,
 		Role:      domain.AgentTranscriptRoleAssistant,
 		Content:   reply,
 		Metadata: domain.AgentJSON{
@@ -344,7 +346,9 @@ func (s *AgentConversationService) RunProactivePrimaryTurn(ctx context.Context, 
 			"skill_name":   input.SkillName,
 		},
 		CreatedAt: completedAt,
-	})
+	}); trErr != nil {
+		slog.Warn("append proactive transcript entry failed", "user_id", input.UserID, "session_id", session.ID, "turn_id", turn.ID, "error", trErr)
+	}
 
 	return ProactivePrimaryTurnResult{
 		SessionID:     session.ID,

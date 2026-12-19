@@ -7,7 +7,7 @@ import { loadMcpConfigSummary } from "./mcp.ts";
 import { WebDAVNoteAdapter } from "./notes.ts";
 import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
 import { createAgentPiServer } from "./server.ts";
-import { buildSystemPrompt, DEFAULT_PI_USER_AGENT, EMPTY_MESSAGE_WITH_IMAGES_PROMPT, resolvePromptText, runPiTurn, toPiImages } from "./session.ts";
+import { buildSystemPrompt, compactPiSession, DEFAULT_PI_USER_AGENT, EMPTY_MESSAGE_WITH_IMAGES_PROMPT, resolvePromptText, runPiTurn, toPiImages } from "./session.ts";
 import { createAllowedTools, createSkillReadTool, invokeGoInternalTool } from "./tools.ts";
 
 describe("phase1/2 tool allowlist and proxy", () => {
@@ -555,6 +555,75 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
       expect(skipJson.reason).toBe("below_threshold");
     } finally {
       instance.stop();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("compactPiSession ignores historical append-only bytes before latest compaction", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "mf-pi-compact-append-"));
+    const sessKey = "primary:user:1";
+    const sessDir = join(tmp, "primary_user_1");
+    mkdirSync(sessDir, { recursive: true });
+    const bigPad = "x".repeat(2_200_000);
+    const jsonlLines = [
+      JSON.stringify({ type: "session", version: 3, id: "s-1", timestamp: "2026-12-19T01:00:00.000Z", cwd: sessDir }),
+      JSON.stringify({
+        type: "message",
+        id: "m-old",
+        parentId: null,
+        timestamp: "2026-12-19T01:01:00.000Z",
+        message: { role: "user", content: [{ type: "text", text: bigPad }], timestamp: 1797642060000 },
+      }),
+      JSON.stringify({
+        type: "compaction",
+        id: "c-1",
+        parentId: "m-old",
+        timestamp: "2026-12-19T03:00:00.000Z",
+        summary: "已压缩摘要",
+        firstKeptEntryId: "m-new",
+        tokensBefore: 224960,
+      }),
+      JSON.stringify({
+        type: "message",
+        id: "m-new",
+        parentId: "c-1",
+        timestamp: "2026-12-19T03:20:00.000Z",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "最新回复" }],
+          usage: { input: 200, output: 100, cacheRead: 59700, totalTokens: 60000 },
+          stopReason: "stop",
+          timestamp: 1797650400000,
+        },
+      }),
+    ];
+    writeFileSync(join(sessDir, "2026-12-19T01-00-00-000Z_s-1.jsonl"), jsonlLines.join("\n") + "\n", "utf-8");
+
+    try {
+      const res = await compactPiSession(
+        {
+          session_key: sessKey,
+          min_tokens: 120_000,
+          min_file_bytes: 2 * 1024 * 1024,
+          min_idle_ms: 0,
+          llm: { provider: "magpie", base_url: "https://example.invalid/v1", api_key: "k", model: "m" },
+        },
+        {
+          sessionsDir: tmp,
+          agentDir: join(tmp, ".state"),
+          skillsDirs: [],
+          extensionsDirs: [],
+          extensionsEnabled: false,
+          mcpEnabled: false,
+          defaultToolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
+          defaultInternalToken: "tok",
+        },
+      );
+      expect(res.status).toBe("skipped");
+      expect(res.reason).toBe("below_threshold");
+      expect(res.tokens_before).toBe(60_000);
+      expect(res.file_bytes_before).toBeGreaterThan(2 * 1024 * 1024);
+    } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
   });
