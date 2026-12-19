@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { isAxiosError } from 'axios'
 import type { CurrentAuth } from '@/api/auth'
 import { formatAPIError } from '@/api/client'
 import {
@@ -37,6 +38,9 @@ const verifyCode = ref('')
 const testMessage = ref('')
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let disposed = false
+let pollInFlight = false
+let pollFailureCount = 0
+const maxPollTransientFailures = 10
 
 const statusLabel = computed(() => {
   switch (status.value?.status) {
@@ -82,6 +86,23 @@ function stopPollTimer() {
   loginPolling.value = false
 }
 
+function isTransientPollError(error: unknown) {
+  if (!isAxiosError(error)) return false
+  if (error.code === 'ECONNABORTED' || error.code === 'ERR_NETWORK' || !error.response) return true
+  return [408, 502, 503, 504].includes(error.response.status)
+}
+
+function isLoginSessionExpired() {
+  const expiresAt = loginSession.value?.expires_at
+  if (!expiresAt) return false
+  const expiresAtMs = Date.parse(expiresAt)
+  return Number.isFinite(expiresAtMs) && Date.now() >= expiresAtMs
+}
+
+function isWaitingForScan() {
+  return Boolean(loginSession.value && ['wait', 'scaned'].includes(loginSession.value.state))
+}
+
 async function refresh() {
   loading.value = true
   sectionError.value = ''
@@ -94,60 +115,84 @@ async function refresh() {
   }
 }
 
-async function schedulePoll() {
+function schedulePoll(delay = 2000) {
   stopPollTimer()
   if (disposed || !loginSession.value) return
   loginPolling.value = true
-  pollTimer = setTimeout(async () => {
+  pollTimer = setTimeout(() => {
     pollTimer = null
-    if (disposed || !loginSession.value) {
+    void pollLoginOnce()
+  }, delay)
+}
+
+async function pollLoginOnce() {
+  if (disposed || !loginSession.value || pollInFlight) {
+    if (!pollInFlight) loginPolling.value = false
+    return
+  }
+  pollInFlight = true
+  try {
+    const res = await pollMyWeChatLoginStatus(verifyCode.value)
+    if (disposed) return
+    pollFailureCount = 0
+    sectionError.value = ''
+    loginSession.value = res
+    if (res.state === 'confirmed') {
       loginPolling.value = false
+      loginSession.value = null
+      verifyCode.value = ''
+      if (res.status_detail) {
+        status.value = res.status_detail
+      } else {
+        await refresh()
+      }
+      sectionMessage.value = status.value?.external_user_id
+        ? '微信登录已更新，原有微信绑定保持有效。'
+        : '微信扫码成功，请在 10 分钟内用个人微信给机器人发送任意一条消息完成绑定。'
+      emit('updated')
       return
     }
-    try {
-      const res = await pollMyWeChatLoginStatus(verifyCode.value)
-      if (disposed) return
-      loginSession.value = res
-      if (res.state === 'confirmed') {
-        loginPolling.value = false
-        loginSession.value = null
-        verifyCode.value = ''
-        if (res.status_detail) {
-          status.value = res.status_detail
-        } else {
-          await refresh()
-        }
-        sectionMessage.value = status.value?.external_user_id
-          ? '微信登录已更新，原有微信绑定保持有效。'
-          : '微信扫码成功，请在 10 分钟内用个人微信给机器人发送任意一条消息完成绑定。'
-        emit('updated')
-        return
-      }
-      if (['canceled', 'expired', 'timeout', 'error', 'idle'].includes(res.state)) {
-        loginPolling.value = false
-        if (res.error) {
-          sectionError.value = res.error
-        }
-        return
-      }
-      void schedulePoll()
-    } catch (error) {
+    if (['canceled', 'expired', 'timeout', 'error', 'idle'].includes(res.state)) {
       loginPolling.value = false
-      sectionError.value = formatAPIError(error)
+      if (res.error) {
+        sectionError.value = res.error
+      }
+      return
     }
-  }, 2000)
+    schedulePoll()
+  } catch (error) {
+    if (disposed) return
+    if (isTransientPollError(error)) {
+      pollFailureCount += 1
+      if (!isLoginSessionExpired() && pollFailureCount <= maxPollTransientFailures) {
+        schedulePoll()
+        return
+      }
+    }
+    loginPolling.value = false
+    sectionError.value = formatAPIError(error)
+  } finally {
+    pollInFlight = false
+  }
+}
+
+function handleVisibilityChange() {
+  if (disposed || document.visibilityState !== 'visible') return
+  if (!isWaitingForScan() || pollInFlight) return
+  schedulePoll(0)
 }
 
 async function handleStartLogin() {
   if (actionBusy.value) return
   stopPollTimer()
+  pollFailureCount = 0
   actionBusy.value = true
   sectionError.value = ''
   sectionMessage.value = ''
   verifyCode.value = ''
   try {
     loginSession.value = await startMyWeChatLogin()
-    void schedulePoll()
+    schedulePoll()
   } catch (error) {
     sectionError.value = formatAPIError(error)
   } finally {
@@ -245,9 +290,13 @@ async function handleTestPush() {
   }
 }
 
-onMounted(() => { void refresh() })
+onMounted(() => {
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+  void refresh()
+})
 onUnmounted(() => {
   disposed = true
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
   stopPollTimer()
 })
 defineExpose({ refresh })

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -362,6 +363,17 @@ func (s *WeChatSettingsService) StartLogin(ctx context.Context, userID int64) (W
 	}, nil
 }
 
+func isWeChatPollTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
 func (s *WeChatSettingsService) PollLoginStatus(ctx context.Context, userID int64, verifyCode string) (WeChatLoginSessionResponse, error) {
 	if userID < 1 {
 		return WeChatLoginSessionResponse{}, fmt.Errorf("%w: user_id required", domain.ErrInvalidInput)
@@ -385,8 +397,19 @@ func (s *WeChatSettingsService) PollLoginStatus(ctx context.Context, userID int6
 		return WeChatLoginSessionResponse{State: "timeout", Error: "登录超时，请重新发起扫码登录"}, nil
 	}
 
-	st, err := s.client.GetQRCodeStatus(ctx, session.QRCode, verifyCode)
+	pollCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	st, err := s.client.GetQRCodeStatus(pollCtx, session.QRCode, verifyCode)
 	if err != nil {
+		if ctx.Err() == nil && isWeChatPollTimeout(err) {
+			return WeChatLoginSessionResponse{
+				State:      session.Status,
+				QRImageURI: session.ImageURI,
+				VerifyURL:  session.VerifyURL,
+				NeedCode:   session.NeedCode,
+				ExpiresAt:  session.ExpiresAt.Format(time.RFC3339),
+			}, nil
+		}
 		return WeChatLoginSessionResponse{
 			State:      session.Status,
 			QRImageURI: session.ImageURI,

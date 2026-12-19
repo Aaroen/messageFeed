@@ -51,7 +51,7 @@ export async function startMyWeChatLogin() {
 export async function pollMyWeChatLoginStatus(verifyCode?: string) {
   const response = await apiClient.get<APIEnvelope<WeChatLoginSessionResponse>>('/api/v1/wechat/login/status', {
     params: verifyCode?.trim() ? { verify_code: verifyCode.trim() } : undefined,
-    timeout: 20000,
+    timeout: 25000,
   })
   return response.data.data
 }
@@ -96,7 +96,7 @@ export async function startWeChatLogin() {
 export async function pollWeChatLoginStatus(verifyCode?: string) {
   const response = await apiClient.get<APIEnvelope<WeChatLoginSessionResponse>>('/api/v1/admin/config/wechat/login/status', {
     params: verifyCode?.trim() ? { verify_code: verifyCode.trim() } : undefined,
-    timeout: 20000,
+    timeout: 25000,
   })
   return response.data.data
 }

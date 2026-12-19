@@ -736,3 +736,47 @@ func TestWeChatClearAndUnbindUser(t *testing.T) {
 	}
 	_ = notifier.ChannelSendResult{}
 }
+
+type wechatTimeoutPollRoundTripper struct {
+	base http.RoundTripper
+}
+
+func (t wechatTimeoutPollRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(req.URL.Path, "/ilink/bot/get_qrcode_status") {
+		return nil, context.DeadlineExceeded
+	}
+	if t.base != nil {
+		return t.base.RoundTrip(req)
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+func TestWeChatPollLoginStatusTimeoutKeepsWaiting(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	server := newCaptureWeChatServer(t)
+	store := newMemoryWeChatStore()
+	cfg := config.Defaults()
+	cfg.WeChat.ConfigSecret = "test-wechat-secret"
+	cfg.WeChat.BaseURL = server.srv.URL
+	client := wechatchannel.NewClient(wechatchannel.ClientOptions{
+		BaseURL:       server.srv.URL,
+		AllowLoopback: true,
+		PollClient:    &http.Client{Transport: wechatTimeoutPollRoundTripper{base: http.DefaultTransport}},
+	})
+	svc := NewWeChatSettingsService(store, cfg,
+		WithWeChatClient(client),
+		WithWeChatNow(func() time.Time { return now }),
+	)
+	ctx := context.Background()
+	login, err := svc.StartLogin(ctx, 9)
+	if err != nil || login.State != "wait" {
+		t.Fatalf("StartLogin error=%v res=%+v", err, login)
+	}
+	poll, err := svc.PollLoginStatus(ctx, 9, "")
+	if err != nil {
+		t.Fatalf("PollLoginStatus timeout must not return error: %v", err)
+	}
+	if poll.State != "wait" || poll.Error != "" || poll.QRImageURI != login.QRImageURI || poll.ExpiresAt == "" {
+		t.Fatalf("unexpected timeout poll response: %+v", poll)
+	}
+}
