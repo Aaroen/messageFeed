@@ -37,14 +37,6 @@ function retryModelLevels() {
   if (selected.value) loadModelLevels(selected.value, true)
 }
 
-watch(
-  () => props.models,
-  (models) => {
-    if (models.length) loadAllModelLevels()
-  },
-  { immediate: true },
-)
-
 watch(selected, (model, previous) => {
   if (previous && model !== previous) {
     effort.value = ''

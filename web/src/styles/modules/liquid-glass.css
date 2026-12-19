@@ -238,7 +238,9 @@ body[data-theme='dark'] .feed-tab--active {
 
 /* Shared floating feed header + synchronized headroom across mobile and desktop */
 .app-main--feed > .app-header,
-body[data-theme='dark'] .app-main--feed > .app-header {
+.app-main--page > .app-header,
+body[data-theme='dark'] .app-main--feed > .app-header,
+body[data-theme='dark'] .app-main--page > .app-header {
   position: fixed;
   top: 0;
   right: 0;
@@ -254,8 +256,19 @@ body[data-theme='dark'] .app-main--feed > .app-header {
   pointer-events: none;
 }
 
-.app-main--feed .feed-header-layer--tabs {
+.app-main--feed .feed-header-layer--tabs,
+.app-main--page .feed-header-layer--tabs {
   will-change: auto !important;
+}
+
+.app-main--page .feed-header-layer--tabs:not([aria-hidden='true']) {
+  opacity: 1 !important;
+  transform: none !important;
+  pointer-events: none !important;
+}
+
+.app-main--page .page-title-pill {
+  pointer-events: auto;
 }
 
 .app-main--feed .app-header-slot--feed {

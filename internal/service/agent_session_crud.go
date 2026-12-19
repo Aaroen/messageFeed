@@ -10,6 +10,11 @@ import (
 	"time"
 )
 
+type agentSessionPrimarySessionStore interface {
+	EnsureExternalAccount(ctx context.Context, account domain.ExternalAccount) (domain.ExternalAccount, error)
+	GetOrCreateSession(ctx context.Context, session domain.AgentSession) (domain.AgentSession, error)
+}
+
 func (s *AgentSessionService) ListSessions(ctx context.Context, auth CurrentAuth) (AgentSessionListResult, error) {
 	if s == nil || s.repository == nil {
 		return AgentSessionListResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "agent_sessions_unavailable", "agent session service is unavailable", "service.agent_session.list", false, nil)
@@ -24,6 +29,66 @@ func (s *AgentSessionService) ListSessions(ctx context.Context, auth CurrentAuth
 	sessions, err := s.repository.ListAgentSessions(ctx, auth.User.ID)
 	if err != nil {
 		return AgentSessionListResult{}, err
+	}
+	hasPrimary := false
+	for _, session := range sessions {
+		if isPrimaryAgentSession(session) {
+			hasPrimary = true
+			break
+		}
+	}
+	if !hasPrimary {
+		if store, ok := s.repository.(agentSessionPrimarySessionStore); ok {
+			account, err := store.EnsureExternalAccount(ctx, domain.ExternalAccount{
+				UserID:         auth.User.ID,
+				Provider:       domain.AgentProviderWeb,
+				CorpID:         domain.AgentProviderWeb,
+				AgentID:        "assistant",
+				ExternalUserID: fmt.Sprintf("user:%d", auth.User.ID),
+				DisplayName:    auth.User.DisplayName,
+				BindingStatus:  domain.ExternalAccountBindingStatusActive,
+			})
+			if err != nil {
+				return AgentSessionListResult{}, err
+			}
+			now := s.now().UTC()
+			primary, err := store.GetOrCreateSession(ctx, domain.AgentSession{
+				UserID:            auth.User.ID,
+				ExternalAccountID: account.ID,
+				Provider:          account.Provider,
+				ChannelSessionKey: primaryAgentSessionKey(auth.User.ID),
+				Status:            domain.AgentSessionStatusActive,
+				Title:             "主会话",
+				StartedAt:         now,
+				LastActiveAt:      now,
+				CreatedAt:         now,
+				UpdatedAt:         now,
+			})
+			if err != nil {
+				return AgentSessionListResult{}, err
+			}
+			listed := false
+			for _, session := range sessions {
+				if session.ID == primary.ID {
+					listed = true
+					break
+				}
+			}
+			if !listed {
+				sessions = append([]domain.AgentSession{primary}, sessions...)
+			}
+			replaced := false
+			for i := range accounts {
+				if accounts[i].ID == account.ID {
+					accounts[i] = account
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				accounts = append(accounts, account)
+			}
+		}
 	}
 	activeByAccount := map[int64]int64{}
 	accountResponses := make([]AgentExternalAccountResponse, 0, len(accounts))
