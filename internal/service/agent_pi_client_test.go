@@ -105,6 +105,112 @@ func TestAgentPiClientStreamTurn(t *testing.T) {
 			t.Fatalf("expected non-fallback error, got %v", err)
 		}
 	})
+
+	t.Run("accepts turn_started compaction_start and heartbeat before text", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = fmt.Fprintln(w, `{"type":"turn_started"}`)
+			_, _ = fmt.Fprintln(w, `{"type":"compaction_start"}`)
+			_, _ = fmt.Fprintln(w, `{"type":"heartbeat"}`)
+			_, _ = fmt.Fprintln(w, `{"type":"text_delta","delta":"恢复正常"}`)
+			_, _ = fmt.Fprintln(w, `{"type":"done","reply":"恢复正常"}`)
+		}))
+		defer srv.Close()
+
+		client := NewAgentPiClient(AgentPiClientOptions{
+			BaseURL:       srv.URL,
+			InternalToken: "tok-123",
+			Timeout:       5 * time.Second,
+		})
+		res, err := client.StreamTurn(context.Background(), AgentPiTurnRequest{Message: "hi"}, nil)
+		if err != nil {
+			t.Fatalf("StreamTurn error: %v", err)
+		}
+		if res.Reply != "恢复正常" {
+			t.Fatalf("unexpected reply: %q", res.Reply)
+		}
+	})
+
+	t.Run("returns fallback when stream only sends keepalive frames", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = fmt.Fprintln(w, `{"type":"turn_started"}`)
+			_, _ = fmt.Fprintln(w, `{"type":"heartbeat"}`)
+		}))
+		defer srv.Close()
+
+		client := NewAgentPiClient(AgentPiClientOptions{
+			BaseURL:       srv.URL,
+			InternalToken: "tok-123",
+			Timeout:       5 * time.Second,
+		})
+		_, err := client.StreamTurn(context.Background(), AgentPiTurnRequest{Message: "hi"}, nil)
+		if !errors.Is(err, errPiEngineFallback) {
+			t.Fatalf("expected errPiEngineFallback for keepalive-only stream, got %v", err)
+		}
+	})
+}
+
+func TestAgentPiClientCompactSession(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/sessions/compact" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("X-Internal-Agent-Token") != "tok-compact" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		var req AgentPiCompactRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("decode compact request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if req.Force {
+			_ = json.NewEncoder(w).Encode(AgentPiCompactResult{
+				Status:          "compacted",
+				SessionFile:     "/data/s.jsonl",
+				FileBytesBefore: 4000000,
+				FileBytesAfter:  400000,
+				TokensBefore:    222000,
+				TokensAfter:     26000,
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(AgentPiCompactResult{
+			Status: "skipped",
+			Reason: "below_threshold",
+		})
+	}))
+	defer srv.Close()
+
+	client := NewAgentPiClient(AgentPiClientOptions{
+		BaseURL:       srv.URL,
+		InternalToken: "tok-compact",
+		Timeout:       5 * time.Second,
+	})
+	res, err := client.CompactSession(context.Background(), AgentPiCompactRequest{
+		SessionKey: "primary:user:1",
+		Force:      true,
+		LLM:        AgentPiLLMConfig{Provider: "magpie", Model: "group/deepseek-flash", APIKey: "k"},
+	})
+	if err != nil {
+		t.Fatalf("CompactSession error: %v", err)
+	}
+	if res.Status != "compacted" || res.TokensBefore != 222000 || res.TokensAfter != 26000 {
+		t.Fatalf("unexpected compact result: %+v", res)
+	}
+	skipped, err := client.CompactSession(context.Background(), AgentPiCompactRequest{
+		SessionKey: "primary:user:1",
+		Force:      false,
+		LLM:        AgentPiLLMConfig{Provider: "magpie", Model: "group/deepseek-flash", APIKey: "k"},
+	})
+	if err != nil {
+		t.Fatalf("CompactSession skipped error: %v", err)
+	}
+	if skipped.Status != "skipped" || skipped.Reason != "below_threshold" {
+		t.Fatalf("unexpected skipped result: %+v", skipped)
+	}
 }
 
 func TestExecuteInternalToolAllowlist(t *testing.T) {

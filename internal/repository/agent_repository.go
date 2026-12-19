@@ -372,6 +372,30 @@ func (r *AgentRepository) ListAgentSessions(ctx context.Context, userID int64) (
 	return sessions, nil
 }
 
+func (r *AgentRepository) ListPrimaryAgentSessions(ctx context.Context, limit int) ([]domain.AgentSession, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.agent.session.list_primary", "select", "agent_sessions")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if limit < 1 {
+		limit = 20
+	}
+	var models []agentSessionModel
+	if err := r.db.WithContext(ctx).
+		Where("channel_session_key LIKE ?", "primary:user:%").
+		Order("last_active_at DESC, id DESC").
+		Limit(limit).
+		Find(&models).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return nil, opErr
+	}
+	sessions := make([]domain.AgentSession, 0, len(models))
+	for _, model := range models {
+		sessions = append(sessions, agentSessionModelToDomain(model))
+	}
+	return sessions, nil
+}
+
 func (r *AgentRepository) ListExternalAccounts(ctx context.Context, userID int64) ([]domain.ExternalAccount, error) {
 	ctx, finish := traceRepositoryOperation(ctx, "repository.agent.external_account.list", "select", "external_accounts")
 	var opErr error

@@ -86,10 +86,20 @@ func (s *AgentLLMConfigService) DiscoverModels(ctx context.Context, auth Current
 
 func (s *AgentLLMConfigService) fetchModelCatalog(ctx context.Context, configuration domain.AgentLLMProviderConfig, refresh bool) ([]llm.Model, error) {
 	key := configuration.BaseURL + "\x00" + configuration.APIKeyCiphertext
-	if !refresh {
-		if cached, exists := s.catalog.entries.Load(configuration.ID); exists {
-			entry := cached.(agentModelCatalogEntry)
-			if entry.key == key && time.Now().Before(entry.expires) {
+	var staleModels []llm.Model
+	if cached, exists := s.catalog.entries.Load(configuration.ID); exists {
+		entry := cached.(agentModelCatalogEntry)
+		if entry.key == key {
+			if len(entry.models) > 0 {
+				staleModels = entry.models
+			}
+			if !refresh && time.Now().Before(entry.expires) {
+				if entry.err == nil {
+					return entry.models, nil
+				}
+				if len(staleModels) > 0 {
+					return staleModels, nil
+				}
 				return entry.models, entry.err
 			}
 		}
@@ -102,20 +112,33 @@ func (s *AgentLLMConfigService) fetchModelCatalog(ctx context.Context, configura
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 		defer cancel()
 		models, err := llm.FetchModels(fetchCtx, configuration.BaseURL, apiKey, s.allowPrivateURL)
-		ttl := 5 * time.Minute
+		ttl := 30 * time.Minute
+		cachedModels := models
 		if err != nil {
 			ttl = 15 * time.Second
+			// 刷新失败时保留最近一次成功的模型目录，避免上下文窗口退化为 0 / 128K。
+			if len(models) == 0 && len(staleModels) > 0 {
+				cachedModels = staleModels
+			}
+		} else if len(models) == 0 && len(staleModels) > 0 {
+			cachedModels = staleModels
 		}
-		s.catalog.entries.Store(configuration.ID, agentModelCatalogEntry{key: key, models: models, err: err, expires: time.Now().Add(ttl)})
+		s.catalog.entries.Store(configuration.ID, agentModelCatalogEntry{key: key, models: cachedModels, err: err, expires: time.Now().Add(ttl)})
 		return models, err
 	})
 	select {
 	case response := <-result:
 		if response.Err != nil {
+			if !refresh && len(staleModels) > 0 {
+				return staleModels, nil
+			}
 			return nil, response.Err
 		}
 		return response.Val.([]llm.Model), nil
 	case <-ctx.Done():
+		if !refresh && len(staleModels) > 0 {
+			return staleModels, nil
+		}
 		return nil, ctx.Err()
 	}
 }
@@ -302,7 +325,7 @@ func (r *AgentLLMRuntime) ValidateModelSelection(ctx context.Context, userID, co
 }
 
 func (s *AgentLLMConfigService) modelContextWindow(ctx context.Context, configuration domain.AgentLLMProviderConfig) int {
-	catalogCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	catalogCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	models, err := s.fetchModelCatalog(catalogCtx, configuration, false)
 	if err != nil {

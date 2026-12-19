@@ -111,6 +111,9 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 			op := operation
 			start(config.AppRoleAgentWorker, func() { runAgentTurnEffects(ctx, logger, workers.agent, op, agentInterval) })
 		}
+		start(config.AppRoleAgentWorker, func() {
+			runAgentMaintenanceWorker(ctx, logger, workers.agent, 10*time.Minute)
+		})
 		if workers.slackSocket != nil {
 			start(config.AppRoleAgentWorker, func() {
 				workers.slackSocket.RunSocket(ctx, workers.agent.ReceiveSlackEvent, logger)
@@ -137,6 +140,40 @@ func runAgentTurnEffects(ctx context.Context, logger *slog.Logger, worker *servi
 	for {
 		if err := worker.RunAgentTurnEffectOnce(ctx, operation); err != nil && ctx.Err() == nil {
 			logger.Warn("后台 Agent 任务执行失败", "operation", operation, "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func runAgentMaintenanceWorker(ctx context.Context, logger *slog.Logger, worker *service.AgentConversationService, interval time.Duration) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(60 * time.Second):
+	}
+	ticker := time.NewTicker(positiveDurationOrDefault(interval, 10*time.Minute))
+	defer ticker.Stop()
+	for {
+		runCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		res, err := worker.RunAgentMaintenanceOnce(runCtx, service.AgentMaintenanceInput{})
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("agent maintenance run failed", "error", err)
+		} else if res.CompactedSessions > 0 || res.PromotedCandidates > 0 || res.ExpiredCandidates > 0 || res.RevokedBlocks > 0 || res.FailedSessions > 0 {
+			logger.Info("agent maintenance run completed",
+				"mode", res.Mode,
+				"checked_sessions", res.CheckedSessions,
+				"compacted_sessions", res.CompactedSessions,
+				"skipped_sessions", res.SkippedSessions,
+				"failed_sessions", res.FailedSessions,
+				"promoted_candidates", res.PromotedCandidates,
+				"expired_candidates", res.ExpiredCandidates,
+				"revoked_blocks", res.RevokedBlocks,
+			)
 		}
 		select {
 		case <-ctx.Done():

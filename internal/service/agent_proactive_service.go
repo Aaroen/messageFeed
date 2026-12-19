@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"messagefeed/internal/domain"
@@ -57,6 +58,8 @@ type AgentProactiveService struct {
 	slackChannelResolver func(ctx context.Context, userID int64) (string, error)
 	wechatSender         AgentWeChatILinkSender
 	now                  func() time.Time
+	retryMu              sync.Mutex
+	retryCounts          map[int64]int
 }
 
 func NewAgentProactiveService(options AgentProactiveServiceOptions) *AgentProactiveService {
@@ -73,6 +76,7 @@ func NewAgentProactiveService(options AgentProactiveServiceOptions) *AgentProact
 		slackChannelResolver: options.SlackChannelResolver,
 		wechatSender:         options.WeChatSender,
 		now:                  nowFn,
+		retryCounts:          map[int64]int{},
 	}
 }
 
@@ -400,6 +404,40 @@ func (s *AgentProactiveService) executeRule(
 
 	finishRun := func(status, slackChannel, slackTS, summary, errMsg string, turnID int64, pushed bool) domain.AgentProactiveRun {
 		doneAt := s.now().UTC()
+		prevStatus := rule.LastStatus
+		prevRunAt := rule.LastRunAt
+
+		shouldAlert := false
+		if rule.TriggerKind == domain.AgentProactiveTriggerSchedule && rule.Enabled && status != domain.AgentProactiveRunStatusDeferredQuietHours {
+			if status == domain.AgentProactiveRunStatusFailed && triggerKind != "manual" {
+				alreadyRetried := s.markProactiveRetryAttempt(rule.ID, prevStatus, prevRunAt, doneAt)
+				if !alreadyRetried {
+					retryAt := doneAt.Add(2 * time.Minute)
+					rule.NextRunAt = &retryAt
+					if summary != "" {
+						summary += "（将在 2 分钟后自动重试）"
+					} else {
+						summary = "执行失败，将在 2 分钟后自动重试"
+					}
+				} else {
+					shouldAlert = true
+					if nextAt, nextErr := NextProactiveRunTime(rule.ScheduleCron, rule.Timezone, doneAt); nextErr == nil {
+						rule.NextRunAt = &nextAt
+					}
+				}
+			} else {
+				if triggerKind != "manual" || status == domain.AgentProactiveRunStatusPushed {
+					s.resetProactiveRetryAttempt(rule.ID)
+				}
+				shouldAdvance := triggerKind != "manual" || rule.NextRunAt == nil || !rule.NextRunAt.After(doneAt)
+				if shouldAdvance {
+					if nextAt, nextErr := NextProactiveRunTime(rule.ScheduleCron, rule.Timezone, doneAt); nextErr == nil {
+						rule.NextRunAt = &nextAt
+					}
+				}
+			}
+		}
+
 		run.Status = status
 		run.SlackChannel = slackChannel
 		run.SlackTS = slackTS
@@ -424,18 +462,11 @@ func (s *AgentProactiveService) executeRule(
 		} else if errMsg != "" {
 			rule.LastSummary = safeSummary(errMsg, 300)
 		}
-		if rule.TriggerKind == domain.AgentProactiveTriggerSchedule && rule.Enabled {
-			if status != domain.AgentProactiveRunStatusDeferredQuietHours {
-				shouldAdvance := triggerKind != "manual" || rule.NextRunAt == nil || !rule.NextRunAt.After(doneAt)
-				if shouldAdvance {
-					if nextAt, nextErr := NextProactiveRunTime(rule.ScheduleCron, rule.Timezone, doneAt); nextErr == nil {
-						rule.NextRunAt = &nextAt
-					}
-				}
-			}
-		}
 		rule.UpdatedAt = doneAt
 		_, _ = s.store.UpdateAgentProactiveRule(ctx, rule)
+		if shouldAlert {
+			s.sendProactiveFailureAlert(ctx, rule, run.ID, errMsg)
+		}
 		return run
 	}
 
@@ -547,6 +578,65 @@ func (s *AgentProactiveService) executeRule(
 		lastTS = sendRes.TS
 	}
 	return finishRun(domain.AgentProactiveRunStatusPushed, channelID, lastTS, turnRes.Reply, "", turnRes.TurnID, true)
+}
+
+func (s *AgentProactiveService) markProactiveRetryAttempt(ruleID int64, prevStatus string, prevRunAt *time.Time, now time.Time) bool {
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	if s.retryCounts == nil {
+		s.retryCounts = map[int64]int{}
+	}
+	inMemRetried := s.retryCounts[ruleID] > 0
+	crossRestartRetried := prevStatus == domain.AgentProactiveRunStatusFailed && prevRunAt != nil && now.Sub(*prevRunAt) <= 10*time.Minute
+	if inMemRetried || crossRestartRetried {
+		s.retryCounts[ruleID] = 0
+		return true
+	}
+	s.retryCounts[ruleID] = 1
+	return false
+}
+
+func (s *AgentProactiveService) resetProactiveRetryAttempt(ruleID int64) {
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	delete(s.retryCounts, ruleID)
+}
+
+func (s *AgentProactiveService) sendProactiveFailureAlert(ctx context.Context, rule domain.AgentProactiveRule, runID int64, errMsg string) {
+	reason := safeSummary(strings.TrimSpace(errMsg), 220)
+	if reason == "" {
+		reason = "未知错误"
+	}
+	alertText := fmt.Sprintf("「%s」定时任务连续执行失败（已自动重试），暂未能生成本次推送。\n原因：%s", rule.Name, reason)
+	targetChannel := strings.TrimSpace(rule.TargetChannel)
+	if strings.EqualFold(targetChannel, domain.AgentProviderWeChatILink) {
+		if s.wechatSender != nil {
+			_, _, weErr := s.wechatSender.SendProactive(ctx, rule.UserID, "", fmt.Sprintf("proactive-alert:%d:%d", rule.ID, runID), alertText)
+			if weErr == nil || !shouldFallbackWeChatToSlack(weErr) {
+				return
+			}
+		}
+		targetChannel = ""
+	}
+	if s.slackSender == nil {
+		return
+	}
+	channelID := targetChannel
+	if channelID == "" {
+		channelID = s.slackDefaultChannel
+	}
+	if channelID == "" && s.slackChannelResolver != nil {
+		if resolved, resolveErr := s.slackChannelResolver(ctx, rule.UserID); resolveErr == nil {
+			channelID = strings.TrimSpace(resolved)
+		}
+	}
+	if channelID == "" {
+		return
+	}
+	_, _ = s.slackSender.PostMessage(ctx, notifier.SlackMessage{
+		Channel: channelID,
+		Text:    alertText,
+	})
 }
 
 func (s *AgentProactiveService) HandleToolCall(ctx context.Context, userID int64, rawArgs string) (string, map[string]any, error) {

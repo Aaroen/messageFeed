@@ -62,6 +62,7 @@ type AgentPiClient struct {
 	wakeCmd         string
 	timeout         time.Duration
 	httpClient      *http.Client
+	compactClient   *http.Client
 	wakeMu          sync.Mutex
 }
 
@@ -76,6 +77,7 @@ func NewAgentPiClient(options AgentPiClientOptions) *AgentPiClient {
 		timeout = 180 * time.Second
 	}
 	httpClient := options.HTTPClient
+	compactClient := options.HTTPClient
 	if httpClient == nil {
 		httpClient = &http.Client{
 			Transport: &http.Transport{
@@ -83,6 +85,15 @@ func NewAgentPiClient(options AgentPiClientOptions) *AgentPiClient {
 					Timeout: 3 * time.Second,
 				}).DialContext,
 				ResponseHeaderTimeout: 30 * time.Second,
+			},
+		}
+		// 后台会话压缩耗时可能超过 30s，响应头超时放开，由 ctx 超时统一控制。
+		compactClient = &http.Client{
+			Transport: &http.Transport{
+				DialContext: (&net.Dialer{
+					Timeout: 3 * time.Second,
+				}).DialContext,
+				ResponseHeaderTimeout: 0,
 			},
 		}
 	}
@@ -93,6 +104,7 @@ func NewAgentPiClient(options AgentPiClientOptions) *AgentPiClient {
 		wakeCmd:         strings.TrimSpace(options.WakeCmd),
 		timeout:         timeout,
 		httpClient:      httpClient,
+		compactClient:   compactClient,
 	}
 }
 
@@ -242,6 +254,8 @@ func (c *AgentPiClient) StreamTurn(ctx context.Context, req AgentPiTurnRequest, 
 			return AgentPiStreamResult{}, fmt.Errorf("invalid pi stream frame: %w", decodeErr)
 		}
 		switch ev.Type {
+		case "turn_started", "heartbeat", "compaction_start":
+			// 侧车响应头刷出与长耗时阶段保活帧，不计入 streamedAny，避免掩盖空流错误。
 		case "text_delta":
 			streamedAny = true
 			textBuf.WriteString(ev.Delta)
@@ -307,6 +321,72 @@ func (c *AgentPiClient) postTurnRequest(ctx context.Context, payload []byte) (*h
 		req.Header.Set("X-Internal-Agent-Token", c.internalToken)
 	}
 	return c.httpClient.Do(req)
+}
+
+type AgentPiCompactRequest struct {
+	SessionKey         string           `json:"session_key"`
+	LLM                AgentPiLLMConfig `json:"llm"`
+	MinTokens          int              `json:"min_tokens,omitempty"`
+	MinFileBytes       int64            `json:"min_file_bytes,omitempty"`
+	MinIdleMs          int64            `json:"min_idle_ms,omitempty"`
+	Force              bool             `json:"force,omitempty"`
+	CustomInstructions string           `json:"custom_instructions,omitempty"`
+}
+
+type AgentPiCompactResult struct {
+	Status          string `json:"status"`
+	Reason          string `json:"reason,omitempty"`
+	SessionFile     string `json:"session_file,omitempty"`
+	FileBytesBefore int64  `json:"file_bytes_before"`
+	FileBytesAfter  int64  `json:"file_bytes_after"`
+	IdleMs          int64  `json:"idle_ms"`
+	TokensBefore    int    `json:"tokens_before"`
+	TokensAfter     int    `json:"tokens_after"`
+	SummaryPreview  string `json:"summary_preview,omitempty"`
+}
+
+func (c *AgentPiClient) CompactSession(ctx context.Context, req AgentPiCompactRequest) (AgentPiCompactResult, error) {
+	if c == nil {
+		return AgentPiCompactResult{}, fmt.Errorf("%w: client is nil", errPiEngineFallback)
+	}
+	if c.wakeCmd != "" {
+		if err := c.ensureAwake(ctx); err != nil {
+			return AgentPiCompactResult{}, fmt.Errorf("%w: wake failed: %v", errPiEngineFallback, err)
+		}
+	}
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return AgentPiCompactResult{}, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/sessions/compact", bytes.NewReader(payload))
+	if err != nil {
+		return AgentPiCompactResult{}, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if c.internalToken != "" {
+		httpReq.Header.Set("X-Internal-Agent-Token", c.internalToken)
+	}
+	client := c.compactClient
+	if client == nil {
+		client = c.httpClient
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return AgentPiCompactResult{}, fmt.Errorf("%w: %v", errPiEngineFallback, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return AgentPiCompactResult{}, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return AgentPiCompactResult{}, fmt.Errorf("pi session compact failed: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var result AgentPiCompactResult
+	if err := json.Unmarshal(body, &result); err != nil {
+		return AgentPiCompactResult{}, fmt.Errorf("pi session compact decode failed: %w", err)
+	}
+	return result, nil
 }
 
 func (c *AgentPiClient) DescribeMCP(ctx context.Context) (McpConfigSummary, error) {

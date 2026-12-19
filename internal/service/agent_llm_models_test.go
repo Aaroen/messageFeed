@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"messagefeed/internal/domain"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestAgentModelSelectionRoundTrip(test *testing.T) {
@@ -42,5 +46,53 @@ func TestGuestChatRejectsUntrustedRoles(test *testing.T) {
 		if _, err := service.GuestChat(context.Background(), "127.0.0.1", AgentGuestChatInput{ConfigID: 1, Model: "group/deepseek-flash", Messages: messages}, nil); !errors.Is(err, domain.ErrInvalidInput) {
 			test.Fatal("不可信游客消息没有被拒绝")
 		}
+	}
+}
+
+func TestModelContextWindowStaleWhileRevalidate(t *testing.T) {
+	var failMode atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failMode.Load() {
+			http.Error(w, "upstream busy", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"group/deepseek-flash","context_length":512000}]}`))
+	}))
+	defer srv.Close()
+
+	codec := newAgentLLMConfigCodec("test-secret-for-catalog")
+	ciphertext, err := codec.Seal("sk-test-key")
+	if err != nil {
+		t.Fatalf("seal api key: %v", err)
+	}
+	svc := &AgentLLMConfigService{
+		codec:           codec,
+		allowPrivateURL: true,
+	}
+	cfg := domain.AgentLLMProviderConfig{
+		ID:               1,
+		Provider:         "magpie",
+		BaseURL:          srv.URL,
+		Model:            "group/deepseek-flash",
+		APIKeyCiphertext: ciphertext,
+	}
+
+	if got := svc.modelContextWindow(context.Background(), cfg); got != 512000 {
+		t.Fatalf("expected initial context window 512000, got %d", got)
+	}
+
+	// Simulate cache expiration + upstream failure; stale 512000 must still be returned.
+	cached, _ := svc.catalog.entries.Load(cfg.ID)
+	entry := cached.(agentModelCatalogEntry)
+	entry.expires = time.Now().Add(-time.Minute)
+	svc.catalog.entries.Store(cfg.ID, entry)
+	failMode.Store(true)
+
+	if got := svc.modelContextWindow(context.Background(), cfg); got != 512000 {
+		t.Fatalf("expected stale context window 512000 on upstream error, got %d", got)
+	}
+	if _, err := svc.fetchModelCatalog(context.Background(), cfg, true); err == nil {
+		t.Fatal("expected refresh=true fetchModelCatalog to return upstream error")
 	}
 }

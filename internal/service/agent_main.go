@@ -93,8 +93,11 @@ type AgentConversationService struct {
 	sessionLocks           map[int64]*sync.Mutex
 	activeProcessMu        sync.Mutex
 	activeByTurnID         map[int64]*agentActiveProcess
-	activeByPlanID         map[int64]*agentActiveProcess
-	derivedParentByTurnID  map[int64]domain.AgentPlan
+	activeByPlanID           map[int64]*agentActiveProcess
+	derivedParentByTurnID    map[int64]domain.AgentPlan
+	maintenanceMu            sync.Mutex
+	lastDailyMaintenanceDate string
+	lastMemoryConsolidate    map[int64]time.Time
 }
 
 type AgentConversationServiceOption func(*AgentConversationService)

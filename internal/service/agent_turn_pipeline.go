@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"messagefeed/internal/agent"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/observability"
@@ -82,15 +83,30 @@ func (s *AgentConversationService) processTurn(
 		return s.failTurnWithFeedback(ctx, account, inbound, session, turn, input, domain.AgentPlan{}, err)
 	}
 	processRunID = controllerRun.ID
-	if s.piClient != nil && strings.EqualFold(strings.TrimSpace(s.agentEngine), "pi") {
-		result, piErr := s.processPiEngineTurn(ctx, account, inbound, session, turn, controllerRun, activeProcess, input, span)
-		if piErr == nil || !errors.Is(piErr, errPiEngineFallback) {
-			opErr = piErr
-			if piErr == nil && result.Turn.Status == domain.AgentTurnStatusSucceeded {
-				processStatus = domain.AgentTraceEventSucceeded
+	if strings.EqualFold(strings.TrimSpace(s.agentEngine), "pi") {
+		if s.piClient == nil {
+			opErr = domain.NewAppError(domain.ErrorKindUnavailable, "agent_pi_unavailable", "pi engine client is not configured", "service.agent.process_turn", true, nil)
+			slog.Error("pi engine client is nil, refusing silent fallback to direct_react", "turn_id", turn.ID, "session_id", session.ID, "provider", input.Provider)
+			if s.runManager != nil && controllerRun.ID > 0 {
+				_, _ = s.runManager.FailRun(context.WithoutCancel(ctx), controllerRun, opErr)
 			}
-			return result, piErr
+			return s.failTurnWithFeedback(ctx, account, inbound, session, turn, input, domain.AgentPlan{}, opErr)
 		}
+		result, piErr := s.processPiEngineTurn(ctx, account, inbound, session, turn, controllerRun, activeProcess, input, span)
+		if piErr != nil {
+			opErr = piErr
+			if errors.Is(piErr, errPiEngineFallback) {
+				slog.Warn("pi engine unavailable, refusing silent fallback to direct_react", "turn_id", turn.ID, "session_id", session.ID, "provider", input.Provider, "error", piErr)
+				if s.runManager != nil && controllerRun.ID > 0 {
+					_, _ = s.runManager.FailRun(context.WithoutCancel(ctx), controllerRun, piErr)
+				}
+			}
+			return s.failTurnWithFeedback(ctx, account, inbound, session, turn, input, domain.AgentPlan{}, piErr)
+		}
+		if result.Turn.Status == domain.AgentTurnStatusSucceeded {
+			processStatus = domain.AgentTraceEventSucceeded
+		}
+		return result, nil
 	}
 	if s.directReAct {
 		result, directErr := s.processDirectReActTurn(ctx, account, inbound, session, turn, controllerRun, activeProcess, input, span)

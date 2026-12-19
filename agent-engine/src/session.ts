@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   createAgentSession,
@@ -75,7 +75,7 @@ export interface PiTurnImageInput {
 }
 
 export interface PiStreamFrame {
-  type: "thinking_delta" | "text_delta" | "tool_start" | "tool_end" | "usage_step" | "done" | "error";
+  type: "turn_started" | "heartbeat" | "compaction_start" | "thinking_delta" | "text_delta" | "tool_start" | "tool_end" | "usage_step" | "done" | "error";
   delta?: string;
   tool_name?: string;
   tool_call_id?: string;
@@ -92,6 +92,74 @@ export interface PiStreamFrame {
   usage_summary?: PiUsageSummary;
   error?: string;
   recoverable?: boolean;
+}
+
+export interface PiCompactRequest {
+  session_key: string;
+  llm: PiTurnLLMConfig;
+  min_tokens?: number;
+  min_file_bytes?: number;
+  min_idle_ms?: number;
+  force?: boolean;
+  custom_instructions?: string;
+}
+
+export interface PiCompactResult {
+  status: "compacted" | "skipped";
+  reason?: string;
+  session_file?: string;
+  file_bytes_before: number;
+  file_bytes_after: number;
+  idle_ms: number;
+  tokens_before: number;
+  tokens_after: number;
+  summary_preview?: string;
+}
+
+const DEFAULT_COMPACT_INSTRUCTIONS =
+  "请用精炼的中文结构化摘要总结历史对话，务必完整保留：1）用户的长期偏好、语言风格与推送渠道约定；2）当前活跃的定时/主动规则与未完成任务；3）最近一次重要结论与关键事实。丢弃已过期的旧新闻明细、工具中间日志及历史截图冗余描述。";
+
+function findLatestSessionFile(sessionDir: string): string | null {
+  if (!existsSync(sessionDir)) return null;
+  let latestPath: string | null = null;
+  let latestMtime = -1;
+  for (const name of readdirSync(sessionDir)) {
+    if (!name.endsWith(".jsonl")) continue;
+    const full = join(sessionDir, name);
+    try {
+      const st = statSync(full);
+      if (st.isFile() && st.mtimeMs >= latestMtime) {
+        latestMtime = st.mtimeMs;
+        latestPath = full;
+      }
+    } catch {
+      // ignore vanished file
+    }
+  }
+  return latestPath;
+}
+
+function estimateSessionTokens(entries: readonly unknown[], fileBytes: number): number {
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i] as { type?: string; message?: { role?: string; usage?: Record<string, unknown> } } | undefined;
+    if (!entry) continue;
+    if (entry.type === "compaction") {
+      break;
+    }
+    if (entry.type === "message" && entry.message?.role === "assistant") {
+      const usage = entry.message.usage ?? {};
+      const total =
+        extractNumber(usage, "totalTokens", "total_tokens") ||
+        extractNumber(usage, "input", "input_tokens", "prompt_tokens") +
+          extractNumber(usage, "output", "output_tokens", "completion_tokens") +
+          extractNumber(usage, "cacheRead", "cache_read", "cached_tokens") +
+          extractNumber(usage, "cacheWrite", "cache_write");
+      if (total > 0) {
+        return Math.round(total);
+      }
+    }
+  }
+  return Math.round(fileBytes / 4);
 }
 
 export interface PiSessionRuntimeOptions {
@@ -477,6 +545,8 @@ export async function runPiTurn(
           is_error: Boolean(event.isError),
           duration_ms: typeof event.durationMs === "number" ? Math.round(event.durationMs) : undefined,
         });
+      } else if (event.type === "compaction_start") {
+        void emit({ type: "compaction_start" });
       } else if (event.type === "compaction_end") {
         const ce = event as { result?: { tokensBefore?: number }; tokensBefore?: number };
         const before = ce.result?.tokensBefore ?? ce.tokensBefore ?? 0;
@@ -624,6 +694,203 @@ export async function runPiTurn(
     } finally {
       abortSignal?.removeEventListener("abort", onAbort);
       unsubscribe();
+      session.dispose();
+    }
+  });
+}
+
+export async function compactPiSession(
+  req: PiCompactRequest,
+  runtimeOpts: PiSessionRuntimeOptions,
+  abortSignal?: AbortSignal,
+): Promise<PiCompactResult> {
+  const safeKey = sanitizeSessionKey(req.session_key);
+  if (!req.force && sessionLocks.has(safeKey)) {
+    return {
+      status: "skipped",
+      reason: "session_busy",
+      file_bytes_before: 0,
+      file_bytes_after: 0,
+      idle_ms: 0,
+      tokens_before: 0,
+      tokens_after: 0,
+    };
+  }
+
+  return withSessionLock(safeKey, async () => {
+    const sessionDir = join(runtimeOpts.sessionsDir, safeKey);
+    const sessionFile = findLatestSessionFile(sessionDir);
+    if (!sessionFile) {
+      return {
+        status: "skipped",
+        reason: "no_session",
+        file_bytes_before: 0,
+        file_bytes_after: 0,
+        idle_ms: 0,
+        tokens_before: 0,
+        tokens_after: 0,
+      };
+    }
+
+    const statBefore = statSync(sessionFile);
+    const fileBytesBefore = statBefore.size;
+    const idleMs = Math.max(0, Math.round(Date.now() - statBefore.mtimeMs));
+
+    if (!req.force && req.min_idle_ms && req.min_idle_ms > 0 && idleMs < req.min_idle_ms) {
+      return {
+        status: "skipped",
+        reason: "session_active",
+        session_file: sessionFile,
+        file_bytes_before: fileBytesBefore,
+        file_bytes_after: fileBytesBefore,
+        idle_ms: idleMs,
+        tokens_before: 0,
+        tokens_after: 0,
+      };
+    }
+
+    const sessionManager = SessionManager.continueRecent(sessionDir, sessionDir);
+    const entries = typeof sessionManager.getEntries === "function" ? sessionManager.getEntries() : [];
+    const tokensBefore = estimateSessionTokens(entries, fileBytesBefore);
+
+    if (!req.force) {
+      const minTokens = req.min_tokens ?? 80_000;
+      const minFileBytes = req.min_file_bytes ?? 0;
+      const belowTokens = minTokens <= 0 || tokensBefore < minTokens;
+      const belowBytes = minFileBytes <= 0 || fileBytesBefore < minFileBytes;
+      if (belowTokens && belowBytes) {
+        return {
+          status: "skipped",
+          reason: "below_threshold",
+          session_file: sessionFile,
+          file_bytes_before: fileBytesBefore,
+          file_bytes_after: fileBytesBefore,
+          idle_ms: idleMs,
+          tokens_before: tokensBefore,
+          tokens_after: tokensBefore,
+        };
+      }
+    }
+
+    mkdirSync(runtimeOpts.agentDir, { recursive: true });
+    const providerSlug = "mf-" + (req.llm.provider || "openai").toLowerCase().replace(/[^a-z0-9_-]/g, "_");
+    const baseUrl = (req.llm.base_url || "").trim().replace(/\/+$/, "") || "https://api.openai.com/v1";
+    const configuredContextWindow = req.llm.context_window && req.llm.context_window > 0 ? req.llm.context_window : 128000;
+
+    const modelRuntime = await ModelRuntime.create({
+      authPath: join(runtimeOpts.agentDir, "auth.json"),
+      modelsPath: null,
+      allowModelNetwork: false,
+      refreshOnCreate: false,
+    });
+    modelRuntime.registerProvider(providerSlug, {
+      name: req.llm.provider || "messagefeed",
+      baseUrl,
+      apiKey: req.llm.api_key,
+      api: "openai-completions",
+      authHeader: true,
+      headers: {
+        "User-Agent": DEFAULT_PI_USER_AGENT,
+      },
+      models: [
+        {
+          id: req.llm.model,
+          name: req.llm.model,
+          api: "openai-completions",
+          reasoning: false,
+          input: ["text", "image"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: configuredContextWindow,
+          maxTokens: req.llm.max_tokens && req.llm.max_tokens > 0 ? req.llm.max_tokens : 8192,
+        },
+      ],
+    });
+    await modelRuntime.setRuntimeApiKey(providerSlug, req.llm.api_key);
+    const model = modelRuntime.getModel(providerSlug, req.llm.model);
+    if (!model) {
+      throw new Error(`failed to resolve model ${providerSlug}/${req.llm.model}`);
+    }
+
+    const settingsManager = SettingsManager.inMemory();
+    const resourceLoader = new DefaultResourceLoader({
+      cwd: sessionDir,
+      agentDir: runtimeOpts.agentDir,
+      settingsManager,
+      noExtensions: true,
+      disabledBuiltinExtensions: ["mcp"],
+      noSkills: true,
+      noPromptTemplates: true,
+      noThemes: true,
+      noContextFiles: true,
+    });
+    await resourceLoader.reload();
+
+    const { session } = await createAgentSession({
+      cwd: sessionDir,
+      agentDir: runtimeOpts.agentDir,
+      modelRuntime,
+      model,
+      thinkingLevel: "off",
+      noTools: "all",
+      customTools: [],
+      resourceLoader,
+      sessionManager,
+      settingsManager,
+    });
+
+    const onAbort = () => {
+      session.abortCompaction?.();
+    };
+    abortSignal?.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      const instructions = (req.custom_instructions || "").trim() || DEFAULT_COMPACT_INSTRUCTIONS;
+      let compactRes: { summary?: string; tokensBefore?: number } | undefined;
+      try {
+        compactRes = (await session.compact(instructions)) as { summary?: string; tokensBefore?: number } | undefined;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/nothing to compact|already compacted|not enough|too short/i.test(msg)) {
+          return {
+            status: "skipped",
+            reason: "nothing_to_compact",
+            session_file: sessionFile,
+            file_bytes_before: fileBytesBefore,
+            file_bytes_after: fileBytesBefore,
+            idle_ms: idleMs,
+            tokens_before: tokensBefore,
+            tokens_after: tokensBefore,
+          };
+        }
+        throw err;
+      }
+      const tokensAfter = session.getContextUsage?.()?.tokens ?? 0;
+      const fileBytesAfter = existsSync(sessionFile) ? statSync(sessionFile).size : fileBytesBefore;
+      const summary = typeof compactRes?.summary === "string" ? compactRes.summary.trim() : "";
+      if (!summary && tokensAfter === tokensBefore) {
+        return {
+          status: "skipped",
+          reason: "nothing_to_compact",
+          session_file: sessionFile,
+          file_bytes_before: fileBytesBefore,
+          file_bytes_after: fileBytesAfter,
+          idle_ms: idleMs,
+          tokens_before: compactRes?.tokensBefore || tokensBefore,
+          tokens_after: tokensAfter,
+        };
+      }
+      return {
+        status: "compacted",
+        session_file: sessionFile,
+        file_bytes_before: fileBytesBefore,
+        file_bytes_after: fileBytesAfter,
+        idle_ms: idleMs,
+        tokens_before: compactRes?.tokensBefore || tokensBefore,
+        tokens_after: tokensAfter,
+        summary_preview: summary.slice(0, 240),
+      };
+    } finally {
+      abortSignal?.removeEventListener("abort", onAbort);
       session.dispose();
     }
   });

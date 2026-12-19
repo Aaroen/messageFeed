@@ -260,8 +260,8 @@ describe("agent-engine HTTP server", () => {
       expect(streamRes.status).toBe(200);
       const text = await streamRes.text();
       const lines = text.trim().split("\n").map((line) => JSON.parse(line));
-      expect(lines.map((l) => l.type)).toEqual(["thinking_delta", "text_delta", "done"]);
-      expect(lines[2].reply).toBe("你好，primary:user:1");
+      expect(lines.map((l) => l.type)).toEqual(["turn_started", "thinking_delta", "text_delta", "done"]);
+      expect(lines[3].reply).toBe("你好，primary:user:1");
     } finally {
       instance.stop();
       rmSync(tmp, { recursive: true, force: true });
@@ -418,5 +418,144 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
       "market_fundamentals",
       "market_macro",
     ]);
+  });
+
+  test("POST /v1/turns flushes response headers immediately before slow turn emits frames", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "mf-pi-flush-test-"));
+    const instance = createAgentPiServer({
+      port: 0,
+      internalToken: "tok-flush",
+      sessionsDir: tmp,
+      agentDir: join(tmp, ".state"),
+      skillsDirs: [resolve(dirname(import.meta.dir), "skills")],
+      extensionsDirs: [resolve(dirname(import.meta.dir), "extensions")],
+      extensionsEnabled: false,
+      mcpEnabled: false,
+      defaultToolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
+      idleExitMs: 0,
+      onTurn: async (_req, emit) => {
+        await Bun.sleep(450);
+        await emit({ type: "text_delta", delta: "delayed-ok" });
+        await emit({ type: "done", reply: "delayed-ok" });
+      },
+    });
+    try {
+      const baseUrl = `http://127.0.0.1:${instance.server.port}`;
+      const t0 = Date.now();
+      const res = await fetch(`${baseUrl}/v1/turns`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Internal-Agent-Token": "tok-flush",
+        },
+        body: JSON.stringify({
+          session_key: "primary:user:1",
+          session_id: 1,
+          turn_id: 1,
+          user_id: 1,
+          controller_run_id: 1,
+          channel: "web",
+          message: "hi",
+          enabled_tools: [],
+          llm: { provider: "openai", base_url: "https://example.invalid/v1", api_key: "k", model: "m" },
+        }),
+      });
+      const headerMs = Date.now() - t0;
+      expect(res.status).toBe(200);
+      expect(headerMs).toBeLessThan(200);
+      const frames = (await res.text()).trim().split("\n").map((l) => JSON.parse(l) as { type: string; reply?: string });
+      expect(frames.map((f) => f.type)).toEqual(["turn_started", "text_delta", "done"]);
+      expect(frames[2]?.reply).toBe("delayed-ok");
+    } finally {
+      instance.stop();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("POST /v1/sessions/compact enforces auth, validates payload, and invokes onCompact", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "mf-pi-compact-test-"));
+    let seenKey = "";
+    const instance = createAgentPiServer({
+      port: 0,
+      internalToken: "tok-compact",
+      sessionsDir: tmp,
+      agentDir: join(tmp, ".state"),
+      skillsDirs: [resolve(dirname(import.meta.dir), "skills")],
+      extensionsDirs: [resolve(dirname(import.meta.dir), "extensions")],
+      extensionsEnabled: false,
+      mcpEnabled: false,
+      defaultToolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
+      idleExitMs: 0,
+      onCompact: async (req) => {
+        seenKey = req.session_key;
+        if (req.force) {
+          return {
+            status: "compacted",
+            session_file: join(tmp, "s.jsonl"),
+            file_bytes_before: 4_000_000,
+            file_bytes_after: 500_000,
+            idle_ms: 1_200_000,
+            tokens_before: 222_000,
+            tokens_after: 28_000,
+            summary_preview: "摘要预览",
+          };
+        }
+        return {
+          status: "skipped",
+          reason: "below_threshold",
+          file_bytes_before: 50_000,
+          file_bytes_after: 50_000,
+          idle_ms: 1_200_000,
+          tokens_before: 12_000,
+          tokens_after: 12_000,
+        };
+      },
+    });
+    try {
+      const baseUrl = `http://127.0.0.1:${instance.server.port}`;
+
+      const unauth = await fetch(`${baseUrl}/v1/sessions/compact`, { method: "POST" });
+      expect(unauth.status).toBe(401);
+
+      const badReq = await fetch(`${baseUrl}/v1/sessions/compact`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Internal-Agent-Token": "tok-compact" },
+        body: JSON.stringify({ session_key: "" }),
+      });
+      expect(badReq.status).toBe(400);
+
+      const okRes = await fetch(`${baseUrl}/v1/sessions/compact`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Internal-Agent-Token": "tok-compact" },
+        body: JSON.stringify({
+          session_key: "primary:user:1",
+          force: true,
+          llm: { provider: "magpie", base_url: "https://example.invalid/v1", api_key: "k", model: "m" },
+        }),
+      });
+      expect(okRes.status).toBe(200);
+      expect(seenKey).toBe("primary:user:1");
+      const okJson = (await okRes.json()) as { status: string; tokens_before: number; tokens_after: number };
+      expect(okJson.status).toBe("compacted");
+      expect(okJson.tokens_before).toBe(222_000);
+      expect(okJson.tokens_after).toBe(28_000);
+
+      const skipRes = await fetch(`${baseUrl}/v1/sessions/compact`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Internal-Agent-Token": "tok-compact" },
+        body: JSON.stringify({
+          session_key: "primary:user:1",
+          force: false,
+          llm: { provider: "magpie", base_url: "https://example.invalid/v1", api_key: "k", model: "m" },
+        }),
+      });
+      expect(skipRes.status).toBe(200);
+      const skipJson = (await skipRes.json()) as { status: string; reason: string };
+      expect(skipJson.status).toBe("skipped");
+      expect(skipJson.reason).toBe("below_threshold");
+    } finally {
+      instance.stop();
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

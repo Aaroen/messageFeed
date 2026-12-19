@@ -4,7 +4,14 @@ import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-codin
 import { loadMcpConfigSummary } from "./mcp.ts";
 import { applyMcpChange, describeMcpConfig, resolveMcpConfigPath, type McpApplyInput } from "./mcp_admin.ts";
 import { discoverAgentResources } from "./resources.ts";
-import { runPiTurn, type PiStreamFrame, type PiTurnRequest } from "./session.ts";
+import {
+  compactPiSession,
+  runPiTurn,
+  type PiCompactRequest,
+  type PiCompactResult,
+  type PiStreamFrame,
+  type PiTurnRequest,
+} from "./session.ts";
 
 export interface AgentPiServerOptions {
   host?: string;
@@ -24,6 +31,7 @@ export interface AgentPiServerOptions {
     emit: (frame: PiStreamFrame) => void | Promise<void>,
     abortSignal?: AbortSignal,
   ) => Promise<void>;
+  onCompact?: (req: PiCompactRequest, abortSignal?: AbortSignal) => Promise<PiCompactResult>;
   onIdleExit?: () => void;
 }
 
@@ -137,6 +145,26 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
         signal,
       ));
 
+  const compactHandler =
+    options.onCompact ??
+    ((req, signal) =>
+      compactPiSession(
+        req,
+        {
+          sessionsDir: options.sessionsDir,
+          agentDir: options.agentDir,
+          skillsDirs,
+          extensionsDirs,
+          extensionsEnabled,
+          mcpConfigPath,
+          mcpEnabled,
+          skillsWriteDir,
+          defaultToolExecuteUrl: options.defaultToolExecuteUrl,
+          defaultInternalToken: options.internalToken,
+        },
+        signal,
+      ));
+
   const server = Bun.serve({
     hostname: host,
     port,
@@ -216,6 +244,35 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
         });
       }
 
+      if (req.method === "POST" && url.pathname === "/v1/sessions/compact") {
+        if (!tokenMatches(req.headers.get("X-Internal-Agent-Token"), options.internalToken)) {
+          return Response.json({ error: "unauthorized" }, { status: 401 });
+        }
+
+        let compactReq: PiCompactRequest;
+        try {
+          compactReq = (await req.json()) as PiCompactRequest;
+        } catch {
+          return Response.json({ error: "invalid json payload" }, { status: 400 });
+        }
+        if (!compactReq?.session_key?.trim() || !compactReq?.llm?.model || !compactReq?.llm?.api_key) {
+          return Response.json({ error: "missing session_key or llm configuration" }, { status: 400 });
+        }
+
+        scheduleIdleExit();
+        activeTurns++;
+        try {
+          const result = await compactHandler(compactReq, req.signal);
+          return Response.json(result);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          return Response.json({ error: message }, { status: 500 });
+        } finally {
+          activeTurns = Math.max(0, activeTurns - 1);
+          scheduleIdleExit();
+        }
+      }
+
       if (req.method === "POST" && url.pathname === "/v1/turns") {
         if (!tokenMatches(req.headers.get("X-Internal-Agent-Token"), options.internalToken)) {
           return Response.json({ error: "unauthorized" }, { status: 401 });
@@ -250,12 +307,21 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
                 // client disconnected
               }
             };
+            // 立即刷出首帧，确保 Bun 立刻发送 HTTP 200 响应头，避免 Go ResponseHeaderTimeout 误杀慢启动/压缩。
+            writeFrame({ type: "turn_started" });
+            const heartbeat = setInterval(() => {
+              writeFrame({ type: "heartbeat" });
+            }, 15_000);
+            if (typeof heartbeat.unref === "function") {
+              heartbeat.unref();
+            }
             try {
               await turnHandler(turnReq, writeFrame, req.signal);
             } catch (err) {
               const message = err instanceof Error ? err.message : String(err);
               writeFrame({ type: "error", error: message, recoverable: true });
             } finally {
+              clearInterval(heartbeat);
               activeTurns = Math.max(0, activeTurns - 1);
               scheduleIdleExit();
               try {

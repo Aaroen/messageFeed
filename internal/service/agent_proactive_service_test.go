@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -518,5 +519,83 @@ func TestProactiveNotificationTrackingAndChannelInheritance(test *testing.T) {
 	svc.clearProactiveTurnState(8)
 	if got := svc.proactiveChannelFor(8); got != "" {
 		test.Fatalf("轮次结束后应清理继承频道，实际 %q", got)
+	}
+}
+
+func TestAgentProactiveFailureRetryAndAlert(t *testing.T) {
+	shanghai, _ := time.LoadLocation("Asia/Shanghai")
+	t0 := time.Date(2026, 12, 19, 9, 0, 0, 0, shanghai).UTC()
+	now := t0
+	dueAt := t0.Add(-time.Second)
+
+	store := newFakeProactiveStore(domain.AgentNotificationPreference{UserID: 1, QuietHoursEnabled: false})
+	rule, _ := store.CreateAgentProactiveRule(context.Background(), domain.AgentProactiveRule{
+		UserID:        1,
+		Name:          "每日早报",
+		RuleType:      domain.AgentProactiveRuleTypeDailyDigest,
+		TriggerKind:   domain.AgentProactiveTriggerSchedule,
+		SkillName:     "daily-digest",
+		ScheduleCron:  "0 9 * * *",
+		Timezone:      "Asia/Shanghai",
+		TargetChannel: domain.AgentProviderWeChatILink,
+		Enabled:       true,
+		NextRunAt:     &dueAt,
+	})
+	runner := &fakeProactiveTurnRunner{err: errors.New("pi timeout")}
+	wechat := &fakeWeChatILinkSender{}
+	svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+		Store:        store,
+		Conversation: runner,
+		WeChatSender: wechat,
+		Now:          func() time.Time { return now },
+	})
+
+	// 1st failure: schedule retry in +2m, no alert yet.
+	res1, err := svc.RunDueOnce(context.Background(), 10)
+	if err != nil || res1.FailedCount != 1 {
+		t.Fatalf("expected 1st failure, res=%+v err=%v", res1, err)
+	}
+	r1, _ := store.GetAgentProactiveRule(context.Background(), 1, rule.ID)
+	wantRetry := now.Add(2 * time.Minute)
+	if r1.NextRunAt == nil || !r1.NextRunAt.Equal(wantRetry) {
+		t.Fatalf("expected retry NextRunAt %v, got %v", wantRetry, r1.NextRunAt)
+	}
+	if len(wechat.proactive) != 0 {
+		t.Fatalf("expected no alert on first failure, got %+v", wechat.proactive)
+	}
+
+	// 2nd failure after 2m: advance to next cron day and send WeChat alert.
+	now = wantRetry
+	res2, err := svc.RunDueOnce(context.Background(), 10)
+	if err != nil || res2.FailedCount != 1 {
+		t.Fatalf("expected 2nd failure, res=%+v err=%v", res2, err)
+	}
+	r2, _ := store.GetAgentProactiveRule(context.Background(), 1, rule.ID)
+	wantNextDay := time.Date(2026, 12, 20, 9, 0, 0, 0, shanghai).UTC()
+	if r2.NextRunAt == nil || !r2.NextRunAt.Equal(wantNextDay) {
+		t.Fatalf("expected next day NextRunAt %v, got %v", wantNextDay, r2.NextRunAt)
+	}
+	if len(wechat.proactive) != 1 || !containsText(wechat.proactive[0].Text, "每日早报") {
+		t.Fatalf("expected failure alert on WeChat after retry exhaustion, got %+v", wechat.proactive)
+	}
+
+	// Recovery resets retry state: next failure retries in +2m again.
+	now = wantNextDay
+	runner.err = nil
+	runner.result = ProactivePrimaryTurnResult{TurnID: 100, Notified: true, NotifyChannel: domain.AgentProviderWeChatILink}
+	if _, err := svc.RunDueOnce(context.Background(), 10); err != nil {
+		t.Fatalf("recovery RunDueOnce error: %v", err)
+	}
+	now = now.Add(24 * time.Hour)
+	runner.err = errors.New("transient error")
+	if _, err := svc.RunDueOnce(context.Background(), 10); err != nil {
+		t.Fatalf("post-recovery failure RunDueOnce error: %v", err)
+	}
+	r3, _ := store.GetAgentProactiveRule(context.Background(), 1, rule.ID)
+	if r3.NextRunAt == nil || !r3.NextRunAt.Equal(now.Add(2*time.Minute)) {
+		t.Fatalf("expected retry reset after recovery, got %v", r3.NextRunAt)
+	}
+	if len(wechat.proactive) != 1 {
+		t.Fatalf("expected no second alert on fresh first failure, got %+v", wechat.proactive)
 	}
 }
