@@ -3,10 +3,77 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"messagefeed/internal/domain"
 )
+
+type blockingProactiveToolManager struct {
+	started chan struct{}
+}
+
+func (m *blockingProactiveToolManager) HandleToolCall(ctx context.Context, _ int64, _ string) (string, map[string]any, error) {
+	if m.started != nil {
+		close(m.started)
+	}
+	<-ctx.Done()
+	return "", nil, ctx.Err()
+}
+
+func TestExecuteInternalToolEnforcesTimeoutAndClosesExecutorRun(t *testing.T) {
+	prev := internalToolTimeoutOverride
+	internalToolTimeoutOverride = 80 * time.Millisecond
+	t.Cleanup(func() { internalToolTimeoutOverride = prev })
+
+	repository := newFakeAgentConversationRepository()
+	blocker := &blockingProactiveToolManager{started: make(chan struct{})}
+	svc := NewAgentConversationService(
+		repository,
+		WithAgentConversationProactiveService(blocker),
+	)
+
+	start := time.Now()
+	res, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
+		UserID:          1,
+		SessionID:       11,
+		TurnID:          303,
+		ControllerRunID: 33,
+		CallID:          "call_timeout_proactive",
+		Tool:            PiToolProactiveRules,
+		Arguments:       json.RawMessage(`{"action":"run_now","rule_id":9}`),
+	})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("expected structured timeout result without transport error, got %v", err)
+	}
+	if elapsed >= time.Second {
+		t.Fatalf("expected timeout in <1s, took %v", elapsed)
+	}
+	if res.OK {
+		t.Fatalf("expected ok=false on timeout, got %#v", res)
+	}
+	if res.Error != "tool_timeout" {
+		t.Fatalf("expected error=tool_timeout, got %q (content=%q)", res.Error, res.Content)
+	}
+	if !strings.Contains(res.Content, "执行超时") {
+		t.Fatalf("expected Chinese timeout message, got %q", res.Content)
+	}
+
+	var toolRun domain.AgentRun
+	for _, run := range repository.runs {
+		if run.TaskPacket["capability_key"] == "agent.proactive_rules" {
+			toolRun = run
+		}
+	}
+	if toolRun.ID == 0 {
+		t.Fatalf("expected executor run to be recorded: %#v", repository.runs)
+	}
+	if toolRun.Status != domain.AgentRunStatusFailed {
+		t.Fatalf("expected timed out executor run status=failed, got %q", toolRun.Status)
+	}
+}
 
 func TestExecuteInternalToolRecordsDirectPiToolRun(t *testing.T) {
 	repository := newFakeAgentConversationRepository()

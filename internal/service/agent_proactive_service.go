@@ -804,6 +804,23 @@ func (s *AgentProactiveService) HandleToolCall(ctx context.Context, userID int64
 		if args.RuleID < 1 {
 			return "", nil, fmt.Errorf("%w: rule_id is required for run_now", domain.ErrInvalidInput)
 		}
+		// 避免在活跃主会话 turn 内同步调用 RunRuleNow 导致与 Pi sessionLocks 发生自死锁。
+		if isInsideActiveAgentTurn(ctx) {
+			rule, err := s.store.GetAgentProactiveRule(ctx, userID, args.RuleID)
+			if err != nil {
+				return "", nil, err
+			}
+			go func(r domain.AgentProactiveRule) {
+				bgCtx, cancel := context.WithTimeout(context.Background(), 450*time.Second)
+				defer cancel()
+				_ = s.executeRule(bgCtx, r, "manual", nil, false)
+			}(rule)
+			return fmt.Sprintf("已将主动规则 #%d 「%s」排入后台立即执行（为避免阻塞当前对话，将在本轮回复完成后自动运行并推送）。", rule.ID, rule.Name), map[string]any{
+				"queued":    true,
+				"rule_id":   rule.ID,
+				"rule_name": rule.Name,
+			}, nil
+		}
 		run, err := s.RunRuleNow(ctx, auth, args.RuleID)
 		if err != nil {
 			return "", nil, err

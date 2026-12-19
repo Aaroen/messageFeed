@@ -6,10 +6,68 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"messagefeed/internal/agent"
 	"messagefeed/internal/domain"
 )
+
+type activeAgentTurnContextKey struct{}
+
+// internalToolTimeoutOverride 仅用于单元测试覆盖默认工具超时，生产环境保持为 0。
+var internalToolTimeoutOverride time.Duration
+
+func withActiveAgentTurn(ctx context.Context, turnID int64) context.Context {
+	if turnID <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, activeAgentTurnContextKey{}, turnID)
+}
+
+func isInsideActiveAgentTurn(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	turnID, ok := ctx.Value(activeAgentTurnContextKey{}).(int64)
+	return ok && turnID > 0
+}
+
+func resolveInternalToolTimeout(toolName string) time.Duration {
+	if internalToolTimeoutOverride > 0 {
+		return internalToolTimeoutOverride
+	}
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case PiToolSourceRefresh:
+		return 42 * time.Second
+	case PiToolWebSearch, PiToolWebExtract, PiToolMarketFundamentals:
+		return 32 * time.Second
+	default:
+		return 28 * time.Second
+	}
+}
+
+func normalizeToolTimeoutResult(
+	toolName string,
+	capabilityKey string,
+	timeout time.Duration,
+	res ExecuteInternalToolResult,
+	err error,
+	toolCtx context.Context,
+	parentCtx context.Context,
+) (ExecuteInternalToolResult, error) {
+	parentAlive := parentCtx == nil || parentCtx.Err() == nil
+	timedOut := parentAlive && (errors.Is(err, context.DeadlineExceeded) || (toolCtx != nil && errors.Is(toolCtx.Err(), context.DeadlineExceeded)))
+	if timedOut {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       toolName,
+			Capability: capabilityKey,
+			Content:    fmt.Sprintf("工具 %s 执行超时（超过 %s），已自动中止。", toolName, timeout.Round(time.Second)),
+			Error:      "tool_timeout",
+		}, nil
+	}
+	return res, err
+}
 
 const (
 	PiToolFeedRecent         = "feed_recent"
@@ -173,8 +231,19 @@ func (s *AgentConversationService) recordDirectPiToolRun(
 		return ExecuteInternalToolResult{}, runErr
 	}
 	result, toolErr := execute()
+	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer recordCancel()
 	if toolErr != nil {
-		return ExecuteInternalToolResult{}, executor.failExecutorRun(ctx, run, toolErr)
+		return ExecuteInternalToolResult{}, executor.failExecutorRun(recordCtx, run, toolErr)
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		timeoutErr := ctx.Err()
+		result.OK = false
+		if strings.TrimSpace(result.Error) == "" {
+			result.Error = "tool_timeout"
+		}
+		_ = executor.failExecutorRun(recordCtx, run, timeoutErr)
+		return result, timeoutErr
 	}
 	status := "succeeded"
 	var executionErr error
@@ -187,8 +256,8 @@ func (s *AgentConversationService) recordDirectPiToolRun(
 		Status:     status,
 		Summary:    result.Content,
 	}
-	if _, recordErr := executor.recordExecutorResult(ctx, run, capability.Key, rawArgs, observation, result.Content, executionErr); recordErr != nil {
-		return ExecuteInternalToolResult{}, executor.failExecutorRun(ctx, run, recordErr)
+	if _, recordErr := executor.recordExecutorResult(recordCtx, run, capability.Key, rawArgs, observation, result.Content, executionErr); recordErr != nil {
+		return ExecuteInternalToolResult{}, executor.failExecutorRun(recordCtx, run, recordErr)
 	}
 	return result, nil
 }
@@ -246,17 +315,30 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 		}
 	}
 
+	toolTimeout := resolveInternalToolTimeout(mapping.PiName)
+	toolCtx, cancel := context.WithTimeout(ctx, toolTimeout)
+	defer cancel()
+	if input.TurnID > 0 {
+		toolCtx = withActiveAgentTurn(toolCtx, input.TurnID)
+	}
+
+	var (
+		directRes ExecuteInternalToolResult
+		directErr error
+	)
 	switch mapping.PiName {
 	case PiToolEventResearchGet:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
-			return s.executeEventResearchGet(ctx, input.UserID, rawArgs)
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeEventResearchGet(toolCtx, input.UserID, rawArgs)
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolEventWatchManage:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
-			return s.executeEventWatchManage(ctx, input.UserID, rawArgs)
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeEventWatchManage(toolCtx, input.UserID, rawArgs)
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolProactiveRules:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
 			if s.proactiveService == nil {
 				return ExecuteInternalToolResult{
 					OK:         false,
@@ -266,7 +348,7 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 					Error:      "proactive service unavailable",
 				}, nil
 			}
-			text, structured, toolErr := s.proactiveService.HandleToolCall(ctx, input.UserID, rawArgs)
+			text, structured, toolErr := s.proactiveService.HandleToolCall(toolCtx, input.UserID, rawArgs)
 			if toolErr != nil {
 				return ExecuteInternalToolResult{
 					OK:         false,
@@ -284,50 +366,62 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 				StructuredContent: structured,
 			}, nil
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolSourceRefresh:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
-			return s.executeSourceRefresh(ctx, input, rawArgs)
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeSourceRefresh(toolCtx, input, rawArgs)
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolSourceManage:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
-			return s.executeSourceManageApproval(ctx, input, rawArgs)
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeSourceManageApproval(toolCtx, input, rawArgs)
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolMCPManage:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
-			return s.executeMCPManage(ctx, input, rawArgs)
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeMCPManage(toolCtx, input, rawArgs)
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolItemFavorite:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
-			return s.executeItemFavoriteApproval(ctx, input, rawArgs)
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeItemFavoriteApproval(toolCtx, input, rawArgs)
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolNoteExport:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
-			return s.executeNoteExportMarkdown(ctx, input, rawArgs)
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeNoteExportMarkdown(toolCtx, input, rawArgs)
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolNotificationSend:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
-			return s.executeNotificationSend(ctx, input, rawArgs)
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeNotificationSend(toolCtx, input, rawArgs)
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolItemGet:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
-			return s.executeItemGet(ctx, input, rawArgs)
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeItemGet(toolCtx, input, rawArgs)
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolMarketQuote:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
-			return s.executeMarketQuote(ctx, rawArgs)
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeMarketQuote(toolCtx, rawArgs)
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolMarketHistory:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
-			return s.executeMarketHistory(ctx, rawArgs)
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeMarketHistory(toolCtx, rawArgs)
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolMarketFundamentals:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
-			return s.executeMarketFundamentals(ctx, rawArgs)
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeMarketFundamentals(toolCtx, rawArgs)
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolMarketMacro:
-		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
-			return s.executeMarketMacro(ctx, rawArgs)
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeMarketMacro(toolCtx, rawArgs)
 		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	}
 
 	provider := strings.TrimSpace(input.Provider)
@@ -335,7 +429,7 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 		provider = string(domain.AgentProviderWeb)
 	}
 	executor := s.agentCapabilityExecutor()
-	res, err := executor.CallTool(ctx, agent.MCPCallToolInput{
+	res, err := executor.CallTool(toolCtx, agent.MCPCallToolInput{
 		Capability:      capability,
 		Tool:            capability.MCPDescriptor(),
 		UserID:          input.UserID,
@@ -354,13 +448,13 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 		TraceID:         strings.TrimSpace(input.TraceID),
 	})
 	if err != nil {
-		return ExecuteInternalToolResult{
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, ExecuteInternalToolResult{
 			OK:         false,
 			Tool:       mapping.PiName,
 			Capability: capability.Key,
 			Content:    "工具执行失败: " + err.Error(),
 			Error:      err.Error(),
-		}, nil
+		}, nil, toolCtx, ctx)
 	}
 
 	parts := make([]string, 0, len(res.Result.Content))
@@ -377,12 +471,12 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 			errMsg = "tool returned error"
 		}
 	}
-	return ExecuteInternalToolResult{
+	return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, ExecuteInternalToolResult{
 		OK:                !res.Result.IsError,
 		Tool:              mapping.PiName,
 		Capability:        capability.Key,
 		Content:           joined,
 		StructuredContent: res.Result.StructuredContent,
 		Error:             errMsg,
-	}, nil
+	}, nil, toolCtx, ctx)
 }

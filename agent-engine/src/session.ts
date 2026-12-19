@@ -15,7 +15,13 @@ import { resolveMcpConfigPath } from "./mcp_admin.ts";
 import { ResearchGuardController, type PiResearchGuardConfig, type ResearchMeta } from "./research_guard.ts";
 import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
 import { createSkillManageTool } from "./skill_manage.ts";
-import { createAllowedTools, createSkillReadTool, type ToolCallbackContext } from "./tools.ts";
+import {
+  createAllowedTools,
+  createSkillReadTool,
+  resolveToolTimeoutMs,
+  wrapToolWithTimeout,
+  type ToolCallbackContext,
+} from "./tools.ts";
 import {
   buildContextBreakdown,
   extractNumber,
@@ -362,7 +368,14 @@ function formatToolResultText(result: unknown): string {
   }
 }
 
-async function withSessionLock<T>(sessionKey: string, fn: () => Promise<T>): Promise<T> {
+export async function withSessionLock<T>(
+  sessionKey: string,
+  fn: () => Promise<T>,
+  abortSignal?: AbortSignal,
+): Promise<T> {
+  if (abortSignal?.aborted) {
+    throw abortSignal.reason ?? new Error("aborted before acquiring session lock");
+  }
   const previous = sessionLocks.get(sessionKey) ?? Promise.resolve();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -371,13 +384,51 @@ async function withSessionLock<T>(sessionKey: string, fn: () => Promise<T>): Pro
   const chained = previous.then(() => gate);
   sessionLocks.set(sessionKey, chained);
 
-  await previous;
+  let abortedWhileWaiting = false;
   try {
+    if (abortSignal) {
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          abortedWhileWaiting = true;
+          reject(abortSignal.reason ?? new Error("aborted while waiting for session lock"));
+        };
+        if (abortSignal.aborted) {
+          onAbort();
+          return;
+        }
+        abortSignal.addEventListener("abort", onAbort, { once: true });
+        previous.then(
+          () => {
+            abortSignal.removeEventListener("abort", onAbort);
+            resolve();
+          },
+          (err) => {
+            abortSignal.removeEventListener("abort", onAbort);
+            reject(err);
+          },
+        );
+      });
+    } else {
+      await previous;
+    }
+    if (abortSignal?.aborted) {
+      abortedWhileWaiting = true;
+      throw abortSignal.reason ?? new Error("aborted before running session task");
+    }
     return await fn();
   } finally {
-    release();
-    if (sessionLocks.get(sessionKey) === chained) {
-      sessionLocks.delete(sessionKey);
+    if (abortedWhileWaiting) {
+      void previous.finally(() => {
+        release();
+        if (sessionLocks.get(sessionKey) === chained) {
+          sessionLocks.delete(sessionKey);
+        }
+      });
+    } else {
+      release();
+      if (sessionLocks.get(sessionKey) === chained) {
+        sessionLocks.delete(sessionKey);
+      }
     }
   }
 }
@@ -505,10 +556,11 @@ export async function runPiTurn(
     const skillTools = runtimeOpts.skillsWriteDir && !req.proactive && !isResearchTurn
       ? [createSkillManageTool({ skillsDir: runtimeOpts.skillsWriteDir })]
       : [];
-    const customTools =
+    const customTools = (
       resources.skills.length > 0 || skillTools.length > 0
         ? [...allowedTools, ...skillTools, createSkillReadTool(resources.skills)]
-        : allowedTools;
+        : allowedTools
+    ).map((tool) => wrapToolWithTimeout(tool, resolveToolTimeoutMs(tool.name, researchGuard?.perToolTimeoutMs)));
 
     const resolvedSystemPrompt = buildSystemPrompt(req, isFreshPiSession, resources.skills);
     const configuredContextWindow = req.llm.context_window && req.llm.context_window > 0 ? req.llm.context_window : 128000;
@@ -860,7 +912,7 @@ export async function runPiTurn(
         }
       }
     }
-  });
+  }, abortSignal);
 }
 
 export async function steerPiSession(req: PiSteerRequest): Promise<PiSteerResult> {
@@ -1112,5 +1164,5 @@ export async function compactPiSession(
       abortSignal?.removeEventListener("abort", onAbort);
       session.dispose();
     }
-  });
+  }, abortSignal);
 }

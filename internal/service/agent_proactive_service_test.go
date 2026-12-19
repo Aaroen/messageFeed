@@ -384,6 +384,89 @@ func TestAgentProactiveSlackChannelFallbackAndManualRunPreservesNextRunAt(t *tes
 	})
 }
 
+type blockingProactiveTurnRunner struct {
+	entered chan struct{}
+	release chan struct{}
+	done    chan struct{}
+	result  ProactivePrimaryTurnResult
+}
+
+func (r *blockingProactiveTurnRunner) RunProactivePrimaryTurn(ctx context.Context, _ ProactivePrimaryTurnInput) (ProactivePrimaryTurnResult, error) {
+	select {
+	case <-r.entered:
+	default:
+		close(r.entered)
+	}
+	select {
+	case <-r.release:
+		return r.result, nil
+	case <-ctx.Done():
+		return ProactivePrimaryTurnResult{}, ctx.Err()
+	}
+}
+
+func TestHandleToolCallRunNowInsideActiveTurnQueuesAsync(t *testing.T) {
+	now := time.Date(2026, 12, 19, 15, 37, 0, 0, time.UTC)
+	store := newFakeProactiveStore(domain.AgentNotificationPreference{UserID: 1})
+	_, _ = store.CreateAgentProactiveRule(context.Background(), domain.AgentProactiveRule{
+		UserID:        1,
+		Name:          "每日晚报",
+		RuleType:      domain.AgentProactiveRuleTypeDailyDigest,
+		TriggerKind:   domain.AgentProactiveTriggerSchedule,
+		SkillName:     "daily-digest",
+		ScheduleCron:  "daily:21:00",
+		Timezone:      "Asia/Shanghai",
+		TargetChannel: "C_TEST",
+		Enabled:       true,
+	})
+	runner := &blockingProactiveTurnRunner{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+		done:    make(chan struct{}),
+		result:  ProactivePrimaryTurnResult{TurnID: 304, Reply: "异步晚报内容"},
+	}
+	slack := &fakeSlackSender{}
+	svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+		Store:        store,
+		Conversation: runner,
+		SlackSender:  slack,
+		Now:          func() time.Time { return now },
+	})
+
+	start := time.Now()
+	msg, out, err := svc.HandleToolCall(withActiveAgentTurn(context.Background(), 303), 1, `{"action":"run_now","rule_id":1}`)
+	if err != nil {
+		t.Fatalf("HandleToolCall inside active turn failed: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed >= time.Second {
+		t.Fatalf("expected async run_now to return immediately, took %v", elapsed)
+	}
+	if queued, _ := out["queued"].(bool); !queued {
+		t.Fatalf("expected queued=true, got %#v", out)
+	}
+	if !strings.Contains(msg, "后台立即执行") {
+		t.Fatalf("unexpected tool message: %q", msg)
+	}
+
+	select {
+	case <-runner.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background executeRule did not start")
+	}
+	close(runner.release)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		runs, _ := store.ListAgentProactiveRuns(context.Background(), 1, 5)
+		if len(runs) > 0 && runs[0].Status == domain.AgentProactiveRunStatusPushed {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	runs, _ := store.ListAgentProactiveRuns(context.Background(), 1, 5)
+	t.Fatalf("expected background proactive run to finish with pushed status, got %#v", runs)
+}
+
 func TestAgentProactiveSkipsFallbackPushWhenNotificationToolAlreadySent(test *testing.T) {
 	shanghai, _ := time.LoadLocation("Asia/Shanghai")
 	now := time.Date(2026, 12, 12, 10, 0, 0, 0, shanghai).UTC()

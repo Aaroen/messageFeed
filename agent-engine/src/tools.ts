@@ -535,55 +535,129 @@ export interface InternalToolEnvelope {
   error?: string;
 }
 
+export const DEFAULT_TOOL_TIMEOUT_MS = 30_000;
+
+export function resolveToolTimeoutMs(toolName: string, overrideMs?: number): number {
+  const rawEnv = Number(process.env.AGENT_PI_DEFAULT_TOOL_TIMEOUT_MS ?? "");
+  const envDefault = Number.isFinite(rawEnv) && rawEnv > 0
+    ? Math.min(120_000, Math.max(5_000, Math.round(rawEnv)))
+    : DEFAULT_TOOL_TIMEOUT_MS;
+  const normalized = (toolName || "").trim().toLowerCase();
+  let baseMs = envDefault;
+  if (normalized === "skill_read" || normalized === "skill_manage") {
+    baseMs = Math.min(envDefault, 15_000);
+  } else if (normalized === "web_search" || normalized === "web_extract" || normalized === "market_fundamentals") {
+    baseMs = Math.max(envDefault, 35_000);
+  } else if (normalized === "source_refresh") {
+    baseMs = Math.max(envDefault, 45_000);
+  }
+  if (overrideMs && overrideMs > 0) {
+    return Math.min(baseMs, Math.round(overrideMs));
+  }
+  return baseMs;
+}
+
+function formatToolTimeoutResult(toolName: string, timeoutMs: number) {
+  const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+  const text = `工具 ${toolName} 执行超时（超过 ${seconds} 秒），已自动中止。请勿继续等待，可改用其他方式或基于已有信息直接回答。`;
+  return {
+    content: [{ type: "text" as const, text }],
+    details: { ok: false, tool: toolName, timed_out: true, timeout_ms: timeoutMs, error: "tool_timeout" },
+    isError: true,
+  };
+}
+
+export function wrapToolWithTimeout(tool: ToolDefinition, timeoutMs: number): ToolDefinition {
+  const effectiveTimeoutMs = timeoutMs > 0 ? Math.round(timeoutMs) : resolveToolTimeoutMs(tool.name);
+  return {
+    ...tool,
+    execute: async (toolCallId, params, signal, onUpdate, ctx) => {
+      const combined = combineAbortSignals(signal, effectiveTimeoutMs);
+      let raceTimer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        raceTimer = setTimeout(() => {
+          timedOut = true;
+          reject(new Error(`tool call timed out after ${effectiveTimeoutMs}ms`));
+        }, effectiveTimeoutMs);
+        if (typeof raceTimer.unref === "function") {
+          raceTimer.unref();
+        }
+      });
+      try {
+        return await Promise.race([
+          Promise.resolve(tool.execute(toolCallId, params, combined.signal, onUpdate, ctx)),
+          timeoutPromise,
+        ]);
+      } catch (err) {
+        if ((timedOut || combined.signal?.aborted) && !signal?.aborted) {
+          return formatToolTimeoutResult(tool.name, effectiveTimeoutMs);
+        }
+        throw err;
+      } finally {
+        if (raceTimer) clearTimeout(raceTimer);
+        combined.cleanup();
+      }
+    },
+  };
+}
+
 export async function invokeGoInternalTool(
   ctx: ToolCallbackContext,
   toolName: Phase1ToolName,
   toolCallId: string,
   params: Record<string, unknown>,
   signal?: AbortSignal,
+  timeoutMs?: number,
 ): Promise<{ text: string; ok: boolean; capability: string; error?: string }> {
   const fetchImpl = ctx.fetchFn ?? fetch;
-  const resp = await fetchImpl(ctx.toolExecuteUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Internal-Agent-Token": ctx.internalToken,
-    },
-    body: JSON.stringify({
-      user_id: ctx.userId,
-      session_id: ctx.sessionId,
-      turn_id: ctx.turnId,
-      controller_run_id: ctx.controllerRunId,
-      call_id: toolCallId,
-      tool: toolName,
-      arguments: params ?? {},
-      message: ctx.message,
-      request_id: ctx.requestId ?? "",
-      trace_id: ctx.traceId ?? "",
-      provider: ctx.channel || "web",
-    }),
-    signal,
-  });
-
-  const rawText = await resp.text();
-  let parsed: InternalToolEnvelope | undefined;
+  const fallbackTimeout = signal && !timeoutMs ? undefined : (timeoutMs ?? resolveToolTimeoutMs(toolName));
+  const combined = fallbackTimeout ? combineAbortSignals(signal, fallbackTimeout) : { signal, cleanup: () => {} };
   try {
-    parsed = rawText ? (JSON.parse(rawText) as InternalToolEnvelope) : undefined;
-  } catch {
-    parsed = undefined;
-  }
+    const resp = await fetchImpl(ctx.toolExecuteUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Internal-Agent-Token": ctx.internalToken,
+      },
+      body: JSON.stringify({
+        user_id: ctx.userId,
+        session_id: ctx.sessionId,
+        turn_id: ctx.turnId,
+        controller_run_id: ctx.controllerRunId,
+        call_id: toolCallId,
+        tool: toolName,
+        arguments: params ?? {},
+        message: ctx.message,
+        request_id: ctx.requestId ?? "",
+        trace_id: ctx.traceId ?? "",
+        provider: ctx.channel || "web",
+      }),
+      signal: combined.signal,
+    });
 
-  if (!resp.ok) {
-    const errMsg = parsed?.message || parsed?.error || rawText || `HTTP ${resp.status}`;
-    throw new Error(`internal tool HTTP ${resp.status}: ${errMsg}`);
-  }
+    const rawText = await resp.text();
+    let parsed: InternalToolEnvelope | undefined;
+    try {
+      parsed = rawText ? (JSON.parse(rawText) as InternalToolEnvelope) : undefined;
+    } catch {
+      parsed = undefined;
+    }
 
-  const payload = parsed?.data ?? parsed;
-  const ok = payload?.ok !== false;
-  const capability = payload?.capability ?? toolName;
-  const error = payload?.error;
-  const content = (payload?.content ?? "").trim() || (error ? `工具返回错误: ${error}` : "未返回文本结果。");
-  return { text: content, ok, capability, error };
+    if (!resp.ok) {
+      const errMsg = parsed?.message || parsed?.error || rawText || `HTTP ${resp.status}`;
+      throw new Error(`internal tool HTTP ${resp.status}: ${errMsg}`);
+    }
+
+    const payload = parsed?.data ?? parsed;
+    const ok = payload?.ok !== false;
+    const capability = payload?.capability ?? toolName;
+    const error = payload?.error;
+    const content = (payload?.content ?? "").trim() || (error ? `工具返回错误: ${error}` : "未返回文本结果。");
+    return { text: content, ok, capability, error };
+  } finally {
+    combined.cleanup();
+  }
 }
 
 export interface LocalToolOptions {
@@ -629,12 +703,15 @@ export function createAllowedTools(
     const spec = TOOL_SPECS[name];
     if (name === "mcp_manage") {
       definitions.push(
-        createMcpManageTool({
-          configPath: local?.mcpConfigPath ?? "",
-          enabled: local?.mcpEnabled !== false,
-          callback: ctx,
-          onChanged: local?.reload,
-        }),
+        wrapToolWithTimeout(
+          createMcpManageTool({
+            configPath: local?.mcpConfigPath ?? "",
+            enabled: local?.mcpEnabled !== false,
+            callback: ctx,
+            onChanged: local?.reload,
+          }),
+          resolveToolTimeoutMs("mcp_manage", guard?.perToolTimeoutMs),
+        ),
       );
       continue;
     }
@@ -677,7 +754,8 @@ export function createAllowedTools(
             };
           }
         }
-        const combined = combineAbortSignals(signal, guard?.perToolTimeoutMs);
+        const timeoutMs = resolveToolTimeoutMs(spec.name, guard?.perToolTimeoutMs);
+        const combined = combineAbortSignals(signal, timeoutMs);
         try {
           const res = await invokeGoInternalTool(
             ctx,
@@ -685,6 +763,7 @@ export function createAllowedTools(
             toolCallId,
             paramObj,
             combined.signal,
+            timeoutMs,
           );
           let text = res.text;
           if (guard) {
@@ -703,8 +782,11 @@ export function createAllowedTools(
             isError: !res.ok,
           };
         } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          let text = `工具调用失败: ${message}`;
+          const isTimeout = Boolean(combined.signal?.aborted && !signal?.aborted);
+          const message = isTimeout
+            ? `工具 ${spec.name} 执行超时（超过 ${Math.max(1, Math.round(timeoutMs / 1000))} 秒），已自动中止。`
+            : (err instanceof Error ? err.message : String(err));
+          let text = isTimeout ? message : `工具调用失败: ${message}`;
           if (guard) {
             const after = guard.afterCall(spec.name, paramObj, text, true);
             if (after.appendNotice) {
@@ -713,7 +795,9 @@ export function createAllowedTools(
           }
           return {
             content: [{ type: "text", text }],
-            details: { ok: false, capability: spec.name, error: message },
+            details: isTimeout
+              ? { ok: false, capability: spec.name, timed_out: true, timeout_ms: timeoutMs, error: "tool_timeout" }
+              : { ok: false, capability: spec.name, error: message },
             isError: true,
           };
         } finally {
