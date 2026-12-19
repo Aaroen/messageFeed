@@ -55,6 +55,20 @@ func (r *AgentRepository) SetAgentLLMModels(ctx context.Context, userID, configI
 	})
 }
 
+func (r *AgentRepository) ListOwnerAgentLLMModels(ctx context.Context) ([]domain.AgentLLMModel, error) {
+	models := []domain.AgentLLMModel{}
+	err := r.db.WithContext(ctx).Table("agent_llm_models m").Select("m.*, c.name AS provider_name").
+		Joins("JOIN agent_llm_provider_configs c ON c.id = m.config_id").
+		Joins("JOIN users u ON u.id = c.user_id").
+		Where("u.role = ? AND u.status = ? AND c.enabled = TRUE AND m.enabled = TRUE", domain.UserRoleOwner, domain.UserStatusActive).
+		Order("c.is_default DESC, c.id, (m.model = c.model) DESC, m.model").
+		Find(&models).Error
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return models, nil
+}
+
 func (r *AgentRepository) ListGuestAgentModels(ctx context.Context) ([]domain.AgentLLMModel, error) {
 	models := []domain.AgentLLMModel{}
 	err := r.db.WithContext(ctx).Table("agent_llm_models m").Select("m.*, c.name AS provider_name").Joins("JOIN agent_llm_provider_configs c ON c.id = m.config_id").Joins("JOIN users u ON u.id = c.user_id").Where("u.role = ? AND u.status = ? AND c.enabled = TRUE AND m.enabled = TRUE AND m.guest_enabled = TRUE", domain.UserRoleOwner, domain.UserStatusActive).Order("c.id, m.model").Find(&models).Error

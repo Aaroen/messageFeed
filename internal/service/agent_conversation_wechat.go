@@ -86,7 +86,7 @@ func (s *AgentConversationService) ReceiveWeChatEvent(ctx context.Context, dispa
 		observability.SafeGo(nil, "service.agent.wechat_typing_start", func() {
 			tCtx, cancel := context.WithTimeout(context.Background(), wechatTypingCallTimeout)
 			defer cancel()
-			sender.SendTyping(tCtx, extID, true)
+			sender.SendTyping(tCtx, dispatch.UserID, extID, true)
 		})
 	}
 
@@ -100,7 +100,7 @@ func (s *AgentConversationService) ReceiveWeChatEvent(ctx context.Context, dispa
 			if len(imgInputs) >= domain.AgentMaxImagesPerMessage {
 				break
 			}
-			rawBytes, mimeType, dlErr := s.wechatILinkSender.DownloadInboundMedia(ctx, media.Raw)
+			rawBytes, mimeType, dlErr := s.wechatILinkSender.DownloadInboundMedia(ctx, dispatch.UserID, media.Raw)
 			if dlErr != nil {
 				continue
 			}
@@ -351,7 +351,7 @@ func (s *AgentConversationService) dispatchWeChatLiveSteer(
 			slog.Info("wechat ilink steered live pi turn", "user_id", userID, "turn_id", activeTurnID, "pi_turn_id", res.TurnID, "parts", len(parts))
 			if s.wechatILinkSender != nil {
 				tCtx, tCancel := context.WithTimeout(context.Background(), wechatTypingCallTimeout)
-				s.wechatILinkSender.SendTyping(tCtx, extID, true)
+				s.wechatILinkSender.SendTyping(tCtx, userID, extID, true)
 				tCancel()
 			}
 			s.appendWeChatSteerTranscript(userID, activeTurnID, mergedText, images)
@@ -614,8 +614,8 @@ func (s *AgentConversationService) flushWeChatInboundBurst(ctx context.Context, 
 		status = "throttled"
 		s.clearWeChatPendingGeneration(snap.ExtID, snap.Generation)
 		if s.wechatILinkSender != nil {
-			_, _, _ = s.wechatILinkSender.SendText(ctx, snap.ExtID, "throttle:"+snap.LastMsgID, "当前 Agent 任务达到用户级运行限制。\n原因："+admission.Reason)
-			s.wechatILinkSender.SendTyping(ctx, snap.ExtID, false)
+			_, _, _ = s.wechatILinkSender.SendText(ctx, snap.UserID, snap.ExtID, "throttle:"+snap.LastMsgID, "当前 Agent 任务达到用户级运行限制。\n原因："+admission.Reason)
+			s.wechatILinkSender.SendTyping(ctx, snap.UserID, snap.ExtID, false)
 		}
 		metrics.AgentInboundMessagesTotal.WithLabelValues(domain.AgentProviderWeChatILink, msgType, "throttled").Inc()
 		return
@@ -712,7 +712,7 @@ func (s *AgentConversationService) flushWeChatInboundBurst(ctx context.Context, 
 	span.SetAttributes(attribute.Int64("agent.turn_id", turn.ID))
 
 	if s.processInline || !s.persistentQueue {
-		stopTyping := s.startWeChatTypingKeepalive(ctx, snap.ExtID)
+		stopTyping := s.startWeChatTypingKeepalive(ctx, snap.UserID, snap.ExtID)
 		defer stopTyping()
 		_, _ = s.processTurn(context.WithoutCancel(ctx), account, inbound, session, turn, ReceiveChannelMessageInput{
 			Provider:          domain.AgentProviderWeChatILink,
@@ -726,7 +726,7 @@ func (s *AgentConversationService) flushWeChatInboundBurst(ctx context.Context, 
 	}
 }
 
-func (s *AgentConversationService) startWeChatTypingKeepalive(ctx context.Context, extID string) func() {
+func (s *AgentConversationService) startWeChatTypingKeepalive(ctx context.Context, userID int64, extID string) func() {
 	if s == nil || s.wechatILinkSender == nil {
 		return func() {}
 	}
@@ -747,7 +747,7 @@ func (s *AgentConversationService) startWeChatTypingKeepalive(ctx context.Contex
 		fire := func() {
 			tCtx, tCancel := context.WithTimeout(keepCtx, wechatTypingCallTimeout)
 			defer tCancel()
-			sender.SendTyping(tCtx, target, true)
+			sender.SendTyping(tCtx, userID, target, true)
 		}
 		fire()
 		ticker := time.NewTicker(interval)
@@ -771,7 +771,7 @@ func (s *AgentConversationService) startWeChatTypingKeepalive(ctx context.Contex
 	}
 }
 
-func (s *AgentConversationService) sendWeChatILinkReply(ctx context.Context, toUserID string, turnID int64, reply string) (notifier.ChannelSendResult, int, error) {
+func (s *AgentConversationService) sendWeChatILinkReply(ctx context.Context, userID int64, toUserID string, turnID int64, reply string) (notifier.ChannelSendResult, int, error) {
 	if s == nil || s.wechatILinkSender == nil {
 		return notifier.ChannelSendResult{}, 0, ErrWeChatUnavailable
 	}
@@ -782,9 +782,9 @@ func (s *AgentConversationService) sendWeChatILinkReply(ctx context.Context, toU
 	sendCtx, cancel := s.outboundNotificationContext(ctx)
 	defer cancel()
 	key := fmt.Sprintf("turn:%d", turnID)
-	res, count, err := s.wechatILinkSender.SendText(sendCtx, target, key, reply)
+	res, count, err := s.wechatILinkSender.SendText(sendCtx, userID, target, key, reply)
 	if !s.hasActiveWeChatPending(target) {
-		s.wechatILinkSender.SendTyping(sendCtx, target, false)
+		s.wechatILinkSender.SendTyping(sendCtx, userID, target, false)
 	}
 	return res, count, err
 }

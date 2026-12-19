@@ -160,7 +160,7 @@ func (s *AgentConversationService) processClaimedAgentTurnUnlocked(ctx context.C
 	}
 	input := agentInputFromInbound(inbound)
 	if input.Provider == domain.AgentProviderWeChatILink && s.wechatILinkSender != nil && strings.TrimSpace(input.ExternalUserID) != "" {
-		stopTyping := s.startWeChatTypingKeepalive(ctx, input.ExternalUserID)
+		stopTyping := s.startWeChatTypingKeepalive(ctx, account.UserID, input.ExternalUserID)
 		defer stopTyping()
 	}
 	s.sendWeChatWorkTaskAcceptedFeedback(ctx, account, session, turn, input)

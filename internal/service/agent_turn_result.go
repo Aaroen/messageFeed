@@ -125,7 +125,7 @@ func (s *AgentConversationService) finishTurnWithReply(
 		} else if input.Provider == domain.AgentProviderSlack {
 			sendResult, sendCount, err = s.sendSlackReply(ctx, input.ChatID, reply)
 		} else if input.Provider == domain.AgentProviderWeChatILink {
-			sendResult, sendCount, err = s.sendWeChatILinkReply(ctx, input.ExternalUserID, turn.ID, reply)
+			sendResult, sendCount, err = s.sendWeChatILinkReply(ctx, account.UserID, input.ExternalUserID, turn.ID, reply)
 		} else {
 			sendResult, sendCount, err = s.sendWeChatWorkReply(ctx, input.ExternalUserID, reply)
 		}

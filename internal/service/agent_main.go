@@ -34,67 +34,67 @@ const (
 )
 
 type AgentConversationService struct {
-	repository             AgentConversationRepository
-	llmClient              AgentConversationLLM
-	embeddingClient        llm.EmbeddingClient
-	embeddingModel         string
-	marketService          *market.Service
-	sender                 AgentConversationSender
-	slackSender            AgentSlackSender
-	wechatILinkSender      AgentWeChatILinkSender
-	wechatBurstMu          sync.Mutex
-	wechatPending          map[string]*wechatPendingConversation
-	wechatSuperseded       map[int64]bool
-	slackDefaultChannel    string
-	slackChannelResolver   func(ctx context.Context, userID int64) (string, error)
-	slackAllowedUsers      map[string]struct{}
-	webhookHTTPClient      *http.Client
-	resolver               AgentExternalAccountResolver
-	userCtx                AgentUserContextProvider
-	recentItems            AgentRecentItemsProvider
-	sourceProvider         AgentSourceProvider
-	sourceManager          AgentSourceManager
-	uploadDir              string
-	sourceRefreshMu        sync.Mutex
-	sourceRefreshAt        map[string]time.Time
-	notificationJobs       AgentNotificationJobStore
-	scheduledTasks         AgentScheduleEvalRepository
-	sessionTaskLocker      AgentSessionTaskLocker
-	webFetcher             agentWebFetcher
-	firecrawl              *firecrawlMCP
-	searXNG                *searxngSearchProvider
-	tavily                 *tavilySearchProvider
-	jinaReaderEnabled      bool
-	directReAct            bool
-	agentEngine            string
-	piClient               *AgentPiClient
-	llmRuntime             *AgentLLMRuntime
-	proactiveService       AgentProactiveRuleManager
-	eventWatchService      AgentEventWatchToolManager
-	xConnector             *XConnector
-	contextBuilder         *agent.DefaultContextBuilder
-	turnRunner             *agent.TurnRunner
-	runManager             *agent.RunManager
-	planner                *agent.Planner
-	capabilityRegistry     *agent.CapabilityRegistry
-	policyEngine           *agent.PolicyEngine
-	now                    func() time.Time
-	ownerID                int64
-	ownerChecker           func(ctx context.Context, userID int64) (bool, error)
-	publicBaseURL          string
-	processInline          bool
-	persistentQueue        bool
-	workerID               string
-	processTimeout         time.Duration
-	notificationTimeout    time.Duration
-	progressNotifyInterval time.Duration
-	proactiveNotifyMu      sync.Mutex
-	proactiveNotify        map[int64]proactiveNotificationRecord
-	proactiveChannel       map[int64]string
-	lockMu                 sync.Mutex
-	sessionLocks           map[int64]*sync.Mutex
-	activeProcessMu        sync.Mutex
-	activeByTurnID         map[int64]*agentActiveProcess
+	repository               AgentConversationRepository
+	llmClient                AgentConversationLLM
+	embeddingClient          llm.EmbeddingClient
+	embeddingModel           string
+	marketService            *market.Service
+	sender                   AgentConversationSender
+	slackSender              AgentSlackSender
+	wechatILinkSender        AgentWeChatILinkSender
+	wechatBurstMu            sync.Mutex
+	wechatPending            map[string]*wechatPendingConversation
+	wechatSuperseded         map[int64]bool
+	slackDefaultChannel      string
+	slackChannelResolver     func(ctx context.Context, userID int64) (string, error)
+	slackAllowedUsers        map[string]struct{}
+	webhookHTTPClient        *http.Client
+	resolver                 AgentExternalAccountResolver
+	userCtx                  AgentUserContextProvider
+	recentItems              AgentRecentItemsProvider
+	sourceProvider           AgentSourceProvider
+	sourceManager            AgentSourceManager
+	uploadDir                string
+	sourceRefreshMu          sync.Mutex
+	sourceRefreshAt          map[string]time.Time
+	notificationJobs         AgentNotificationJobStore
+	scheduledTasks           AgentScheduleEvalRepository
+	sessionTaskLocker        AgentSessionTaskLocker
+	webFetcher               agentWebFetcher
+	firecrawl                *firecrawlMCP
+	searXNG                  *searxngSearchProvider
+	tavily                   *tavilySearchProvider
+	jinaReaderEnabled        bool
+	directReAct              bool
+	agentEngine              string
+	piClient                 *AgentPiClient
+	llmRuntime               *AgentLLMRuntime
+	proactiveService         AgentProactiveRuleManager
+	eventWatchService        AgentEventWatchToolManager
+	xConnector               *XConnector
+	contextBuilder           *agent.DefaultContextBuilder
+	turnRunner               *agent.TurnRunner
+	runManager               *agent.RunManager
+	planner                  *agent.Planner
+	capabilityRegistry       *agent.CapabilityRegistry
+	policyEngine             *agent.PolicyEngine
+	now                      func() time.Time
+	ownerID                  int64
+	ownerChecker             func(ctx context.Context, userID int64) (bool, error)
+	publicBaseURL            string
+	processInline            bool
+	persistentQueue          bool
+	workerID                 string
+	processTimeout           time.Duration
+	notificationTimeout      time.Duration
+	progressNotifyInterval   time.Duration
+	proactiveNotifyMu        sync.Mutex
+	proactiveNotify          map[int64]proactiveNotificationRecord
+	proactiveChannel         map[int64]string
+	lockMu                   sync.Mutex
+	sessionLocks             map[int64]*sync.Mutex
+	activeProcessMu          sync.Mutex
+	activeByTurnID           map[int64]*agentActiveProcess
 	activeByPlanID           map[int64]*agentActiveProcess
 	derivedParentByTurnID    map[int64]domain.AgentPlan
 	activeInteractiveTurns   atomic.Int32

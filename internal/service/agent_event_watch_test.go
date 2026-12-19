@@ -209,7 +209,7 @@ type fakeWeChatProactiveSender struct {
 	err      error
 }
 
-func (f *fakeWeChatProactiveSender) SendText(_ context.Context, _ string, _ string, text string) (notifier.ChannelSendResult, int, error) {
+func (f *fakeWeChatProactiveSender) SendText(_ context.Context, _ int64, _ string, _ string, text string) (notifier.ChannelSendResult, int, error) {
 	return f.SendProactive(context.Background(), 1, "", "", text)
 }
 
@@ -223,9 +223,9 @@ func (f *fakeWeChatProactiveSender) SendProactive(_ context.Context, _ int64, _ 
 	return notifier.ChannelSendResult{MessageID: "wx-msg-1"}, 1, nil
 }
 
-func (f *fakeWeChatProactiveSender) SendTyping(_ context.Context, _ string, _ bool) {}
+func (f *fakeWeChatProactiveSender) SendTyping(_ context.Context, _ int64, _ string, _ bool) {}
 
-func (f *fakeWeChatProactiveSender) DownloadInboundMedia(_ context.Context, _ wechatchannel.RawMessageItem) ([]byte, string, error) {
+func (f *fakeWeChatProactiveSender) DownloadInboundMedia(_ context.Context, _ int64, _ wechatchannel.RawMessageItem) ([]byte, string, error) {
 	return nil, "", nil
 }
 

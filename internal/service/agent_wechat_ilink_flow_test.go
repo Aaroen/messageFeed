@@ -52,7 +52,7 @@ type fakeWeChatTypingCall struct {
 	Start    bool
 }
 
-func (f *fakeWeChatILinkSender) SendText(_ context.Context, toUserID, key, text string) (notifier.ChannelSendResult, int, error) {
+func (f *fakeWeChatILinkSender) SendText(_ context.Context, userID int64, toUserID, key, text string) (notifier.ChannelSendResult, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.textCalls = append(f.textCalls, fakeWeChatSendCall{ToUserID: toUserID, Key: key, Text: text})
@@ -72,13 +72,13 @@ func (f *fakeWeChatILinkSender) SendProactive(_ context.Context, userID int64, t
 	return notifier.ChannelSendResult{MessageID: "wx-proactive-1"}, 1, nil
 }
 
-func (f *fakeWeChatILinkSender) SendTyping(_ context.Context, toUserID string, start bool) {
+func (f *fakeWeChatILinkSender) SendTyping(_ context.Context, _ int64, toUserID string, start bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.typingCalls = append(f.typingCalls, fakeWeChatTypingCall{ToUserID: toUserID, Start: start})
 }
 
-func (f *fakeWeChatILinkSender) DownloadInboundMedia(_ context.Context, _ wechatchannel.RawMessageItem) ([]byte, string, error) {
+func (f *fakeWeChatILinkSender) DownloadInboundMedia(_ context.Context, _ int64, _ wechatchannel.RawMessageItem) ([]byte, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.downloadErr != nil {
@@ -396,7 +396,7 @@ func TestWeChatTypingKeepaliveRenewsAndStops(t *testing.T) {
 	sender := &fakeWeChatILinkSender{}
 	svc := &AgentConversationService{wechatILinkSender: sender}
 
-	stop := svc.startWeChatTypingKeepalive(context.Background(), "owner@im.wechat")
+	stop := svc.startWeChatTypingKeepalive(context.Background(), 1, "owner@im.wechat")
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		_, _, ty := sender.snapshot()
@@ -583,7 +583,7 @@ func TestWeChatPreDeliverySteerSuppressesStaleReply(t *testing.T) {
 		wechatSuperseded: map[int64]bool{1: true},
 	}
 
-	_, count, err := svc.sendWeChatILinkReply(context.Background(), "wx_owner@im.wechat", 1, "过时的旧回复")
+	_, count, err := svc.sendWeChatILinkReply(context.Background(), 1, "wx_owner@im.wechat", 1, "过时的旧回复")
 	if err != nil || count != 0 {
 		t.Fatalf("expected suppressed stale reply, got count=%d err=%v", count, err)
 	}

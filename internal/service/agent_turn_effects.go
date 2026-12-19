@@ -102,7 +102,7 @@ func (s *AgentConversationService) applyAgentTurnEffect(ctx context.Context, sto
 				_, _, err = s.sendSlackReply(ctx, input.ChatID, turn.OutputText)
 			}
 		} else if input.Provider == domain.AgentProviderWeChatILink {
-			_, _, err = s.sendWeChatILinkReply(ctx, input.ExternalUserID, turn.ID, turn.OutputText)
+			_, _, err = s.sendWeChatILinkReply(ctx, effect.UserID, input.ExternalUserID, turn.ID, turn.OutputText)
 		} else if plan.TurnID == turn.ID {
 			_, err = s.sendWeChatWorkFinalReportDelivery(ctx, input.ExternalUserID, plan, turn.OutputText, string(plan.Status))
 		} else {
@@ -113,7 +113,7 @@ func (s *AgentConversationService) applyAgentTurnEffect(ctx context.Context, sto
 			status, message = "failed", err.Error()
 		}
 	} else if input.Provider == domain.AgentProviderWeChatILink && s.wechatILinkSender != nil && strings.TrimSpace(input.ExternalUserID) != "" {
-		s.wechatILinkSender.SendTyping(ctx, input.ExternalUserID, false)
+		s.wechatILinkSender.SendTyping(ctx, effect.UserID, input.ExternalUserID, false)
 		s.completeWeChatTurnDelivery(input.ExternalUserID, turn.ID)
 	}
 	_, writeErr := store.UpdateAgentTurnDelivery(ctx, effect.UserID, effect.TurnID, status, message, s.now().UTC())

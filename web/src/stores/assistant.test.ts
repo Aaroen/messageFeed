@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getAgentWorkspace, type AgentWorkspace } from '@/api/assistant'
+import { listAssistantModels } from '@/api/agentModels'
 import { useAssistantStore } from '@/stores/assistant'
 
 vi.mock('@/api/agent', () => ({
@@ -179,5 +180,20 @@ describe('assistant store session cache', () => {
     expect(store.sessionID).toBe(7)
     expect(store.workspace?.session.id).toBe(7)
     expect(store.workspace?.turns).toHaveLength(1)
+  })
+
+  it('falls back to the first available model when the stored selection is stale', async () => {
+    localStorage.setItem('mf-assistant-selected-model', '999:deleted-model')
+    vi.mocked(listAssistantModels).mockResolvedValue([
+      { config_id: 10, provider_name: 'magpie', model: 'group/deepseek-flash', display_name: 'DeepSeek Flash', icon: '', enabled: true, guest_enabled: false },
+      { config_id: 10, provider_name: 'magpie', model: 'group/other', display_name: 'Other', icon: '', enabled: true, guest_enabled: false },
+    ])
+    const store = useAssistantStore()
+
+    await store.loadModels()
+
+    expect(store.selectedModelKey).toBe('10:group/deepseek-flash')
+    expect(store.selectedModel?.model).toBe('group/deepseek-flash')
+    expect(localStorage.getItem('mf-assistant-selected-model')).toBe('10:group/deepseek-flash')
   })
 })

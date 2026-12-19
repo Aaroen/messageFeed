@@ -82,6 +82,43 @@ func (r *AgentRepository) GetDefaultAgentLLMProviderConfig(ctx context.Context, 
 	return agentLLMProviderConfigModelToDomain(model), nil
 }
 
+func (r *AgentRepository) GetOwnerAgentLLMProviderConfig(ctx context.Context, id int64) (domain.AgentLLMProviderConfig, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.agent_llm_config.get_owner", "select", "agent_llm_provider_configs")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	var model agentLLMProviderConfigModel
+	err := r.db.WithContext(ctx).
+		Table("agent_llm_provider_configs c").Select("c.*").
+		Joins("JOIN users u ON u.id = c.user_id").
+		Where("c.id = ? AND u.role = ? AND u.status = ? AND c.enabled = TRUE", id, domain.UserRoleOwner, domain.UserStatusActive).
+		Take(&model).Error
+	if err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.AgentLLMProviderConfig{}, opErr
+	}
+	return agentLLMProviderConfigModelToDomain(model), nil
+}
+
+func (r *AgentRepository) GetOwnerDefaultAgentLLMProviderConfig(ctx context.Context) (domain.AgentLLMProviderConfig, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.agent_llm_config.get_owner_default", "select", "agent_llm_provider_configs")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	var model agentLLMProviderConfigModel
+	err := r.db.WithContext(ctx).
+		Table("agent_llm_provider_configs c").Select("c.*").
+		Joins("JOIN users u ON u.id = c.user_id").
+		Where("u.role = ? AND u.status = ? AND c.enabled = TRUE AND c.is_default = TRUE", domain.UserRoleOwner, domain.UserStatusActive).
+		Order("c.id ASC").
+		Take(&model).Error
+	if err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.AgentLLMProviderConfig{}, opErr
+	}
+	return agentLLMProviderConfigModelToDomain(model), nil
+}
+
 func (r *AgentRepository) CreateAgentLLMProviderConfig(ctx context.Context, config domain.AgentLLMProviderConfig) (domain.AgentLLMProviderConfig, error) {
 	ctx, finish := traceRepositoryOperation(ctx, "repository.agent_llm_config.create", "insert", "agent_llm_provider_configs")
 	var opErr error

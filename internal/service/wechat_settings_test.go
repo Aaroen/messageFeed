@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,143 +20,138 @@ import (
 )
 
 type memoryWeChatStore struct {
-	mu       sync.Mutex
-	settings *domain.WeChatSettings
-	contacts map[string]domain.WeChatContact
-	seen     map[string]time.Time
-	ledger   map[string]domain.WeChatSendLedgerEntry
-	quotes   map[string]domain.WeChatQuoteEntry
+	mu           sync.Mutex
+	userSettings map[int64]domain.WeChatUserSettings
+	contacts     map[string]domain.WeChatContact
+	seen         map[string]time.Time
+	ledger       map[string]domain.WeChatSendLedgerEntry
+	quotes       map[string]domain.WeChatQuoteEntry
 }
 
 func newMemoryWeChatStore() *memoryWeChatStore {
 	return &memoryWeChatStore{
-		contacts: map[string]domain.WeChatContact{},
-		seen:     map[string]time.Time{},
-		ledger:   map[string]domain.WeChatSendLedgerEntry{},
-		quotes:   map[string]domain.WeChatQuoteEntry{},
+		userSettings: map[int64]domain.WeChatUserSettings{},
+		contacts:     map[string]domain.WeChatContact{},
+		seen:         map[string]time.Time{},
+		ledger:       map[string]domain.WeChatSendLedgerEntry{},
+		quotes:       map[string]domain.WeChatQuoteEntry{},
 	}
 }
 
-func (m *memoryWeChatStore) WeChatSettings(_ context.Context) (domain.WeChatSettings, error) {
+func (m *memoryWeChatStore) GetWeChatUserSettings(_ context.Context, userID int64) (domain.WeChatUserSettings, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.settings == nil {
-		return domain.WeChatSettings{}, domain.ErrNotFound
+	row, ok := m.userSettings[userID]
+	if !ok {
+		return domain.WeChatUserSettings{}, domain.ErrNotFound
 	}
-	return *m.settings, nil
+	return row, nil
 }
-func (m *memoryWeChatStore) SaveWeChatSettings(_ context.Context, s domain.WeChatSettings) error {
+
+func (m *memoryWeChatStore) ListActiveWeChatUserSettings(_ context.Context) ([]domain.WeChatUserSettings, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	cp := s
-	m.settings = &cp
-	return nil
-}
-func (m *memoryWeChatStore) UpdateWeChatPollState(_ context.Context, cursor string, status string, expiresAt *time.Time, pollAt *time.Time, pollErr string, now time.Time) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.settings == nil {
-		return domain.ErrNotFound
+	out := make([]domain.WeChatUserSettings, 0)
+	for _, row := range m.userSettings {
+		if row.Enabled && strings.TrimSpace(row.BotTokenCiphertext) != "" {
+			out = append(out, row)
+		}
 	}
-	m.settings.PollCursor = cursor
-	m.settings.Status = status
-	m.settings.TokenExpiresAt = expiresAt
-	if pollAt != nil {
-		m.settings.LastPollAt = pollAt
-	}
-	m.settings.LastPollError = pollErr
-	m.settings.UpdatedAt = now
-	return nil
-}
-func (m *memoryWeChatStore) ListWeChatContacts(_ context.Context) ([]domain.WeChatContact, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]domain.WeChatContact, 0, len(m.contacts))
-	for _, c := range m.contacts {
-		out = append(out, c)
-	}
+	sort.Slice(out, func(i, j int) bool { return out[i].UserID < out[j].UserID })
 	return out, nil
 }
-func (m *memoryWeChatStore) GetWeChatContact(_ context.Context, id string) (domain.WeChatContact, error) {
+
+func (m *memoryWeChatStore) SaveWeChatUserSettings(_ context.Context, settings domain.WeChatUserSettings) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	c, ok := m.contacts[id]
+	if settings.CreatedAt.IsZero() {
+		if existing, ok := m.userSettings[settings.UserID]; ok && !existing.CreatedAt.IsZero() {
+			settings.CreatedAt = existing.CreatedAt
+		}
+	}
+	if settings.UpdatedAt.IsZero() {
+		settings.UpdatedAt = time.Now().UTC()
+	}
+	m.userSettings[settings.UserID] = settings
+	return nil
+}
+
+func (m *memoryWeChatStore) UpdateWeChatUserPollState(_ context.Context, userID int64, cursor string, status string, expiresAt *time.Time, pollAt *time.Time, pollErr string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, ok := m.userSettings[userID]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	row.PollCursor = cursor
+	row.Status = status
+	row.TokenExpiresAt = expiresAt
+	if pollAt != nil {
+		row.LastPollAt = pollAt
+	}
+	row.LastPollError = pollErr
+	row.UpdatedAt = now
+	m.userSettings[userID] = row
+	return nil
+}
+
+func (m *memoryWeChatStore) UpdateWeChatUserContextToken(_ context.Context, userID int64, externalUserID string, ciphertext string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, ok := m.userSettings[userID]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	row.ExternalUserID = strings.TrimSpace(externalUserID)
+	row.ContextTokenCiphertext = strings.TrimSpace(ciphertext)
+	row.UpdatedAt = now
+	m.userSettings[userID] = row
+	return nil
+}
+
+func (m *memoryWeChatStore) ClearWeChatUserSettings(_ context.Context, userID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.userSettings, userID)
+	return nil
+}
+
+func (m *memoryWeChatStore) GetWeChatContact(_ context.Context, externalUserID string) (domain.WeChatContact, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.contacts[externalUserID]
 	if !ok {
 		return domain.WeChatContact{}, domain.ErrNotFound
 	}
 	return c, nil
 }
-func (m *memoryWeChatStore) GetOwnerWeChatContact(_ context.Context, uid int64) (domain.WeChatContact, error) {
+
+func (m *memoryWeChatStore) UpsertWeChatContact(_ context.Context, contact domain.WeChatContact) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, c := range m.contacts {
-		if c.Role == domain.WeChatContactRoleOwner && (uid <= 0 || c.UserID == uid) {
-			return c, nil
-		}
-	}
-	return domain.WeChatContact{}, domain.ErrNotFound
-}
-func (m *memoryWeChatStore) GetWeChatContactByUserID(_ context.Context, uid int64) (domain.WeChatContact, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var found *domain.WeChatContact
-	for _, c := range m.contacts {
-		if c.UserID != uid || (c.Role != domain.WeChatContactRoleOwner && c.Role != domain.WeChatContactRoleAllowed) {
-			continue
-		}
-		cp := c
-		if found == nil {
-			found = &cp
-			continue
-		}
-		if cp.Role == domain.WeChatContactRoleOwner && found.Role != domain.WeChatContactRoleOwner {
-			found = &cp
-			continue
-		}
-		if cp.Role == found.Role && cp.LastSeenAt.After(found.LastSeenAt) {
-			found = &cp
-		}
-	}
-	if found == nil {
-		return domain.WeChatContact{}, domain.ErrNotFound
-	}
-	return *found, nil
-}
-func (m *memoryWeChatStore) UpsertWeChatContact(_ context.Context, c domain.WeChatContact) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.contacts[c.ExternalUserID] = c
+	m.contacts[contact.ExternalUserID] = contact
 	return nil
 }
-func (m *memoryWeChatStore) NoteUnknownWeChatSender(_ context.Context, id string, now time.Time) error {
+
+func (m *memoryWeChatStore) DeleteWeChatContact(_ context.Context, externalUserID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	c, ok := m.contacts[id]
-	if !ok {
-		m.contacts[id] = domain.WeChatContact{ExternalUserID: id, Role: domain.WeChatContactRolePending, FirstSeenAt: now, LastSeenAt: now, SeenCount: 1}
-		return nil
-	}
-	c.SeenCount++
-	c.LastSeenAt = now
-	m.contacts[id] = c
+	delete(m.contacts, externalUserID)
 	return nil
 }
-func (m *memoryWeChatStore) DeleteWeChatContact(_ context.Context, id string) error {
+
+func (m *memoryWeChatStore) MarkWeChatMessageSeen(_ context.Context, messageID string, now time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.contacts, id)
-	return nil
-}
-func (m *memoryWeChatStore) MarkWeChatMessageSeen(_ context.Context, id string, now time.Time) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, exists := m.seen[id]; exists {
+	if _, exists := m.seen[messageID]; exists {
 		return false, nil
 	}
-	m.seen[id] = now
+	m.seen[messageID] = now
 	return true, nil
 }
+
 func (m *memoryWeChatStore) PruneWeChatSeenMessages(_ context.Context, _ int) error { return nil }
+
 func (m *memoryWeChatStore) ReserveWeChatSendLedger(_ context.Context, entry domain.WeChatSendLedgerEntry) (domain.WeChatSendLedgerEntry, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -166,268 +162,44 @@ func (m *memoryWeChatStore) ReserveWeChatSendLedger(_ context.Context, entry dom
 	m.ledger[entry.IdempotencyKey] = entry
 	return entry, true, nil
 }
+
 func (m *memoryWeChatStore) UpdateWeChatSendLedger(_ context.Context, key, status, messageID string, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	e := m.ledger[key]
-	e.Status = status
-	e.MessageID = messageID
-	e.UpdatedAt = now
-	m.ledger[key] = e
+	entry := m.ledger[key]
+	entry.Status = status
+	entry.MessageID = messageID
+	entry.UpdatedAt = now
+	m.ledger[key] = entry
 	return nil
 }
+
 func (m *memoryWeChatStore) PruneWeChatSendLedger(_ context.Context, _ time.Time) error { return nil }
+
 func (m *memoryWeChatStore) UpsertWeChatQuote(_ context.Context, entry domain.WeChatQuoteEntry) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.quotes[entry.MessageID] = entry
 	return nil
 }
-func (m *memoryWeChatStore) FindWeChatQuote(_ context.Context, msgID, svrID string) (domain.WeChatQuoteEntry, error) {
+
+func (m *memoryWeChatStore) FindWeChatQuote(_ context.Context, messageID, svrID string) (domain.WeChatQuoteEntry, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if e, ok := m.quotes[msgID]; ok {
-		return e, nil
+	if entry, ok := m.quotes[messageID]; ok {
+		return entry, nil
 	}
-	for _, e := range m.quotes {
-		if svrID != "" && e.SvrID == svrID {
-			return e, nil
+	if svrID != "" {
+		for _, entry := range m.quotes {
+			if entry.SvrID == svrID {
+				return entry, nil
+			}
 		}
 	}
 	return domain.WeChatQuoteEntry{}, domain.ErrNotFound
 }
+
 func (m *memoryWeChatStore) PruneWeChatQuotes(_ context.Context, _ time.Time) error { return nil }
-
-type fakeWeChatSlackAlerter struct {
-	mu   sync.Mutex
-	msgs []string
-}
-
-func (f *fakeWeChatSlackAlerter) PostMessage(_ context.Context, msg notifier.SlackMessage) (notifier.SlackSendResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.msgs = append(f.msgs, msg.Text)
-	return notifier.SlackSendResult{TS: "1"}, nil
-}
-
-func TestWeChatSettingsServiceFailClosedAndLifecycle(t *testing.T) {
-	store := newMemoryWeChatStore()
-	noSecretSvc := NewWeChatSettingsService(store, config.Config{})
-	if _, err := noSecretSvc.StartLogin(context.Background(), 1); err == nil {
-		t.Fatal("expected StartLogin to fail closed when WECHAT_CONFIG_SECRET is empty")
-	}
-
-	var sentTexts []string
-	var sentCtxTokens []string
-	var statusPollCount atomic.Int32
-	var forcePrepareFail atomic.Bool
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/ilink/bot/get_bot_qrcode":
-			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "qrcode": "qr-1", "qrcode_img_content": "https://liteapp.weixin.qq.com/q/test"})
-		case "/ilink/bot/get_qrcode_status":
-			if statusPollCount.Add(1) == 1 {
-				_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "status": "expired"})
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "status": "confirmed", "bot_token": "tok-1", "ilink_bot_id": "bot-abc"})
-		case "/ilink/bot/sendmessage":
-			var body struct {
-				Msg struct {
-					ContextToken string `json:"context_token"`
-					ItemList     []struct {
-						TextItem struct {
-							Text string `json:"text"`
-						} `json:"text_item"`
-					} `json:"item_list"`
-				} `json:"msg"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			if forcePrepareFail.Load() && body.Msg.ContextToken != "" {
-				_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "ret": -2, "errmsg": "prepare failed"})
-				return
-			}
-			sentCtxTokens = append(sentCtxTokens, body.Msg.ContextToken)
-			if len(body.Msg.ItemList) > 0 {
-				sentTexts = append(sentTexts, body.Msg.ItemList[0].TextItem.Text)
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message_id": "m-" + string(rune('a'+len(sentTexts)))})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	now := time.Date(2026, 12, 18, 4, 0, 0, 0, time.UTC) // 12:00 Taipei (alert window)
-	slackAlerter := &fakeWeChatSlackAlerter{}
-	cfg := config.Defaults()
-	cfg.WeChat.ConfigSecret = "test-wechat-secret"
-	cfg.WeChat.BaseURL = srv.URL
-
-	svc := NewWeChatSettingsService(
-		store,
-		cfg,
-		WithWeChatClient(wechatchannel.NewClient(wechatchannel.ClientOptions{BaseURL: srv.URL, AllowLoopback: true})),
-		WithWeChatSlackAlerter(slackAlerter, "C123"),
-		WithWeChatNow(func() time.Time { return now }),
-	)
-
-	loginRes, err := svc.StartLogin(context.Background(), 1)
-	if err != nil || loginRes.State != "wait" {
-		t.Fatalf("StartLogin = %+v, err=%v", loginRes, err)
-	}
-	// Poll 1: expired -> auto-refresh
-	poll1, err := svc.PollLoginStatus(context.Background(), 1, "")
-	if err != nil || poll1.State != "wait" {
-		t.Fatalf("PollLoginStatus(1) = %+v, err=%v", poll1, err)
-	}
-	// Poll 2: confirmed -> waiting_bind + 10m window
-	poll2, err := svc.PollLoginStatus(context.Background(), 1, "")
-	if err != nil || poll2.State != "confirmed" || !poll2.StatusDetail.BindWindowOpen {
-		t.Fatalf("PollLoginStatus(2) = %+v, err=%v", poll2, err)
-	}
-
-	var dispatched []WeChatInboundDispatch
-	err = svc.handlePollBatch(context.Background(), wechatchannel.PollBatch{
-		NewCursor: "cur-1",
-		Events: []wechatchannel.InboundEvent{
-			{MessageID: "bind-msg", ExternalUserID: "owner@im.wechat", ContextToken: "ctx-owner", Text: "hi"},
-			{MessageID: "stranger-msg", ExternalUserID: "stranger@im.wechat", ContextToken: "ctx-s", Text: "hack"},
-			{MessageID: "owner-msg-1", ExternalUserID: "owner@im.wechat", ContextToken: "ctx-owner-2", Text: "hello agent"},
-			{MessageID: "owner-msg-1", ExternalUserID: "owner@im.wechat", ContextToken: "ctx-owner-2", Text: "duplicate"},
-		},
-	}, func(_ context.Context, d WeChatInboundDispatch) error {
-		dispatched = append(dispatched, d)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("handlePollBatch error = %v", err)
-	}
-	if len(dispatched) != 1 || dispatched[0].Event.MessageID != "owner-msg-1" {
-		t.Fatalf("dispatched = %+v, want single owner-msg-1", dispatched)
-	}
-	stranger, sErr := store.GetWeChatContact(context.Background(), "stranger@im.wechat")
-	if sErr != nil || stranger.Role != domain.WeChatContactRolePending || stranger.SeenCount != 1 {
-		t.Fatalf("stranger contact = %+v, err=%v", stranger, sErr)
-	}
-	if len(sentTexts) != 2 {
-		t.Fatalf("expected 2 welcome bubbles, got %d (%v)", len(sentTexts), sentTexts)
-	}
-
-	// Test idempotent proactive send + tokenless fallback on ret=-2
-	forcePrepareFail.Store(true)
-	_, sentCount, err := svc.SendProactive(context.Background(), 1, "", "daily-key-1", "每日简报内容")
-	if err != nil || sentCount != 1 {
-		t.Fatalf("SendProactive tokenless fallback failed: count=%d err=%v", sentCount, err)
-	}
-	if sentCtxTokens[len(sentCtxTokens)-1] != "" {
-		t.Fatalf("expected tokenless retry to omit context_token, got %q", sentCtxTokens[len(sentCtxTokens)-1])
-	}
-	// Repeat with same ledger key must NOT hit network again
-	prevSends := len(sentTexts)
-	_, sentCount2, err := svc.SendProactive(context.Background(), 1, "", "daily-key-1", "每日简报内容")
-	if err != nil || sentCount2 != 1 || len(sentTexts) != prevSends {
-		t.Fatalf("expected ledger dedupe to skip duplicate send; sentTexts before=%d after=%d", prevSends, len(sentTexts))
-	}
-
-	// Non-@ placeholder target ("primary:user:1") must automatically route to bound owner
-	_, placeholderCount, err := svc.SendProactive(context.Background(), 1, "primary:user:1", "daily-key-placeholder", "占位符目标归一化测试")
-	if err != nil || placeholderCount != 1 {
-		t.Fatalf("SendProactive with non-@ placeholder target failed: count=%d err=%v", placeholderCount, err)
-	}
-
-	// Test expiry alert during daytime window
-	svc.handleTokenExpired(context.Background())
-	if len(slackAlerter.msgs) != 1 || !strings.Contains(slackAlerter.msgs[0], "已过期") {
-		t.Fatalf("expected expiry alert via slack, got %v", slackAlerter.msgs)
-	}
-	// Recovery alert
-	svc.handlePollHealthy(context.Background())
-	if len(slackAlerter.msgs) != 2 || !strings.Contains(slackAlerter.msgs[1], "恢复") {
-		t.Fatalf("expected recovery alert via slack, got %v", slackAlerter.msgs)
-	}
-}
-
-func TestWeChatSendTypingRetriesOnStaleTicket(t *testing.T) {
-	store := newMemoryWeChatStore()
-	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-
-	var getConfigCalls atomic.Int32
-	var sendTypingTickets []string
-	var mu sync.Mutex
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/ilink/bot/getconfig":
-			n := getConfigCalls.Add(1)
-			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "typing_ticket": "fresh-ticket-" + string(rune('0'+n))})
-		case "/ilink/bot/sendtyping":
-			var body struct {
-				TypingTicket string `json:"typing_ticket"`
-				Status       int    `json:"status"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			mu.Lock()
-			sendTypingTickets = append(sendTypingTickets, body.TypingTicket)
-			mu.Unlock()
-			if body.TypingTicket == "stale-cached-ticket" {
-				_ = json.NewEncoder(w).Encode(map[string]any{"ret": -1, "code": 0})
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "code": 0})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	cfg := config.Defaults()
-	cfg.WeChat.ConfigSecret = "test-wechat-secret"
-	cfg.WeChat.BaseURL = srv.URL
-
-	svc := NewWeChatSettingsService(
-		store,
-		cfg,
-		WithWeChatClient(wechatchannel.NewClient(wechatchannel.ClientOptions{BaseURL: srv.URL, AllowLoopback: true})),
-		WithWeChatNow(func() time.Time { return now }),
-	)
-	botCipher, _ := svc.codec.Seal("bot-tok")
-	ctxCipher, _ := svc.codec.Seal("ctx-tok")
-	_ = store.SaveWeChatSettings(context.Background(), domain.WeChatSettings{
-		ID:                  1,
-		Enabled:             true,
-		BotTokenCiphertext:  botCipher,
-		BaseURL:             srv.URL,
-		Status:              domain.WeChatStatusActive,
-		OwnerUserID:         1,
-		OwnerExternalUserID: "owner@im.wechat",
-	})
-	_ = store.UpsertWeChatContact(context.Background(), domain.WeChatContact{
-		ExternalUserID:         "owner@im.wechat",
-		UserID:                 1,
-		Role:                   domain.WeChatContactRoleOwner,
-		ContextTokenCiphertext: ctxCipher,
-	})
-	svc.mu.Lock()
-	svc.typingCache["owner@im.wechat"] = wechatTypingCacheEntry{
-		Ticket:    "stale-cached-ticket",
-		FetchedAt: now.Add(-time.Minute),
-	}
-	svc.mu.Unlock()
-
-	svc.SendTyping(context.Background(), "owner@im.wechat", true)
-
-	mu.Lock()
-	gotTickets := append([]string(nil), sendTypingTickets...)
-	mu.Unlock()
-	if getConfigCalls.Load() != 1 {
-		t.Fatalf("expected 1 getconfig refresh after stale ticket failure, got %d", getConfigCalls.Load())
-	}
-	if len(gotTickets) != 2 || gotTickets[0] != "stale-cached-ticket" || gotTickets[1] != "fresh-ticket-1" {
-		t.Fatalf("expected stale ticket then fresh ticket retry, got %+v", gotTickets)
-	}
-}
 
 type fakeBinderBindCall struct {
 	UserID         int64
@@ -486,269 +258,481 @@ func (f *fakeWeChatAccountBinder) snapshot() ([]fakeBinderBindCall, []fakeBinder
 	return append([]fakeBinderBindCall(nil), f.binds...), append([]fakeBinderDisableCall(nil), f.disables...)
 }
 
-type capturedUserWeChatSend struct {
+type capturedWeChatSend struct {
+	Token        string
 	ToUserID     string
 	ContextToken string
 	Text         string
 }
 
-func newUserWeChatTestService(t *testing.T, now time.Time, binder *fakeWeChatAccountBinder) (*WeChatSettingsService, *memoryWeChatStore, func() []capturedUserWeChatSend) {
+type captureWeChatServer struct {
+	srv     *httptest.Server
+	mu      sync.Mutex
+	sends   []capturedWeChatSend
+	qrSeq   int
+	qrState map[string]map[string]any
+}
+
+func newCaptureWeChatServer(t *testing.T) *captureWeChatServer {
 	t.Helper()
-	store := newMemoryWeChatStore()
-	var mu sync.Mutex
-	var sends []capturedUserWeChatSend
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/ilink/bot/sendmessage" {
+	c := &captureWeChatServer{qrState: map[string]map[string]any{}}
+	c.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ilink/bot/get_bot_qrcode":
+			c.mu.Lock()
+			c.qrSeq++
+			code := "qr-" + string(rune('0'+c.qrSeq))
+			c.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "qrcode": code, "qrcode_img_content": "https://liteapp.weixin.qq.com/q/" + code})
+		case "/ilink/bot/get_qrcode_status":
+			code := strings.TrimSpace(r.URL.Query().Get("qrcode"))
+			c.mu.Lock()
+			state, ok := c.qrState[code]
+			c.mu.Unlock()
+			if !ok {
+				state = map[string]any{"ret": 0, "status": "wait"}
+			}
+			_ = json.NewEncoder(w).Encode(state)
+		case "/ilink/bot/sendmessage":
+			var body struct {
+				Msg struct {
+					ToUserID     string `json:"to_user_id"`
+					ContextToken string `json:"context_token"`
+					ItemList     []struct {
+						TextItem struct {
+							Text string `json:"text"`
+						} `json:"text_item"`
+					} `json:"item_list"`
+				} `json:"msg"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			text := ""
+			if len(body.Msg.ItemList) > 0 {
+				text = body.Msg.ItemList[0].TextItem.Text
+			}
+			c.mu.Lock()
+			c.sends = append(c.sends, capturedWeChatSend{
+				Token:        strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "),
+				ToUserID:     body.Msg.ToUserID,
+				ContextToken: body.Msg.ContextToken,
+				Text:         text,
+			})
+			count := len(c.sends)
+			c.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message_id": "m-" + string(rune('a'+count))})
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		var body struct {
-			Msg struct {
-				ToUserID     string `json:"to_user_id"`
-				ContextToken string `json:"context_token"`
-				ItemList     []struct {
-					TextItem struct {
-						Text string `json:"text"`
-					} `json:"text_item"`
-				} `json:"item_list"`
-			} `json:"msg"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		text := ""
-		if len(body.Msg.ItemList) > 0 {
-			text = body.Msg.ItemList[0].TextItem.Text
-		}
-		mu.Lock()
-		sends = append(sends, capturedUserWeChatSend{ToUserID: body.Msg.ToUserID, ContextToken: body.Msg.ContextToken, Text: text})
-		count := len(sends)
-		mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "message_id": "m-" + string(rune('a'+count))})
 	}))
-	t.Cleanup(srv.Close)
+	t.Cleanup(c.srv.Close)
+	return c
+}
+
+func (c *captureWeChatServer) setQRState(code string, state map[string]any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.qrState[code] = state
+}
+
+func (c *captureWeChatServer) snapshot() []capturedWeChatSend {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]capturedWeChatSend(nil), c.sends...)
+}
+
+func newTestWeChatService(t *testing.T, store *memoryWeChatStore, baseURL string, binder *fakeWeChatAccountBinder, now time.Time) *WeChatSettingsService {
+	t.Helper()
 	cfg := config.Defaults()
 	cfg.WeChat.ConfigSecret = "test-wechat-secret"
-	cfg.WeChat.BaseURL = srv.URL
+	cfg.WeChat.BaseURL = baseURL
 	opts := []WeChatSettingsOption{
-		WithWeChatClient(wechatchannel.NewClient(wechatchannel.ClientOptions{BaseURL: srv.URL, AllowLoopback: true})),
+		WithWeChatClient(wechatchannel.NewClient(wechatchannel.ClientOptions{BaseURL: baseURL, AllowLoopback: true})),
 		WithWeChatNow(func() time.Time { return now }),
 	}
 	if binder != nil {
 		opts = append(opts, WithWeChatAccountBinder(binder))
 	}
-	svc := NewWeChatSettingsService(store, cfg, opts...)
-	botCipher, _ := svc.codec.Seal("bot-tok")
-	ctxCipher, _ := svc.codec.Seal("ctx-owner")
-	_ = store.SaveWeChatSettings(context.Background(), domain.WeChatSettings{
-		ID: 1, Enabled: true, BotTokenCiphertext: botCipher, BaseURL: srv.URL,
-		Status: domain.WeChatStatusActive, OwnerUserID: 1, OwnerExternalUserID: "owner@im.wechat",
-	})
-	_ = store.UpsertWeChatContact(context.Background(), domain.WeChatContact{
-		ExternalUserID: "owner@im.wechat", UserID: 1, Role: domain.WeChatContactRoleOwner,
-		ContextTokenCiphertext: ctxCipher, FirstSeenAt: now, LastSeenAt: now, SeenCount: 1,
-	})
-	snapshot := func() []capturedUserWeChatSend {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]capturedUserWeChatSend(nil), sends...)
-	}
-	return svc, store, snapshot
+	return NewWeChatSettingsService(store, cfg, opts...)
 }
 
-func TestWeChatUserBindCodeSelfServiceAndProactiveRouting(t *testing.T) {
+func seedUserWeChatSettings(t *testing.T, svc *WeChatSettingsService, store *memoryWeChatStore, userID int64, token, baseURL, externalID, contextToken, status string) {
+	t.Helper()
+	tokenCipher, err := svc.codec.Seal(token)
+	if err != nil {
+		t.Fatalf("seal token: %v", err)
+	}
+	ctxCipher := ""
+	if contextToken != "" {
+		ctxCipher, err = svc.codec.Seal(contextToken)
+		if err != nil {
+			t.Fatalf("seal context token: %v", err)
+		}
+	}
+	if err := store.SaveWeChatUserSettings(context.Background(), domain.WeChatUserSettings{
+		UserID: userID, Enabled: true, BotTokenCiphertext: tokenCipher, BaseURL: baseURL,
+		BotID: "bot-" + token, Status: status, ExternalUserID: externalID,
+		ContextTokenCiphertext: ctxCipher,
+	}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+}
+
+func TestWeChatPerUserLoginSessionsAndBindWindow(t *testing.T) {
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	server := newCaptureWeChatServer(t)
+	store := newMemoryWeChatStore()
 	binder := newFakeWeChatAccountBinder()
-	svc, store, sent := newUserWeChatTestService(t, now, binder)
+	svc := newTestWeChatService(t, store, server.srv.URL, binder, now)
 	ctx := context.Background()
 
-	status, err := svc.StartUserBindCode(ctx, 2)
-	if err != nil {
-		t.Fatalf("StartUserBindCode error: %v", err)
+	// user2 已有绑定微信号，重新扫码后应保留并重新绑定。
+	_ = store.SaveWeChatUserSettings(ctx, domain.WeChatUserSettings{
+		UserID: 2, Enabled: true, BotTokenCiphertext: "old-cipher", BaseURL: server.srv.URL,
+		BotID: "bot-old", Status: domain.WeChatStatusActive, ExternalUserID: "ext2@im.wechat",
+		ContextTokenCiphertext: "old-ctx",
+	})
+
+	res1, err := svc.StartLogin(ctx, 1)
+	if err != nil || res1.State != "wait" || res1.QRImageURI == "" {
+		t.Fatalf("StartLogin(1) = %+v err=%v", res1, err)
 	}
-	if status.Bound || !status.ChannelConfigured || !status.ChannelEnabled || status.ChannelStatus != domain.WeChatStatusActive {
-		t.Fatalf("unexpected initial user status: %+v", status)
-	}
-	code := status.BindCode
-	if !strings.HasPrefix(code, "MF-") || len(code) != 9 || strings.ContainsAny(code[3:], "01OI") {
-		t.Fatalf("invalid bind code format: %q", code)
-	}
-	if status.BindCodeExpiresAt != now.Add(wechatUserBindCodeTTL).Format(time.RFC3339) {
-		t.Fatalf("unexpected bind code expiry: %q", status.BindCodeExpiresAt)
+	res2, err := svc.StartLogin(ctx, 2)
+	if err != nil || res2.State != "wait" || res2.QRImageURI == "" {
+		t.Fatalf("StartLogin(2) = %+v err=%v", res2, err)
 	}
 
-	dispatched := 0
-	err = svc.handlePollBatch(ctx, wechatchannel.PollBatch{
+	server.setQRState("qr-1", map[string]any{"ret": 0, "status": "confirmed", "bot_token": "tok-1", "ilink_bot_id": "bot-1"})
+	server.setQRState("qr-2", map[string]any{"ret": 0, "status": "wait"})
+
+	poll1, err := svc.PollLoginStatus(ctx, 1, "")
+	if err != nil || poll1.State != "confirmed" || poll1.StatusDetail == nil {
+		t.Fatalf("PollLoginStatus(1) = %+v err=%v", poll1, err)
+	}
+	poll2, err := svc.PollLoginStatus(ctx, 2, "")
+	if err != nil || poll2.State != "wait" {
+		t.Fatalf("PollLoginStatus(2) should stay independent wait: %+v err=%v", poll2, err)
+	}
+
+	settings1, err := store.GetWeChatUserSettings(ctx, 1)
+	if err != nil || settings1.BotID != "bot-1" || settings1.Status != domain.WeChatStatusWaitingBind {
+		t.Fatalf("user1 settings = %+v err=%v", settings1, err)
+	}
+	if _, err := store.GetWeChatUserSettings(ctx, 2); err == nil {
+		_ = err
+	}
+	if poll1.StatusDetail.BindWindowOpen != true {
+		t.Fatalf("user1 bind window should be open: %+v", poll1.StatusDetail)
+	}
+
+	server.setQRState("qr-2", map[string]any{"ret": 0, "status": "confirmed", "bot_token": "tok-2", "ilink_bot_id": "bot-2"})
+	poll2, err = svc.PollLoginStatus(ctx, 2, "")
+	if err != nil || poll2.State != "confirmed" {
+		t.Fatalf("PollLoginStatus(2) confirmed = %+v err=%v", poll2, err)
+	}
+	settings2, err := store.GetWeChatUserSettings(ctx, 2)
+	if err != nil || settings2.BotID != "bot-2" || settings2.ExternalUserID != "ext2@im.wechat" || settings2.Status != domain.WeChatStatusActive {
+		t.Fatalf("user2 settings = %+v err=%v", settings2, err)
+	}
+	token1, _ := svc.codec.Open(settings1.BotTokenCiphertext)
+	token2, _ := svc.codec.Open(settings2.BotTokenCiphertext)
+	if token1 != "tok-1" || token2 != "tok-2" {
+		t.Fatalf("per-user tokens mixed: user1=%q user2=%q", token1, token2)
+	}
+	binds, _ := binder.snapshot()
+	if len(binds) != 1 || binds[0].UserID != 2 || binds[0].ExternalUserID != "ext2@im.wechat" {
+		t.Fatalf("expected binder bind for existing user2 external id, got %+v", binds)
+	}
+
+	// user1 在绑定窗口内发送首条消息，自动绑定到 user1。
+	dispatched := []WeChatInboundDispatch{}
+	err = svc.handlePollBatch(ctx, 1, wechatchannel.PollBatch{
 		Events: []wechatchannel.InboundEvent{{
-			MessageID: "bind-2", ExternalUserID: "member2@im.wechat", ContextToken: "ctx-member-2",
-			Text: "  绑定 " + strings.ToLower(code) + "  ",
+			MessageID: "m-bind-1", ExternalUserID: "ext1@im.wechat", ContextToken: "ctx-1", Text: "hello",
 		}},
-	}, func(context.Context, WeChatInboundDispatch) error {
-		dispatched++
+	}, func(_ context.Context, d WeChatInboundDispatch) error {
+		dispatched = append(dispatched, d)
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("handlePollBatch bind error: %v", err)
 	}
-	if dispatched != 0 {
-		t.Fatalf("bind code message must not reach agent, dispatched=%d", dispatched)
+	if len(dispatched) != 0 {
+		t.Fatalf("bind window welcome event must not reach agent: %+v", dispatched)
 	}
-	contact, cErr := store.GetWeChatContact(ctx, "member2@im.wechat")
-	if cErr != nil || contact.UserID != 2 || contact.Role != domain.WeChatContactRoleAllowed || contact.ContextTokenCiphertext == "" {
-		t.Fatalf("member contact = %+v err=%v", contact, cErr)
+	settings1, err = store.GetWeChatUserSettings(ctx, 1)
+	if err != nil || settings1.ExternalUserID != "ext1@im.wechat" || settings1.Status != domain.WeChatStatusActive {
+		t.Fatalf("user1 settings after bind = %+v err=%v", settings1, err)
 	}
-	binds, _ := binder.snapshot()
-	if len(binds) != 1 || binds[0].UserID != 2 || binds[0].ExternalUserID != "member2@im.wechat" {
-		t.Fatalf("binder calls = %+v", binds)
+	ctxCipher, err := svc.codec.Open(settings1.ContextTokenCiphertext)
+	if err != nil || ctxCipher != "ctx-1" {
+		t.Fatalf("user1 context token = %q err=%v", ctxCipher, err)
 	}
-	sends := sent()
-	if len(sends) == 0 || sends[len(sends)-1].ToUserID != "member2@im.wechat" || !strings.Contains(sends[len(sends)-1].Text, "已成功绑定") {
-		t.Fatalf("missing bind confirmation send: %+v", sends)
+	binds, _ = binder.snapshot()
+	if len(binds) != 2 || binds[1].UserID != 1 || binds[1].ExternalUserID != "ext1@im.wechat" {
+		t.Fatalf("expected bind call for user1, got %+v", binds)
 	}
-	status, err = svc.UserStatus(ctx, 2)
-	if err != nil || !status.Bound || status.ExternalUserID != "member2@im.wechat" || status.Role != domain.WeChatContactRoleAllowed || !status.HasContextToken || status.BindCode != "" {
-		t.Fatalf("bound user status = %+v err=%v", status, err)
+	sends := server.snapshot()
+	if len(sends) < 2 {
+		t.Fatalf("expected welcome sends, got %+v", sends)
+	}
+	for _, send := range sends {
+		if send.ToUserID != "ext1@im.wechat" || send.Token != "tok-1" || send.ContextToken != "ctx-1" {
+			t.Fatalf("welcome send used wrong user settings: %+v", send)
+		}
+	}
+}
+
+func TestWeChatPerUserInboundOutboundIsolation(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	server1 := newCaptureWeChatServer(t)
+	server2 := newCaptureWeChatServer(t)
+	store := newMemoryWeChatStore()
+	binder := newFakeWeChatAccountBinder()
+	cfg := config.Defaults()
+	cfg.WeChat.ConfigSecret = "test-wechat-secret"
+	cfg.WeChat.BaseURL = server1.srv.URL
+	svc := NewWeChatSettingsService(store, cfg,
+		WithWeChatClient(wechatchannel.NewClient(wechatchannel.ClientOptions{BaseURL: server1.srv.URL, AllowLoopback: true})),
+		WithWeChatNow(func() time.Time { return now }),
+		WithWeChatAccountBinder(binder),
+	)
+	ctx := context.Background()
+	seedUserWeChatSettings(t, svc, store, 1, "tok-user-1", server1.srv.URL, "ext1@im.wechat", "ctx-init-1", domain.WeChatStatusActive)
+	seedUserWeChatSettings(t, svc, store, 2, "tok-user-2", server2.srv.URL, "ext2@im.wechat", "ctx-init-2", domain.WeChatStatusActive)
+
+	var dispatched []WeChatInboundDispatch
+	handler := func(_ context.Context, d WeChatInboundDispatch) error {
+		dispatched = append(dispatched, d)
+		return nil
 	}
 
-	beforeProactive := len(sent())
-	_, count, err := svc.SendProactive(ctx, 2, "", "proactive-member-2", "member push")
-	if err != nil || count != 1 {
-		t.Fatalf("SendProactive allowed member failed count=%d err=%v", count, err)
+	// 用户1 的 poller 收到属于用户2 的微信号消息必须丢弃。
+	err := svc.handlePollBatch(ctx, 1, wechatchannel.PollBatch{
+		Events: []wechatchannel.InboundEvent{{MessageID: "cross-1", ExternalUserID: "ext2@im.wechat", ContextToken: "ctx-evil", Text: "cross"}},
+	}, handler)
+	if err != nil {
+		t.Fatalf("handlePollBatch cross error: %v", err)
 	}
-	sends = sent()
-	if len(sends) != beforeProactive+1 {
-		t.Fatalf("expected one proactive send, got %+v", sends)
+	if len(dispatched) != 0 {
+		t.Fatalf("cross-user inbound leaked to agent: %+v", dispatched)
 	}
-	lastSend := sends[len(sends)-1]
-	if lastSend.ToUserID != "member2@im.wechat" || lastSend.ContextToken != "ctx-member-2" || lastSend.Text != "member push" {
-		t.Fatalf("proactive routed wrongly: %+v", lastSend)
-	}
-
-	if err := svc.SendUserTestPush(ctx, 2, "self test"); err != nil {
-		t.Fatalf("SendUserTestPush error: %v", err)
-	}
-	sends = sent()
-	if sends[len(sends)-1].ToUserID != "member2@im.wechat" || sends[len(sends)-1].Text != "self test" {
-		t.Fatalf("user test push routed wrongly: %+v", sends[len(sends)-1])
+	settings1, _ := store.GetWeChatUserSettings(ctx, 1)
+	ctx1, _ := svc.codec.Open(settings1.ContextTokenCiphertext)
+	if ctx1 != "ctx-init-1" {
+		t.Fatalf("cross-user message must not update context token: %q", ctx1)
 	}
 
-	unbound, err := svc.UnbindUser(ctx, 2)
-	if err != nil || unbound.Bound {
-		t.Fatalf("UnbindUser = %+v err=%v", unbound, err)
+	// 各自匹配的消息分别进入各自 Agent，并更新各自 context token。
+	for _, tc := range []struct {
+		userID int64
+		event  wechatchannel.InboundEvent
+	}{
+		{1, wechatchannel.InboundEvent{MessageID: "m-1", ExternalUserID: "ext1@im.wechat", ContextToken: "ctx-new-1", Text: "hello 1"}},
+		{2, wechatchannel.InboundEvent{MessageID: "m-2", ExternalUserID: "ext2@im.wechat", ContextToken: "ctx-new-2", Text: "hello 2"}},
+	} {
+		if err := svc.handlePollBatch(ctx, tc.userID, wechatchannel.PollBatch{Events: []wechatchannel.InboundEvent{tc.event}}, handler); err != nil {
+			t.Fatalf("handlePollBatch user %d error: %v", tc.userID, err)
+		}
 	}
-	if _, cErr := store.GetWeChatContact(ctx, "member2@im.wechat"); cErr == nil {
-		t.Fatal("expected member contact removed after unbind")
+	if len(dispatched) != 2 || dispatched[0].UserID != 1 || dispatched[1].UserID != 2 {
+		t.Fatalf("dispatched user isolation broken: %+v", dispatched)
+	}
+	settings1, _ = store.GetWeChatUserSettings(ctx, 1)
+	settings2, _ := store.GetWeChatUserSettings(ctx, 2)
+	ctx1, _ = svc.codec.Open(settings1.ContextTokenCiphertext)
+	ctx2, _ := svc.codec.Open(settings2.ContextTokenCiphertext)
+	if ctx1 != "ctx-new-1" || ctx2 != "ctx-new-2" {
+		t.Fatalf("context tokens not isolated: user1=%q user2=%q", ctx1, ctx2)
+	}
+
+	if _, count, err := svc.SendProactive(ctx, 1, "", "p-1", "push user 1"); err != nil || count != 1 {
+		t.Fatalf("SendProactive user1 count=%d err=%v", count, err)
+	}
+	if _, count, err := svc.SendProactive(ctx, 2, "", "p-2", "push user 2"); err != nil || count != 1 {
+		t.Fatalf("SendProactive user2 count=%d err=%v", count, err)
+	}
+	sends1 := server1.snapshot()
+	sends2 := server2.snapshot()
+	if len(sends1) != 1 || sends1[0].Token != "tok-user-1" || sends1[0].ToUserID != "ext1@im.wechat" || sends1[0].ContextToken != "ctx-new-1" {
+		t.Fatalf("user1 send isolation broken: %+v", sends1)
+	}
+	if len(sends2) != 1 || sends2[0].Token != "tok-user-2" || sends2[0].ToUserID != "ext2@im.wechat" || sends2[0].ContextToken != "ctx-new-2" {
+		t.Fatalf("user2 send isolation broken: %+v", sends2)
+	}
+
+	// 用户1 显式指定用户2 的微信号必须被拒绝。
+	if _, _, err := svc.SendProactive(ctx, 1, "ext2@im.wechat", "p-cross", "cross"); err == nil {
+		t.Fatal("expected cross-user target rejection")
+	}
+	if len(server2.snapshot()) != 1 {
+		t.Fatal("cross-user proactive send leaked to user2")
+	}
+
+	// 未配置用户绝不回落给其他用户。
+	if _, _, err := svc.SendProactive(ctx, 3, "", "p-3", "unbound"); err == nil || !errors.Is(err, ErrWeChatNotBound) || !errors.Is(err, ErrWeChatUnavailable) {
+		t.Fatalf("expected unbound error, got %v", err)
+	}
+	if len(server1.snapshot()) != 1 || len(server2.snapshot()) != 1 {
+		t.Fatal("unbound user send leaked to another user")
+	}
+
+	// 停用账号：入站跳过，主动发送拒绝。
+	binder.setActive(2, false)
+	before := len(dispatched)
+	if err := svc.handlePollBatch(ctx, 2, wechatchannel.PollBatch{
+		Events: []wechatchannel.InboundEvent{{MessageID: "m-inactive", ExternalUserID: "ext2@im.wechat", Text: "blocked"}},
+	}, handler); err != nil {
+		t.Fatalf("inactive handlePollBatch error: %v", err)
+	}
+	if len(dispatched) != before {
+		t.Fatal("inactive user inbound must not reach agent")
+	}
+	if _, _, err := svc.SendProactive(ctx, 2, "", "p-inactive", "blocked"); !errors.Is(err, ErrWeChatUserInactive) {
+		t.Fatalf("expected inactive user error, got %v", err)
+	}
+	if len(server2.snapshot()) != 1 {
+		t.Fatal("inactive user send must not hit network")
+	}
+}
+
+func waitForSignal(t *testing.T, ch <-chan string, want string) {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	var got []string
+	for {
+		select {
+		case token := <-ch:
+			got = append(got, token)
+			if token == want {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for %q, got %v", want, got)
+		}
+	}
+}
+
+func newBlockingPollServer(t *testing.T) (*httptest.Server, chan string, chan string) {
+	t.Helper()
+	tokenCh := make(chan string, 8)
+	cancelCh := make(chan string, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ilink/bot/getupdates" {
+			http.NotFound(w, r)
+			return
+		}
+		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case tokenCh <- token:
+		default:
+		}
+		<-r.Context().Done()
+		select {
+		case cancelCh <- token:
+		default:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, tokenCh, cancelCh
+}
+
+func TestWeChatDynamicMultiUserPollers(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	store := newMemoryWeChatStore()
+	binder := newFakeWeChatAccountBinder()
+	srv1, tokens1, canceled1 := newBlockingPollServer(t)
+	srv2, tokens2, canceled2 := newBlockingPollServer(t)
+	cfg := config.Defaults()
+	cfg.WeChat.ConfigSecret = "test-wechat-secret"
+	cfg.WeChat.BaseURL = srv1.URL
+	svc := NewWeChatSettingsService(store, cfg,
+		WithWeChatClient(wechatchannel.NewClient(wechatchannel.ClientOptions{BaseURL: srv1.URL, AllowLoopback: true})),
+		WithWeChatNow(func() time.Time { return now }),
+		WithWeChatAccountBinder(binder),
+	)
+	ctx := context.Background()
+	seedUserWeChatSettings(t, svc, store, 1, "tok-1", srv1.URL, "ext1@im.wechat", "", domain.WeChatStatusActive)
+	seedUserWeChatSettings(t, svc, store, 2, "tok-2", srv2.URL, "ext2@im.wechat", "", domain.WeChatStatusActive)
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		svc.RunPoll(runCtx, nil, nil)
+	}()
+
+	waitForSignal(t, tokens1, "tok-1")
+	waitForSignal(t, tokens2, "tok-2")
+
+	// 停用 user1 渠道：立即取消其 poller。
+	row1, _ := store.GetWeChatUserSettings(ctx, 1)
+	row1.Enabled = false
+	row1.Status = domain.WeChatStatusDisabled
+	_ = store.SaveWeChatUserSettings(ctx, row1)
+	svc.notifyReload()
+	waitForSignal(t, canceled1, "tok-1")
+
+	// user2 更换 token：取消旧 poller 并以新 token 拉起新 poller。
+	row2, _ := store.GetWeChatUserSettings(ctx, 2)
+	newCipher, _ := svc.codec.Seal("tok-2b")
+	row2.BotTokenCiphertext = newCipher
+	_ = store.SaveWeChatUserSettings(ctx, row2)
+	svc.notifyReload()
+	waitForSignal(t, canceled2, "tok-2")
+	waitForSignal(t, tokens2, "tok-2b")
+
+	// 账号停用：取消 user2 的 poller。
+	binder.setActive(2, false)
+	svc.notifyReload()
+	waitForSignal(t, canceled2, "tok-2b")
+
+	cancelRun()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("RunPoll did not stop after context cancellation")
+	}
+}
+
+func TestWeChatClearAndUnbindUser(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	server := newCaptureWeChatServer(t)
+	store := newMemoryWeChatStore()
+	binder := newFakeWeChatAccountBinder()
+	svc := newTestWeChatService(t, store, server.srv.URL, binder, now)
+	ctx := context.Background()
+	seedUserWeChatSettings(t, svc, store, 4, "tok-4", server.srv.URL, "ext4@im.wechat", "ctx-4", domain.WeChatStatusActive)
+
+	status, err := svc.UnbindUser(ctx, 4)
+	if err != nil || status.ExternalUserID != "" || status.Status != domain.WeChatStatusWaitingBind {
+		t.Fatalf("UnbindUser = %+v err=%v", status, err)
+	}
+	settings, err := store.GetWeChatUserSettings(ctx, 4)
+	if err != nil || settings.ExternalUserID != "" || settings.ContextTokenCiphertext != "" || settings.Status != domain.WeChatStatusWaitingBind {
+		t.Fatalf("settings after unbind = %+v err=%v", settings, err)
 	}
 	_, disables := binder.snapshot()
-	if len(disables) != 1 || disables[0].UserID != 2 || disables[0].ExternalUserID != "member2@im.wechat" {
+	if len(disables) != 1 || disables[0].UserID != 4 || disables[0].ExternalUserID != "ext4@im.wechat" {
 		t.Fatalf("disable binding calls = %+v", disables)
 	}
-}
 
-func TestWeChatUnboundMemberNeverLeaksToOwner(t *testing.T) {
-	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	binder := newFakeWeChatAccountBinder()
-	svc, _, sent := newUserWeChatTestService(t, now, binder)
-	ctx := context.Background()
-
-	_, _, err := svc.SendProactive(ctx, 3, "", "unbound-3", "should not leak")
-	if err == nil || !errors.Is(err, ErrWeChatUnavailable) || !errors.Is(err, ErrWeChatNotBound) {
-		t.Fatalf("expected wrapped not-bound error, got %v", err)
+	status, err = svc.ClearLogin(ctx, 4)
+	if err != nil || status.Configured || status.Status != domain.WeChatStatusUnconfigured {
+		t.Fatalf("ClearLogin = %+v err=%v", status, err)
 	}
-	if err := svc.SendUserTestPush(ctx, 3, "self test"); err == nil {
-		t.Fatal("expected SendUserTestPush to fail for unbound user")
-	}
-	if len(sent()) != 0 {
-		t.Fatalf("unbound member send must not hit network, sends=%+v", sent())
+	if _, err := store.GetWeChatUserSettings(ctx, 4); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("expected cleared user settings, got %v", err)
 	}
 
-	_, _, err = svc.SendProactive(ctx, 3, "owner@im.wechat", "forbidden-target", "should not leak")
-	if err == nil || len(sent()) != 0 {
-		t.Fatalf("explicit target to owner must be rejected: err=%v sends=%+v", err, sent())
+	// 普通用户也可通过 SendTestPush 走自己的通道，未绑定时不发送。
+	seedUserWeChatSettings(t, svc, store, 5, "tok-5", server.srv.URL, "ext5@im.wechat", "ctx-5", domain.WeChatStatusActive)
+	if err := svc.SendTestPush(ctx, 5, "self test"); err != nil {
+		t.Fatalf("SendTestPush error: %v", err)
 	}
-
-	if _, _, err := svc.SendProactive(ctx, 1, "", "owner-own", "owner push"); err != nil {
-		t.Fatalf("owner SendProactive failed: %v", err)
+	sends := server.snapshot()
+	if len(sends) != 1 || sends[0].Token != "tok-5" || sends[0].ToUserID != "ext5@im.wechat" || sends[0].Text != "self test" {
+		t.Fatalf("test push send = %+v", sends)
 	}
-	sends := sent()
-	if len(sends) != 1 || sends[0].ToUserID != "owner@im.wechat" {
-		t.Fatalf("owner push = %+v", sends)
-	}
-}
-
-func TestWeChatBindCodeRejectsHijackOfBoundWechat(t *testing.T) {
-	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	binder := newFakeWeChatAccountBinder()
-	svc, store, sent := newUserWeChatTestService(t, now, binder)
-	ctx := context.Background()
-
-	status, err := svc.StartUserBindCode(ctx, 2)
-	if err != nil {
-		t.Fatalf("StartUserBindCode error: %v", err)
-	}
-	err = svc.handlePollBatch(ctx, wechatchannel.PollBatch{
-		Events: []wechatchannel.InboundEvent{{
-			MessageID: "hijack-1", ExternalUserID: "owner@im.wechat", ContextToken: "ctx-owner-new",
-			Text: "bind " + status.BindCode,
-		}},
-	}, func(context.Context, WeChatInboundDispatch) error { return nil })
-	if err != nil {
-		t.Fatalf("handlePollBatch hijack error: %v", err)
-	}
-	contact, cErr := store.GetWeChatContact(ctx, "owner@im.wechat")
-	if cErr != nil || contact.UserID != 1 || contact.Role != domain.WeChatContactRoleOwner {
-		t.Fatalf("existing owner contact overwritten: %+v err=%v", contact, cErr)
-	}
-	binds, _ := binder.snapshot()
-	if len(binds) != 0 {
-		t.Fatalf("hijack bind must not bind user, calls=%+v", binds)
-	}
-	sends := sent()
-	if len(sends) == 0 || !strings.Contains(sends[len(sends)-1].Text, "已绑定其他 messageFeed 账号") {
-		t.Fatalf("expected conflict reply, got %+v", sends)
-	}
-}
-
-func TestWeChatInboundSkipsInactiveUser(t *testing.T) {
-	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	binder := newFakeWeChatAccountBinder()
-	svc, store, _ := newUserWeChatTestService(t, now, binder)
-	ctx := context.Background()
-
-	ctxCipher, _ := svc.codec.Seal("ctx-disabled")
-	_ = store.UpsertWeChatContact(ctx, domain.WeChatContact{
-		ExternalUserID: "disabled@im.wechat", UserID: 4, Role: domain.WeChatContactRoleAllowed,
-		ContextTokenCiphertext: ctxCipher, FirstSeenAt: now, LastSeenAt: now, SeenCount: 1,
-	})
-	binder.setActive(4, false)
-	dispatched := 0
-	err := svc.handlePollBatch(ctx, wechatchannel.PollBatch{
-		Events: []wechatchannel.InboundEvent{{MessageID: "inactive-1", ExternalUserID: "disabled@im.wechat", Text: "hello"}},
-	}, func(context.Context, WeChatInboundDispatch) error {
-		dispatched++
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("handlePollBatch inactive error: %v", err)
-	}
-	if dispatched != 0 {
-		t.Fatalf("expected inactive message not dispatched, got %d", dispatched)
-	}
-
-	binder.setActive(5, true)
-	status, err := svc.StartUserBindCode(ctx, 5)
-	if err != nil {
-		t.Fatalf("StartUserBindCode(active) error: %v", err)
-	}
-	binder.setActive(5, false)
-	err = svc.handlePollBatch(ctx, wechatchannel.PollBatch{
-		Events: []wechatchannel.InboundEvent{{MessageID: "inactive-bind", ExternalUserID: "new-wechat@im.wechat", ContextToken: "ctx-new", Text: status.BindCode}},
-	}, func(context.Context, WeChatInboundDispatch) error { return nil })
-	if err != nil {
-		t.Fatalf("handlePollBatch inactive bind error: %v", err)
-	}
-	if _, cErr := store.GetWeChatContact(ctx, "new-wechat@im.wechat"); cErr == nil {
-		t.Fatal("inactive user bind code must not create contact")
-	}
-	if _, err := svc.StartUserBindCode(ctx, 4); !errors.Is(err, ErrWeChatUserInactive) {
-		t.Fatalf("expected ErrWeChatUserInactive, got %v", err)
-	}
+	_ = notifier.ChannelSendResult{}
 }

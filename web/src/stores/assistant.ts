@@ -72,9 +72,14 @@ export const useAssistantStore = defineStore('assistant', () => {
     models.value = await listAssistantModels()
     modelsLoaded.value = true
     const preferred = selectedModelKey.value || localStorage.getItem('mf-assistant-selected-model') || ''
-    if (models.value.some((model) => modelSelectionKey(model) === preferred)) selectedModelKey.value = preferred
-    else if (preferred) selectedModelKey.value = ''
-    else selectedModelKey.value = models.value[0] ? modelSelectionKey(models.value[0]) : ''
+    if (models.value.some((model) => modelSelectionKey(model) === preferred)) {
+      selectedModelKey.value = preferred
+    } else {
+      const fallback = models.value[0] ? modelSelectionKey(models.value[0]) : ''
+      selectedModelKey.value = fallback
+      if (fallback) localStorage.setItem('mf-assistant-selected-model', fallback)
+      else localStorage.removeItem('mf-assistant-selected-model')
+    }
   }
 
   function applySnapshot(snapshot: AgentWorkspace) {

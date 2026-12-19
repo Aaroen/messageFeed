@@ -16,6 +16,7 @@ func registerWeChatSettingsRoutes(router *gin.RouterGroup, settings *service.WeC
 	if settings == nil {
 		return
 	}
+
 	admin := router.Group("/admin/config/wechat", func(c *gin.Context) {
 		auth := currentAuth(c)
 		if auth.User.ID < 1 || auth.User.Role != domain.UserRoleOwner {
@@ -28,7 +29,8 @@ func registerWeChatSettingsRoutes(router *gin.RouterGroup, settings *service.WeC
 	})
 
 	admin.GET("", func(c *gin.Context) {
-		result, err := settings.Status(c.Request.Context())
+		auth := currentAuth(c)
+		result, err := settings.UserStatus(c.Request.Context(), auth.User.ID)
 		if err != nil {
 			RenderError(c, err, "load WeChat iLink settings failed")
 			return
@@ -71,13 +73,14 @@ func registerWeChatSettingsRoutes(router *gin.RouterGroup, settings *service.WeC
 	})
 
 	admin.POST("/toggle", func(c *gin.Context) {
+		auth := currentAuth(c)
 		var input struct {
 			Enabled bool `json:"enabled"`
 		}
 		if !bindWeChatAdminJSON(c, &input) {
 			return
 		}
-		result, err := settings.SetEnabled(c.Request.Context(), input.Enabled)
+		result, err := settings.SetEnabled(c.Request.Context(), auth.User.ID, input.Enabled)
 		if err != nil {
 			RenderError(c, err, "toggle WeChat channel failed")
 			return
@@ -123,7 +126,7 @@ func registerWeChatSettingsRoutes(router *gin.RouterGroup, settings *service.WeC
 
 	admin.POST("/unbind", func(c *gin.Context) {
 		auth := currentAuth(c)
-		result, err := settings.UnbindOwner(c.Request.Context(), auth.User.ID)
+		result, err := settings.UnbindUser(c.Request.Context(), auth.User.ID)
 		if err != nil {
 			RenderError(c, err, "unbind WeChat owner failed")
 			return
@@ -167,17 +170,57 @@ func registerWeChatSettingsRoutes(router *gin.RouterGroup, settings *service.WeC
 		auth := currentAuth(c)
 		result, err := settings.UserStatus(c.Request.Context(), auth.User.ID)
 		if err != nil {
-			RenderError(c, err, "load WeChat user binding status failed")
+			RenderError(c, err, "load WeChat user status failed")
 			return
 		}
 		Success(c, result)
 	})
 
-	user.POST("/bind/start", func(c *gin.Context) {
+	user.POST("/login/start", func(c *gin.Context) {
 		auth := currentAuth(c)
-		result, err := settings.StartUserBindCode(c.Request.Context(), auth.User.ID)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
+		defer cancel()
+		result, err := settings.StartLogin(ctx, auth.User.ID)
 		if err != nil {
-			RenderError(c, err, "start WeChat user bind code failed")
+			RenderError(c, err, "start WeChat login failed")
+			return
+		}
+		Success(c, result)
+	})
+
+	user.GET("/login/status", func(c *gin.Context) {
+		auth := currentAuth(c)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+		defer cancel()
+		result, err := settings.PollLoginStatus(ctx, auth.User.ID, strings.TrimSpace(c.Query("verify_code")))
+		if err != nil {
+			RenderError(c, err, "poll WeChat login status failed")
+			return
+		}
+		Success(c, result)
+	})
+
+	user.POST("/toggle", func(c *gin.Context) {
+		auth := currentAuth(c)
+		var input struct {
+			Enabled bool `json:"enabled"`
+		}
+		if !bindWeChatAdminJSON(c, &input) {
+			return
+		}
+		result, err := settings.SetEnabled(c.Request.Context(), auth.User.ID, input.Enabled)
+		if err != nil {
+			RenderError(c, err, "toggle WeChat channel failed")
+			return
+		}
+		Success(c, result)
+	})
+
+	user.POST("/bind/open", func(c *gin.Context) {
+		auth := currentAuth(c)
+		result, err := settings.OpenBindWindow(c.Request.Context(), auth.User.ID)
+		if err != nil {
+			RenderError(c, err, "open WeChat bind window failed")
 			return
 		}
 		Success(c, result)
@@ -187,7 +230,17 @@ func registerWeChatSettingsRoutes(router *gin.RouterGroup, settings *service.WeC
 		auth := currentAuth(c)
 		result, err := settings.UnbindUser(c.Request.Context(), auth.User.ID)
 		if err != nil {
-			RenderError(c, err, "unbind WeChat user failed")
+			RenderError(c, err, "unbind WeChat failed")
+			return
+		}
+		Success(c, result)
+	})
+
+	user.POST("/clear", func(c *gin.Context) {
+		auth := currentAuth(c)
+		result, err := settings.ClearLogin(c.Request.Context(), auth.User.ID)
+		if err != nil {
+			RenderError(c, err, "clear WeChat login failed")
 			return
 		}
 		Success(c, result)
@@ -203,7 +256,7 @@ func registerWeChatSettingsRoutes(router *gin.RouterGroup, settings *service.WeC
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
 		defer cancel()
-		if err := settings.SendUserTestPush(ctx, auth.User.ID, input.Message); err != nil {
+		if err := settings.SendTestPush(ctx, auth.User.ID, input.Message); err != nil {
 			RenderError(c, err, "send WeChat user test push failed")
 			return
 		}

@@ -31,6 +31,46 @@ type wechatSettingsModel struct {
 
 func (wechatSettingsModel) TableName() string { return "wechat_settings" }
 
+type wechatUserSettingsModel struct {
+	UserID                 int64      `gorm:"column:user_id;primaryKey"`
+	Enabled                bool       `gorm:"column:enabled"`
+	BotTokenCiphertext     string     `gorm:"column:bot_token_ciphertext"`
+	BaseURL                string     `gorm:"column:base_url"`
+	BotID                  string     `gorm:"column:bot_id"`
+	Status                 string     `gorm:"column:status"`
+	ExternalUserID         string     `gorm:"column:external_user_id"`
+	ContextTokenCiphertext string     `gorm:"column:context_token_ciphertext"`
+	PollCursor             string     `gorm:"column:poll_cursor"`
+	LoginAt                *time.Time `gorm:"column:login_at"`
+	TokenExpiresAt         *time.Time `gorm:"column:token_expires_at"`
+	LastPollAt             *time.Time `gorm:"column:last_poll_at"`
+	LastPollError          string     `gorm:"column:last_poll_error"`
+	CreatedAt              time.Time  `gorm:"column:created_at"`
+	UpdatedAt              time.Time  `gorm:"column:updated_at"`
+}
+
+func (wechatUserSettingsModel) TableName() string { return "wechat_user_settings" }
+
+func (m wechatUserSettingsModel) toDomain() domain.WeChatUserSettings {
+	return domain.WeChatUserSettings{
+		UserID:                 m.UserID,
+		Enabled:                m.Enabled,
+		BotTokenCiphertext:     m.BotTokenCiphertext,
+		BaseURL:                m.BaseURL,
+		BotID:                  m.BotID,
+		Status:                 m.Status,
+		ExternalUserID:         m.ExternalUserID,
+		ContextTokenCiphertext: m.ContextTokenCiphertext,
+		PollCursor:             m.PollCursor,
+		LoginAt:                m.LoginAt,
+		TokenExpiresAt:         m.TokenExpiresAt,
+		LastPollAt:             m.LastPollAt,
+		LastPollError:          m.LastPollError,
+		CreatedAt:              m.CreatedAt,
+		UpdatedAt:              m.UpdatedAt,
+	}
+}
+
 func (m wechatSettingsModel) toDomain() domain.WeChatSettings {
 	return domain.WeChatSettings{
 		ID:                  m.ID,
@@ -249,6 +289,113 @@ func (r *WeChatSettingsRepository) GetWeChatContactByUserID(ctx context.Context,
 		return domain.WeChatContact{}, mapRepositoryError(err)
 	}
 	return row.toDomain(), nil
+}
+
+func (r *WeChatSettingsRepository) GetWeChatUserSettings(ctx context.Context, userID int64) (domain.WeChatUserSettings, error) {
+	var row wechatUserSettingsModel
+	if err := r.database.WithContext(ctx).Where("user_id = ?", userID).First(&row).Error; err != nil {
+		return domain.WeChatUserSettings{}, mapRepositoryError(err)
+	}
+	return row.toDomain(), nil
+}
+
+func (r *WeChatSettingsRepository) ListActiveWeChatUserSettings(ctx context.Context) ([]domain.WeChatUserSettings, error) {
+	var rows []wechatUserSettingsModel
+	if err := r.database.WithContext(ctx).
+		Where("enabled = ? AND bot_token_ciphertext <> ?", true, "").
+		Order("user_id ASC").
+		Find(&rows).Error; err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	out := make([]domain.WeChatUserSettings, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row.toDomain())
+	}
+	return out, nil
+}
+
+func (r *WeChatSettingsRepository) SaveWeChatUserSettings(ctx context.Context, settings domain.WeChatUserSettings) error {
+	now := settings.UpdatedAt
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	createdAt := settings.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = now
+	}
+	model := wechatUserSettingsModel{
+		UserID:                 settings.UserID,
+		Enabled:                settings.Enabled,
+		BotTokenCiphertext:     settings.BotTokenCiphertext,
+		BaseURL:                settings.BaseURL,
+		BotID:                  settings.BotID,
+		Status:                 settings.Status,
+		ExternalUserID:         settings.ExternalUserID,
+		ContextTokenCiphertext: settings.ContextTokenCiphertext,
+		PollCursor:             settings.PollCursor,
+		LoginAt:                settings.LoginAt,
+		TokenExpiresAt:         settings.TokenExpiresAt,
+		LastPollAt:             settings.LastPollAt,
+		LastPollError:          settings.LastPollError,
+		CreatedAt:              createdAt,
+		UpdatedAt:              now,
+	}
+	if err := r.database.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "user_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"enabled", "bot_token_ciphertext", "base_url", "bot_id", "status",
+			"external_user_id", "context_token_ciphertext", "poll_cursor",
+			"login_at", "token_expires_at", "last_poll_at", "last_poll_error", "updated_at",
+		}),
+	}).Create(&model).Error; err != nil {
+		return mapRepositoryError(err)
+	}
+	return nil
+}
+
+func (r *WeChatSettingsRepository) UpdateWeChatUserPollState(ctx context.Context, userID int64, cursor string, status string, expiresAt *time.Time, pollAt *time.Time, pollErr string, now time.Time) error {
+	updates := map[string]any{
+		"poll_cursor":      cursor,
+		"status":           status,
+		"token_expires_at": expiresAt,
+		"last_poll_error":  pollErr,
+		"updated_at":       now.UTC(),
+	}
+	if pollAt != nil {
+		updates["last_poll_at"] = pollAt.UTC()
+	}
+	res := r.database.WithContext(ctx).Model(&wechatUserSettingsModel{}).Where("user_id = ?", userID).Updates(updates)
+	if res.Error != nil {
+		return mapRepositoryError(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (r *WeChatSettingsRepository) UpdateWeChatUserContextToken(ctx context.Context, userID int64, externalUserID string, ciphertext string, now time.Time) error {
+	res := r.database.WithContext(ctx).Model(&wechatUserSettingsModel{}).
+		Where("user_id = ?", userID).
+		Updates(map[string]any{
+			"external_user_id":         strings.TrimSpace(externalUserID),
+			"context_token_ciphertext": strings.TrimSpace(ciphertext),
+			"updated_at":               now.UTC(),
+		})
+	if res.Error != nil {
+		return mapRepositoryError(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (r *WeChatSettingsRepository) ClearWeChatUserSettings(ctx context.Context, userID int64) error {
+	if err := r.database.WithContext(ctx).Where("user_id = ?", userID).Delete(&wechatUserSettingsModel{}).Error; err != nil {
+		return mapRepositoryError(err)
+	}
+	return nil
 }
 
 func (r *WeChatSettingsRepository) UpsertWeChatContact(ctx context.Context, contact domain.WeChatContact) error {

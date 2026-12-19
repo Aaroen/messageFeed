@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -22,13 +21,13 @@ const (
 	wechatLoginSessionTTL    = 300 * time.Second
 	wechatLoginMaxRefreshes  = 3
 	wechatBindWindowTTL      = 10 * time.Minute
-	wechatUserBindCodeTTL    = 10 * time.Minute
 	wechatTypingTicketTTL    = 9 * time.Minute
-	wechatPollLockName       = "wechat-ilink-poll"
+	wechatPollLockPrefix     = "wechat-ilink-poll:"
 	wechatPollLockTTL        = 60 * time.Second
 	wechatSeenRetainCount    = 2000
 	wechatLedgerRetainWindow = 30 * 24 * time.Hour
 	wechatQuoteRetainWindow  = 30 * 24 * time.Hour
+	wechatPollerSyncInterval = 15 * time.Second
 )
 
 var ErrWeChatUnavailable = domain.NewAppError(domain.ErrorKindUnavailable, "wechat_ilink_unavailable", "个人微信渠道未启用或登录已失效", "service.wechat.send", false, nil)
@@ -37,22 +36,19 @@ var ErrWeChatNotBound = domain.NewAppError(domain.ErrorKindUnavailable, "wechat_
 
 var ErrWeChatUserInactive = domain.NewAppError(domain.ErrorKindForbidden, "wechat_user_inactive", "当前账号已停用，无法使用个人微信功能", "service.wechat.user", false, nil)
 
-var wechatUserBindCodePattern = regexp.MustCompile(`(?i)^\s*(?:(?:绑定|bind)\s*)?(MF-[A-Z0-9]{6})\s*$`)
-
 func shouldFallbackWeChatToSlack(err error) bool {
 	return errors.Is(err, ErrWeChatUnavailable) || errors.Is(err, wechatchannel.ErrTokenExpired)
 }
 
 type WeChatSettingsStore interface {
-	WeChatSettings(ctx context.Context) (domain.WeChatSettings, error)
-	SaveWeChatSettings(ctx context.Context, settings domain.WeChatSettings) error
-	UpdateWeChatPollState(ctx context.Context, cursor string, status string, expiresAt *time.Time, pollAt *time.Time, pollErr string, now time.Time) error
-	ListWeChatContacts(ctx context.Context) ([]domain.WeChatContact, error)
+	GetWeChatUserSettings(ctx context.Context, userID int64) (domain.WeChatUserSettings, error)
+	ListActiveWeChatUserSettings(ctx context.Context) ([]domain.WeChatUserSettings, error)
+	SaveWeChatUserSettings(ctx context.Context, settings domain.WeChatUserSettings) error
+	UpdateWeChatUserPollState(ctx context.Context, userID int64, cursor string, status string, expiresAt *time.Time, pollAt *time.Time, pollErr string, now time.Time) error
+	UpdateWeChatUserContextToken(ctx context.Context, userID int64, externalUserID string, ciphertext string, now time.Time) error
+	ClearWeChatUserSettings(ctx context.Context, userID int64) error
 	GetWeChatContact(ctx context.Context, externalUserID string) (domain.WeChatContact, error)
-	GetOwnerWeChatContact(ctx context.Context, userID int64) (domain.WeChatContact, error)
-	GetWeChatContactByUserID(ctx context.Context, userID int64) (domain.WeChatContact, error)
 	UpsertWeChatContact(ctx context.Context, contact domain.WeChatContact) error
-	NoteUnknownWeChatSender(ctx context.Context, externalUserID string, now time.Time) error
 	DeleteWeChatContact(ctx context.Context, externalUserID string) error
 	MarkWeChatMessageSeen(ctx context.Context, messageID string, now time.Time) (bool, error)
 	PruneWeChatSeenMessages(ctx context.Context, keep int) error
@@ -71,10 +67,10 @@ type WeChatAccountBinder interface {
 }
 
 type AgentWeChatILinkSender interface {
-	SendText(ctx context.Context, toUserID string, idempotencyKey string, text string) (notifier.ChannelSendResult, int, error)
+	SendText(ctx context.Context, userID int64, toUserID string, idempotencyKey string, text string) (notifier.ChannelSendResult, int, error)
 	SendProactive(ctx context.Context, userID int64, toUserID string, idempotencyKey string, text string) (notifier.ChannelSendResult, int, error)
-	SendTyping(ctx context.Context, toUserID string, start bool)
-	DownloadInboundMedia(ctx context.Context, item wechatchannel.RawMessageItem) ([]byte, string, error)
+	SendTyping(ctx context.Context, userID int64, toUserID string, start bool)
+	DownloadInboundMedia(ctx context.Context, userID int64, item wechatchannel.RawMessageItem) ([]byte, string, error)
 }
 
 type WeChatInboundDispatch struct {
@@ -86,39 +82,20 @@ type WeChatInboundDispatch struct {
 
 type WeChatInboundHandler func(ctx context.Context, dispatch WeChatInboundDispatch) error
 
-type wechatLoginSessionState struct {
-	OwnerUserID int64
-	QRCode      string
-	ImageURI    string
-	VerifyURL   string
-	NeedCode    bool
-	Status      string
-	Refreshes   int
-	ExpiresAt   time.Time
-}
-
-type wechatBindWindowState struct {
-	OwnerUserID int64
-	ExpiresAt   time.Time
-}
-
-type wechatUserBindCode struct {
-	Code      string
+type wechatLoginSession struct {
 	UserID    int64
+	QRCode    string
+	ImageURI  string
+	VerifyURL string
+	NeedCode  bool
+	Status    string
+	Refreshes int
 	ExpiresAt time.Time
 }
 
-type WeChatUserStatus struct {
-	ChannelConfigured bool   `json:"channel_configured"`
-	ChannelEnabled    bool   `json:"channel_enabled"`
-	ChannelStatus     string `json:"channel_status"`
-	Bound             bool   `json:"bound"`
-	ExternalUserID    string `json:"external_user_id,omitempty"`
-	Role              string `json:"role,omitempty"`
-	HasContextToken   bool   `json:"has_context_token"`
-	LastSeenAt        string `json:"last_seen_at,omitempty"`
-	BindCode          string `json:"bind_code,omitempty"`
-	BindCodeExpiresAt string `json:"bind_code_expires_at,omitempty"`
+type wechatBindWindowState struct {
+	UserID    int64
+	ExpiresAt time.Time
 }
 
 type wechatTypingCacheEntry struct {
@@ -126,33 +103,27 @@ type wechatTypingCacheEntry struct {
 	FetchedAt time.Time
 }
 
-type WeChatSettingsStatus struct {
-	CanSave             bool                `json:"can_save"`
-	Configured          bool                `json:"configured"`
-	Enabled             bool                `json:"enabled"`
-	Status              string              `json:"status"`
-	OwnerUserID         int64               `json:"owner_user_id,omitempty"`
-	OwnerExternalUserID string              `json:"owner_external_user_id,omitempty"`
-	BotIDMasked         string              `json:"bot_id_masked,omitempty"`
-	LoginAt             string              `json:"login_at,omitempty"`
-	TokenExpiresAt      string              `json:"token_expires_at,omitempty"`
-	LastPollAt          string              `json:"last_poll_at,omitempty"`
-	LastPollError       string              `json:"last_poll_error,omitempty"`
-	BindWindowOpen      bool                `json:"bind_window_open"`
-	BindWindowExpiresAt string              `json:"bind_window_expires_at,omitempty"`
-	Warning             string              `json:"warning,omitempty"`
-	Contacts            []WeChatContactView `json:"contacts"`
+type WeChatUserStatus struct {
+	UserID              int64  `json:"user_id,omitempty"`
+	CanSave             bool   `json:"can_save"`
+	Configured          bool   `json:"configured"`
+	Enabled             bool   `json:"enabled"`
+	Status              string `json:"status"`
+	OwnerUserID         int64  `json:"owner_user_id,omitempty"`
+	OwnerExternalUserID string `json:"owner_external_user_id,omitempty"`
+	BotIDMasked         string `json:"bot_id_masked,omitempty"`
+	ExternalUserID      string `json:"external_user_id,omitempty"`
+	HasContextToken     bool   `json:"has_context_token"`
+	LoginAt             string `json:"login_at,omitempty"`
+	TokenExpiresAt      string `json:"token_expires_at,omitempty"`
+	LastPollAt          string `json:"last_poll_at,omitempty"`
+	LastPollError       string `json:"last_poll_error,omitempty"`
+	BindWindowOpen      bool   `json:"bind_window_open"`
+	BindWindowExpiresAt string `json:"bind_window_expires_at,omitempty"`
+	Warning             string `json:"warning,omitempty"`
 }
 
-type WeChatContactView struct {
-	ExternalUserID  string `json:"external_user_id"`
-	UserID          int64  `json:"user_id"`
-	Role            string `json:"role"`
-	HasContextToken bool   `json:"has_context_token"`
-	FirstSeenAt     string `json:"first_seen_at"`
-	LastSeenAt      string `json:"last_seen_at"`
-	SeenCount       int64  `json:"seen_count"`
-}
+type WeChatSettingsStatus = WeChatUserStatus
 
 type WeChatLoginSessionResponse struct {
 	State        string                `json:"state"`
@@ -178,18 +149,15 @@ type WeChatSettingsService struct {
 	staleWindow  time.Duration
 
 	reloadCh chan struct{}
+	syncCh   chan struct{}
 
-	mu             sync.Mutex
-	login          *wechatLoginSessionState
-	bindWindow     *wechatBindWindowState
-	userBindCodes  map[string]wechatUserBindCode
-	typingCache    map[string]wechatTypingCacheEntry
-	lastPollAtMem  *time.Time
-	lastPollErrMem string
-	lastAlertAt    *time.Time
-	alertedExpired bool
-	batchCount     int
-	rebindWarning  string
+	mu            sync.Mutex
+	loginSessions map[int64]*wechatLoginSession
+	bindWindows   map[int64]*wechatBindWindowState
+	typingCache   map[string]wechatTypingCacheEntry
+	userWarnings  map[int64]string
+	lastAlertAt   map[int64]time.Time
+	batchCount    int
 }
 
 type WeChatSettingsOption func(*WeChatSettingsService)
@@ -258,8 +226,12 @@ func NewWeChatSettingsService(store WeChatSettingsStore, cfg config.Config, opts
 		now:           time.Now,
 		staleWindow:   wechatchannel.DefaultTokenStaleTime,
 		reloadCh:      make(chan struct{}, 1),
+		syncCh:        make(chan struct{}, 1),
+		loginSessions: map[int64]*wechatLoginSession{},
+		bindWindows:   map[int64]*wechatBindWindowState{},
 		typingCache:   map[string]wechatTypingCacheEntry{},
-		userBindCodes: map[string]wechatUserBindCode{},
+		userWarnings:  map[int64]string{},
+		lastAlertAt:   map[int64]time.Time{},
 	}
 	for _, opt := range opts {
 		opt(svc)
@@ -275,6 +247,10 @@ func (s *WeChatSettingsService) notifyReload() {
 	case s.reloadCh <- struct{}{}:
 	default:
 	}
+	select {
+	case s.syncCh <- struct{}{}:
+	default:
+	}
 }
 
 func (s *WeChatSettingsService) waitSignal(ctx context.Context) {
@@ -285,19 +261,37 @@ func (s *WeChatSettingsService) waitSignal(ctx context.Context) {
 	}
 }
 
-func (s *WeChatSettingsService) Status(ctx context.Context) (WeChatSettingsStatus, error) {
-	status := WeChatSettingsStatus{
-		Status:   domain.WeChatStatusUnconfigured,
-		Contacts: []WeChatContactView{},
+func (s *WeChatSettingsService) ensureUserActive(ctx context.Context, userID int64) error {
+	if s == nil || s.binder == nil || userID < 1 {
+		return nil
 	}
-	if s == nil {
+	active, err := s.binder.IsUserActive(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return ErrWeChatUserInactive
+	}
+	return nil
+}
+
+func formatOptionalWeChatTime(value *time.Time) string {
+	if value == nil || value.IsZero() {
+		return ""
+	}
+	return value.UTC().Format(time.RFC3339)
+}
+
+func (s *WeChatSettingsService) UserStatus(ctx context.Context, userID int64) (WeChatUserStatus, error) {
+	status := WeChatUserStatus{UserID: userID, Status: domain.WeChatStatusUnconfigured}
+	if s == nil || s.store == nil {
 		return status, nil
 	}
 	status.CanSave = s.canSave
-	if s.store == nil {
-		return status, nil
+	if userID < 1 {
+		return status, fmt.Errorf("%w: user_id required", domain.ErrInvalidInput)
 	}
-	settings, err := s.store.WeChatSettings(ctx)
+	settings, err := s.store.GetWeChatUserSettings(ctx, userID)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return status, err
 	}
@@ -306,51 +300,39 @@ func (s *WeChatSettingsService) Status(ctx context.Context) (WeChatSettingsStatu
 		status.Enabled = settings.Enabled
 		if strings.TrimSpace(settings.Status) != "" {
 			status.Status = settings.Status
+		} else if !status.Configured {
+			status.Status = domain.WeChatStatusUnconfigured
 		}
-		status.OwnerUserID = settings.OwnerUserID
-		status.OwnerExternalUserID = settings.OwnerExternalUserID
+		status.OwnerUserID = userID
+		status.ExternalUserID = settings.ExternalUserID
+		status.OwnerExternalUserID = settings.ExternalUserID
+		status.HasContextToken = strings.TrimSpace(settings.ContextTokenCiphertext) != ""
 		if settings.BotID != "" {
 			status.BotIDMasked = maskBotID(settings.BotID)
 		}
-		status.LoginAt = formatOptionalTime(settings.LoginAt)
-		status.TokenExpiresAt = formatOptionalTime(settings.TokenExpiresAt)
-		status.LastPollAt = formatOptionalTime(settings.LastPollAt)
+		status.LoginAt = formatOptionalWeChatTime(settings.LoginAt)
+		status.TokenExpiresAt = formatOptionalWeChatTime(settings.TokenExpiresAt)
+		status.LastPollAt = formatOptionalWeChatTime(settings.LastPollAt)
 		status.LastPollError = settings.LastPollError
 	}
-
 	now := s.now().UTC()
 	s.mu.Lock()
-	if s.bindWindow != nil && now.Before(s.bindWindow.ExpiresAt) {
+	if win := s.bindWindows[userID]; win != nil && now.Before(win.ExpiresAt) {
 		status.BindWindowOpen = true
-		status.BindWindowExpiresAt = s.bindWindow.ExpiresAt.UTC().Format(time.RFC3339)
+		status.BindWindowExpiresAt = win.ExpiresAt.UTC().Format(time.RFC3339)
 	}
-	if s.lastPollAtMem != nil {
-		status.LastPollAt = s.lastPollAtMem.UTC().Format(time.RFC3339)
-	}
-	if s.lastPollErrMem != "" {
-		status.LastPollError = s.lastPollErrMem
-	}
-	status.Warning = s.rebindWarning
+	status.Warning = s.userWarnings[userID]
 	s.mu.Unlock()
-
-	contacts, err := s.store.ListWeChatContacts(ctx)
-	if err == nil {
-		for _, c := range contacts {
-			status.Contacts = append(status.Contacts, WeChatContactView{
-				ExternalUserID:  c.ExternalUserID,
-				UserID:          c.UserID,
-				Role:            c.Role,
-				HasContextToken: strings.TrimSpace(c.ContextTokenCiphertext) != "",
-				FirstSeenAt:     c.FirstSeenAt.UTC().Format(time.RFC3339),
-				LastSeenAt:      c.LastSeenAt.UTC().Format(time.RFC3339),
-				SeenCount:       c.SeenCount,
-			})
-		}
-	}
 	return status, nil
 }
 
-func (s *WeChatSettingsService) StartLogin(ctx context.Context, ownerUserID int64) (WeChatLoginSessionResponse, error) {
+func (s *WeChatSettingsService) StartLogin(ctx context.Context, userID int64) (WeChatLoginSessionResponse, error) {
+	if userID < 1 {
+		return WeChatLoginSessionResponse{}, fmt.Errorf("%w: user_id required", domain.ErrInvalidInput)
+	}
+	if err := s.ensureUserActive(ctx, userID); err != nil {
+		return WeChatLoginSessionResponse{}, err
+	}
 	if !s.canSave {
 		return WeChatLoginSessionResponse{}, domain.NewAppError(domain.ErrorKindInvalidInput, "wechat_config_secret_required", "未配置 WECHAT_CONFIG_SECRET，无法加密保存微信登录凭证", "service.wechat.start_login", false, nil)
 	}
@@ -362,15 +344,15 @@ func (s *WeChatSettingsService) StartLogin(ctx context.Context, ownerUserID int6
 	deadline := now.Add(wechatLoginSessionTTL)
 
 	s.mu.Lock()
-	s.login = &wechatLoginSessionState{
-		OwnerUserID: ownerUserID,
-		QRCode:      qr.QRCode,
-		ImageURI:    qr.ImageDataURI,
-		Status:      "wait",
-		Refreshes:   0,
-		ExpiresAt:   deadline,
+	s.loginSessions[userID] = &wechatLoginSession{
+		UserID:    userID,
+		QRCode:    qr.QRCode,
+		ImageURI:  qr.ImageDataURI,
+		Status:    "wait",
+		Refreshes: 0,
+		ExpiresAt: deadline,
 	}
-	s.rebindWarning = ""
+	delete(s.userWarnings, userID)
 	s.mu.Unlock()
 
 	return WeChatLoginSessionResponse{
@@ -380,9 +362,15 @@ func (s *WeChatSettingsService) StartLogin(ctx context.Context, ownerUserID int6
 	}, nil
 }
 
-func (s *WeChatSettingsService) PollLoginStatus(ctx context.Context, ownerUserID int64, verifyCode string) (WeChatLoginSessionResponse, error) {
+func (s *WeChatSettingsService) PollLoginStatus(ctx context.Context, userID int64, verifyCode string) (WeChatLoginSessionResponse, error) {
+	if userID < 1 {
+		return WeChatLoginSessionResponse{}, fmt.Errorf("%w: user_id required", domain.ErrInvalidInput)
+	}
+	if err := s.ensureUserActive(ctx, userID); err != nil {
+		return WeChatLoginSessionResponse{State: "error", Error: err.Error()}, err
+	}
 	s.mu.Lock()
-	session := s.login
+	session := s.loginSessions[userID]
 	s.mu.Unlock()
 	if session == nil {
 		return WeChatLoginSessionResponse{State: "idle"}, nil
@@ -390,8 +378,8 @@ func (s *WeChatSettingsService) PollLoginStatus(ctx context.Context, ownerUserID
 	now := s.now().UTC()
 	if now.After(session.ExpiresAt) {
 		s.mu.Lock()
-		if s.login == session {
-			s.login = nil
+		if s.loginSessions[userID] == session {
+			delete(s.loginSessions, userID)
 		}
 		s.mu.Unlock()
 		return WeChatLoginSessionResponse{State: "timeout", Error: "登录超时，请重新发起扫码登录"}, nil
@@ -410,8 +398,8 @@ func (s *WeChatSettingsService) PollLoginStatus(ctx context.Context, ownerUserID
 	if st.Status == "expired" {
 		if session.Refreshes >= wechatLoginMaxRefreshes {
 			s.mu.Lock()
-			if s.login == session {
-				s.login = nil
+			if s.loginSessions[userID] == session {
+				delete(s.loginSessions, userID)
 			}
 			s.mu.Unlock()
 			return WeChatLoginSessionResponse{State: "expired", Error: "二维码多次过期，请重新扫码"}, nil
@@ -435,8 +423,8 @@ func (s *WeChatSettingsService) PollLoginStatus(ctx context.Context, ownerUserID
 
 	if st.Status == "canceled" {
 		s.mu.Lock()
-		if s.login == session {
-			s.login = nil
+		if s.loginSessions[userID] == session {
+			delete(s.loginSessions, userID)
 		}
 		s.mu.Unlock()
 		return WeChatLoginSessionResponse{State: "canceled", Error: "已取消微信登录"}, nil
@@ -444,15 +432,15 @@ func (s *WeChatSettingsService) PollLoginStatus(ctx context.Context, ownerUserID
 
 	isConfirmed := (st.Status == "confirmed" || st.Status == "binded" || strings.TrimSpace(st.BindedRedirect) != "") && strings.TrimSpace(st.BotToken) != ""
 	if isConfirmed {
-		if err := s.completeLogin(ctx, ownerUserID, st); err != nil {
+		if err := s.completeLogin(ctx, userID, st); err != nil {
 			return WeChatLoginSessionResponse{State: "error", Error: err.Error()}, err
 		}
 		s.mu.Lock()
-		if s.login == session {
-			s.login = nil
+		if s.loginSessions[userID] == session {
+			delete(s.loginSessions, userID)
 		}
 		s.mu.Unlock()
-		detail, _ := s.Status(ctx)
+		detail, _ := s.UserStatus(ctx, userID)
 		return WeChatLoginSessionResponse{
 			State:        "confirmed",
 			StatusDetail: &detail,
@@ -473,13 +461,13 @@ func (s *WeChatSettingsService) PollLoginStatus(ctx context.Context, ownerUserID
 	}, nil
 }
 
-func (s *WeChatSettingsService) completeLogin(ctx context.Context, ownerUserID int64, st wechatchannel.QRStatusPayload) error {
+func (s *WeChatSettingsService) completeLogin(ctx context.Context, userID int64, st wechatchannel.QRStatusPayload) error {
 	cipher, err := s.codec.Seal(strings.TrimSpace(st.BotToken))
 	if err != nil {
 		return err
 	}
 	now := s.now().UTC()
-	existing, err := s.store.WeChatSettings(ctx)
+	existing, err := s.store.GetWeChatUserSettings(ctx, userID)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return err
 	}
@@ -489,16 +477,12 @@ func (s *WeChatSettingsService) completeLogin(ctx context.Context, ownerUserID i
 	}
 	var warning string
 	if existing.BotID != "" && newBotID != "" && existing.BotID != newBotID {
-		warning = "此次扫码登录的机器人 ID 与历史记录不一致，如换号请确认主人绑定"
+		warning = "此次扫码登录的机器人 ID 与历史记录不一致，如换号请确认微信绑定"
 	}
 
 	nextStatus := domain.WeChatStatusWaitingBind
-	resolvedOwnerExt := strings.TrimSpace(existing.OwnerExternalUserID)
-	resolvedOwnerUID := existing.OwnerUserID
-	if resolvedOwnerUID < 1 {
-		resolvedOwnerUID = ownerUserID
-	}
-	if resolvedOwnerExt != "" {
+	resolvedExt := strings.TrimSpace(existing.ExternalUserID)
+	if resolvedExt != "" {
 		nextStatus = domain.WeChatStatusActive
 	}
 
@@ -507,69 +491,79 @@ func (s *WeChatSettingsService) completeLogin(ctx context.Context, ownerUserID i
 		baseURL = strings.TrimRight(strings.TrimSpace(s.cfg.BaseURL), "/")
 	}
 
-	err = s.store.SaveWeChatSettings(ctx, domain.WeChatSettings{
-		ID:                  1,
-		Enabled:             true,
-		BotTokenCiphertext:  cipher,
-		BaseURL:             baseURL,
-		BotID:               firstNonEmptyString(newBotID, existing.BotID),
-		Status:              nextStatus,
-		OwnerUserID:         resolvedOwnerUID,
-		OwnerExternalUserID: resolvedOwnerExt,
-		PollCursor:          existing.PollCursor,
-		LoginAt:             &now,
-		TokenExpiresAt:      nil,
-		LastPollAt:          existing.LastPollAt,
-		LastPollError:       "",
-		CreatedAt:           existing.CreatedAt,
-		UpdatedAt:           now,
+	err = s.store.SaveWeChatUserSettings(ctx, domain.WeChatUserSettings{
+		UserID:                 userID,
+		Enabled:                true,
+		BotTokenCiphertext:     cipher,
+		BaseURL:                baseURL,
+		BotID:                  firstNonEmptyString(newBotID, existing.BotID),
+		Status:                 nextStatus,
+		ExternalUserID:         resolvedExt,
+		ContextTokenCiphertext: existing.ContextTokenCiphertext,
+		PollCursor:             existing.PollCursor,
+		LoginAt:                &now,
+		TokenExpiresAt:         nil,
+		LastPollAt:             existing.LastPollAt,
+		LastPollError:          "",
+		CreatedAt:              existing.CreatedAt,
+		UpdatedAt:              now,
 	})
 	if err != nil {
 		return err
 	}
 
 	s.mu.Lock()
-	s.rebindWarning = warning
-	s.lastPollErrMem = ""
-	s.alertedExpired = false
-	if resolvedOwnerExt == "" {
-		s.bindWindow = &wechatBindWindowState{
-			OwnerUserID: resolvedOwnerUID,
-			ExpiresAt:   now.Add(wechatBindWindowTTL),
-		}
+	s.userWarnings[userID] = warning
+	if resolvedExt == "" {
+		s.bindWindows[userID] = &wechatBindWindowState{UserID: userID, ExpiresAt: now.Add(wechatBindWindowTTL)}
 	} else {
-		s.bindWindow = nil
+		delete(s.bindWindows, userID)
 	}
 	s.mu.Unlock()
+	if resolvedExt != "" && s.binder != nil {
+		_, _ = s.binder.BindWeChatILinkAccount(ctx, userID, resolvedExt)
+	}
 	s.notifyReload()
 	return nil
 }
 
-func (s *WeChatSettingsService) OpenBindWindow(ctx context.Context, ownerUserID int64) (WeChatSettingsStatus, error) {
-	settings, err := s.store.WeChatSettings(ctx)
+func (s *WeChatSettingsService) OpenBindWindow(ctx context.Context, userID int64) (WeChatUserStatus, error) {
+	if userID < 1 {
+		return WeChatUserStatus{}, fmt.Errorf("%w: user_id required", domain.ErrInvalidInput)
+	}
+	if err := s.ensureUserActive(ctx, userID); err != nil {
+		return WeChatUserStatus{}, err
+	}
+	settings, err := s.store.GetWeChatUserSettings(ctx, userID)
 	if err != nil {
-		return WeChatSettingsStatus{}, err
+		if errors.Is(err, domain.ErrNotFound) {
+			return WeChatUserStatus{}, fmt.Errorf("%w: 请先扫码登录微信机器人", domain.ErrInvalidInput)
+		}
+		return WeChatUserStatus{}, err
 	}
 	if strings.TrimSpace(settings.BotTokenCiphertext) == "" {
-		return WeChatSettingsStatus{}, fmt.Errorf("%w: 请先扫码登录微信机器人", domain.ErrInvalidInput)
+		return WeChatUserStatus{}, fmt.Errorf("%w: 请先扫码登录微信机器人", domain.ErrInvalidInput)
 	}
-	if strings.TrimSpace(settings.OwnerExternalUserID) != "" {
-		return WeChatSettingsStatus{}, fmt.Errorf("%w: 已有绑定主人，请先解绑后再重开绑定窗", domain.ErrConflict)
+	if strings.TrimSpace(settings.ExternalUserID) != "" {
+		return WeChatUserStatus{}, fmt.Errorf("%w: 已绑定微信号，请先解绑后再重新打开绑定窗口", domain.ErrConflict)
 	}
 	now := s.now().UTC()
 	s.mu.Lock()
-	s.bindWindow = &wechatBindWindowState{
-		OwnerUserID: ownerUserID,
-		ExpiresAt:   now.Add(wechatBindWindowTTL),
-	}
+	s.bindWindows[userID] = &wechatBindWindowState{UserID: userID, ExpiresAt: now.Add(wechatBindWindowTTL)}
 	s.mu.Unlock()
-	return s.Status(ctx)
+	return s.UserStatus(ctx, userID)
 }
 
-func (s *WeChatSettingsService) SetEnabled(ctx context.Context, enabled bool) (WeChatSettingsStatus, error) {
-	settings, err := s.store.WeChatSettings(ctx)
+func (s *WeChatSettingsService) SetEnabled(ctx context.Context, userID int64, enabled bool) (WeChatUserStatus, error) {
+	if userID < 1 {
+		return WeChatUserStatus{}, fmt.Errorf("%w: user_id required", domain.ErrInvalidInput)
+	}
+	if err := s.ensureUserActive(ctx, userID); err != nil {
+		return WeChatUserStatus{}, err
+	}
+	settings, err := s.store.GetWeChatUserSettings(ctx, userID)
 	if err != nil {
-		return WeChatSettingsStatus{}, err
+		return WeChatUserStatus{}, err
 	}
 	now := s.now().UTC()
 	settings.Enabled = enabled
@@ -579,134 +573,89 @@ func (s *WeChatSettingsService) SetEnabled(ctx context.Context, enabled bool) (W
 		settings.Status = domain.WeChatStatusUnconfigured
 	} else if settings.TokenExpiresAt != nil {
 		settings.Status = domain.WeChatStatusExpired
-	} else if strings.TrimSpace(settings.OwnerExternalUserID) == "" {
+	} else if strings.TrimSpace(settings.ExternalUserID) == "" {
 		settings.Status = domain.WeChatStatusWaitingBind
 	} else {
 		settings.Status = domain.WeChatStatusActive
 	}
 	settings.UpdatedAt = now
-	if err := s.store.SaveWeChatSettings(ctx, settings); err != nil {
-		return WeChatSettingsStatus{}, err
+	if err := s.store.SaveWeChatUserSettings(ctx, settings); err != nil {
+		return WeChatUserStatus{}, err
 	}
 	s.notifyReload()
-	return s.Status(ctx)
+	return s.UserStatus(ctx, userID)
 }
 
-func (s *WeChatSettingsService) ApproveContact(ctx context.Context, externalUserID string, userID int64) (WeChatSettingsStatus, error) {
-	extID := strings.TrimSpace(externalUserID)
-	if extID == "" || userID < 1 {
-		return WeChatSettingsStatus{}, fmt.Errorf("%w: external_user_id and user_id required", domain.ErrInvalidInput)
+func (s *WeChatSettingsService) UnbindUser(ctx context.Context, userID int64) (WeChatUserStatus, error) {
+	if userID < 1 {
+		return WeChatUserStatus{}, fmt.Errorf("%w: user_id required", domain.ErrInvalidInput)
 	}
-	if s.binder != nil {
-		active, err := s.binder.IsUserActive(ctx, userID)
-		if err != nil {
-			return WeChatSettingsStatus{}, err
-		}
-		if !active {
-			return WeChatSettingsStatus{}, fmt.Errorf("%w: target user is not active", domain.ErrInvalidInput)
-		}
-	}
-	contact, err := s.store.GetWeChatContact(ctx, extID)
+	settings, err := s.store.GetWeChatUserSettings(ctx, userID)
 	if err != nil {
-		return WeChatSettingsStatus{}, err
-	}
-	if contact.Role == domain.WeChatContactRoleOwner {
-		return s.Status(ctx)
-	}
-	if previous, prevErr := s.store.GetWeChatContactByUserID(ctx, userID); prevErr == nil && previous.Role == domain.WeChatContactRoleAllowed && previous.ExternalUserID != "" && previous.ExternalUserID != extID {
-		if delErr := s.store.DeleteWeChatContact(ctx, previous.ExternalUserID); delErr != nil {
-			return WeChatSettingsStatus{}, delErr
+		if errors.Is(err, domain.ErrNotFound) {
+			return s.UserStatus(ctx, userID)
 		}
+		return WeChatUserStatus{}, err
+	}
+	prevExternal := strings.TrimSpace(settings.ExternalUserID)
+	if prevExternal != "" {
 		if s.binder != nil {
-			_ = s.binder.DisableWeChatILinkBinding(ctx, userID, previous.ExternalUserID)
+			_ = s.binder.DisableWeChatILinkBinding(ctx, userID, prevExternal)
 		}
+		_ = s.store.DeleteWeChatContact(ctx, prevExternal)
 	}
-	contact.Role = domain.WeChatContactRoleAllowed
-	contact.UserID = userID
-	contact.UpdatedAt = s.now().UTC()
-	if err := s.store.UpsertWeChatContact(ctx, contact); err != nil {
-		return WeChatSettingsStatus{}, err
-	}
-	if s.binder != nil {
-		_, _ = s.binder.BindWeChatILinkAccount(ctx, userID, extID)
-	}
-	return s.Status(ctx)
-}
-
-func (s *WeChatSettingsService) RevokeContact(ctx context.Context, externalUserID string) (WeChatSettingsStatus, error) {
-	extID := strings.TrimSpace(externalUserID)
-	if extID == "" {
-		return WeChatSettingsStatus{}, fmt.Errorf("%w: external_user_id required", domain.ErrInvalidInput)
-	}
-	contact, err := s.store.GetWeChatContact(ctx, extID)
-	if err == nil && contact.Role == domain.WeChatContactRoleOwner {
-		return WeChatSettingsStatus{}, fmt.Errorf("%w: 请使用解绑主人操作移除主人账号", domain.ErrInvalidInput)
-	}
-	if err := s.store.DeleteWeChatContact(ctx, extID); err != nil {
-		return WeChatSettingsStatus{}, err
-	}
-	if err == nil && contact.UserID > 0 && s.binder != nil {
-		_ = s.binder.DisableWeChatILinkBinding(ctx, contact.UserID, extID)
-	}
-	return s.Status(ctx)
-}
-
-func (s *WeChatSettingsService) UnbindOwner(ctx context.Context, ownerUserID int64) (WeChatSettingsStatus, error) {
-	s.clearUserBindCodes(ownerUserID)
-	settings, err := s.store.WeChatSettings(ctx)
-	if err != nil {
-		return WeChatSettingsStatus{}, err
-	}
-	prevOwner := strings.TrimSpace(settings.OwnerExternalUserID)
-	if prevOwner != "" {
-		_ = s.store.DeleteWeChatContact(ctx, prevOwner)
-		if s.binder != nil {
-			_ = s.binder.DisableWeChatILinkBinding(ctx, ownerUserID, prevOwner)
-		}
-	}
-	settings.OwnerExternalUserID = ""
+	settings.ExternalUserID = ""
+	settings.ContextTokenCiphertext = ""
 	if strings.TrimSpace(settings.BotTokenCiphertext) != "" && settings.Enabled && settings.TokenExpiresAt == nil {
 		settings.Status = domain.WeChatStatusWaitingBind
 	}
 	settings.UpdatedAt = s.now().UTC()
-	if err := s.store.SaveWeChatSettings(ctx, settings); err != nil {
-		return WeChatSettingsStatus{}, err
+	if err := s.store.SaveWeChatUserSettings(ctx, settings); err != nil {
+		return WeChatUserStatus{}, err
 	}
 	s.mu.Lock()
-	s.bindWindow = nil
-	s.typingCache = map[string]wechatTypingCacheEntry{}
+	delete(s.bindWindows, userID)
+	s.clearTypingCacheLocked(userID)
 	s.mu.Unlock()
-	s.notifyReload()
-	return s.Status(ctx)
+	return s.UserStatus(ctx, userID)
 }
 
-func (s *WeChatSettingsService) ClearLogin(ctx context.Context, ownerUserID int64) (WeChatSettingsStatus, error) {
-	settings, err := s.store.WeChatSettings(ctx)
+func (s *WeChatSettingsService) ClearLogin(ctx context.Context, userID int64) (WeChatUserStatus, error) {
+	if userID < 1 {
+		return WeChatUserStatus{}, fmt.Errorf("%w: user_id required", domain.ErrInvalidInput)
+	}
+	settings, err := s.store.GetWeChatUserSettings(ctx, userID)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return WeChatSettingsStatus{}, err
+		return WeChatUserStatus{}, err
 	}
-	if prev := strings.TrimSpace(settings.OwnerExternalUserID); prev != "" && s.binder != nil {
-		_ = s.binder.DisableWeChatILinkBinding(ctx, ownerUserID, prev)
+	if err == nil {
+		if prev := strings.TrimSpace(settings.ExternalUserID); prev != "" {
+			if s.binder != nil {
+				_ = s.binder.DisableWeChatILinkBinding(ctx, userID, prev)
+			}
+			_ = s.store.DeleteWeChatContact(ctx, prev)
+		}
 	}
-	now := s.now().UTC()
-	if err := s.store.SaveWeChatSettings(ctx, domain.WeChatSettings{
-		ID:        1,
-		Enabled:   false,
-		Status:    domain.WeChatStatusUnconfigured,
-		CreatedAt: settings.CreatedAt,
-		UpdatedAt: now,
-	}); err != nil {
-		return WeChatSettingsStatus{}, err
+	if err := s.store.ClearWeChatUserSettings(ctx, userID); err != nil {
+		return WeChatUserStatus{}, err
 	}
 	s.mu.Lock()
-	s.login = nil
-	s.bindWindow = nil
-	s.typingCache = map[string]wechatTypingCacheEntry{}
-	s.lastPollErrMem = ""
-	s.alertedExpired = false
+	delete(s.loginSessions, userID)
+	delete(s.bindWindows, userID)
+	delete(s.userWarnings, userID)
+	s.clearTypingCacheLocked(userID)
 	s.mu.Unlock()
 	s.notifyReload()
-	return s.Status(ctx)
+	return s.UserStatus(ctx, userID)
+}
+
+func (s *WeChatSettingsService) clearTypingCacheLocked(userID int64) {
+	prefix := fmt.Sprintf("%d|", userID)
+	for key := range s.typingCache {
+		if strings.HasPrefix(key, prefix) {
+			delete(s.typingCache, key)
+		}
+	}
 }
 
 func (s *WeChatSettingsService) SendTestPush(ctx context.Context, userID int64, text string) error {
@@ -719,265 +668,189 @@ func (s *WeChatSettingsService) SendTestPush(ctx context.Context, userID int64, 
 	return err
 }
 
-func (s *WeChatSettingsService) ensureUserActive(ctx context.Context, userID int64) error {
-	if s.binder == nil || userID < 1 {
-		return nil
-	}
-	active, err := s.binder.IsUserActive(ctx, userID)
-	if err != nil {
-		return err
-	}
-	if !active {
-		return ErrWeChatUserInactive
-	}
-	return nil
-}
-
-func (s *WeChatSettingsService) clearUserBindCodes(userID int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for code, bind := range s.userBindCodes {
-		if bind.UserID == userID {
-			delete(s.userBindCodes, code)
-		}
-	}
-}
-
-func generateWeChatUserBindCode() (string, error) {
-	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-	var raw [6]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", err
-	}
-	buf := make([]byte, 0, 9)
-	buf = append(buf, 'M', 'F', '-')
-	for _, b := range raw {
-		buf = append(buf, alphabet[int(b)%len(alphabet)])
-	}
-	return string(buf), nil
-}
-
-func (s *WeChatSettingsService) UserStatus(ctx context.Context, userID int64) (WeChatUserStatus, error) {
-	status := WeChatUserStatus{ChannelStatus: domain.WeChatStatusUnconfigured}
-	if s == nil || s.store == nil {
-		return status, nil
-	}
-	settings, err := s.store.WeChatSettings(ctx)
-	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return status, err
-	}
-	if err == nil {
-		configured := strings.TrimSpace(settings.BotTokenCiphertext) != ""
-		status.ChannelConfigured = configured
-		status.ChannelEnabled = settings.Enabled
-		if st := strings.TrimSpace(settings.Status); st != "" {
-			status.ChannelStatus = st
-		} else if !configured {
-			status.ChannelStatus = domain.WeChatStatusUnconfigured
-		}
-	}
-	if userID > 0 {
-		contact, cErr := s.store.GetWeChatContactByUserID(ctx, userID)
-		if cErr == nil && (contact.Role == domain.WeChatContactRoleOwner || contact.Role == domain.WeChatContactRoleAllowed) {
-			status.Bound = true
-			status.ExternalUserID = contact.ExternalUserID
-			status.Role = contact.Role
-			status.HasContextToken = strings.TrimSpace(contact.ContextTokenCiphertext) != ""
-			if !contact.LastSeenAt.IsZero() {
-				status.LastSeenAt = contact.LastSeenAt.UTC().Format(time.RFC3339)
-			}
-		} else if cErr != nil && !errors.Is(cErr, domain.ErrNotFound) {
-			return status, cErr
-		}
-	}
-	now := s.now().UTC()
-	s.mu.Lock()
-	for code, bind := range s.userBindCodes {
-		if !now.Before(bind.ExpiresAt) {
-			delete(s.userBindCodes, code)
-		}
-	}
-	if !status.Bound {
-		for _, bind := range s.userBindCodes {
-			if bind.UserID == userID {
-				status.BindCode = bind.Code
-				status.BindCodeExpiresAt = bind.ExpiresAt.UTC().Format(time.RFC3339)
-				break
-			}
-		}
-	}
-	s.mu.Unlock()
-	return status, nil
-}
-
-func (s *WeChatSettingsService) StartUserBindCode(ctx context.Context, userID int64) (WeChatUserStatus, error) {
-	if userID < 1 {
-		return WeChatUserStatus{}, fmt.Errorf("%w: user_id required", domain.ErrInvalidInput)
+func (s *WeChatSettingsService) ApproveContact(ctx context.Context, externalUserID string, userID int64) (WeChatSettingsStatus, error) {
+	extID := strings.TrimSpace(externalUserID)
+	if extID == "" || userID < 1 {
+		return WeChatSettingsStatus{}, fmt.Errorf("%w: external_user_id and user_id required", domain.ErrInvalidInput)
 	}
 	if err := s.ensureUserActive(ctx, userID); err != nil {
-		return WeChatUserStatus{}, err
+		return WeChatSettingsStatus{}, err
 	}
-	settings, err := s.store.WeChatSettings(ctx)
+	contact, err := s.store.GetWeChatContact(ctx, extID)
 	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return WeChatUserStatus{}, domain.NewAppError(domain.ErrorKindUnavailable, "wechat_channel_unavailable", "站点个人微信渠道尚未启用或登录已过期", "service.wechat.user_bind", false, ErrWeChatUnavailable)
-		}
-		return WeChatUserStatus{}, err
-	}
-	configured := strings.TrimSpace(settings.BotTokenCiphertext) != ""
-	usable := configured && settings.Enabled && settings.Status != domain.WeChatStatusExpired && settings.Status != domain.WeChatStatusDisabled
-	if !usable {
-		return WeChatUserStatus{}, domain.NewAppError(domain.ErrorKindUnavailable, "wechat_channel_unavailable", "站点个人微信渠道尚未启用或登录已过期", "service.wechat.user_bind", false, ErrWeChatUnavailable)
-	}
-	now := s.now().UTC()
-	s.mu.Lock()
-	for code, bind := range s.userBindCodes {
-		if !now.Before(bind.ExpiresAt) {
-			delete(s.userBindCodes, code)
-		}
-	}
-	for code, bind := range s.userBindCodes {
-		if bind.UserID == userID {
-			delete(s.userBindCodes, code)
-		}
-	}
-	var code string
-	for i := 0; i < 8; i++ {
-		candidate, genErr := generateWeChatUserBindCode()
-		if genErr != nil {
-			s.mu.Unlock()
-			return WeChatUserStatus{}, genErr
-		}
-		if _, exists := s.userBindCodes[candidate]; !exists {
-			code = candidate
-			break
-		}
-	}
-	if code == "" {
-		s.mu.Unlock()
-		return WeChatUserStatus{}, domain.NewAppError(domain.ErrorKindUnavailable, "wechat_bind_code_failed", "生成微信绑定码失败，请稍后重试", "service.wechat.user_bind", true, nil)
-	}
-	s.userBindCodes[code] = wechatUserBindCode{Code: code, UserID: userID, ExpiresAt: now.Add(wechatUserBindCodeTTL)}
-	s.mu.Unlock()
-	return s.UserStatus(ctx, userID)
-}
-
-func (s *WeChatSettingsService) UnbindUser(ctx context.Context, userID int64) (WeChatUserStatus, error) {
-	if userID < 1 {
-		return WeChatUserStatus{}, fmt.Errorf("%w: user_id required", domain.ErrInvalidInput)
-	}
-	s.clearUserBindCodes(userID)
-	contact, err := s.store.GetWeChatContactByUserID(ctx, userID)
-	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return s.UserStatus(ctx, userID)
-		}
-		return WeChatUserStatus{}, err
+		return WeChatSettingsStatus{}, err
 	}
 	if contact.Role == domain.WeChatContactRoleOwner {
-		if _, err := s.UnbindOwner(ctx, userID); err != nil {
-			return WeChatUserStatus{}, err
-		}
 		return s.UserStatus(ctx, userID)
 	}
-	if err := s.store.DeleteWeChatContact(ctx, contact.ExternalUserID); err != nil {
-		return WeChatUserStatus{}, err
+	contact.Role = domain.WeChatContactRoleAllowed
+	contact.UserID = userID
+	contact.UpdatedAt = s.now().UTC()
+	if err := s.store.UpsertWeChatContact(ctx, contact); err != nil {
+		return WeChatSettingsStatus{}, err
 	}
 	if s.binder != nil {
-		_ = s.binder.DisableWeChatILinkBinding(ctx, userID, contact.ExternalUserID)
+		_, _ = s.binder.BindWeChatILinkAccount(ctx, userID, extID)
 	}
 	return s.UserStatus(ctx, userID)
 }
 
-func (s *WeChatSettingsService) SendUserTestPush(ctx context.Context, userID int64, text string) error {
-	if userID < 1 {
-		return fmt.Errorf("%w: user_id required", domain.ErrInvalidInput)
+func (s *WeChatSettingsService) RevokeContact(ctx context.Context, externalUserID string) (WeChatSettingsStatus, error) {
+	extID := strings.TrimSpace(externalUserID)
+	if extID == "" {
+		return WeChatSettingsStatus{}, fmt.Errorf("%w: external_user_id required", domain.ErrInvalidInput)
 	}
-	if err := s.ensureUserActive(ctx, userID); err != nil {
-		return err
+	contact, err := s.store.GetWeChatContact(ctx, extID)
+	if err == nil && contact.Role == domain.WeChatContactRoleOwner {
+		return WeChatSettingsStatus{}, fmt.Errorf("%w: 请使用解绑微信号操作移除绑定", domain.ErrInvalidInput)
 	}
-	contact, err := s.store.GetWeChatContactByUserID(ctx, userID)
-	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return ErrWeChatNotBound
-		}
-		return err
+	if err := s.store.DeleteWeChatContact(ctx, extID); err != nil {
+		return WeChatSettingsStatus{}, err
 	}
-	msg := strings.TrimSpace(text)
-	if msg == "" {
-		msg = "messageFeed 微信绑定测试推送：通道连接正常。"
+	if err == nil && contact.UserID > 0 && s.binder != nil {
+		_ = s.binder.DisableWeChatILinkBinding(ctx, contact.UserID, extID)
+		return s.UserStatus(ctx, contact.UserID)
 	}
-	key := "wechat-user-test:" + randomLedgerNonce()
-	_, _, err = s.SendProactive(ctx, userID, contact.ExternalUserID, key, msg)
-	return err
+	return WeChatSettingsStatus{}, nil
 }
 
 func (s *WeChatSettingsService) RunPoll(ctx context.Context, handler WeChatInboundHandler, logger *slog.Logger) {
 	if s == nil || s.store == nil || s.client == nil {
 		return
 	}
+	pollers := map[int64]userPollerEntry{}
+	defer func() {
+		for _, entry := range pollers {
+			entry.cancel()
+		}
+	}()
+
+	s.syncPollers(ctx, pollers, handler, logger)
+	ticker := time.NewTicker(wechatPollerSyncInterval)
+	defer ticker.Stop()
 	for {
-		if ctx.Err() != nil {
+		select {
+		case <-ctx.Done():
 			return
-		}
-		_, active, err := s.loadPollCredentials(ctx)
-		if err != nil || !active {
-			s.waitSignal(ctx)
-			continue
-		}
-
-		runPoll := func(pollCtx context.Context) error {
-			runner := wechatchannel.NewPollRunner(
-				s.client,
-				wechatchannel.WithPollStaleWindow(s.staleWindow),
-				wechatchannel.WithPollNow(s.now),
-			)
-			runner.Run(pollCtx, wechatchannel.PollCallbacks{
-				LoadCredentials: s.loadPollCredentials,
-				WaitSignal:      s.waitSignal,
-				OnBatch: func(c context.Context, batch wechatchannel.PollBatch) error {
-					return s.handlePollBatch(c, batch, handler)
-				},
-				OnTokenStale: func(c context.Context, elapsed time.Duration) {
-					s.mu.Lock()
-					s.lastPollErrMem = fmt.Sprintf("登录态疑似过期重试中（已持续 %ds）", int(elapsed.Seconds()))
-					s.mu.Unlock()
-				},
-				OnTokenExpired: func(c context.Context) {
-					s.handleTokenExpired(c)
-				},
-				OnHealthy: func(c context.Context) {
-					s.handlePollHealthy(c)
-				},
-				OnPollError: func(c context.Context, pollErr error) {
-					s.mu.Lock()
-					s.lastPollErrMem = safeSummary(pollErr.Error(), 240)
-					s.mu.Unlock()
-				},
-			}, logger)
-			return nil
-		}
-
-		if s.locker != nil {
-			err := s.locker.WithLock(ctx, wechatPollLockName, wechatPollLockTTL, runPoll)
-			if err != nil && ctx.Err() == nil {
-				if logger != nil {
-					logger.Warn("wechat poll lock busy or error, backing off", "error", err)
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(15 * time.Second):
-				}
-			}
-		} else {
-			_ = runPoll(ctx)
+		case <-s.syncCh:
+			s.syncPollers(ctx, pollers, handler, logger)
+		case <-ticker.C:
+			s.syncPollers(ctx, pollers, handler, logger)
 		}
 	}
 }
 
-func (s *WeChatSettingsService) loadPollCredentials(ctx context.Context) (wechatchannel.PollCredentials, bool, error) {
-	settings, err := s.store.WeChatSettings(ctx)
+type userPollerEntry struct {
+	cancel      context.CancelFunc
+	fingerprint string
+}
+
+func wechatUserPollerFingerprint(settings domain.WeChatUserSettings) string {
+	return settings.BotTokenCiphertext + "|" + settings.BaseURL
+}
+
+func (s *WeChatSettingsService) syncPollers(ctx context.Context, pollers map[int64]userPollerEntry, handler WeChatInboundHandler, logger *slog.Logger) {
+	if ctx.Err() != nil {
+		return
+	}
+	rows, err := s.store.ListActiveWeChatUserSettings(ctx)
+	if err != nil {
+		if logger != nil && ctx.Err() == nil {
+			logger.Warn("wechat poll list active settings failed", "error", err)
+		}
+		return
+	}
+	desired := make(map[int64]domain.WeChatUserSettings, len(rows))
+	for _, row := range rows {
+		if row.UserID < 1 || !row.Enabled || strings.TrimSpace(row.BotTokenCiphertext) == "" {
+			continue
+		}
+		if row.Status == domain.WeChatStatusExpired || row.Status == domain.WeChatStatusDisabled {
+			continue
+		}
+		if s.binder != nil {
+			active, activeErr := s.binder.IsUserActive(ctx, row.UserID)
+			if activeErr != nil || !active {
+				continue
+			}
+		}
+		desired[row.UserID] = row
+	}
+	for userID, entry := range pollers {
+		row, ok := desired[userID]
+		if !ok || entry.fingerprint != wechatUserPollerFingerprint(row) {
+			entry.cancel()
+			delete(pollers, userID)
+		}
+	}
+	for userID, row := range desired {
+		if _, exists := pollers[userID]; exists {
+			continue
+		}
+		pollCtx, cancel := context.WithCancel(ctx)
+		pollers[userID] = userPollerEntry{cancel: cancel, fingerprint: wechatUserPollerFingerprint(row)}
+		uid := userID
+		go s.runUserPoller(pollCtx, uid, handler, logger)
+	}
+}
+
+func (s *WeChatSettingsService) runUserPoller(ctx context.Context, userID int64, handler WeChatInboundHandler, logger *slog.Logger) {
+	run := func(lockCtx context.Context) error {
+		runner := wechatchannel.NewPollRunner(
+			s.client,
+			wechatchannel.WithPollStaleWindow(s.staleWindow),
+			wechatchannel.WithPollNow(s.now),
+		)
+		runner.Run(lockCtx, wechatchannel.PollCallbacks{
+			LoadCredentials: func(c context.Context) (wechatchannel.PollCredentials, bool, error) {
+				return s.loadUserPollCredentials(c, userID)
+			},
+			WaitSignal: s.waitSignal,
+			OnBatch: func(c context.Context, batch wechatchannel.PollBatch) error {
+				return s.handlePollBatch(c, userID, batch, handler)
+			},
+			OnTokenStale: func(c context.Context, elapsed time.Duration) {
+				s.recordUserPollError(c, userID, fmt.Sprintf("登录态疑似过期重试中（已持续 %ds）", int(elapsed.Seconds())))
+			},
+			OnTokenExpired: func(c context.Context) {
+				s.handleUserTokenExpired(c, userID)
+			},
+			OnHealthy: func(c context.Context) {
+				s.handleUserPollHealthy(c, userID)
+			},
+			OnPollError: func(c context.Context, pollErr error) {
+				s.recordUserPollError(c, userID, safeSummary(pollErr.Error(), 240))
+			},
+		}, logger)
+		return nil
+	}
+
+	if s.locker == nil {
+		_ = run(ctx)
+		return
+	}
+	lockName := fmt.Sprintf("%s%d", wechatPollLockPrefix, userID)
+	for ctx.Err() == nil {
+		err := s.locker.WithLock(ctx, lockName, wechatPollLockTTL, run)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		if logger != nil {
+			logger.Warn("wechat poll lock busy or error, backing off", "user_id", userID, "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+func (s *WeChatSettingsService) loadUserPollCredentials(ctx context.Context, userID int64) (wechatchannel.PollCredentials, bool, error) {
+	if !s.canSave {
+		return wechatchannel.PollCredentials{}, false, nil
+	}
+	settings, err := s.store.GetWeChatUserSettings(ctx, userID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return wechatchannel.PollCredentials{}, false, nil
@@ -990,6 +863,15 @@ func (s *WeChatSettingsService) loadPollCredentials(ctx context.Context) (wechat
 	if settings.Status == domain.WeChatStatusExpired || settings.Status == domain.WeChatStatusDisabled {
 		return wechatchannel.PollCredentials{}, false, nil
 	}
+	if s.binder != nil {
+		active, activeErr := s.binder.IsUserActive(ctx, userID)
+		if activeErr != nil {
+			return wechatchannel.PollCredentials{}, false, activeErr
+		}
+		if !active {
+			return wechatchannel.PollCredentials{}, false, nil
+		}
+	}
 	token, err := s.codec.Open(settings.BotTokenCiphertext)
 	if err != nil {
 		return wechatchannel.PollCredentials{}, false, err
@@ -1001,47 +883,42 @@ func (s *WeChatSettingsService) loadPollCredentials(ctx context.Context) (wechat
 	}, true, nil
 }
 
-func (s *WeChatSettingsService) handlePollHealthy(ctx context.Context) {
-	now := s.now().UTC()
-	s.mu.Lock()
-	s.lastPollAtMem = &now
-	s.lastPollErrMem = ""
-	wasAlerted := s.alertedExpired
-	s.alertedExpired = false
-	s.mu.Unlock()
-
-	if wasAlerted {
-		s.sendOpsAlert(ctx, "messageFeed 个人微信 iLink 登录态已恢复正常。")
+func (s *WeChatSettingsService) handleUserPollHealthy(ctx context.Context, userID int64) {
+	settings, err := s.store.GetWeChatUserSettings(ctx, userID)
+	if err != nil {
+		return
 	}
+	now := s.now().UTC()
+	_ = s.store.UpdateWeChatUserPollState(ctx, userID, settings.PollCursor, settings.Status, settings.TokenExpiresAt, &now, "", now)
 }
 
-func (s *WeChatSettingsService) handleTokenExpired(ctx context.Context) {
+func (s *WeChatSettingsService) recordUserPollError(ctx context.Context, userID int64, message string) {
+	settings, err := s.store.GetWeChatUserSettings(ctx, userID)
+	if err != nil {
+		return
+	}
 	now := s.now().UTC()
-	settings, err := s.store.WeChatSettings(ctx)
-	if err == nil {
-		_ = s.store.UpdateWeChatPollState(ctx, settings.PollCursor, domain.WeChatStatusExpired, &now, &now, "登录凭证已过期（code -14），请重新扫码登录", now)
-	}
-	s.mu.Lock()
-	s.lastPollErrMem = "登录凭证已过期（code -14），请重新扫码登录"
-	shouldAlert := s.shouldEmitExpiryAlertLocked(now)
-	if shouldAlert {
-		s.lastAlertAt = &now
-		s.alertedExpired = true
-	}
-	s.mu.Unlock()
-
-	if shouldAlert {
-		s.sendOpsAlert(ctx, "【提醒】messageFeed 个人微信 iLink 登录态已过期，过期期间推送已自动降级为 Slack，且过期期间微信侧入站消息会丢失，请尽快打开设置页重新扫码登录。")
-	}
+	_ = s.store.UpdateWeChatUserPollState(ctx, userID, settings.PollCursor, settings.Status, settings.TokenExpiresAt, nil, message, now)
 }
 
-func (s *WeChatSettingsService) shouldEmitExpiryAlertLocked(now time.Time) bool {
-	if s.lastAlertAt != nil && now.Sub(*s.lastAlertAt) < time.Hour {
-		return false
+func (s *WeChatSettingsService) handleUserTokenExpired(ctx context.Context, userID int64) {
+	settings, err := s.store.GetWeChatUserSettings(ctx, userID)
+	if err != nil {
+		return
 	}
-	// 台北 08:00-24:00 发送窗口（00:00-07:59 攒到 08:00 再报）
-	localHour := now.In(agentTimeLocation()).Hour()
-	return localHour >= 8
+	now := s.now().UTC()
+	_ = s.store.UpdateWeChatUserPollState(ctx, userID, settings.PollCursor, domain.WeChatStatusExpired, &now, &now, "登录凭证已过期（code -14），请重新扫码登录", now)
+	s.mu.Lock()
+	lastAlert := s.lastAlertAt[userID]
+	shouldAlert := lastAlert.IsZero() || now.Sub(lastAlert) >= time.Hour
+	if shouldAlert {
+		s.lastAlertAt[userID] = now
+	}
+	s.mu.Unlock()
+	if shouldAlert {
+		s.sendOpsAlert(ctx, fmt.Sprintf("【提醒】用户 #%d 的个人微信 iLink 登录态已过期，请该用户重新扫码登录。", userID))
+	}
+	s.notifyReload()
 }
 
 func (s *WeChatSettingsService) sendOpsAlert(ctx context.Context, text string) {
@@ -1056,13 +933,35 @@ func (s *WeChatSettingsService) sendOpsAlert(ctx context.Context, text string) {
 	})
 }
 
-func (s *WeChatSettingsService) handlePollBatch(ctx context.Context, batch wechatchannel.PollBatch, handler WeChatInboundHandler) error {
+func wechatUserScopedID(userID int64, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	return fmt.Sprintf("%d:%s", userID, trimmed)
+}
+
+func (s *WeChatSettingsService) handlePollBatch(ctx context.Context, userID int64, batch wechatchannel.PollBatch, handler WeChatInboundHandler) error {
 	now := s.now().UTC()
+	settings, err := s.store.GetWeChatUserSettings(ctx, userID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if strings.TrimSpace(settings.BotTokenCiphertext) == "" {
+		return nil
+	}
+	if err := s.ensureUserActive(ctx, userID); err != nil {
+		return nil
+	}
+
 	for _, echo := range batch.Echoes {
 		if echo.MessageID != "" && echo.Text != "" {
 			_ = s.store.UpsertWeChatQuote(ctx, domain.WeChatQuoteEntry{
-				MessageID:   echo.MessageID,
-				SvrID:       echo.SvrID,
+				MessageID:   wechatUserScopedID(userID, echo.MessageID),
+				SvrID:       wechatUserScopedID(userID, echo.SvrID),
 				FromRole:    "bot",
 				Kind:        echo.Kind,
 				TextContent: echo.Text,
@@ -1071,14 +970,12 @@ func (s *WeChatSettingsService) handlePollBatch(ctx context.Context, batch wecha
 		}
 	}
 
-	settings, err := s.store.WeChatSettings(ctx)
-	if err != nil {
-		return err
-	}
-
 	for _, event := range batch.Events {
+		if err := s.ensureUserActive(ctx, userID); err != nil {
+			return nil
+		}
 		if event.MessageID != "" {
-			isNew, seenErr := s.store.MarkWeChatMessageSeen(ctx, event.MessageID, now)
+			isNew, seenErr := s.store.MarkWeChatMessageSeen(ctx, wechatUserScopedID(userID, event.MessageID), now)
 			if seenErr != nil {
 				return seenErr
 			}
@@ -1086,41 +983,23 @@ func (s *WeChatSettingsService) handlePollBatch(ctx context.Context, batch wecha
 				continue
 			}
 		}
-
-		// 检查 10 分钟主人绑定窗口
-		if strings.TrimSpace(settings.OwnerExternalUserID) == "" {
-			if boundOwner, consumed := s.tryClaimBindWindow(ctx, &settings, event); consumed {
-				if boundOwner {
-					settings.OwnerExternalUserID = event.ExternalUserID
-					settings.Status = domain.WeChatStatusActive
-				}
-				continue
-			}
-		}
-
-		if s.tryClaimUserBindCode(ctx, &settings, event) {
+		extID := strings.TrimSpace(event.ExternalUserID)
+		if extID == "" {
 			continue
 		}
-
-		contact, cErr := s.store.GetWeChatContact(ctx, event.ExternalUserID)
-		if cErr != nil || (contact.Role != domain.WeChatContactRoleOwner && contact.Role != domain.WeChatContactRoleAllowed) {
-			_ = s.store.NoteUnknownWeChatSender(ctx, event.ExternalUserID, now)
+		if strings.TrimSpace(settings.ExternalUserID) == "" {
+			s.tryClaimUserBindWindow(ctx, &settings, userID, event)
 			continue
 		}
-
-		if err := s.ensureUserActive(ctx, contact.UserID); err != nil {
+		if strings.TrimSpace(settings.ExternalUserID) != extID {
 			continue
 		}
-
 		if strings.TrimSpace(event.ContextToken) != "" {
 			if ctxCipher, sealErr := s.codec.Seal(event.ContextToken); sealErr == nil {
-				contact.ContextTokenCiphertext = ctxCipher
-				contact.LastSeenAt = now
-				contact.UpdatedAt = now
-				_ = s.store.UpsertWeChatContact(ctx, contact)
+				settings.ContextTokenCiphertext = ctxCipher
+				_ = s.store.UpdateWeChatUserContextToken(ctx, userID, extID, ctxCipher, now)
 			}
 		}
-
 		if event.MessageID != "" && (event.Text != "" || len(event.Media) > 0) {
 			summary := event.Text
 			kind := "text"
@@ -1129,29 +1008,30 @@ func (s *WeChatSettingsService) handlePollBatch(ctx context.Context, batch wecha
 				summary = "[媒体消息]"
 			}
 			_ = s.store.UpsertWeChatQuote(ctx, domain.WeChatQuoteEntry{
-				MessageID:   event.MessageID,
-				SvrID:       event.SvrID,
+				MessageID:   wechatUserScopedID(userID, event.MessageID),
+				SvrID:       wechatUserScopedID(userID, event.SvrID),
 				FromRole:    "user",
 				Kind:        kind,
 				TextContent: summary,
 				CreatedAt:   now,
 			})
 		}
-
 		var quotedText string
 		hasQuoteRef := len(event.Quotes) > 0
 		if hasQuoteRef {
 			q := event.Quotes[0]
-			if found, qErr := s.store.FindWeChatQuote(ctx, q.TargetMessageID, q.TargetSvrID); qErr == nil && strings.TrimSpace(found.TextContent) != "" {
+			if found, qErr := s.store.FindWeChatQuote(ctx,
+				wechatUserScopedID(userID, q.TargetMessageID),
+				wechatUserScopedID(userID, q.TargetSvrID),
+			); qErr == nil && strings.TrimSpace(found.TextContent) != "" {
 				quotedText = safeSummary(found.TextContent, 600)
 			} else if q.FragmentStart != "" || q.FragmentEnd != "" {
 				quotedText = strings.TrimSpace(q.FragmentStart + " … " + q.FragmentEnd)
 			}
 		}
-
-		if handler != nil && contact.UserID > 0 {
+		if handler != nil && userID > 0 {
 			_ = handler(ctx, WeChatInboundDispatch{
-				UserID:      contact.UserID,
+				UserID:      userID,
 				Event:       event,
 				QuotedText:  quotedText,
 				HasQuoteRef: hasQuoteRef,
@@ -1160,7 +1040,8 @@ func (s *WeChatSettingsService) handlePollBatch(ctx context.Context, batch wecha
 	}
 
 	if batch.NewCursor != "" && batch.NewCursor != settings.PollCursor {
-		if err := s.store.UpdateWeChatPollState(ctx, batch.NewCursor, settings.Status, settings.TokenExpiresAt, &now, "", now); err != nil {
+		settings.PollCursor = batch.NewCursor
+		if err := s.store.UpdateWeChatUserPollState(ctx, userID, settings.PollCursor, settings.Status, settings.TokenExpiresAt, &now, "", now); err != nil {
 			return err
 		}
 	}
@@ -1177,267 +1058,115 @@ func (s *WeChatSettingsService) handlePollBatch(ctx context.Context, batch wecha
 	return nil
 }
 
-func (s *WeChatSettingsService) tryClaimBindWindow(ctx context.Context, settings *domain.WeChatSettings, event wechatchannel.InboundEvent) (bool, bool) {
+func (s *WeChatSettingsService) tryClaimUserBindWindow(ctx context.Context, settings *domain.WeChatUserSettings, userID int64, event wechatchannel.InboundEvent) {
 	now := s.now().UTC()
 	s.mu.Lock()
-	win := s.bindWindow
+	win := s.bindWindows[userID]
 	valid := win != nil && now.Before(win.ExpiresAt)
 	if valid {
-		s.bindWindow = nil
+		delete(s.bindWindows, userID)
 	}
 	s.mu.Unlock()
 	if !valid {
-		return false, false
-	}
-
-	extID := strings.TrimSpace(event.ExternalUserID)
-	var ctxCipher string
-	if strings.TrimSpace(event.ContextToken) != "" {
-		ctxCipher, _ = s.codec.Seal(event.ContextToken)
-	}
-	if err := s.store.UpsertWeChatContact(ctx, domain.WeChatContact{
-		ExternalUserID:         extID,
-		UserID:                 win.OwnerUserID,
-		Role:                   domain.WeChatContactRoleOwner,
-		ContextTokenCiphertext: ctxCipher,
-		FirstSeenAt:            now,
-		LastSeenAt:             now,
-		SeenCount:              1,
-		CreatedAt:              now,
-		UpdatedAt:              now,
-	}); err != nil {
-		return false, false
-	}
-	if s.binder != nil {
-		_, _ = s.binder.BindWeChatILinkAccount(ctx, win.OwnerUserID, extID)
-	}
-
-	settings.OwnerUserID = win.OwnerUserID
-	settings.OwnerExternalUserID = extID
-	settings.Status = domain.WeChatStatusActive
-	settings.UpdatedAt = now
-	_ = s.store.SaveWeChatSettings(ctx, *settings)
-
-	_, _, _ = s.SendText(ctx, extID, "bind-welcome-1:"+extID, "已成功绑定 messageFeed 个人微信助理。")
-	_, _, _ = s.SendText(ctx, extID, "bind-welcome-2:"+extID, "现在可以直接在这里发送消息或图片与主力会话对话，也可以在规则中把早报/晚报目标切换为微信推送。")
-	return true, true
-}
-
-func (s *WeChatSettingsService) tryClaimUserBindCode(ctx context.Context, settings *domain.WeChatSettings, event wechatchannel.InboundEvent) bool {
-	text := strings.TrimSpace(event.Text)
-	if text == "" {
-		return false
-	}
-	matches := wechatUserBindCodePattern.FindStringSubmatch(text)
-	if len(matches) != 2 {
-		return false
-	}
-	code := strings.ToUpper(strings.TrimSpace(matches[1]))
-	now := s.now().UTC()
-	s.mu.Lock()
-	bind, ok := s.userBindCodes[code]
-	if ok && !now.Before(bind.ExpiresAt) {
-		delete(s.userBindCodes, code)
-		ok = false
-	}
-	s.mu.Unlock()
-	if !ok {
-		return false
-	}
-	if s.binder != nil {
-		active, err := s.binder.IsUserActive(ctx, bind.UserID)
-		if err != nil || !active {
-			s.mu.Lock()
-			if current, exists := s.userBindCodes[code]; exists && current.UserID == bind.UserID {
-				delete(s.userBindCodes, code)
-			}
-			s.mu.Unlock()
-			return true
-		}
+		return
 	}
 	extID := strings.TrimSpace(event.ExternalUserID)
 	if extID == "" {
-		return false
-	}
-	if existing, err := s.store.GetWeChatContact(ctx, extID); err == nil {
-		if existing.UserID > 0 && existing.UserID != bind.UserID && (existing.Role == domain.WeChatContactRoleOwner || existing.Role == domain.WeChatContactRoleAllowed) {
-			key := "wechat-bind-conflict:" + firstNonEmptyString(event.MessageID, randomLedgerNonce())
-			_, _, _ = s.SendText(ctx, extID, key, "该微信号已绑定其他 messageFeed 账号，请先在原账号解绑后再试。")
-			return true
-		}
-	}
-	if previous, err := s.store.GetWeChatContactByUserID(ctx, bind.UserID); err == nil && previous.Role == domain.WeChatContactRoleAllowed && previous.ExternalUserID != "" && previous.ExternalUserID != extID {
-		if delErr := s.store.DeleteWeChatContact(ctx, previous.ExternalUserID); delErr == nil {
-			if s.binder != nil {
-				_ = s.binder.DisableWeChatILinkBinding(ctx, bind.UserID, previous.ExternalUserID)
-			}
-		}
-	}
-	role := domain.WeChatContactRoleAllowed
-	ownerUpdated := false
-	if bind.UserID == settings.OwnerUserID && strings.TrimSpace(settings.OwnerExternalUserID) == "" {
-		role = domain.WeChatContactRoleOwner
-		settings.OwnerExternalUserID = extID
-		settings.Status = domain.WeChatStatusActive
-		ownerUpdated = true
+		return
 	}
 	var ctxCipher string
 	if strings.TrimSpace(event.ContextToken) != "" {
 		ctxCipher, _ = s.codec.Seal(event.ContextToken)
 	}
-	if err := s.store.UpsertWeChatContact(ctx, domain.WeChatContact{
-		ExternalUserID:         extID,
-		UserID:                 bind.UserID,
-		Role:                   role,
-		ContextTokenCiphertext: ctxCipher,
-		FirstSeenAt:            now,
-		LastSeenAt:             now,
-		SeenCount:              1,
-		CreatedAt:              now,
-		UpdatedAt:              now,
-	}); err != nil {
-		return true
+	settings.ExternalUserID = extID
+	settings.ContextTokenCiphertext = ctxCipher
+	settings.Status = domain.WeChatStatusActive
+	settings.UpdatedAt = now
+	if err := s.store.SaveWeChatUserSettings(ctx, *settings); err != nil {
+		return
 	}
 	if s.binder != nil {
-		_, _ = s.binder.BindWeChatILinkAccount(ctx, bind.UserID, extID)
+		_, _ = s.binder.BindWeChatILinkAccount(ctx, userID, extID)
 	}
-	if ownerUpdated {
-		settings.UpdatedAt = now
-		if err := s.store.SaveWeChatSettings(ctx, *settings); err == nil {
-			s.notifyReload()
-		}
-	}
-	s.mu.Lock()
-	if current, exists := s.userBindCodes[code]; exists && current.UserID == bind.UserID {
-		delete(s.userBindCodes, code)
-	}
-	s.mu.Unlock()
-	confirmKey := fmt.Sprintf("wechat-bind-confirm:%d:%s:%s", bind.UserID, extID, code)
-	_, _, _ = s.SendText(ctx, extID, confirmKey, "已成功绑定 messageFeed 个人微信。现在可以直接在这里发送消息与个人助理对话，也可以在规则中将早报/晚报目标切换为微信推送。")
-	return true
+	_, _, _ = s.SendText(ctx, userID, extID, fmt.Sprintf("bind-welcome-1:%d:%s", userID, extID), "已成功绑定 messageFeed 个人微信助理。")
+	_, _, _ = s.SendText(ctx, userID, extID, fmt.Sprintf("bind-welcome-2:%d:%s", userID, extID), "现在可以直接在这里发送消息或图片与主力会话对话，也可以在规则中把早报/晚报目标切换为微信推送。")
 }
 
-func (s *WeChatSettingsService) activeTokenAndBase(ctx context.Context) (domain.WeChatSettings, string, *wechatchannel.Client, error) {
-	if s == nil || s.store == nil || !s.canSave {
-		return domain.WeChatSettings{}, "", nil, ErrWeChatUnavailable
+func (s *WeChatSettingsService) activeUserSettingsAndClient(ctx context.Context, userID int64) (domain.WeChatUserSettings, string, *wechatchannel.Client, error) {
+	if s == nil || s.store == nil || !s.canSave || userID < 1 {
+		return domain.WeChatUserSettings{}, "", nil, ErrWeChatUnavailable
 	}
-	settings, err := s.store.WeChatSettings(ctx)
+	if err := s.ensureUserActive(ctx, userID); err != nil {
+		return domain.WeChatUserSettings{}, "", nil, err
+	}
+	settings, err := s.store.GetWeChatUserSettings(ctx, userID)
 	if err != nil {
-		return domain.WeChatSettings{}, "", nil, ErrWeChatUnavailable
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.WeChatUserSettings{}, "", nil, ErrWeChatNotBound
+		}
+		return domain.WeChatUserSettings{}, "", nil, ErrWeChatUnavailable
 	}
 	if !settings.Enabled || settings.Status == domain.WeChatStatusExpired || settings.Status == domain.WeChatStatusDisabled || strings.TrimSpace(settings.BotTokenCiphertext) == "" {
-		return domain.WeChatSettings{}, "", nil, ErrWeChatUnavailable
+		return domain.WeChatUserSettings{}, "", nil, ErrWeChatUnavailable
 	}
 	token, err := s.codec.Open(settings.BotTokenCiphertext)
 	if err != nil || strings.TrimSpace(token) == "" {
-		return domain.WeChatSettings{}, "", nil, ErrWeChatUnavailable
+		return domain.WeChatUserSettings{}, "", nil, ErrWeChatUnavailable
 	}
 	return settings, token, s.client.WithBaseURL(settings.BaseURL), nil
 }
 
-func (s *WeChatSettingsService) SendText(ctx context.Context, toUserID string, idempotencyKey string, text string) (notifier.ChannelSendResult, int, error) {
-	settings, token, client, err := s.activeTokenAndBase(ctx)
+func (s *WeChatSettingsService) decryptUserContextToken(settings domain.WeChatUserSettings) string {
+	if strings.TrimSpace(settings.ContextTokenCiphertext) == "" {
+		return ""
+	}
+	plain, err := s.codec.Open(settings.ContextTokenCiphertext)
+	if err != nil {
+		return ""
+	}
+	return plain
+}
+
+func (s *WeChatSettingsService) SendText(ctx context.Context, userID int64, toUserID string, idempotencyKey string, text string) (notifier.ChannelSendResult, int, error) {
+	settings, token, client, err := s.activeUserSettingsAndClient(ctx, userID)
 	if err != nil {
 		return notifier.ChannelSendResult{}, 0, err
 	}
+	settingsExternal := strings.TrimSpace(settings.ExternalUserID)
+	if settingsExternal == "" {
+		return notifier.ChannelSendResult{}, 0, ErrWeChatNotBound
+	}
 	target := strings.TrimSpace(toUserID)
 	if target == "" {
-		target = strings.TrimSpace(settings.OwnerExternalUserID)
+		target = settingsExternal
 	}
-	if target == "" {
-		return notifier.ChannelSendResult{}, 0, ErrWeChatUnavailable
+	if target != settingsExternal {
+		return notifier.ChannelSendResult{}, 0, domain.NewAppError(domain.ErrorKindForbidden, "wechat_target_forbidden", "无权向该微信号发送消息", "service.wechat.send_text", false, nil)
 	}
-	contact, cErr := s.store.GetWeChatContact(ctx, target)
-	var contextToken string
-	if cErr == nil && strings.TrimSpace(contact.ContextTokenCiphertext) != "" {
-		if plain, decErr := s.codec.Open(contact.ContextTokenCiphertext); decErr == nil {
-			contextToken = plain
-		}
-	}
-	return s.sendWithLedger(ctx, client, token, target, contextToken, false, idempotencyKey, text)
+	contextToken := s.decryptUserContextToken(settings)
+	return s.sendWithLedger(ctx, userID, client, token, target, contextToken, false, idempotencyKey, text)
 }
 
 func (s *WeChatSettingsService) SendProactive(ctx context.Context, userID int64, toUserID string, idempotencyKey string, text string) (notifier.ChannelSendResult, int, error) {
-	settings, token, client, err := s.activeTokenAndBase(ctx)
+	settings, token, client, err := s.activeUserSettingsAndClient(ctx, userID)
 	if err != nil {
 		return notifier.ChannelSendResult{}, 0, err
 	}
-	if userID > 0 {
-		if err := s.ensureUserActive(ctx, userID); err != nil {
-			return notifier.ChannelSendResult{}, 0, err
-		}
+	settingsExternal := strings.TrimSpace(settings.ExternalUserID)
+	if settingsExternal == "" {
+		return notifier.ChannelSendResult{}, 0, ErrWeChatNotBound
 	}
 	target := strings.TrimSpace(toUserID)
-	if target != "" && !strings.Contains(target, "@") {
-		target = ""
+	if target != "" && strings.Contains(target, "@") && !strings.EqualFold(target, settingsExternal) {
+		return notifier.ChannelSendResult{}, 0, domain.NewAppError(domain.ErrorKindForbidden, "wechat_target_forbidden", "无权向该微信号推送消息", "service.wechat.send_proactive", false, nil)
 	}
-	decryptCtx := func(cipher string) string {
-		if strings.TrimSpace(cipher) == "" {
-			return ""
-		}
-		if plain, decErr := s.codec.Open(cipher); decErr == nil {
-			return plain
-		}
-		return ""
-	}
-
-	var contextToken string
-	isNonOwnerUser := userID > 0 && userID != settings.OwnerUserID
-	if target != "" {
-		if isNonOwnerUser {
-			contact, cErr := s.store.GetWeChatContact(ctx, target)
-			if cErr != nil {
-				if errors.Is(cErr, domain.ErrNotFound) {
-					return notifier.ChannelSendResult{}, 0, domain.NewAppError(domain.ErrorKindForbidden, "wechat_target_forbidden", "无权向该微信号推送消息", "service.wechat.send_proactive", false, nil)
-				}
-				return notifier.ChannelSendResult{}, 0, cErr
-			}
-			if contact.UserID != userID || (contact.Role != domain.WeChatContactRoleOwner && contact.Role != domain.WeChatContactRoleAllowed) {
-				return notifier.ChannelSendResult{}, 0, domain.NewAppError(domain.ErrorKindForbidden, "wechat_target_forbidden", "无权向该微信号推送消息", "service.wechat.send_proactive", false, nil)
-			}
-			contextToken = decryptCtx(contact.ContextTokenCiphertext)
-		} else if contact, cErr := s.store.GetWeChatContact(ctx, target); cErr == nil {
-			contextToken = decryptCtx(contact.ContextTokenCiphertext)
-		}
-	} else {
-		if userID > 0 {
-			contact, cErr := s.store.GetWeChatContactByUserID(ctx, userID)
-			if cErr == nil {
-				target = strings.TrimSpace(contact.ExternalUserID)
-				contextToken = decryptCtx(contact.ContextTokenCiphertext)
-			} else if !errors.Is(cErr, domain.ErrNotFound) {
-				return notifier.ChannelSendResult{}, 0, cErr
-			}
-			if target == "" && isNonOwnerUser {
-				return notifier.ChannelSendResult{}, 0, ErrWeChatNotBound
-			}
-		} else {
-			owner, oErr := s.store.GetOwnerWeChatContact(ctx, userID)
-			if oErr == nil {
-				target = strings.TrimSpace(owner.ExternalUserID)
-				contextToken = decryptCtx(owner.ContextTokenCiphertext)
-			}
-		}
-	}
-	if target == "" {
-		if isNonOwnerUser {
-			return notifier.ChannelSendResult{}, 0, ErrWeChatNotBound
-		}
-		target = strings.TrimSpace(settings.OwnerExternalUserID)
-	}
-	if target == "" {
-		return notifier.ChannelSendResult{}, 0, ErrWeChatUnavailable
-	}
-	if contextToken == "" {
-		if contact, cErr := s.store.GetWeChatContact(ctx, target); cErr == nil {
-			contextToken = decryptCtx(contact.ContextTokenCiphertext)
-		}
-	}
-	return s.sendWithLedger(ctx, client, token, target, contextToken, true, idempotencyKey, text)
+	contextToken := s.decryptUserContextToken(settings)
+	return s.sendWithLedger(ctx, userID, client, token, settingsExternal, contextToken, true, idempotencyKey, text)
 }
 
 func (s *WeChatSettingsService) sendWithLedger(
 	ctx context.Context,
+	userID int64,
 	client *wechatchannel.Client,
 	token string,
 	toUserID string,
@@ -1454,6 +1183,7 @@ func (s *WeChatSettingsService) sendWithLedger(
 	if baseKey == "" {
 		baseKey = "msg:" + randomLedgerNonce()
 	}
+	baseKey = fmt.Sprintf("u%d:%s", userID, baseKey)
 
 	var lastResult notifier.ChannelSendResult
 	sentCount := 0
@@ -1490,7 +1220,7 @@ func (s *WeChatSettingsService) sendWithLedger(
 		outcome := wechatchannel.ClassifySendResponse(res, true)
 		if outcome == wechatchannel.SendOutcomeTokenExpired {
 			_ = s.store.UpdateWeChatSendLedger(ctx, partKey, domain.WeChatSendStatusUnknown, "", s.now().UTC())
-			s.handleTokenExpired(ctx)
+			s.handleUserTokenExpired(ctx, userID)
 			return lastResult, sentCount, wechatchannel.ErrTokenExpired
 		}
 		if outcome != wechatchannel.SendOutcomeOK {
@@ -1499,7 +1229,7 @@ func (s *WeChatSettingsService) sendWithLedger(
 		}
 		_ = s.store.UpdateWeChatSendLedger(ctx, partKey, domain.WeChatSendStatusSent, res.MessageID.String(), s.now().UTC())
 		_ = s.store.UpsertWeChatQuote(ctx, domain.WeChatQuoteEntry{
-			MessageID:   res.MessageID.String(),
+			MessageID:   wechatUserScopedID(userID, res.MessageID.String()),
 			FromRole:    "bot",
 			Kind:        "text",
 			TextContent: chunk,
@@ -1511,40 +1241,28 @@ func (s *WeChatSettingsService) sendWithLedger(
 	return lastResult, sentCount, nil
 }
 
-func (s *WeChatSettingsService) SendTyping(ctx context.Context, toUserID string, start bool) {
-	_, token, client, err := s.activeTokenAndBase(ctx)
+func (s *WeChatSettingsService) SendTyping(ctx context.Context, userID int64, toUserID string, start bool) {
+	settings, token, client, err := s.activeUserSettingsAndClient(ctx, userID)
 	if err != nil {
 		return
 	}
+	settingsExternal := strings.TrimSpace(settings.ExternalUserID)
 	target := strings.TrimSpace(toUserID)
 	if target == "" {
+		target = settingsExternal
+	}
+	if target == "" || target != settingsExternal {
 		return
 	}
 	now := s.now().UTC()
-
-	var ctxTok string
-	loadCtxToken := func() string {
-		if ctxTok != "" {
-			return ctxTok
-		}
-		contact, cErr := s.store.GetWeChatContact(ctx, target)
-		if cErr != nil || strings.TrimSpace(contact.ContextTokenCiphertext) == "" {
-			return ""
-		}
-		plain, decErr := s.codec.Open(contact.ContextTokenCiphertext)
-		if decErr != nil {
-			return ""
-		}
-		ctxTok = strings.TrimSpace(plain)
-		return ctxTok
+	ctxTok := strings.TrimSpace(s.decryptUserContextToken(settings))
+	if ctxTok == "" {
+		return
 	}
+	cacheKey := fmt.Sprintf("%d|%s", userID, target)
 
 	fetchTicket := func() (string, error) {
-		tok := loadCtxToken()
-		if tok == "" {
-			return "", fmt.Errorf("missing context token")
-		}
-		fetched, cfgErr := client.GetConfig(ctx, token, target, tok)
+		fetched, cfgErr := client.GetConfig(ctx, token, target, ctxTok)
 		if cfgErr != nil {
 			return "", cfgErr
 		}
@@ -1552,13 +1270,13 @@ func (s *WeChatSettingsService) SendTyping(ctx context.Context, toUserID string,
 			return "", fmt.Errorf("empty typing ticket")
 		}
 		s.mu.Lock()
-		s.typingCache[target] = wechatTypingCacheEntry{Ticket: fetched, FetchedAt: now}
+		s.typingCache[cacheKey] = wechatTypingCacheEntry{Ticket: fetched, FetchedAt: now}
 		s.mu.Unlock()
 		return fetched, nil
 	}
 
 	s.mu.Lock()
-	cached, ok := s.typingCache[target]
+	cached, ok := s.typingCache[cacheKey]
 	s.mu.Unlock()
 
 	var (
@@ -1572,7 +1290,7 @@ func (s *WeChatSettingsService) SendTyping(ctx context.Context, toUserID string,
 		var fErr error
 		ticket, fErr = fetchTicket()
 		if fErr != nil {
-			slog.Warn("wechat ilink sendtyping failed", "stage", "getconfig", "start", start, "error", fErr)
+			slog.Warn("wechat ilink sendtyping failed", "stage", "getconfig", "user_id", userID, "start", start, "error", fErr)
 			return
 		}
 	}
@@ -1584,27 +1302,31 @@ func (s *WeChatSettingsService) SendTyping(ctx context.Context, toUserID string,
 	if sendErr := client.SendTyping(ctx, token, target, ticket, status); sendErr != nil {
 		if fromCache {
 			s.mu.Lock()
-			delete(s.typingCache, target)
+			delete(s.typingCache, cacheKey)
 			s.mu.Unlock()
 			refreshed, fErr := fetchTicket()
 			if fErr != nil {
-				slog.Warn("wechat ilink sendtyping failed", "stage", "getconfig_retry", "start", start, "error", fErr)
+				slog.Warn("wechat ilink sendtyping failed", "stage", "getconfig_retry", "user_id", userID, "start", start, "error", fErr)
 				return
 			}
 			if retryErr := client.SendTyping(ctx, token, target, refreshed, status); retryErr != nil {
-				slog.Warn("wechat ilink sendtyping failed", "stage", "send_retry", "start", start, "error", retryErr)
+				slog.Warn("wechat ilink sendtyping failed", "stage", "send_retry", "user_id", userID, "start", start, "error", retryErr)
 			}
 			return
 		}
-		slog.Warn("wechat ilink sendtyping failed", "stage", "send", "start", start, "error", sendErr)
+		slog.Warn("wechat ilink sendtyping failed", "stage", "send", "user_id", userID, "start", start, "error", sendErr)
 	}
 }
 
-func (s *WeChatSettingsService) DownloadInboundMedia(ctx context.Context, item wechatchannel.RawMessageItem) ([]byte, string, error) {
+func (s *WeChatSettingsService) DownloadInboundMedia(ctx context.Context, userID int64, item wechatchannel.RawMessageItem) ([]byte, string, error) {
 	if s == nil || s.client == nil {
 		return nil, "", ErrWeChatUnavailable
 	}
-	return s.client.DownloadMediaItem(ctx, item, s.cfg.MediaMaxBytes)
+	_, _, client, err := s.activeUserSettingsAndClient(ctx, userID)
+	if err != nil {
+		return nil, "", err
+	}
+	return client.DownloadMediaItem(ctx, item, s.cfg.MediaMaxBytes)
 }
 
 func maskBotID(id string) string {

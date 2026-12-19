@@ -105,6 +105,7 @@ type agentLLMResolvedClient struct {
 	client        AgentConversationLLM
 	configuration domain.AgentJSON
 	configID      int64
+	configUserID  int64
 	modelKey      string
 }
 
@@ -119,6 +120,44 @@ type AgentLLMDirectConfig struct {
 	ContextWindow   int
 }
 
+func (r *AgentLLMRuntime) resolveProviderConfig(ctx context.Context, userID int64, selection domain.AgentModelSelection, selected bool) (domain.AgentLLMProviderConfig, error) {
+	var configuration domain.AgentLLMProviderConfig
+	var err error
+	if selected {
+		configuration, err = r.store.GetAgentLLMProviderConfig(ctx, userID, selection.ConfigID)
+		if errors.Is(err, domain.ErrNotFound) {
+			if fallback, ok := r.store.(ownerAgentLLMFallbackStore); ok {
+				configuration, err = fallback.GetOwnerAgentLLMProviderConfig(ctx, selection.ConfigID)
+			}
+		}
+		return configuration, err
+	}
+	configuration, err = r.store.GetDefaultAgentLLMProviderConfig(ctx, userID)
+	if errors.Is(err, domain.ErrNotFound) {
+		if fallback, ok := r.store.(ownerAgentLLMFallbackStore); ok {
+			configuration, err = fallback.GetOwnerDefaultAgentLLMProviderConfig(ctx)
+		}
+	}
+	return configuration, err
+}
+
+func (r *AgentLLMRuntime) validateSelectedModelEnabled(ctx context.Context, configuration domain.AgentLLMProviderConfig, model string) error {
+	store, ok := r.store.(agentLLMModelStore)
+	if !ok {
+		return fmt.Errorf("模型目录存储不可用")
+	}
+	models, err := store.ListAgentLLMModels(ctx, configuration.UserID, configuration.ID)
+	if err != nil {
+		return err
+	}
+	for _, entry := range models {
+		if entry.Model == model && entry.Enabled {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: 选择的模型尚未启用", domain.ErrInvalidInput)
+}
+
 func (r *AgentLLMRuntime) ResolveDirectConfig(ctx context.Context, userID int64) (AgentLLMDirectConfig, error) {
 	if r == nil {
 		return AgentLLMDirectConfig{}, domain.NewAppError(domain.ErrorKindUnavailable, "llm_unavailable", "llm runtime is unavailable", "service.agent_llm_runtime.direct", true, nil)
@@ -128,18 +167,15 @@ func (r *AgentLLMRuntime) ResolveDirectConfig(ctx context.Context, userID int64)
 		return AgentLLMDirectConfig{}, fmt.Errorf("%w: 模型选择与当前用户不匹配", domain.ErrInvalidInput)
 	}
 	if r.store != nil {
-		var configuration domain.AgentLLMProviderConfig
-		var err error
-		if selected {
-			configuration, err = r.store.GetAgentLLMProviderConfig(ctx, userID, selection.ConfigID)
-		} else {
-			configuration, err = r.store.GetDefaultAgentLLMProviderConfig(ctx, userID)
-		}
+		configuration, err := r.resolveProviderConfig(ctx, userID, selection, selected)
 		if err == nil {
 			model := configuration.Model
 			if selected {
 				if !configuration.Enabled {
 					return AgentLLMDirectConfig{}, fmt.Errorf("%w: 模型供应商已停用", domain.ErrInvalidInput)
+				}
+				if err := r.validateSelectedModelEnabled(ctx, configuration, selection.Model); err != nil {
+					return AgentLLMDirectConfig{}, err
 				}
 				model = selection.Model
 			}
@@ -212,11 +248,32 @@ func (r *AgentLLMRuntime) ResolveDirectConfigForModel(ctx context.Context, userI
 				modelName := strings.TrimSpace(selector[idx+1:])
 				if modelName != "" {
 					configuration, err := r.store.GetAgentLLMProviderConfig(ctx, userID, cfgID)
+					if errors.Is(err, domain.ErrNotFound) {
+						if fallback, ok := r.store.(ownerAgentLLMFallbackStore); ok {
+							configuration, err = fallback.GetOwnerAgentLLMProviderConfig(ctx, cfgID)
+						}
+					}
 					if err != nil {
 						return AgentLLMDirectConfig{}, err
 					}
 					if !configuration.Enabled {
 						return AgentLLMDirectConfig{}, fmt.Errorf("%w: 模型供应商已停用", domain.ErrInvalidInput)
+					}
+					if modelStore, ok := r.store.(agentLLMModelStore); ok {
+						models, mErr := modelStore.ListAgentLLMModels(ctx, configuration.UserID, configuration.ID)
+						if mErr != nil {
+							return AgentLLMDirectConfig{}, mErr
+						}
+						allowed := false
+						for _, m := range models {
+							if m.Model == modelName && m.Enabled {
+								allowed = true
+								break
+							}
+						}
+						if !allowed {
+							return AgentLLMDirectConfig{}, fmt.Errorf("%w: 选择的模型尚未启用", domain.ErrInvalidInput)
+						}
 					}
 					return r.buildDirectConfigFromProvider(ctx, configuration, modelName, reasoningEffort)
 				}
@@ -250,6 +307,20 @@ func (r *AgentLLMRuntime) ResolveDirectConfigForModel(ctx context.Context, userI
 				}
 				if matched != nil {
 					return r.buildDirectConfigFromProvider(ctx, *matched, selector, reasoningEffort)
+				}
+			}
+			if fallback, ok := r.store.(ownerAgentLLMFallbackStore); ok {
+				if ownerModels, ownerErr := fallback.ListOwnerAgentLLMModels(ctx); ownerErr == nil {
+					for _, m := range ownerModels {
+						if !m.Enabled || !strings.EqualFold(m.Model, selector) {
+							continue
+						}
+						cfg, cfgErr := fallback.GetOwnerAgentLLMProviderConfig(ctx, m.ConfigID)
+						if cfgErr != nil {
+							continue
+						}
+						return r.buildDirectConfigFromProvider(ctx, cfg, m.Model, reasoningEffort)
+					}
 				}
 			}
 		}
@@ -324,13 +395,7 @@ func (r *AgentLLMRuntime) clientForUser(ctx context.Context, userID int64) (agen
 		return agentLLMResolvedClient{}, fmt.Errorf("%w: 模型选择与当前用户不匹配", domain.ErrInvalidInput)
 	}
 	if r.store != nil {
-		var configuration domain.AgentLLMProviderConfig
-		var err error
-		if selected {
-			configuration, err = r.store.GetAgentLLMProviderConfig(ctx, userID, selection.ConfigID)
-		} else {
-			configuration, err = r.store.GetDefaultAgentLLMProviderConfig(ctx, userID)
-		}
+		configuration, err := r.resolveProviderConfig(ctx, userID, selection, selected)
 		if selected && err != nil {
 			return agentLLMResolvedClient{}, err
 		}
@@ -342,23 +407,8 @@ func (r *AgentLLMRuntime) clientForUser(ctx context.Context, userID int64) (agen
 				if !configuration.Enabled {
 					return agentLLMResolvedClient{}, fmt.Errorf("%w: 模型供应商已停用", domain.ErrInvalidInput)
 				}
-				store, ok := r.store.(agentLLMModelStore)
-				if !ok {
-					return agentLLMResolvedClient{}, fmt.Errorf("模型目录存储不可用")
-				}
-				models, err := store.ListAgentLLMModels(ctx, userID, selection.ConfigID)
-				if err != nil {
+				if err := r.validateSelectedModelEnabled(ctx, configuration, selection.Model); err != nil {
 					return agentLLMResolvedClient{}, err
-				}
-				allowed := false
-				for _, model := range models {
-					if model.Model == selection.Model && model.Enabled {
-						allowed = true
-						break
-					}
-				}
-				if !allowed {
-					return agentLLMResolvedClient{}, fmt.Errorf("%w: 选择的模型尚未启用", domain.ErrInvalidInput)
 				}
 				configuration.Model = selection.Model
 			}
@@ -366,10 +416,15 @@ func (r *AgentLLMRuntime) clientForUser(ctx context.Context, userID int64) (agen
 			if err != nil {
 				return agentLLMResolvedClient{}, err
 			}
+			configUserID := configuration.UserID
+			if configUserID < 1 {
+				configUserID = userID
+			}
 			return agentLLMResolvedClient{
-				client:   client,
-				configID: configuration.ID,
-				modelKey: configuration.Provider + "/" + configuration.Model,
+				client:       client,
+				configID:     configuration.ID,
+				configUserID: configUserID,
+				modelKey:     configuration.Provider + "/" + configuration.Model,
 				configuration: domain.AgentJSON{
 					"source":          "user_provider_config",
 					"config_id":       configuration.ID,
@@ -522,7 +577,11 @@ func (r *AgentLLMRuntime) chatWithCallTrace(ctx context.Context, request llm.Cha
 		metrics.AgentLLMTraceWriteFailuresTotal.WithLabelValues("run_finish").Inc()
 	}
 	if callErr == nil && resolved.configID > 0 {
-		if err := r.store.MarkAgentLLMProviderConfigUsed(traceCtx, metadata.UserID, resolved.configID, r.now().UTC()); err != nil {
+		configUserID := resolved.configUserID
+		if configUserID < 1 {
+			configUserID = metadata.UserID
+		}
+		if err := r.store.MarkAgentLLMProviderConfigUsed(traceCtx, configUserID, resolved.configID, r.now().UTC()); err != nil {
 			metrics.AgentLLMTraceWriteFailuresTotal.WithLabelValues("configuration_used").Inc()
 		}
 	}

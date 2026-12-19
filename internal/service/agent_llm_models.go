@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -36,6 +37,12 @@ type agentLLMModelStore interface {
 	ReserveGuestAgentRequest(context.Context, string, domain.AgentGuestTurn) (domain.AgentGuestTurn, error)
 	CompleteGuestAgentRequest(context.Context, string, domain.AgentGuestTurn) error
 	ListGuestAgentHistory(context.Context, string) ([]domain.AgentGuestTurn, error)
+}
+
+type ownerAgentLLMFallbackStore interface {
+	ListOwnerAgentLLMModels(ctx context.Context) ([]domain.AgentLLMModel, error)
+	GetOwnerAgentLLMProviderConfig(ctx context.Context, id int64) (domain.AgentLLMProviderConfig, error)
+	GetOwnerDefaultAgentLLMProviderConfig(ctx context.Context) (domain.AgentLLMProviderConfig, error)
 }
 
 type AgentProviderModels struct {
@@ -161,6 +168,11 @@ func (s *AgentLLMConfigService) ReasoningLevels(ctx context.Context, auth Curren
 			return nil, domain.ErrNotFound
 		}
 		configuration, err = s.store.GetAgentLLMProviderConfig(ctx, auth.User.ID, configID)
+		if errors.Is(err, domain.ErrNotFound) {
+			if fallback, ok := s.store.(ownerAgentLLMFallbackStore); ok {
+				configuration, err = fallback.GetOwnerAgentLLMProviderConfig(ctx, configID)
+			}
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -264,7 +276,16 @@ func (s *AgentLLMConfigService) SelectableModels(ctx context.Context, auth Curre
 	if !ok {
 		return nil, fmt.Errorf("模型目录存储不可用")
 	}
-	return store.ListAgentLLMModels(ctx, auth.User.ID, 0)
+	models, err := store.ListAgentLLMModels(ctx, auth.User.ID, 0)
+	if err != nil {
+		return nil, err
+	}
+	if len(models) == 0 && auth.User.Role != domain.UserRoleOwner {
+		if fallback, ok := s.store.(ownerAgentLLMFallbackStore); ok {
+			return fallback.ListOwnerAgentLLMModels(ctx)
+		}
+	}
+	return models, nil
 }
 
 func (s *AgentLLMConfigService) GuestModels(ctx context.Context) ([]domain.AgentLLMModel, error) {
@@ -310,6 +331,11 @@ func (r *AgentLLMRuntime) ValidateModelSelection(ctx context.Context, userID, co
 	}
 	if r.modelCatalog != nil {
 		configuration, err := r.store.GetAgentLLMProviderConfig(ctx, userID, configID)
+		if errors.Is(err, domain.ErrNotFound) {
+			if fallback, ok := r.store.(ownerAgentLLMFallbackStore); ok {
+				configuration, err = fallback.GetOwnerAgentLLMProviderConfig(ctx, configID)
+			}
+		}
 		if err != nil {
 			return domain.AgentModelSelection{}, err
 		}

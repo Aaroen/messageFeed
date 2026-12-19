@@ -905,11 +905,11 @@ func (s *AgentEventWatchService) processClaimedCluster(
 	defer researchCancel()
 
 	piRes, piErr := s.piClient.StreamTurn(researchCtx, AgentPiTurnRequest{
-		SessionKey:   fmt.Sprintf("research:event:%d", cluster.ID),
-		UserID:       cluster.UserID,
-		Channel:      "event_research",
-		Message:      contextPack,
-		ActiveSkill:  "event-research",
+		SessionKey:  fmt.Sprintf("research:event:%d", cluster.ID),
+		UserID:      cluster.UserID,
+		Channel:     "event_research",
+		Message:     contextPack,
+		ActiveSkill: "event-research",
 		EnabledTools: []string{
 			PiToolFeedRecent,
 			PiToolSourceLatest,

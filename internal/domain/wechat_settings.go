@@ -36,6 +36,24 @@ type WeChatSettings struct {
 	UpdatedAt           time.Time
 }
 
+type WeChatUserSettings struct {
+	UserID                 int64
+	Enabled                bool
+	BotTokenCiphertext     string
+	BaseURL                string
+	BotID                  string
+	Status                 string
+	ExternalUserID         string
+	ContextTokenCiphertext string
+	PollCursor             string
+	LoginAt                *time.Time
+	TokenExpiresAt         *time.Time
+	LastPollAt             *time.Time
+	LastPollError          string
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+}
+
 type WeChatContact struct {
 	ExternalUserID         string
 	UserID                 int64
