@@ -1017,6 +1017,9 @@ func (s *AgentConversationService) processPiEngineTurn(
 	reply := strings.TrimSpace(result.Reply)
 	if reply == "" {
 		emptyErr := fmt.Errorf("pi engine produced empty reply")
+		if planCreated && plan.ID > 0 {
+			_, _ = s.repository.UpdateAgentPlanStatus(context.WithoutCancel(ctx), account.UserID, plan.ID, domain.AgentPlanStatusFailed, s.now().UTC(), emptyErr.Error())
+		}
 		if s.runManager != nil && controllerRun.ID > 0 {
 			_, _ = s.runManager.FailRun(context.WithoutCancel(ctx), controllerRun, emptyErr)
 		}
@@ -1054,7 +1057,9 @@ func (s *AgentConversationService) processPiEngineTurn(
 		turn.UsageSummary = result.UsageSummary
 	}
 
-	if s.runManager != nil && controllerRun.ID > 0 {
+	// 当存在关联 plan（且绑定了 controllerRun）时，controllerRun 由 finishTurnWithReply -> CommitAgentTurnResult
+	// 在同一事务中从 running 原子更新为 succeeded；若提前 CompleteRun 会导致 CommitAgentTurnResult 命中 0 行返回 ErrNotFound。
+	if s.runManager != nil && controllerRun.ID > 0 && (plan.ID == 0 || plan.ControllerRunID == 0) {
 		resultRef := "pi:" + filepath.Base(result.PiSessionFile)
 		_, _ = s.runManager.CompleteRun(ctx, controllerRun, resultRef)
 	}

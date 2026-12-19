@@ -100,6 +100,7 @@ type terminalGuardPlanRepo struct {
 	*fakeAgentConversationRepository
 	planStatus         domain.AgentPlanStatus
 	prematureCompleted bool
+	commitCalled       bool
 }
 
 func (r *terminalGuardPlanRepo) CreateAgentPlan(ctx context.Context, plan domain.AgentPlan, steps []domain.AgentPlanStep) (domain.AgentPlan, error) {
@@ -118,18 +119,28 @@ func (r *terminalGuardPlanRepo) UpdateAgentPlanStatus(ctx context.Context, userI
 	return r.fakeAgentConversationRepository.UpdateAgentPlanStatus(ctx, userID, planID, status, at, errMsg)
 }
 
-func (r *terminalGuardPlanRepo) CommitAgentTurnCompletion(ctx context.Context, completion domain.AgentTurnCompletion) (domain.AgentTurnCompletionResult, error) {
-	if completion.Plan.ID > 0 && (r.planStatus == domain.AgentPlanStatusCompleted || r.planStatus == domain.AgentPlanStatusFailed) {
+func (r *terminalGuardPlanRepo) CommitAgentTurnResult(ctx context.Context, completion domain.AgentTurnCompletion) (domain.AgentTurnCompletionResult, error) {
+	r.commitCalled = true
+	if completion.Plan.ID > 0 && (r.planStatus == domain.AgentPlanStatusCompleted || r.planStatus == domain.AgentPlanStatusFailed || r.planStatus == domain.AgentPlanStatusRejected) {
 		return domain.AgentTurnCompletionResult{}, domain.NewAppError(domain.ErrorKindConflict, "agent_plan_already_finished", "agent plan is already terminal", "test.commit", false, nil)
 	}
-	if completion.Plan.ID > 0 {
-		r.planStatus = completion.Plan.Status
+	if completion.Turn.Status == domain.AgentTurnStatusSucceeded && completion.ControllerRunID > 0 {
+		foundRunning := false
+		for _, run := range r.runs {
+			if run.ID == completion.ControllerRunID {
+				foundRunning = run.Status == domain.AgentRunStatusRunning
+				break
+			}
+		}
+		if !foundRunning {
+			return domain.AgentTurnCompletionResult{}, domain.ErrNotFound
+		}
 	}
-	r.turns = append([]domain.AgentTurn(nil), completion.Turn)
-	return domain.AgentTurnCompletionResult{
-		Turn: completion.Turn,
-		Plan: completion.Plan,
-	}, nil
+	res, err := r.fakeAgentConversationRepository.CommitAgentTurnResult(ctx, completion)
+	if err == nil && res.Plan.ID > 0 {
+		r.planStatus = res.Plan.Status
+	}
+	return res, err
 }
 
 func TestProcessPiEngineTurnCommitsPlanAtomically(t *testing.T) {
@@ -167,13 +178,31 @@ func TestProcessPiEngineTurnCommitsPlanAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatalf("processTurn returned error: %v", err)
 	}
+	if !repo.commitCalled {
+		t.Fatal("expected CommitAgentTurnResult override to be invoked")
+	}
 	if repo.prematureCompleted {
-		t.Fatal("UpdateAgentPlanStatus(completed) must NOT be called before CommitAgentTurnCompletion")
+		t.Fatal("UpdateAgentPlanStatus(completed) must NOT be called before CommitAgentTurnResult")
 	}
 	if res.Turn.Status != domain.AgentTurnStatusSucceeded {
 		t.Fatalf("expected succeeded turn, got %q (err=%q, reply=%q)", res.Turn.Status, res.Turn.ErrorMessage, res.Reply)
 	}
+	if res.Plan.Status != domain.AgentPlanStatusCompleted {
+		t.Fatalf("expected completed plan, got %q", res.Plan.Status)
+	}
 	if res.Reply != "正常完整回复" {
 		t.Fatalf("expected real reply preserved, got %q", res.Reply)
+	}
+	foundController := false
+	for _, run := range repo.runs {
+		if run.Role == domain.AgentRunRoleController {
+			foundController = true
+			if run.Status != domain.AgentRunStatusSucceeded {
+				t.Fatalf("expected controller run succeeded, got %q", run.Status)
+			}
+		}
+	}
+	if !foundController {
+		t.Fatal("expected controller run to be created and committed")
 	}
 }
