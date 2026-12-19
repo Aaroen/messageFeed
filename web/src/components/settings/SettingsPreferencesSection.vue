@@ -14,6 +14,7 @@ import {
   type AgentProactiveRun,
 } from '@/api/agent'
 import { formatAPIError } from '@/api/client'
+import SettingsEventWatchSection from '@/components/settings/SettingsEventWatchSection.vue'
 import { readSourceTimelinePreloadSetting, updateSourceTimelinePreloadSetting } from '@/composables/useReaderSettingsSync'
 import { useAssistantStore } from '@/stores/assistant'
 
@@ -345,11 +346,13 @@ defineExpose({ refresh })
       <div v-if="resultMessage" class="settings-inline-alert settings-inline-alert--success">{{ resultMessage }}</div>
     </section>
 
+    <SettingsEventWatchSection />
+
     <section class="settings-panel">
       <div class="settings-panel__header">
         <div>
-          <div class="settings-panel__title">主动引擎与 Slack 推送</div>
-          <div class="settings-panel__meta">配置每日精选日报与主题巡检，命中高价值动态时推送到 Slack 并同步记入网页主会话</div>
+          <div class="settings-panel__title">主动定时与规则推送（微信 / Slack）</div>
+          <div class="settings-panel__meta">配置每日早晚报与主题巡检，命中高价值动态时推送到目标渠道并同步记入网页主会话</div>
         </div>
         <button class="settings-action-button settings-action-button--primary" type="button" :disabled="proactiveBusy || !newRuleForm.name.trim()" @click="createProactiveRule">
           {{ proactiveBusy ? '处理中…' : '创建规则' }}

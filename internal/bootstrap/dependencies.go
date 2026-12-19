@@ -134,7 +134,17 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	}
 	if plan.ItemEventWorker {
 		alertRuleService := service.NewAlertRuleService(repository.NewAlertRuleRepository(database), repository.NewAlertCandidateRepository(database))
-		result.workers.itemEvent = service.NewItemEventWorkerService(repository.NewItemEventRepository(database), alertRuleService)
+		eventWatchIngest := service.NewAgentEventWatchService(service.AgentEventWatchServiceOptions{
+			Store: repository.NewAgentEventWatchRepository(database),
+		})
+		result.workers.itemEvent = service.NewItemEventWorkerService(
+			repository.NewItemEventRepository(database),
+			compositeItemEventProcessor{
+				alertRules: alertRuleService,
+				eventWatch: eventWatchIngest,
+				logger:     logger,
+			},
+		)
 	}
 
 	if !plan.API && !plan.AgentWorker {
@@ -235,10 +245,24 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		conversationOpts = append(conversationOpts, service.WithAgentConversationPersistentQueue(true))
 	}
 	agentConversationService := service.NewAgentConversationService(agentRepository, conversationOpts...)
+	agentEventWatchRepo := repository.NewAgentEventWatchRepository(database)
+	agentEventWatchService := service.NewAgentEventWatchService(service.AgentEventWatchServiceOptions{
+		Store:        agentEventWatchRepo,
+		MemoryReader: agentRepository,
+		ItemReader:   itemRepository,
+		UserCtx:      authService,
+		LLMRuntime:   agentLLMRuntime,
+		PiClient:     agentPiClient,
+		Conversation: agentConversationService,
+		WeChatSender: wechatSettings,
+		TaskLocker:   taskLockRepository,
+	})
+	agentConversationService.SetEventWatchService(agentEventWatchService)
 	agentProactiveService := service.NewAgentProactiveService(service.AgentProactiveServiceOptions{
 		Store:                agentRepository,
 		Conversation:         agentConversationService,
 		ItemLister:           itemRepository,
+		EventWatchContext:    agentEventWatchService,
 		SlackSender:          slackSettings,
 		SlackDefaultChannel:  cfg.Slack.DefaultChannelID,
 		SlackChannelResolver: agentRepository.ResolveUserSlackChannel,
@@ -247,6 +271,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	agentConversationService.SetProactiveService(agentProactiveService)
 	if plan.AgentWorker {
 		result.workers.agent = agentConversationService
+		result.workers.agentEventWatch = agentEventWatchService
 		result.workers.slackSocket = slackSettings
 		result.workers.wechatPoll = wechatSettings
 	}
@@ -276,9 +301,10 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 			service.WithAgentApprovalOwnerChecker(ownerChecker),
 		),
 		agentSession:   service.NewAgentSessionService(agentRepository, service.WithAgentSessionEmbeddingClient(embeddingClient, cfg.Embedding.Model)),
-		agentSchedule:  service.NewAgentScheduleEvalService(agentRepository),
-		agentProactive: agentProactiveService,
-		agentLLMConfig: agentLLMConfigService,
+		agentSchedule:   service.NewAgentScheduleEvalService(agentRepository),
+		agentProactive:  agentProactiveService,
+		agentEventWatch: agentEventWatchService,
+		agentLLMConfig:  agentLLMConfigService,
 	}
 	adminConfigService := service.NewAdminConfigService(cfg,
 		service.WithAdminConfigDatabase(database), service.WithAdminConfigLLM(llmClient),
@@ -303,7 +329,26 @@ type apiServices struct {
 	agentSession      *service.AgentSessionService
 	agentSchedule     *service.AgentScheduleEvalService
 	agentProactive    *service.AgentProactiveService
+	agentEventWatch   *service.AgentEventWatchService
 	agentLLMConfig    *service.AgentLLMConfigService
+}
+
+type compositeItemEventProcessor struct {
+	alertRules *service.AlertRuleService
+	eventWatch *service.AgentEventWatchService
+	logger     *slog.Logger
+}
+
+func (p compositeItemEventProcessor) ProcessItemEvent(ctx context.Context, input service.ProcessItemEventInput) (service.ProcessItemEventResult, error) {
+	res, err := p.alertRules.ProcessItemEvent(ctx, input)
+	if p.eventWatch != nil {
+		if ewErr := p.eventWatch.ProcessItemEvent(ctx, input.Event); ewErr != nil {
+			if p.logger != nil {
+				p.logger.Warn("event watch ingest failed", "event_id", input.Event.ID, "item_id", input.Event.ItemID, "error", ewErr)
+			}
+		}
+	}
+	return res, err
 }
 
 func newRouter(cfg config.Config, logger *slog.Logger, database *gorm.DB, adminConfigService *service.AdminConfigService, services apiServices) http.Handler {
@@ -326,6 +371,7 @@ func newRouter(cfg config.Config, logger *slog.Logger, database *gorm.DB, adminC
 		AgentUploadService: services.agentConversation,
 		AgentEvalService:   services.agentSchedule, AgentLLMConfigService: services.agentLLMConfig,
 		AgentProactiveService:     services.agentProactive,
+		AgentEventWatchService:    services.agentEventWatch,
 		AgentInternalToolsService: services.agentConversation,
 		AgentInternalToolToken:    cfg.AgentInternalToolToken,
 		ServiceName:               cfg.Observability.ServiceName,

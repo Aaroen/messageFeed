@@ -978,3 +978,124 @@ export async function deleteAgentMemory(id: number) {
   )
   return response.data.data
 }
+
+export interface AgentEventWatchSettings {
+  user_id: number
+  enabled: boolean
+  mode: 'live' | 'shadow'
+  triage_threshold: number
+  critical_threshold: number
+  debounce_seconds: number
+  freshness_hours: number
+  daily_research_limit: number
+  daily_push_limit: number
+  cluster_cooldown_minutes: number
+  allow_critical_break_quiet: boolean
+  allow_unverified_rumor_push: boolean
+  soft_tool_calls: number
+  hard_tool_calls: number
+  soft_duration_seconds: number
+  hard_duration_seconds: number
+  triage_model: string
+  research_model: string
+  verifier_model: string
+  watchlist_keywords: string[]
+  watchlist_source_ids: number[]
+  blocklist_keywords: string[]
+  blocklist_source_ids: number[]
+  today_research_count: number
+  today_push_count: number
+  updated_at?: string
+}
+
+export interface AgentEventCluster {
+  id: number
+  canonical_title: string
+  primary_item_id: number
+  primary_source_id: number
+  primary_source_name: string
+  primary_url: string
+  source_tier: string
+  item_count: number
+  source_count: number
+  hard_score: number
+  triage_score: number
+  triage_reason?: string
+  status: string
+  verdict?: string
+  urgency: string
+  verification_status: string
+  confidence: number
+  pushed_count: number
+  push_title?: string
+  push_markdown?: string
+  primary_brief?: string
+  evidence_urls: string[]
+  critic_decision?: string
+  critic_reason?: string
+  drop_reason?: string
+  watch_reason?: string
+  recheck_count: number
+  max_rechecks: number
+  debounce_until?: string
+  next_recheck_at?: string
+  deferred_until?: string
+  last_pushed_at?: string
+  published_at?: string
+  created_at?: string
+  updated_at?: string
+}
+
+export interface AgentEventResearchRun {
+  id: number
+  cluster_id: number
+  run_kind: string
+  triage_model?: string
+  research_model?: string
+  verifier_model?: string
+  triage_score: number
+  tool_calls_count: number
+  wrap_up_triggered: boolean
+  duration_ms: number
+  research_verdict?: string
+  critic_decision?: string
+  critic_reason?: string
+  final_action?: string
+  report_markdown?: string
+  evidence_snapshot: string[]
+  error_message?: string
+  created_at?: string
+  completed_at?: string
+}
+
+export interface AgentEventClusterDetail {
+  cluster: AgentEventCluster
+  runs: AgentEventResearchRun[]
+}
+
+export async function getAgentEventWatchSettings() {
+  const response = await apiClient.get<APIEnvelope<AgentEventWatchSettings>>('/api/v1/agent/event-watch/settings')
+  return response.data.data
+}
+
+export async function updateAgentEventWatchSettings(input: Partial<AgentEventWatchSettings>) {
+  const response = await apiClient.patch<APIEnvelope<AgentEventWatchSettings>>('/api/v1/agent/event-watch/settings', input)
+  return response.data.data
+}
+
+export async function listAgentEventClusters(input: { status?: string; limit?: number } = {}) {
+  const response = await apiClient.get<APIEnvelope<AgentEventCluster[]>>('/api/v1/agent/event-watch/clusters', {
+    params: input,
+  })
+  return response.data.data
+}
+
+export async function getAgentEventClusterDetail(clusterID: number) {
+  const response = await apiClient.get<APIEnvelope<AgentEventClusterDetail>>(`/api/v1/agent/event-watch/clusters/${clusterID}`)
+  return response.data.data
+}
+
+export async function triggerAgentEventClusterResearch(clusterID: number) {
+  const response = await apiClient.post<APIEnvelope<AgentEventCluster>>(`/api/v1/agent/event-watch/clusters/${clusterID}/research`)
+  return response.data.data
+}

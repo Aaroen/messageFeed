@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -186,6 +187,132 @@ func (r *AgentLLMRuntime) ResolveDirectConfig(ctx context.Context, userID int64)
 		ModelKey:        r.defaultConfig.Provider + "/" + r.defaultConfig.Model,
 		ReasoningEffort: selection.ReasoningEffort,
 	}, nil
+}
+
+// ResolveDirectConfigForModel 解析可选的自定义模型选择器：
+//   - 空字符串：回退到用户默认配置；
+//   - "<configID>:<model>"：精确指定供应商配置与模型名；
+//   - "<model>"：优先匹配用户已启用供应商的已保存模型目录，未命中时回退默认供应商并覆盖模型名（兼容 Magpie 路由组）。
+func (r *AgentLLMRuntime) ResolveDirectConfigForModel(ctx context.Context, userID int64, modelSelector string, reasoningEffort string) (AgentLLMDirectConfig, error) {
+	selector := strings.TrimSpace(modelSelector)
+	if selector == "" {
+		cfg, err := r.ResolveDirectConfig(ctx, userID)
+		if err != nil {
+			return AgentLLMDirectConfig{}, err
+		}
+		if effort := strings.TrimSpace(reasoningEffort); effort != "" {
+			cfg.ReasoningEffort = effort
+		}
+		return cfg, nil
+	}
+
+	if r.store != nil {
+		if idx := strings.IndexByte(selector, ':'); idx > 0 {
+			if cfgID, parseErr := strconv.ParseInt(strings.TrimSpace(selector[:idx]), 10, 64); parseErr == nil && cfgID > 0 {
+				modelName := strings.TrimSpace(selector[idx+1:])
+				if modelName != "" {
+					configuration, err := r.store.GetAgentLLMProviderConfig(ctx, userID, cfgID)
+					if err != nil {
+						return AgentLLMDirectConfig{}, err
+					}
+					if !configuration.Enabled {
+						return AgentLLMDirectConfig{}, fmt.Errorf("%w: 模型供应商已停用", domain.ErrInvalidInput)
+					}
+					return r.buildDirectConfigFromProvider(ctx, configuration, modelName, reasoningEffort)
+				}
+			}
+		}
+
+		if modelStore, ok := r.store.(agentLLMModelStore); ok {
+			configs, listErr := r.store.ListAgentLLMProviderConfigs(ctx, userID)
+			if listErr == nil {
+				var matched *domain.AgentLLMProviderConfig
+				for i := range configs {
+					cfg := configs[i]
+					if !cfg.Enabled {
+						continue
+					}
+					models, mErr := modelStore.ListAgentLLMModels(ctx, userID, cfg.ID)
+					if mErr != nil {
+						continue
+					}
+					for _, m := range models {
+						if strings.EqualFold(m.Model, selector) && m.Enabled {
+							if cfg.IsDefault {
+								return r.buildDirectConfigFromProvider(ctx, cfg, m.Model, reasoningEffort)
+							}
+							if matched == nil {
+								copyCfg := cfg
+								matched = &copyCfg
+							}
+						}
+					}
+				}
+				if matched != nil {
+					return r.buildDirectConfigFromProvider(ctx, *matched, selector, reasoningEffort)
+				}
+			}
+		}
+	}
+
+	baseCfg, err := r.ResolveDirectConfig(ctx, userID)
+	if err != nil {
+		return AgentLLMDirectConfig{}, err
+	}
+	baseCfg.Model = selector
+	baseCfg.ModelKey = baseCfg.Provider + "/" + selector
+	baseCfg.ContextWindow = 0
+	if effort := strings.TrimSpace(reasoningEffort); effort != "" {
+		baseCfg.ReasoningEffort = effort
+	}
+	return baseCfg, nil
+}
+
+func (r *AgentLLMRuntime) buildDirectConfigFromProvider(ctx context.Context, configuration domain.AgentLLMProviderConfig, model string, reasoningEffort string) (AgentLLMDirectConfig, error) {
+	apiKey, openErr := r.codec.Open(configuration.APIKeyCiphertext)
+	if openErr != nil {
+		return AgentLLMDirectConfig{}, openErr
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(configuration.BaseURL), "/")
+	if baseURL == "" && strings.EqualFold(configuration.Provider, "openai") {
+		baseURL = "https://api.openai.com/v1"
+	}
+	contextWindow := 0
+	if r.modelCatalog != nil {
+		cfgForCatalog := configuration
+		cfgForCatalog.Model = model
+		contextWindow = r.modelCatalog.modelContextWindow(ctx, cfgForCatalog)
+	}
+	return AgentLLMDirectConfig{
+		ConfigID:        configuration.ID,
+		Provider:        configuration.Provider,
+		BaseURL:         baseURL,
+		APIKey:          apiKey,
+		Model:           model,
+		ModelKey:        configuration.Provider + "/" + model,
+		ReasoningEffort: strings.TrimSpace(reasoningEffort),
+		ContextWindow:   contextWindow,
+	}, nil
+}
+
+func (r *AgentLLMRuntime) ChatDirect(ctx context.Context, directCfg AgentLLMDirectConfig, req llm.ChatRequest) (llm.ChatResponse, error) {
+	if r == nil {
+		return llm.ChatResponse{}, domain.NewAppError(domain.ErrorKindUnavailable, "llm_unavailable", "llm runtime is unavailable", "service.agent_llm_runtime.chat_direct", true, nil)
+	}
+	if strings.TrimSpace(directCfg.APIKey) == "" || strings.TrimSpace(directCfg.Model) == "" {
+		return llm.ChatResponse{}, fmt.Errorf("%w: direct llm config is incomplete", domain.ErrInvalidInput)
+	}
+	client, err := llm.NewOpenAICompatibleClient(llm.OpenAICompatibleConfig{
+		Provider:            directCfg.Provider,
+		BaseURL:             directCfg.BaseURL,
+		APIKey:              directCfg.APIKey,
+		Model:               directCfg.Model,
+		AllowPrivateBaseURL: r.allowPrivateURL,
+	})
+	if err != nil {
+		return llm.ChatResponse{}, err
+	}
+	return client.Chat(ctx, req)
 }
 
 func (r *AgentLLMRuntime) clientForUser(ctx context.Context, userID int64) (agentLLMResolvedClient, error) {

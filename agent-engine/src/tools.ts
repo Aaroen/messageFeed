@@ -2,6 +2,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Skill } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { createMcpManageTool } from "./mcp_manage.ts";
+import { combineAbortSignals, type ToolExecutionGuard } from "./research_guard.ts";
 import { readRegisteredSkillContent } from "./resources.ts";
 
 export interface ToolCallbackContext {
@@ -37,6 +38,8 @@ export const PHASE_TOOL_ALLOWLIST = [
   "market_history",
   "market_fundamentals",
   "market_macro",
+  "event_research_get",
+  "event_watch_manage",
 ] as const;
 
 export const PHASE1_TOOL_ALLOWLIST = PHASE_TOOL_ALLOWLIST;
@@ -460,6 +463,57 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
       targets: Type.Optional(Type.Array(Type.String(), { description: "fx 目标币种列表，如 [\"CNY\", \"HKD\", \"JPY\"]。" })),
     }),
   },
+  event_research_get: {
+    name: "event_research_get",
+    label: "查询事件研报",
+    description: "只读查询事件边缘引擎的聚类事件与深度核实研报详情，用于用户追问已推送突发事件的证据链与背景。",
+    promptSnippet: "Inspect recent event clusters or a specific cluster's full verification report and evidence URLs.",
+    parameters: Type.Object({
+      cluster_id: Type.Optional(Type.Integer({ description: "指定事件聚类 ID；不填则返回近期事件列表。" })),
+      status: Type.Optional(Type.String({ description: "可选状态过滤：pushed、watch、shadow_logged、dropped、deferred_quiet、deferred_channel。" })),
+      limit: Type.Optional(Type.Integer({ description: "返回条数上限，默认 10，最大 30。" })),
+    }),
+  },
+  event_watch_manage: {
+    name: "event_watch_manage",
+    label: "管理事件主动引擎",
+    description:
+      "查看或调整事件边缘驱动主动研究助理的配置、每日配额、三阶段模型（triage_model/research_model/verifier_model）、必盯/屏蔽清单、静默突破策略，查看近期筛选/推送事件或手动触发复查。",
+    promptSnippet:
+      "Manage event-driven proactive research assistant settings, watchlist/blocklist, 3-stage models, event listing, and manual rechecks.",
+    parameters: Type.Object({
+      action: Type.Union(
+        [
+          Type.Literal("status"),
+          Type.Literal("list_events"),
+          Type.Literal("get_settings"),
+          Type.Literal("update_settings"),
+          Type.Literal("add_watchlist"),
+          Type.Literal("remove_watchlist"),
+          Type.Literal("add_blocklist"),
+          Type.Literal("remove_blocklist"),
+          Type.Literal("recheck"),
+        ],
+        { description: "操作类型。" },
+      ),
+      enabled: Type.Optional(Type.Boolean({ description: "是否启用事件边缘引擎。" })),
+      mode: Type.Optional(Type.Union([Type.Literal("live"), Type.Literal("shadow")], { description: "运行模式：live 自动推送 / shadow 影子记录。" })),
+      triage_threshold: Type.Optional(Type.Integer({ description: "初筛阈值 0-100（默认 85）。" })),
+      critical_threshold: Type.Optional(Type.Integer({ description: "极端重大突发阈值 0-100（默认 92）。" })),
+      daily_research_limit: Type.Optional(Type.Integer({ description: "每日深度研究上限（默认 25）。" })),
+      daily_push_limit: Type.Optional(Type.Integer({ description: "每日微信突发推送上限（默认 10）。" })),
+      allow_critical_break_quiet: Type.Optional(Type.Boolean({ description: "是否允许一手确认极端突发突破静默时段。" })),
+      allow_unverified_rumor_push: Type.Optional(Type.Boolean({ description: "是否允许高热度未证实传闻先行快报并自动挂复查。" })),
+      triage_model: Type.Optional(Type.String({ description: "初筛快模型（空字符串表示跟随默认模型）。" })),
+      research_model: Type.Optional(Type.String({ description: "深度研究主力模型（空字符串表示跟随默认模型）。" })),
+      verifier_model: Type.Optional(Type.String({ description: "独立终审 Critic 模型（空字符串表示跟随默认模型）。" })),
+      keywords: Type.Optional(Type.Array(Type.String(), { description: "添加或移除的必盯/屏蔽关键词列表。" })),
+      source_ids: Type.Optional(Type.Array(Type.Integer(), { description: "添加或移除的必盯/屏蔽订阅源 ID 列表。" })),
+      status: Type.Optional(Type.String({ description: "list_events 可选状态过滤。" })),
+      limit: Type.Optional(Type.Integer({ description: "list_events 返回上限。" })),
+      cluster_id: Type.Optional(Type.Integer({ description: "recheck 必填的事件聚类 ID。" })),
+    }),
+  },
 };
 
 export interface InternalToolEnvelope {
@@ -536,8 +590,21 @@ export interface LocalToolOptions {
   skillsDir?: string;
   mcpConfigPath?: string;
   mcpEnabled?: boolean;
+  readOnlyMemory?: boolean;
+  toolGuard?: ToolExecutionGuard;
   reload?: () => void | Promise<void>;
 }
+
+const READ_ONLY_MEMORY_PARAMS = Type.Object({
+  action: Type.Optional(
+    Type.Union([Type.Literal("recall"), Type.Literal("list")], {
+      description: "只读操作类型：recall 语义召回（默认）或 list 列出长期记忆。",
+    }),
+  ),
+  query: Type.Optional(Type.String({ description: "检索问题或关键词；list 时作为可选过滤条件。" })),
+  limit: Type.Optional(Type.Integer({ description: "召回数量上限，默认 6，最大 12。" })),
+  offset: Type.Optional(Type.Integer({ description: "list 时的分页偏移量。" })),
+});
 
 export function createAllowedTools(
   ctx: ToolCallbackContext,
@@ -550,6 +617,8 @@ export function createAllowedTools(
 
   const seen = new Set<AllowedToolName>();
   const definitions: ToolDefinition[] = [];
+  const guard = local?.toolGuard;
+  const readOnlyMemory = Boolean(local?.readOnlyMemory);
 
   for (const rawName of requested) {
     const name = rawName.trim() as AllowedToolName;
@@ -569,29 +638,87 @@ export function createAllowedTools(
       );
       continue;
     }
+    const isReadOnlyMemoryTool = name === "memory_recall" && readOnlyMemory;
     definitions.push({
       name: spec.name,
       label: spec.label,
-      description: spec.description,
-      promptSnippet: spec.promptSnippet,
-      parameters: spec.parameters,
+      description: isReadOnlyMemoryTool
+        ? "只读召回或列出用户的长期偏好与历史结论（当前研究会话禁止修改记忆）。"
+        : spec.description,
+      promptSnippet: isReadOnlyMemoryTool
+        ? "Read-only recall or list of user's long-term facts and preferences."
+        : spec.promptSnippet,
+      parameters: isReadOnlyMemoryTool ? READ_ONLY_MEMORY_PARAMS : spec.parameters,
       execute: async (toolCallId, params, signal) => {
-        const res = await invokeGoInternalTool(
-          ctx,
-          spec.name,
-          toolCallId,
-          (params ?? {}) as Record<string, unknown>,
-          signal,
-        );
-        return {
-          content: [{ type: "text", text: res.text }],
-          details: {
-            ok: res.ok,
-            capability: res.capability,
-            error: res.error,
-          },
-          isError: !res.ok,
-        };
+        const paramObj = (params ?? {}) as Record<string, unknown>;
+        if (isReadOnlyMemoryTool) {
+          const action = String(paramObj.action ?? "recall").trim().toLowerCase();
+          if (action && action !== "recall" && action !== "list") {
+            return {
+              content: [{ type: "text", text: "当前独立研究会话为只读模式，禁止新增或删除长期记忆。" }],
+              details: { ok: false, capability: "memory.fact_recall", error: "read_only_memory" },
+              isError: true,
+            };
+          }
+        }
+        if (guard) {
+          const decision = guard.beforeCall(spec.name, paramObj);
+          if (!decision.allow) {
+            return {
+              content: [{ type: "text", text: decision.message || "工具调用已被护栏拦截。" }],
+              details: {
+                ok: false,
+                capability: spec.name,
+                blocked: true,
+                duplicate: Boolean(decision.duplicate),
+                wrap_up: Boolean(decision.wrapUp),
+              },
+              isError: true,
+            };
+          }
+        }
+        const combined = combineAbortSignals(signal, guard?.perToolTimeoutMs);
+        try {
+          const res = await invokeGoInternalTool(
+            ctx,
+            spec.name,
+            toolCallId,
+            paramObj,
+            combined.signal,
+          );
+          let text = res.text;
+          if (guard) {
+            const after = guard.afterCall(spec.name, paramObj, text, !res.ok);
+            if (after.appendNotice) {
+              text += after.appendNotice;
+            }
+          }
+          return {
+            content: [{ type: "text", text }],
+            details: {
+              ok: res.ok,
+              capability: res.capability,
+              error: res.error,
+            },
+            isError: !res.ok,
+          };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          let text = `工具调用失败: ${message}`;
+          if (guard) {
+            const after = guard.afterCall(spec.name, paramObj, text, true);
+            if (after.appendNotice) {
+              text += after.appendNotice;
+            }
+          }
+          return {
+            content: [{ type: "text", text }],
+            details: { ok: false, capability: spec.name, error: message },
+            isError: true,
+          };
+        } finally {
+          combined.cleanup();
+        }
       },
     });
   }

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   createAgentSession,
@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { loadMcpConfigSummary } from "./mcp.ts";
 import { resolveMcpConfigPath } from "./mcp_admin.ts";
+import { ResearchGuardController, type PiResearchGuardConfig, type ResearchMeta } from "./research_guard.ts";
 import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
 import { createSkillManageTool } from "./skill_manage.ts";
 import { createAllowedTools, createSkillReadTool, type ToolCallbackContext } from "./tools.ts";
@@ -58,6 +59,7 @@ export interface PiTurnRequest {
     rule_name?: string;
     rule_id?: number;
   };
+  research_guard?: PiResearchGuardConfig;
   request_id?: string;
   trace_id?: string;
   llm: PiTurnLLMConfig;
@@ -90,8 +92,24 @@ export interface PiStreamFrame {
   usage_step?: PiUsageStep;
   usage_steps?: PiUsageStep[];
   usage_summary?: PiUsageSummary;
+  research_meta?: ResearchMeta;
   error?: string;
   recoverable?: boolean;
+}
+
+export interface PiSessionAppendRequest {
+  session_key: string;
+  custom_type?: string;
+  content: string;
+  display?: boolean;
+  details?: Record<string, unknown>;
+}
+
+export interface PiSessionAppendResult {
+  status: "appended" | "skipped";
+  reason?: string;
+  entry_id?: string;
+  session_file?: string;
 }
 
 export interface PiCompactRequest {
@@ -268,9 +286,15 @@ export function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolea
       // ignore unknown active_skill override
     }
   }
+  const isResearchTurn = req.channel === "event_research" || Boolean(req.research_guard);
   if (req.proactive) {
     lines.push(
       `\n<proactive_context>\n本次为主动引擎触发（trigger_kind=${req.proactive.trigger_kind || "schedule"}, rule=${req.proactive.rule_name || ""}, rule_id=${req.proactive.rule_id || 0}）。\n如需向目标渠道（个人微信或 Slack）推送内容，请调用 \`notification_send\` 发送纯净正文（不要附加元信息、抓取统计或寒暄）。调用后你的最终回复**仅展示在网页主会话**，可用来汇报执行过程、源异常与优化建议，不会再次重复推送。\n若无值得推送的新进展，请直接回复 \`NO_PUSH: <原因>\`。\n</proactive_context>`,
+    );
+  }
+  if (isResearchTurn) {
+    lines.push(
+      "\n<research_mode>\n本次为完全隔离的后台事件核实会话（只读核实，禁止修改记忆、规则或发送外部通知）。\n你的最终回复必须且只能是一个合法 JSON 对象，字段严格遵循 event-research 技能说明；严禁输出 JSON 之外的多余解释，严禁编造任何未出现在本轮工具或触发事件中的 URL 或数字。\n</research_mode>",
     );
   }
   if (req.user_context && req.user_context.trim()) {
@@ -410,19 +434,51 @@ export async function runPiTurn(
       extensionsDirs: runtimeOpts.extensionsDirs,
       extensionsEnabled: runtimeOpts.extensionsEnabled !== false,
     });
+    const isResearchTurn = req.channel === "event_research" || Boolean(req.research_guard);
     const mcpSummary = loadMcpConfigSummary({
       configPath: runtimeOpts.mcpConfigPath,
       agentDir: runtimeOpts.agentDir,
       enabled: runtimeOpts.mcpEnabled,
     });
-    const useMcpExtension = mcpSummary.enabled && mcpSummary.servers.length > 0;
+    // 独立研究会话保持严格只读，屏蔽外部 MCP 扩展以避免副作用工具混入。
+    const useMcpExtension = !isResearchTurn && mcpSummary.enabled && mcpSummary.servers.length > 0;
+
+    let activeSessionRef: { setActiveToolsByName?: (names: string[]) => void; abort: () => Promise<void> } | undefined;
+    let wrapUpAbortTimer: ReturnType<typeof setTimeout> | undefined;
+    let researchGuard: ResearchGuardController | undefined;
+    if (isResearchTurn) {
+      researchGuard = new ResearchGuardController(req.research_guard, {
+        onSoftBudgetReached: () => {
+          try {
+            activeSessionRef?.setActiveToolsByName?.([]);
+          } catch {
+            // session may already be disposing
+          }
+          if (!wrapUpAbortTimer) {
+            const wrapTimeout = researchGuard?.wrapUpTimeoutMs ?? 45_000;
+            wrapUpAbortTimer = setTimeout(() => {
+              void activeSessionRef?.abort();
+            }, wrapTimeout);
+            if (typeof wrapUpAbortTimer.unref === "function") {
+              wrapUpAbortTimer.unref();
+            }
+          }
+        },
+        onHardAbort: () => {
+          void activeSessionRef?.abort();
+        },
+      });
+      researchGuard.recordObservedUrls(req.message);
+    }
 
     const allowedTools = createAllowedTools(callbackCtx, req.enabled_tools, {
       skillsDir: runtimeOpts.skillsWriteDir,
       mcpConfigPath: resolveMcpConfigPath(runtimeOpts.mcpConfigPath, runtimeOpts.agentDir),
-      mcpEnabled: runtimeOpts.mcpEnabled,
+      mcpEnabled: !isResearchTurn && runtimeOpts.mcpEnabled,
+      readOnlyMemory: isResearchTurn ? (req.research_guard?.read_only_memory ?? true) : false,
+      toolGuard: researchGuard,
     });
-    const skillTools = runtimeOpts.skillsWriteDir && !req.proactive
+    const skillTools = runtimeOpts.skillsWriteDir && !req.proactive && !isResearchTurn
       ? [createSkillManageTool({ skillsDir: runtimeOpts.skillsWriteDir })]
       : [];
     const customTools =
@@ -468,6 +524,34 @@ export async function runPiTurn(
     });
     if (useMcpExtension && typeof session.bindExtensions === "function") {
       await session.bindExtensions({});
+    }
+    activeSessionRef = session;
+
+    let softDurationTimer: ReturnType<typeof setTimeout> | undefined;
+    let hardDurationTimer: ReturnType<typeof setTimeout> | undefined;
+    let stepIdleTimer: ReturnType<typeof setTimeout> | undefined;
+    const resetStepIdleTimer = () => {
+      if (!researchGuard) return;
+      if (stepIdleTimer) clearTimeout(stepIdleTimer);
+      stepIdleTimer = setTimeout(() => {
+        void session.abort();
+      }, researchGuard.stepIdleTimeoutMs);
+      if (typeof stepIdleTimer.unref === "function") {
+        stepIdleTimer.unref();
+      }
+    };
+    if (researchGuard) {
+      softDurationTimer = setTimeout(() => {
+        researchGuard?.triggerWrapUp("达到软时长上限");
+      }, researchGuard.softDurationMs);
+      if (typeof softDurationTimer.unref === "function") softDurationTimer.unref();
+
+      hardDurationTimer = setTimeout(() => {
+        void session.abort();
+      }, researchGuard.hardDurationMs);
+      if (typeof hardDurationTimer.unref === "function") hardDurationTimer.unref();
+
+      resetStepIdleTimer();
     }
 
     const activeTools = session.getActiveToolNames?.() ?? [];
@@ -518,10 +602,12 @@ export async function runPiTurn(
         const sub = event.assistantMessageEvent;
         const nowMs = Date.now();
         if (sub.type === "thinking_delta" && sub.delta) {
+          resetStepIdleTimer();
           if (!stepFirstTokenAt) stepFirstTokenAt = nowMs;
           if (!stepThinkingStartAt) stepThinkingStartAt = nowMs;
           void emit({ type: "thinking_delta", delta: sub.delta });
         } else if (sub.type === "text_delta" && sub.delta) {
+          resetStepIdleTimer();
           if (!stepFirstTokenAt) stepFirstTokenAt = nowMs;
           if (!stepFirstTextAt) {
             stepFirstTextAt = nowMs;
@@ -537,6 +623,7 @@ export async function runPiTurn(
           streamError = msgObj?.errorMessage || "model stream failed";
         }
       } else if (event.type === "tool_execution_start") {
+        resetStepIdleTimer();
         if (event.toolName) stepToolsUsed.push(event.toolName);
         void emit({
           type: "tool_start",
@@ -545,6 +632,7 @@ export async function runPiTurn(
           arguments: (event.args ?? {}) as Record<string, unknown>,
         });
       } else if (event.type === "tool_execution_end") {
+        resetStepIdleTimer();
         const durMs = typeof event.durationMs === "number" ? Math.round(event.durationMs) : 0;
         if (durMs > 0) stepToolMs += durMs;
         void emit({
@@ -700,12 +788,54 @@ export async function runPiTurn(
         usage: lastUsage,
         usage_steps: usageSteps,
         usage_summary: usageSummary,
+        research_meta: researchGuard?.getMeta(),
       });
     } finally {
+      if (softDurationTimer) clearTimeout(softDurationTimer);
+      if (hardDurationTimer) clearTimeout(hardDurationTimer);
+      if (stepIdleTimer) clearTimeout(stepIdleTimer);
+      if (wrapUpAbortTimer) clearTimeout(wrapUpAbortTimer);
       abortSignal?.removeEventListener("abort", onAbort);
       unsubscribe();
       session.dispose();
+      if (req.research_guard?.ephemeral_cleanup) {
+        try {
+          rmSync(sessionDir, { recursive: true, force: true });
+        } catch {
+          // ignore cleanup failure
+        }
+      }
     }
+  });
+}
+
+export async function appendPiSessionEntry(
+  req: PiSessionAppendRequest,
+  runtimeOpts: PiSessionRuntimeOptions,
+): Promise<PiSessionAppendResult> {
+  const safeKey = sanitizeSessionKey(req.session_key);
+  const content = (req.content || "").trim();
+  if (!content) {
+    return { status: "skipped", reason: "empty_content" };
+  }
+  return withSessionLock(safeKey, async () => {
+    const sessionDir = join(runtimeOpts.sessionsDir, safeKey);
+    const sessionFile = findLatestSessionFile(sessionDir);
+    if (!sessionFile) {
+      return { status: "skipped", reason: "no_existing_session" };
+    }
+    const sessionManager = SessionManager.continueRecent(sessionDir, sessionDir);
+    const entryId = sessionManager.appendCustomMessageEntry(
+      (req.custom_type || "").trim() || "event_research_brief",
+      content,
+      req.display !== false,
+      req.details,
+    );
+    return {
+      status: "appended",
+      entry_id: entryId,
+      session_file: sessionManager.getSessionFile() || sessionFile,
+    };
   });
 }
 

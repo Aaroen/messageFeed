@@ -38,10 +38,15 @@ type ProactivePrimaryTurnRunner interface {
 	RunProactivePrimaryTurn(ctx context.Context, input ProactivePrimaryTurnInput) (ProactivePrimaryTurnResult, error)
 }
 
+type EventWatchContextProvider interface {
+	BuildRecentPushedContext(ctx context.Context, userID int64, hours int) string
+}
+
 type AgentProactiveServiceOptions struct {
 	Store                AgentProactiveStore
 	Conversation         ProactivePrimaryTurnRunner
 	ItemLister           ProactiveFeedItemLister
+	EventWatchContext    EventWatchContextProvider
 	SlackSender          AgentSlackSender
 	SlackDefaultChannel  string
 	SlackChannelResolver func(ctx context.Context, userID int64) (string, error)
@@ -53,6 +58,7 @@ type AgentProactiveService struct {
 	store                AgentProactiveStore
 	conversation         ProactivePrimaryTurnRunner
 	itemLister           ProactiveFeedItemLister
+	eventWatchContext    EventWatchContextProvider
 	slackSender          AgentSlackSender
 	slackDefaultChannel  string
 	slackChannelResolver func(ctx context.Context, userID int64) (string, error)
@@ -71,6 +77,7 @@ func NewAgentProactiveService(options AgentProactiveServiceOptions) *AgentProact
 		store:                options.Store,
 		conversation:         options.Conversation,
 		itemLister:           options.ItemLister,
+		eventWatchContext:    options.EventWatchContext,
 		slackSender:          options.SlackSender,
 		slackDefaultChannel:  strings.TrimSpace(options.SlackDefaultChannel),
 		slackChannelResolver: options.SlackChannelResolver,
@@ -501,7 +508,14 @@ func (s *AgentProactiveService) executeRule(
 		return finishRun(domain.AgentProactiveRunStatusFailed, "", "", "", "conversation runner unavailable", 0, false)
 	}
 
+	recentBreaking := ""
+	if s.eventWatchContext != nil {
+		recentBreaking = s.eventWatchContext.BuildRecentPushedContext(ctx, rule.UserID, 24)
+	}
 	prompt := buildProactiveRulePrompt(rule, triggerKind, matchedItems)
+	if recentBreaking != "" {
+		prompt += "\n\n<recent_breaking_pushes>\n过去 24 小时事件边缘引擎已向用户微信推送过以下突发快报；若无实质新进展（新数字/官方定性/政策变化），请不要重复占用篇幅，最多在文末用一句“今日已快报”收口：\n" + recentBreaking + "\n</recent_breaking_pushes>"
+	}
 	ruleCtx, ruleCancel := context.WithTimeout(ctx, 180*time.Second)
 	defer ruleCancel()
 	turnRes, err := s.conversation.RunProactivePrimaryTurn(ruleCtx, ProactivePrimaryTurnInput{

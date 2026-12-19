@@ -746,6 +746,56 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 			"required": []string{},
 		},
 	})
+	registry.Register(Capability{
+		Key:         "event.research_get",
+		Name:        "查询事件研报",
+		Description: "只读查询事件边缘引擎的聚类事件与深度核实研报详情。",
+		Mode:        CapabilityModeCore,
+		Risk:        CapabilityRiskLow,
+		DataDomain:  "agent_internal",
+		Reusable:    true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"cluster_id": map[string]any{"type": "integer", "minimum": 1},
+				"status":     map[string]any{"type": "string"},
+				"limit":      map[string]any{"type": "integer", "minimum": 1, "maximum": 30},
+			},
+			"required": []string{},
+		},
+	})
+	registry.Register(Capability{
+		Key:         "event.watch_manage",
+		Name:        "管理事件主动引擎",
+		Description: "查看或调整事件边缘驱动主动研究助理的配置、三阶段模型、配额、必盯/屏蔽清单及手动复查。",
+		Mode:        CapabilityModeCore,
+		Risk:        CapabilityRiskLow,
+		DataDomain:  "agent_internal",
+		Mutates:     true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"action":                      map[string]any{"type": "string", "enum": []string{"status", "list_events", "get_settings", "update_settings", "add_watchlist", "remove_watchlist", "add_blocklist", "remove_blocklist", "recheck"}},
+				"enabled":                     map[string]any{"type": "boolean"},
+				"mode":                        map[string]any{"type": "string", "enum": []string{"live", "shadow"}},
+				"triage_threshold":            map[string]any{"type": "integer", "minimum": 0, "maximum": 100},
+				"critical_threshold":          map[string]any{"type": "integer", "minimum": 0, "maximum": 100},
+				"daily_research_limit":        map[string]any{"type": "integer", "minimum": 0, "maximum": 200},
+				"daily_push_limit":            map[string]any{"type": "integer", "minimum": 0, "maximum": 100},
+				"allow_critical_break_quiet":  map[string]any{"type": "boolean"},
+				"allow_unverified_rumor_push": map[string]any{"type": "boolean"},
+				"triage_model":                map[string]any{"type": "string"},
+				"research_model":              map[string]any{"type": "string"},
+				"verifier_model":              map[string]any{"type": "string"},
+				"keywords":                    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"source_ids":                  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+				"status":                      map[string]any{"type": "string"},
+				"limit":                       map[string]any{"type": "integer", "minimum": 1, "maximum": 30},
+				"cluster_id":                  map[string]any{"type": "integer", "minimum": 1},
+			},
+			"required": []string{"action"},
+		},
+	})
 	return registry
 }
 

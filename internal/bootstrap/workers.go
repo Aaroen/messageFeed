@@ -25,6 +25,7 @@ type workerSet struct {
 	notification         *service.NotificationWorkerService
 	agentScheduler       *service.AgentScheduledTaskWorkerService
 	agentProactive       *service.AgentProactiveService
+	agentEventWatch      *service.AgentEventWatchService
 	embedding            *service.AgentEmbeddingWorkerService
 	itemEvent            *service.ItemEventWorkerService
 	agent                *service.AgentConversationService
@@ -114,6 +115,11 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 		start(config.AppRoleAgentWorker, func() {
 			runAgentMaintenanceWorker(ctx, logger, workers.agent, 10*time.Minute)
 		})
+		if workers.agentEventWatch != nil {
+			start(config.AppRoleAgentWorker, func() {
+				runAgentEventWatchWorker(ctx, logger, workers.agentEventWatch, 15*time.Second)
+			})
+		}
 		if workers.slackSocket != nil {
 			start(config.AppRoleAgentWorker, func() {
 				workers.slackSocket.RunSocket(ctx, workers.agent.ReceiveSlackEvent, logger)
@@ -140,6 +146,36 @@ func runAgentTurnEffects(ctx context.Context, logger *slog.Logger, worker *servi
 	for {
 		if err := worker.RunAgentTurnEffectOnce(ctx, operation); err != nil && ctx.Err() == nil {
 			logger.Warn("后台 Agent 任务执行失败", "operation", operation, "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func runAgentEventWatchWorker(ctx context.Context, logger *slog.Logger, workerService *service.AgentEventWatchService, interval time.Duration) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(20 * time.Second):
+	}
+	ticker := time.NewTicker(positiveDurationOrDefault(interval, 15*time.Second))
+	defer ticker.Stop()
+	for {
+		runCtx, cancel := context.WithTimeout(ctx, 7*time.Minute)
+		res, err := workerService.RunOnce(runCtx)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("agent event watch worker run failed", "error", err)
+		} else if res.ProcessedClusterID > 0 || res.FlushedQuiet > 0 || res.RetriedChannel > 0 {
+			logger.Info("agent event watch worker run completed",
+				"cluster_id", res.ProcessedClusterID,
+				"action", res.FinalAction,
+				"flushed_quiet", res.FlushedQuiet,
+				"retried_channel", res.RetriedChannel,
+			)
 		}
 		select {
 		case <-ctx.Done():

@@ -26,6 +26,8 @@ func (s *AgentConversationService) processTurn(
 ) (ReceiveChannelMessageResult, error) {
 	ctx, activeProcess, stopWatch := s.watchAgentProcess(ctx, turn)
 	defer stopWatch()
+	s.activeInteractiveTurns.Add(1)
+	defer s.activeInteractiveTurns.Add(-1)
 	ctx = withAgentLLMUserID(ctx, account.UserID)
 
 	lock := s.sessionLock(session.ID)

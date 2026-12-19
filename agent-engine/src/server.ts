@@ -5,10 +5,13 @@ import { loadMcpConfigSummary } from "./mcp.ts";
 import { applyMcpChange, describeMcpConfig, resolveMcpConfigPath, type McpApplyInput } from "./mcp_admin.ts";
 import { discoverAgentResources } from "./resources.ts";
 import {
+  appendPiSessionEntry,
   compactPiSession,
   runPiTurn,
   type PiCompactRequest,
   type PiCompactResult,
+  type PiSessionAppendRequest,
+  type PiSessionAppendResult,
   type PiStreamFrame,
   type PiTurnRequest,
 } from "./session.ts";
@@ -32,6 +35,7 @@ export interface AgentPiServerOptions {
     abortSignal?: AbortSignal,
   ) => Promise<void>;
   onCompact?: (req: PiCompactRequest, abortSignal?: AbortSignal) => Promise<PiCompactResult>;
+  onAppend?: (req: PiSessionAppendRequest) => Promise<PiSessionAppendResult>;
   onIdleExit?: () => void;
 }
 
@@ -165,6 +169,22 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
         signal,
       ));
 
+  const appendHandler =
+    options.onAppend ??
+    ((req) =>
+      appendPiSessionEntry(req, {
+        sessionsDir: options.sessionsDir,
+        agentDir: options.agentDir,
+        skillsDirs,
+        extensionsDirs,
+        extensionsEnabled,
+        mcpConfigPath,
+        mcpEnabled,
+        skillsWriteDir,
+        defaultToolExecuteUrl: options.defaultToolExecuteUrl,
+        defaultInternalToken: options.internalToken,
+      }));
+
   const server = Bun.serve({
     hostname: host,
     port,
@@ -242,6 +262,29 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
           skills: manifest.skills.map((s) => s.name),
           reloaded_at: manifest.reloaded_at,
         });
+      }
+
+      if (req.method === "POST" && url.pathname === "/v1/sessions/append") {
+        if (!tokenMatches(req.headers.get("X-Internal-Agent-Token"), options.internalToken)) {
+          return Response.json({ error: "unauthorized" }, { status: 401 });
+        }
+        let appendReq: PiSessionAppendRequest;
+        try {
+          appendReq = (await req.json()) as PiSessionAppendRequest;
+        } catch {
+          return Response.json({ error: "invalid json payload" }, { status: 400 });
+        }
+        if (!appendReq?.session_key?.trim() || !appendReq?.content?.trim()) {
+          return Response.json({ error: "missing session_key or content" }, { status: 400 });
+        }
+        scheduleIdleExit();
+        try {
+          const result = await appendHandler(appendReq);
+          return Response.json(result);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          return Response.json({ error: message }, { status: 500 });
+        }
       }
 
       if (req.method === "POST" && url.pathname === "/v1/sessions/compact") {

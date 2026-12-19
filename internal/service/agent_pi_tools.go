@@ -30,10 +30,17 @@ const (
 	PiToolMarketHistory      = "market_history"
 	PiToolMarketFundamentals = "market_fundamentals"
 	PiToolMarketMacro        = "market_macro"
+	PiToolEventResearchGet   = "event_research_get"
+	PiToolEventWatchManage   = "event_watch_manage"
 )
 
 type AgentProactiveRuleManager interface {
 	HandleToolCall(ctx context.Context, userID int64, rawArgs string) (string, map[string]any, error)
+}
+
+type AgentEventWatchToolManager interface {
+	HandleResearchGetToolCall(ctx context.Context, userID int64, rawArgs string) (string, map[string]any, error)
+	HandleWatchManageToolCall(ctx context.Context, userID int64, rawArgs string) (string, map[string]any, error)
 }
 
 type piToolMapping struct {
@@ -60,6 +67,8 @@ var phase1PiToolMappings = []piToolMapping{
 	{PiName: PiToolMarketHistory, CapabilityKey: "market.get_history"},
 	{PiName: PiToolMarketFundamentals, CapabilityKey: "market.get_fundamentals"},
 	{PiName: PiToolMarketMacro, CapabilityKey: "market.get_macro"},
+	{PiName: PiToolEventResearchGet, CapabilityKey: "event.research_get"},
+	{PiName: PiToolEventWatchManage, CapabilityKey: "event.watch_manage"},
 }
 
 type ExecuteInternalToolInput struct {
@@ -138,7 +147,7 @@ func piInteractiveToolsForWebSearchMode(webSearchMode string, includeProactive b
 	if isOwner {
 		tools = append(tools, PiToolMCPManage)
 	}
-	tools = append(tools, PiToolItemFavorite, PiToolNoteExport, PiToolNotificationSend)
+	tools = append(tools, PiToolItemFavorite, PiToolNoteExport, PiToolNotificationSend, PiToolEventResearchGet, PiToolEventWatchManage)
 	return tools
 }
 
@@ -219,7 +228,33 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 		}, nil
 	}
 
+	// 独立事件研究会话强制只读：拦截任何记忆写操作，防止后台研究污染用户长期记忆。
+	if mapping.PiName == PiToolMemoryRecall && strings.EqualFold(strings.TrimSpace(input.Provider), "event_research") {
+		var actionProbe struct {
+			Action string `json:"action"`
+		}
+		_ = json.Unmarshal([]byte(rawArgs), &actionProbe)
+		act := strings.ToLower(strings.TrimSpace(actionProbe.Action))
+		if act != "" && act != "recall" && act != "list" {
+			return ExecuteInternalToolResult{
+				OK:         false,
+				Tool:       mapping.PiName,
+				Capability: capability.Key,
+				Content:    "独立研究会话为只读模式，禁止新增或删除长期记忆。",
+				Error:      "read_only_memory",
+			}, nil
+		}
+	}
+
 	switch mapping.PiName {
+	case PiToolEventResearchGet:
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeEventResearchGet(ctx, input.UserID, rawArgs)
+		})
+	case PiToolEventWatchManage:
+		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeEventWatchManage(ctx, input.UserID, rawArgs)
+		})
 	case PiToolProactiveRules:
 		return s.recordDirectPiToolRun(ctx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
 			if s.proactiveService == nil {

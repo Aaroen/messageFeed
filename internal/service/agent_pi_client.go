@@ -135,6 +135,47 @@ type AgentPiProactiveContext struct {
 	RuleID      int64  `json:"rule_id,omitempty"`
 }
 
+type AgentPiResearchGuard struct {
+	SoftToolCalls        int  `json:"soft_tool_calls,omitempty"`
+	HardToolCalls        int  `json:"hard_tool_calls,omitempty"`
+	SoftDurationMs       int  `json:"soft_duration_ms,omitempty"`
+	HardDurationMs       int  `json:"hard_duration_ms,omitempty"`
+	PerToolTimeoutMs     int  `json:"per_tool_timeout_ms,omitempty"`
+	StepIdleTimeoutMs    int  `json:"step_idle_timeout_ms,omitempty"`
+	MaxConsecutiveErrors int  `json:"max_consecutive_errors,omitempty"`
+	WrapUpTimeoutMs      int  `json:"wrap_up_timeout_ms,omitempty"`
+	EphemeralCleanup     bool `json:"ephemeral_cleanup,omitempty"`
+	ReadOnlyMemory       bool `json:"read_only_memory,omitempty"`
+}
+
+type AgentPiResearchMeta struct {
+	ToolCallsCount    int      `json:"tool_calls_count"`
+	WrapUpTriggered   bool     `json:"wrap_up_triggered"`
+	BlockedDuplicates int      `json:"blocked_duplicates"`
+	ObservedURLs      []string `json:"observed_urls,omitempty"`
+}
+
+type AgentPiToolObservation struct {
+	ToolName string
+	Result   string
+	IsError  bool
+}
+
+type AgentPiSessionAppendRequest struct {
+	SessionKey string         `json:"session_key"`
+	CustomType string         `json:"custom_type,omitempty"`
+	Content    string         `json:"content"`
+	Display    bool           `json:"display"`
+	Details    map[string]any `json:"details,omitempty"`
+}
+
+type AgentPiSessionAppendResult struct {
+	Status      string `json:"status"`
+	Reason      string `json:"reason,omitempty"`
+	EntryID     string `json:"entry_id,omitempty"`
+	SessionFile string `json:"session_file,omitempty"`
+}
+
 type AgentPiImageInput struct {
 	Data     string `json:"data"`
 	MimeType string `json:"mime_type"`
@@ -155,6 +196,7 @@ type AgentPiTurnRequest struct {
 	EnabledTools    []string                 `json:"enabled_tools"`
 	ActiveSkill     string                   `json:"active_skill,omitempty"`
 	Proactive       *AgentPiProactiveContext `json:"proactive,omitempty"`
+	ResearchGuard   *AgentPiResearchGuard    `json:"research_guard,omitempty"`
 	RequestID       string                   `json:"request_id,omitempty"`
 	TraceID         string                   `json:"trace_id,omitempty"`
 	LLM             AgentPiLLMConfig         `json:"llm"`
@@ -181,6 +223,7 @@ type AgentPiStreamEvent struct {
 	UsageStep     *domain.AgentTurnUsageStep    `json:"usage_step,omitempty"`
 	UsageSteps    []domain.AgentTurnUsageStep   `json:"usage_steps,omitempty"`
 	UsageSummary  *domain.AgentTurnUsageSummary `json:"usage_summary,omitempty"`
+	ResearchMeta  *AgentPiResearchMeta          `json:"research_meta,omitempty"`
 }
 
 type AgentPiStreamResult struct {
@@ -190,13 +233,22 @@ type AgentPiStreamResult struct {
 	Usage         map[string]any
 	UsageSteps    []domain.AgentTurnUsageStep
 	UsageSummary  *domain.AgentTurnUsageSummary
+	ResearchMeta  *AgentPiResearchMeta
+	ToolResults   []AgentPiToolObservation
 }
 
 func (c *AgentPiClient) StreamTurn(ctx context.Context, req AgentPiTurnRequest, onEvent func(AgentPiStreamEvent) error) (AgentPiStreamResult, error) {
 	if c == nil {
 		return AgentPiStreamResult{}, fmt.Errorf("%w: client is nil", errPiEngineFallback)
 	}
-	callCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	timeout := c.timeout
+	if req.ResearchGuard != nil && req.ResearchGuard.HardDurationMs > 0 {
+		researchTimeout := time.Duration(req.ResearchGuard.HardDurationMs)*time.Millisecond + 60*time.Second
+		if researchTimeout > timeout {
+			timeout = researchTimeout
+		}
+	}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	if req.Callback.ToolExecuteURL == "" && c.callbackBaseURL != "" {
@@ -259,8 +311,21 @@ func (c *AgentPiClient) StreamTurn(ctx context.Context, req AgentPiTurnRequest, 
 		case "text_delta":
 			streamedAny = true
 			textBuf.WriteString(ev.Delta)
-		case "thinking_delta", "tool_start", "tool_end":
+		case "thinking_delta", "tool_start":
 			streamedAny = true
+		case "tool_end":
+			streamedAny = true
+			if ev.ToolName != "" {
+				snippet := strings.TrimSpace(ev.Result)
+				if len([]rune(snippet)) > 1200 {
+					snippet = string([]rune(snippet)[:1200])
+				}
+				result.ToolResults = append(result.ToolResults, AgentPiToolObservation{
+					ToolName: ev.ToolName,
+					Result:   snippet,
+					IsError:  ev.IsError,
+				})
+			}
 		case "usage_step":
 			if ev.UsageStep != nil {
 				result.UsageSteps = append(result.UsageSteps, *ev.UsageStep)
@@ -274,6 +339,7 @@ func (c *AgentPiClient) StreamTurn(ctx context.Context, req AgentPiTurnRequest, 
 			result.ModelKey = ev.ModelKey
 			result.PiSessionFile = ev.PiSessionFile
 			result.Usage = ev.Usage
+			result.ResearchMeta = ev.ResearchMeta
 			if len(ev.UsageSteps) > 0 {
 				result.UsageSteps = ev.UsageSteps
 			}
@@ -385,6 +451,42 @@ func (c *AgentPiClient) CompactSession(ctx context.Context, req AgentPiCompactRe
 	var result AgentPiCompactResult
 	if err := json.Unmarshal(body, &result); err != nil {
 		return AgentPiCompactResult{}, fmt.Errorf("pi session compact decode failed: %w", err)
+	}
+	return result, nil
+}
+
+func (c *AgentPiClient) AppendSessionEntry(ctx context.Context, input AgentPiSessionAppendRequest) (AgentPiSessionAppendResult, error) {
+	if c == nil {
+		return AgentPiSessionAppendResult{}, fmt.Errorf("pi client is not configured")
+	}
+	if err := c.ensureAwake(ctx); err != nil {
+		return AgentPiSessionAppendResult{}, err
+	}
+	payload, err := json.Marshal(input)
+	if err != nil {
+		return AgentPiSessionAppendResult{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/sessions/append", bytes.NewReader(payload))
+	if err != nil {
+		return AgentPiSessionAppendResult{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Internal-Agent-Token", c.internalToken)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return AgentPiSessionAppendResult{}, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return AgentPiSessionAppendResult{}, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return AgentPiSessionAppendResult{}, fmt.Errorf("pi session append failed: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var result AgentPiSessionAppendResult
+	if err := json.Unmarshal(body, &result); err != nil {
+		return AgentPiSessionAppendResult{}, fmt.Errorf("pi session append decode failed: %w", err)
 	}
 	return result, nil
 }

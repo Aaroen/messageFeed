@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -69,6 +70,7 @@ type AgentConversationService struct {
 	piClient               *AgentPiClient
 	llmRuntime             *AgentLLMRuntime
 	proactiveService       AgentProactiveRuleManager
+	eventWatchService      AgentEventWatchToolManager
 	xConnector             *XConnector
 	contextBuilder         *agent.DefaultContextBuilder
 	turnRunner             *agent.TurnRunner
@@ -95,6 +97,7 @@ type AgentConversationService struct {
 	activeByTurnID         map[int64]*agentActiveProcess
 	activeByPlanID           map[int64]*agentActiveProcess
 	derivedParentByTurnID    map[int64]domain.AgentPlan
+	activeInteractiveTurns   atomic.Int32
 	maintenanceMu            sync.Mutex
 	lastDailyMaintenanceDate string
 	lastMemoryConsolidate    map[int64]time.Time
@@ -354,6 +357,13 @@ func (s *AgentConversationService) SetProactiveService(proactive AgentProactiveR
 		return
 	}
 	s.proactiveService = proactive
+}
+
+func (s *AgentConversationService) SetEventWatchService(watch AgentEventWatchToolManager) {
+	if s == nil {
+		return
+	}
+	s.eventWatchService = watch
 }
 
 func (s *AgentConversationService) rebuildTurnRunner() {

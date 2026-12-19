@@ -430,6 +430,7 @@ func (s *SourceSyncService) ExecuteFetchJob(ctx context.Context, input ExecuteSo
 	metrics.FeedFetchItemsTotal.WithLabelValues(sourceLabel, "parsed").Add(float64(itemCount))
 	metrics.FeedFetchItemsTotal.WithLabelValues(sourceLabel, "created").Add(float64(upsertResult.CreatedCount))
 	metrics.FeedFetchItemsTotal.WithLabelValues(sourceLabel, "updated").Add(float64(upsertResult.UpdatedCount))
+	isInitialSync := source.LastFetchedAt == nil
 	updatedSource, err := s.recordSourceFetchSuccess(ctx, source, durationMS, itemCount, fetchResult)
 	if err != nil {
 		opErr = err
@@ -443,7 +444,7 @@ func (s *SourceSyncService) ExecuteFetchJob(ctx context.Context, input ExecuteSo
 		}
 	}
 
-	eventCount, err := s.createItemCreatedEvents(ctx, source, upsertResult.CreatedItems)
+	eventCount, err := s.createItemCreatedEvents(ctx, source, upsertResult.CreatedItems, isInitialSync)
 	if err != nil {
 		opErr = err
 		return ExecuteSourceFetchJobResult{}, opErr
@@ -679,7 +680,7 @@ func (s *SourceSyncService) markPublicationVerifyAttempt(itemID int64, now time.
 	s.pubVerifyCooldown[itemID] = now
 }
 
-func (s *SourceSyncService) createItemCreatedEvents(ctx context.Context, source domain.Source, items []domain.Item) (int, error) {
+func (s *SourceSyncService) createItemCreatedEvents(ctx context.Context, source domain.Source, items []domain.Item, isInitialSync bool) (int, error) {
 	count := 0
 	for _, item := range items {
 		if item.ID < 1 {
@@ -691,7 +692,7 @@ func (s *SourceSyncService) createItemCreatedEvents(ctx context.Context, source 
 			ItemID:      item.ID,
 			EventType:   domain.ItemEventTypeItemCreated,
 			Status:      domain.ItemEventStatusPending,
-			Payload:     itemCreatedEventPayload(item),
+			Payload:     itemCreatedEventPayload(source, item, isInitialSync),
 			DedupeKey:   itemCreatedEventDedupeKey(item.ID),
 			AvailableAt: s.now().UTC(),
 		})
@@ -703,12 +704,31 @@ func (s *SourceSyncService) createItemCreatedEvents(ctx context.Context, source 
 	return count, nil
 }
 
-func itemCreatedEventPayload(item domain.Item) domain.ItemEventPayload {
-	return domain.ItemEventPayload{
+func itemCreatedEventPayload(source domain.Source, item domain.Item, isInitialSync bool) domain.ItemEventPayload {
+	payload := domain.ItemEventPayload{
 		"title":          item.Title,
 		"url":            item.URL,
 		"normalized_url": item.NormalizedURL,
+		"initial_sync":   isInitialSync,
+		"source_name":    source.Name,
+		"source_url":     source.URL,
+		"source_tags":    source.Tags,
+		"source_weight":  source.Weight,
 	}
+	if !item.FetchedAt.IsZero() {
+		payload["fetched_at"] = item.FetchedAt.UTC().Format(time.RFC3339)
+	}
+	if item.PublishedAt != nil && !item.PublishedAt.IsZero() {
+		payload["published_at"] = item.PublishedAt.UTC().Format(time.RFC3339)
+	}
+	if summary := strings.TrimSpace(item.Summary); summary != "" {
+		runes := []rune(summary)
+		if len(runes) > 600 {
+			summary = string(runes[:600])
+		}
+		payload["summary"] = summary
+	}
+	return payload
 }
 
 func itemCreatedEventDedupeKey(itemID int64) string {
