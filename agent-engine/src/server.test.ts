@@ -87,7 +87,7 @@ describe("skills and extension loader", () => {
       extensionsDirs: [],
       extensionsEnabled: true,
     });
-    expect(discovered.skills.map((s) => s.name).sort()).toEqual(["daily-digest", "intel-triage", "proactive-watch"]);
+    expect(discovered.skills.map((s) => s.name).sort()).toEqual(["daily-digest", "event-research", "intel-triage", "proactive-watch"]);
 
     const digestBody = readRegisteredSkillContent(discovered.skills, "daily-digest");
     expect(digestBody).toContain("feed_recent");
@@ -224,7 +224,7 @@ describe("agent-engine HTTP server", () => {
       expect(capJson.extensions_enabled).toBe(true);
       expect(capJson.mcp.enabled).toBe(true);
       expect(Array.isArray(capJson.mcp.servers)).toBe(true);
-      expect(capJson.skills.map((s) => s.name).sort()).toEqual(["daily-digest", "intel-triage", "proactive-watch"]);
+      expect(capJson.skills.map((s) => s.name).sort()).toEqual(["daily-digest", "event-research", "intel-triage", "proactive-watch"]);
 
       const unauthRes = await fetch(`${baseUrl}/v1/turns`, {
         method: "POST",
