@@ -585,10 +585,14 @@ export function wrapToolWithTimeout(tool: ToolDefinition, timeoutMs: number): To
         }
       });
       try {
-        return await Promise.race([
+        const result = await Promise.race([
           Promise.resolve(tool.execute(toolCallId, params, combined.signal, onUpdate, ctx)),
           timeoutPromise,
         ]);
+        if ((timedOut || combined.signal?.aborted) && !signal?.aborted) {
+          return formatToolTimeoutResult(tool.name, effectiveTimeoutMs);
+        }
+        return result;
       } catch (err) {
         if ((timedOut || combined.signal?.aborted) && !signal?.aborted) {
           return formatToolTimeoutResult(tool.name, effectiveTimeoutMs);
