@@ -37,9 +37,6 @@ func (s *ownerFallbackTestStore) ListAgentLLMModels(_ context.Context, userID, c
 		if configID > 0 && id != configID {
 			continue
 		}
-		if configID == 0 && (!cfg.Enabled || !cfg.IsDefault) {
-			// 与非默认供应商模型目录测试保持一致：非默认供应商也返回，但由调用方遍历判断。
-		}
 		out = append(out, models...)
 	}
 	sort.Slice(out, func(i, j int) bool {
