@@ -8,10 +8,13 @@ import {
   appendPiSessionEntry,
   compactPiSession,
   runPiTurn,
+  steerPiSession,
   type PiCompactRequest,
   type PiCompactResult,
   type PiSessionAppendRequest,
   type PiSessionAppendResult,
+  type PiSteerRequest,
+  type PiSteerResult,
   type PiStreamFrame,
   type PiTurnRequest,
 } from "./session.ts";
@@ -36,6 +39,7 @@ export interface AgentPiServerOptions {
   ) => Promise<void>;
   onCompact?: (req: PiCompactRequest, abortSignal?: AbortSignal) => Promise<PiCompactResult>;
   onAppend?: (req: PiSessionAppendRequest) => Promise<PiSessionAppendResult>;
+  onSteer?: (req: PiSteerRequest) => Promise<PiSteerResult>;
   onIdleExit?: () => void;
 }
 
@@ -185,6 +189,8 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
         defaultInternalToken: options.internalToken,
       }));
 
+  const steerHandler = options.onSteer ?? ((req) => steerPiSession(req));
+
   const server = Bun.serve({
     hostname: host,
     port,
@@ -262,6 +268,31 @@ export function createAgentPiServer(options: AgentPiServerOptions) {
           skills: manifest.skills.map((s) => s.name),
           reloaded_at: manifest.reloaded_at,
         });
+      }
+
+      if (req.method === "POST" && url.pathname === "/v1/sessions/steer") {
+        if (!tokenMatches(req.headers.get("X-Internal-Agent-Token"), options.internalToken)) {
+          return Response.json({ error: "unauthorized" }, { status: 401 });
+        }
+        let steerReq: PiSteerRequest;
+        try {
+          steerReq = (await req.json()) as PiSteerRequest;
+        } catch {
+          return Response.json({ error: "invalid json payload" }, { status: 400 });
+        }
+        const hasText = typeof steerReq?.message === "string" && steerReq.message.trim() !== "";
+        const hasImages = Array.isArray(steerReq?.images) && steerReq.images.length > 0;
+        if (!steerReq?.session_key?.trim() || (!hasText && !hasImages)) {
+          return Response.json({ error: "missing session_key or message/images" }, { status: 400 });
+        }
+        scheduleIdleExit();
+        try {
+          const result = await steerHandler(steerReq);
+          return Response.json(result);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          return Response.json({ error: message }, { status: 500 });
+        }
       }
 
       if (req.method === "POST" && url.pathname === "/v1/sessions/append") {

@@ -3,11 +3,14 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -639,5 +642,96 @@ func TestWeChatAtomicClaimPreventsRemergingDuringSendText(t *testing.T) {
 
 	if len(gotParts) != 1 || gotParts[0] != "新的第二轮请求" {
 		t.Fatalf("expected clean new cycle without previous turn parts, got %+v", gotParts)
+	}
+}
+
+func TestWeChatLivePiSteeringWithoutCancelingTurn(t *testing.T) {
+	prevSteer := wechatSteerDebounceWindow
+	wechatSteerDebounceWindow = 25 * time.Millisecond
+	defer func() { wechatSteerDebounceWindow = prevSteer }()
+
+	var (
+		mu          sync.Mutex
+		steerCalls  []AgentPiSteerRequest
+		steerStatus = "steered"
+	)
+	steerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/sessions/steer" {
+			http.NotFound(w, r)
+			return
+		}
+		var req AgentPiSteerRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		steerCalls = append(steerCalls, req)
+		st := steerStatus
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(AgentPiSteerResult{Status: st, TurnID: 201})
+	}))
+	defer steerSrv.Close()
+
+	repo := &fakeSlackAgentRepo{fakeAgentConversationRepository: newFakeAgentConversationRepository()}
+	sender := &fakeWeChatILinkSender{}
+	svc := NewAgentConversationService(
+		repo,
+		WithAgentConversationPiEngine("pi", NewAgentPiClient(AgentPiClientOptions{BaseURL: steerSrv.URL, InternalToken: "tok", Timeout: 5 * time.Second}), nil),
+		WithAgentConversationWeChatILinkSender(sender),
+	)
+	svc.wechatPending = map[string]*wechatPendingConversation{
+		"wx_owner@im.wechat": {
+			UserID:       1,
+			ExtID:        "wx_owner@im.wechat",
+			Generation:   1,
+			FirstMsgID:   "m1",
+			LastMsgID:    "m1",
+			Parts:        []string{"查一下市场"},
+			ActiveTurnID: 201,
+			Flushed:      true,
+		},
+	}
+	svc.wechatSuperseded = map[int64]bool{}
+
+	// 连发两条追问应合并成一次 live steer，且不取消 turn 201
+	svc.enqueueCoalescedWeChatBurst(1, "wx_owner@im.wechat", "m2", "加上恒生科技", nil)
+	svc.enqueueCoalescedWeChatBurst(1, "wx_owner@im.wechat", "m3", "市场和新闻分开发", nil)
+	time.Sleep(150 * time.Millisecond)
+
+	if svc.isWeChatTurnSuperseded(201) {
+		t.Fatal("live pi steer must NOT supersede/cancel active turn 201")
+	}
+	mu.Lock()
+	gotCalls := append([]AgentPiSteerRequest(nil), steerCalls...)
+	mu.Unlock()
+	if len(gotCalls) != 1 {
+		t.Fatalf("expected 1 coalesced steer call, got %d", len(gotCalls))
+	}
+	if !strings.Contains(gotCalls[0].Message, "加上恒生科技") || !strings.Contains(gotCalls[0].Message, "市场和新闻分开发") {
+		t.Fatalf("unexpected steer message: %q", gotCalls[0].Message)
+	}
+	// Verify steer transcript entry recorded
+	foundSteerTranscript := false
+	for _, tr := range repo.transcripts {
+		if tr.TurnID == 201 && tr.Role == domain.AgentTranscriptRoleUser && strings.Contains(tr.Content, "加上恒生科技") {
+			foundSteerTranscript = true
+			break
+		}
+	}
+	if !foundSteerTranscript {
+		t.Fatalf("expected steer transcript entry appended for turn 201, got %+v", repo.transcripts)
+	}
+
+	// Fallback when sidecar reports not_active: must enqueue new turn without dropping message
+	mu.Lock()
+	steerStatus = "not_active"
+	mu.Unlock()
+	svc.enqueueCoalescedWeChatBurst(1, "wx_owner@im.wechat", "m4", "补充一条新请求", nil)
+	time.Sleep(150 * time.Millisecond)
+
+	if len(repo.turns) == 0 {
+		t.Fatal("expected fallback new turn enqueued when steer returned not_active")
+	}
+	lastTurn := repo.turns[len(repo.turns)-1]
+	if !strings.Contains(lastTurn.InputText, "补充一条新请求") {
+		t.Fatalf("expected fallback turn text to contain new request, got %q", lastTurn.InputText)
 	}
 }

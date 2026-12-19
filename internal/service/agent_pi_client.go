@@ -176,6 +176,19 @@ type AgentPiSessionAppendResult struct {
 	SessionFile string `json:"session_file,omitempty"`
 }
 
+type AgentPiSteerRequest struct {
+	SessionKey string              `json:"session_key"`
+	Message    string              `json:"message,omitempty"`
+	Images     []AgentPiImageInput `json:"images,omitempty"`
+	Mode       string              `json:"mode,omitempty"`
+}
+
+type AgentPiSteerResult struct {
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+	TurnID int64  `json:"turn_id,omitempty"`
+}
+
 type AgentPiImageInput struct {
 	Data     string `json:"data"`
 	MimeType string `json:"mime_type"`
@@ -306,8 +319,10 @@ func (c *AgentPiClient) StreamTurn(ctx context.Context, req AgentPiTurnRequest, 
 			return AgentPiStreamResult{}, fmt.Errorf("invalid pi stream frame: %w", decodeErr)
 		}
 		switch ev.Type {
-		case "turn_started", "heartbeat", "compaction_start":
-			// 侧车响应头刷出与长耗时阶段保活帧，不计入 streamedAny，避免掩盖空流错误。
+		case "turn_started", "heartbeat", "compaction_start", "steer_applied":
+			// 侧车响应头刷出、长耗时阶段保活与引导事件帧，不计入 streamedAny，避免掩盖空流错误。
+		case "steer_reset":
+			textBuf.Reset()
 		case "text_delta":
 			streamedAny = true
 			textBuf.WriteString(ev.Delta)
@@ -487,6 +502,39 @@ func (c *AgentPiClient) AppendSessionEntry(ctx context.Context, input AgentPiSes
 	var result AgentPiSessionAppendResult
 	if err := json.Unmarshal(body, &result); err != nil {
 		return AgentPiSessionAppendResult{}, fmt.Errorf("pi session append decode failed: %w", err)
+	}
+	return result, nil
+}
+
+func (c *AgentPiClient) SteerSession(ctx context.Context, input AgentPiSteerRequest) (AgentPiSteerResult, error) {
+	if c == nil {
+		return AgentPiSteerResult{}, fmt.Errorf("pi client is not configured")
+	}
+	payload, err := json.Marshal(input)
+	if err != nil {
+		return AgentPiSteerResult{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/sessions/steer", bytes.NewReader(payload))
+	if err != nil {
+		return AgentPiSteerResult{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Internal-Agent-Token", c.internalToken)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return AgentPiSteerResult{}, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return AgentPiSteerResult{}, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return AgentPiSteerResult{}, fmt.Errorf("pi session steer failed: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var result AgentPiSteerResult
+	if err := json.Unmarshal(body, &result); err != nil {
+		return AgentPiSteerResult{}, fmt.Errorf("pi session steer decode failed: %w", err)
 	}
 	return result, nil
 }
@@ -812,6 +860,27 @@ func (s *AgentConversationService) processPiEngineTurn(
 	}, func(ev AgentPiStreamEvent) error {
 		ensurePlan()
 		switch ev.Type {
+		case "steer_applied":
+			flushBuffers(true)
+			seq++
+			sVal := seq
+			appendEvents([]domain.AgentStreamEvent{{
+				UserID:    account.UserID,
+				SessionID: session.ID,
+				TurnID:    turn.ID,
+				RunID:     controllerRun.ID,
+				Sequence:  &sVal,
+				Kind:      "steer",
+				ItemID:    fmt.Sprintf("steer-%d", seq),
+				Name:      "user_steer",
+				Delta:     ev.Delta,
+				Metadata: domain.AgentJSON{
+					"stage": "steer_applied",
+				},
+				CreatedAt: s.now().UTC(),
+			}})
+		case "steer_reset":
+			textPending.Reset()
 		case "thinking_delta":
 			if ev.Delta != "" {
 				thinkPending.WriteString(ev.Delta)
@@ -973,9 +1042,9 @@ func (s *AgentConversationService) processPiEngineTurn(
 		if updatedMeta, metaErr := s.repository.UpdateAgentPlanMetadata(ctx, account.UserID, plan.ID, plan.Metadata, s.now().UTC()); metaErr == nil {
 			plan = updatedMeta
 		}
-		if completedPlan, completeErr := s.repository.UpdateAgentPlanStatus(ctx, account.UserID, plan.ID, domain.AgentPlanStatusCompleted, s.now().UTC(), ""); completeErr == nil {
-			plan = completedPlan
-		}
+		// 仅在内存中置为 completed，由 finishTurnWithReply 在同一事务中原子提交 plan/turn/transcript，
+		// 避免提前落库终态导致 CommitAgentTurnCompletion 报错 "agent plan is already terminal"。
+		plan.Status = domain.AgentPlanStatusCompleted
 	}
 
 	if usageStore, ok := s.repository.(agentTurnUsageStore); ok && (result.UsageSummary != nil || len(result.UsageSteps) > 0) {

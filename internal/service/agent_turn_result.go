@@ -222,8 +222,10 @@ func (s *AgentConversationService) failTurnWithFeedback(
 	}
 	turn.ErrorMessage = cause.Error()
 	turn.ErrorCode = agentTurnErrorCode(cause)
-	reply := s.generateAgentFeedbackText(ctx, agentFeedbackRequest{Stage: "failed", UserMessage: input.TextContent, Plan: plan, ErrorText: cause.Error(), Cause: cause, ProgressURL: s.agentPlanURLIfAvailable(plan.ID)})
-	reply = fmt.Sprintf("%s\n调用编号：%d", reply, turn.ID)
+	reply := strings.TrimSpace(s.generateAgentFeedbackText(ctx, agentFeedbackRequest{Stage: "failed", UserMessage: input.TextContent, Plan: plan, ErrorText: cause.Error(), Cause: cause, ProgressURL: s.agentPlanURLIfAvailable(plan.ID)}))
+	if reply == "" {
+		reply = agentUserFacingFailureReason(cause.Error())
+	}
 	return s.finishTurnWithReply(ctx, account, inbound, session, turn, input, plan, reply, nil, "failed")
 }
 

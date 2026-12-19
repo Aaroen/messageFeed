@@ -77,7 +77,7 @@ export interface PiTurnImageInput {
 }
 
 export interface PiStreamFrame {
-  type: "turn_started" | "heartbeat" | "compaction_start" | "thinking_delta" | "text_delta" | "tool_start" | "tool_end" | "usage_step" | "done" | "error";
+  type: "turn_started" | "heartbeat" | "compaction_start" | "steer_applied" | "steer_reset" | "thinking_delta" | "text_delta" | "tool_start" | "tool_end" | "usage_step" | "done" | "error";
   delta?: string;
   tool_name?: string;
   tool_call_id?: string;
@@ -110,6 +110,29 @@ export interface PiSessionAppendResult {
   reason?: string;
   entry_id?: string;
   session_file?: string;
+}
+
+export interface PiSteerRequest {
+  session_key: string;
+  message?: string;
+  images?: PiTurnImageInput[];
+  mode?: "steer" | "followUp";
+}
+
+export interface PiSteerResult {
+  status: "steered" | "not_active";
+  reason?: string;
+  turn_id?: number;
+}
+
+interface ActivePiSessionHandle {
+  session: {
+    readonly isStreaming?: boolean;
+    steer(text: string, images?: PiImageContent[]): Promise<unknown>;
+    followUp(text: string, images?: PiImageContent[]): Promise<unknown>;
+  };
+  turnId: number;
+  markSteered: (displayText: string) => void;
 }
 
 export interface PiCompactRequest {
@@ -207,6 +230,7 @@ export interface PiSessionRuntimeOptions {
 const BUILTIN_FORBIDDEN_TOOLS = new Set(["bash", "read", "write", "edit", "grep", "find", "ls", "powershell"]);
 export const DEFAULT_PI_USER_AGENT = "MF/1.0";
 const sessionLocks = new Map<string, Promise<void>>();
+const activeSessions = new Map<string, ActivePiSessionHandle>();
 
 export function sanitizeSessionKey(rawKey: string): string {
   const trimmed = (rawKey || "default").trim();
@@ -564,6 +588,8 @@ export async function runPiTurn(
 
     let textStreamed = "";
     let lastAssistantText = "";
+    let steeredCount = 0;
+    let resetTextOnNextAssistant = false;
     let lastUsage: Record<string, unknown> | undefined;
     let streamError = "";
     const usageSteps: PiUsageStep[] = [];
@@ -577,6 +603,19 @@ export async function runPiTurn(
     let stepThinkingMs = 0;
     let stepToolMs = 0;
     let stepToolsUsed: string[] = [];
+
+    const sessionHandle: ActivePiSessionHandle = {
+      session,
+      turnId: req.turn_id,
+      markSteered: (displayText: string) => {
+        steeredCount += 1;
+        resetTextOnNextAssistant = true;
+        void emit({ type: "steer_applied", delta: displayText });
+      },
+    };
+    if (req.channel !== "event_research") {
+      activeSessions.set(safeKey, sessionHandle);
+    }
 
     const resetStepTimers = () => {
       if (stepStartedAt === 0) {
@@ -595,7 +634,17 @@ export async function runPiTurn(
         }
       } else if (event.type === "message_start") {
         const msg = (event as { message?: { role?: string } }).message;
+        if (msg?.role === "user" && stepIndex > 0 && !resetTextOnNextAssistant) {
+          steeredCount += 1;
+          resetTextOnNextAssistant = true;
+        }
         if (!msg || msg.role === "assistant") {
+          if (resetTextOnNextAssistant) {
+            textStreamed = "";
+            lastAssistantText = "";
+            resetTextOnNextAssistant = false;
+            void emit({ type: "steer_reset" });
+          }
           resetStepTimers();
         }
       } else if (event.type === "message_update") {
@@ -770,7 +819,9 @@ export async function runPiTurn(
     try {
       stepStartedAt = Date.now();
       await session.prompt(resolvePromptText(req), { expandPromptTemplates: true, images: toPiImages(req.images) });
-      const finalReply = (textStreamed || lastAssistantText).trim();
+      const finalReply = (steeredCount > 0 && lastAssistantText.trim()
+        ? lastAssistantText
+        : textStreamed || lastAssistantText).trim();
       if (!finalReply) {
         await emit({
           type: "error",
@@ -795,6 +846,9 @@ export async function runPiTurn(
       if (hardDurationTimer) clearTimeout(hardDurationTimer);
       if (stepIdleTimer) clearTimeout(stepIdleTimer);
       if (wrapUpAbortTimer) clearTimeout(wrapUpAbortTimer);
+      if (activeSessions.get(safeKey) === sessionHandle) {
+        activeSessions.delete(safeKey);
+      }
       abortSignal?.removeEventListener("abort", onAbort);
       unsubscribe();
       session.dispose();
@@ -807,6 +861,30 @@ export async function runPiTurn(
       }
     }
   });
+}
+
+export async function steerPiSession(req: PiSteerRequest): Promise<PiSteerResult> {
+  const safeKey = sanitizeSessionKey(req.session_key);
+  const handle = activeSessions.get(safeKey);
+  if (!handle || !handle.session.isStreaming) {
+    return { status: "not_active", reason: "session_not_streaming" };
+  }
+  const rawText = (req.message || "").trim();
+  const piImages = toPiImages(req.images);
+  if (!rawText && piImages.length === 0) {
+    return { status: "not_active", reason: "empty_input" };
+  }
+  const wrappedText = rawText
+    ? `[用户运行中补充引导，请结合已查到的资料顺势调整方向，融合到最终一次性回复中，不要重复前面已说过的内容：]\n${rawText}`
+    : "[用户运行中补充发送了图片，请结合当前进度综合回答。]";
+  const displayText = rawText || EMPTY_MESSAGE_WITH_IMAGES_PROMPT;
+  if (req.mode === "followUp") {
+    await handle.session.followUp(wrappedText, piImages.length > 0 ? piImages : undefined);
+  } else {
+    await handle.session.steer(wrappedText, piImages.length > 0 ? piImages : undefined);
+  }
+  handle.markSteered(displayText);
+  return { status: "steered", turn_id: handle.turnId };
 }
 
 export async function appendPiSessionEntry(

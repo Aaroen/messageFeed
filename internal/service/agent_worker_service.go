@@ -229,7 +229,7 @@ func (s *AgentConversationService) commitFailedAgentTurn(ctx context.Context, tu
 	turn.Status = domain.AgentTurnStatusFailed
 	turn.ErrorMessage = cause.Error()
 	turn.ErrorCode = agentTurnErrorCode(cause)
-	turn.OutputText = fmt.Sprintf("%s（调用编号：%d）", agentUserFacingFailureReason(cause.Error()), turn.ID)
+	turn.OutputText = agentUserFacingFailureReason(cause.Error())
 	turn.DeliveryStatus = "not_required"
 	if turn.CancelRequested && strings.TrimSpace(turn.CancelReason) != "" {
 		turn.ErrorMessage = turn.CancelReason

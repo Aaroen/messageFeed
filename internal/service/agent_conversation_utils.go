@@ -278,7 +278,7 @@ func agentTurnResponse(turn domain.AgentTurn) AgentTurnResponse {
 		if turn.CancelRequested {
 			errorMessage = "用户停止执行"
 		} else if strings.TrimSpace(turn.OutputText) == "" {
-			errorMessage = fmt.Sprintf("%s（调用编号：%d）", agentUserFacingFailureReason(turn.ErrorMessage), turn.ID)
+			errorMessage = agentUserFacingFailureReason(turn.ErrorMessage)
 		}
 	}
 	deliveryError := ""

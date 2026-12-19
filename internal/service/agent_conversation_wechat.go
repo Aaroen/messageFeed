@@ -26,24 +26,30 @@ const (
 var (
 	wechatCoalesceIdleWindow  = 1500 * time.Millisecond
 	wechatCoalesceMaxWindow   = 4000 * time.Millisecond
+	wechatSteerDebounceWindow = 800 * time.Millisecond
 	wechatTypingRenewInterval = 8 * time.Second
 )
 
 type wechatPendingConversation struct {
-	UserID       int64
-	ExtID        string
-	Generation   uint64
-	FirstMsgID   string
-	LastMsgID    string
-	Parts        []string
-	Images       []domain.AgentImageRef
-	StartedAt    time.Time
-	WindowStart  time.Time
-	WindowCount  int
-	ActiveTurnID int64
-	SteerCount   int
-	Flushed      bool
-	Timer        *time.Timer
+	UserID          int64
+	ExtID           string
+	Generation      uint64
+	FirstMsgID      string
+	LastMsgID       string
+	Parts           []string
+	Images          []domain.AgentImageRef
+	StartedAt       time.Time
+	WindowStart     time.Time
+	WindowCount     int
+	ActiveTurnID    int64
+	SteerCount      int
+	SteerFirstMsgID string
+	SteerLastMsgID  string
+	SteerParts      []string
+	SteerImages     []domain.AgentImageRef
+	SteerTimer      *time.Timer
+	Flushed         bool
+	Timer           *time.Timer
 }
 
 type wechatBurstSnapshot struct {
@@ -138,6 +144,7 @@ func (s *AgentConversationService) enqueueCoalescedWeChatBurst(userID int64, ext
 		supersededTurnID int64
 		supersededUserID int64
 	)
+	useLivePiSteer := strings.EqualFold(strings.TrimSpace(s.agentEngine), "pi") && s.piClient != nil
 
 	s.wechatBurstMu.Lock()
 	if s.wechatPending == nil {
@@ -163,6 +170,52 @@ func (s *AgentConversationService) enqueueCoalescedWeChatBurst(userID int64, ext
 			WindowStart: now,
 		}
 		s.wechatPending[extID] = pending
+	} else if pending.Flushed && pending.ActiveTurnID > 0 && useLivePiSteer {
+		// Pi 引擎支持原生运行中引导（session.steer）：不取消当前轮、不丢弃已查工具结果，短防抖合并连发追问后注入。
+		pending.SteerCount++
+		if pending.SteerFirstMsgID == "" {
+			pending.SteerFirstMsgID = msgID
+		}
+		pending.SteerLastMsgID = msgID
+		pending.SteerParts = append(pending.SteerParts, text)
+		for _, img := range images {
+			if len(pending.SteerImages) < domain.AgentMaxImagesPerMessage {
+				pending.SteerImages = append(pending.SteerImages, img)
+			}
+		}
+		if pending.SteerTimer != nil {
+			pending.SteerTimer.Stop()
+		}
+		current := pending
+		delay := wechatSteerDebounceWindow
+		if delay <= 0 {
+			delay = 50 * time.Millisecond
+		}
+		current.SteerTimer = time.AfterFunc(delay, func() {
+			s.wechatBurstMu.Lock()
+			if len(current.SteerParts) == 0 && len(current.SteerImages) == 0 {
+				s.wechatBurstMu.Unlock()
+				return
+			}
+			parts := append([]string(nil), current.SteerParts...)
+			imgs := append([]domain.AgentImageRef(nil), current.SteerImages...)
+			firstID := current.SteerFirstMsgID
+			lastID := current.SteerLastMsgID
+			activeTurn := current.ActiveTurnID
+			uID := current.UserID
+			eID := current.ExtID
+			current.SteerParts = nil
+			current.SteerImages = nil
+			current.SteerFirstMsgID = ""
+			current.SteerLastMsgID = ""
+			current.SteerTimer = nil
+			s.wechatBurstMu.Unlock()
+			observability.SafeGo(nil, "service.agent.wechat_live_steer", func() {
+				s.dispatchWeChatLiveSteer(uID, eID, activeTurn, firstID, lastID, parts, imgs)
+			})
+		})
+		s.wechatBurstMu.Unlock()
+		return
 	} else {
 		if pending.Flushed {
 			pending.SteerCount++
@@ -268,6 +321,122 @@ func buildWeChatMergedPrompt(parts []string, steered bool) string {
 	return b.String()
 }
 
+func (s *AgentConversationService) dispatchWeChatLiveSteer(
+	userID int64,
+	extID string,
+	activeTurnID int64,
+	firstMsgID string,
+	lastMsgID string,
+	parts []string,
+	images []domain.AgentImageRef,
+) {
+	if s == nil || (len(parts) == 0 && len(images) == 0) {
+		return
+	}
+	mergedText := buildWeChatMergedPrompt(parts, false)
+	var piImages []AgentPiImageInput
+	if len(images) > 0 {
+		piImages = s.loadAgentImagesForPi(context.Background(), userID, domain.AgentJSON{"images": images})
+	}
+	if s.piClient != nil {
+		steerCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		res, err := s.piClient.SteerSession(steerCtx, AgentPiSteerRequest{
+			SessionKey: primaryAgentSessionKey(userID),
+			Message:    mergedText,
+			Images:     piImages,
+			Mode:       "steer",
+		})
+		cancel()
+		if err == nil && res.Status == "steered" {
+			slog.Info("wechat ilink steered live pi turn", "user_id", userID, "turn_id", activeTurnID, "pi_turn_id", res.TurnID, "parts", len(parts))
+			if s.wechatILinkSender != nil {
+				tCtx, tCancel := context.WithTimeout(context.Background(), wechatTypingCallTimeout)
+				s.wechatILinkSender.SendTyping(tCtx, extID, true)
+				tCancel()
+			}
+			s.appendWeChatSteerTranscript(userID, activeTurnID, mergedText, images)
+			return
+		}
+		slog.Info("wechat ilink live steer fallback to new burst", "user_id", userID, "turn_id", activeTurnID, "status", res.Status, "reason", res.Reason, "error", err)
+	}
+
+	// 当前轮刚结束或尚未进入 Pi 流式执行：无损转成新一轮普通对话，绝不丢弃用户追问。
+	now := time.Now().UTC()
+	if s.now != nil {
+		now = s.now().UTC()
+	}
+	if firstMsgID == "" {
+		firstMsgID = fmt.Sprintf("steer-%d", now.UnixNano())
+	}
+	if lastMsgID == "" {
+		lastMsgID = firstMsgID
+	}
+	s.wechatBurstMu.Lock()
+	if s.wechatPending == nil {
+		s.wechatPending = map[string]*wechatPendingConversation{}
+	}
+	next := &wechatPendingConversation{
+		UserID:      userID,
+		ExtID:       extID,
+		Generation:  1,
+		FirstMsgID:  firstMsgID,
+		LastMsgID:   lastMsgID,
+		Parts:       append([]string(nil), parts...),
+		Images:      append([]domain.AgentImageRef(nil), images...),
+		StartedAt:   now,
+		WindowStart: now,
+		WindowCount: len(parts),
+		Flushed:     true,
+	}
+	if prev := s.wechatPending[extID]; prev != nil && prev.ActiveTurnID == activeTurnID {
+		next.Generation = prev.Generation + 1
+	}
+	s.wechatPending[extID] = next
+	snap := snapshotWeChatBurst(next)
+	s.wechatBurstMu.Unlock()
+	s.flushWeChatInboundBurst(context.Background(), snap)
+}
+
+func (s *AgentConversationService) appendWeChatSteerTranscript(userID int64, turnID int64, text string, images []domain.AgentImageRef) {
+	if s == nil || s.repository == nil || userID < 1 {
+		return
+	}
+	now := s.now().UTC()
+	externalUserID := fmt.Sprintf("web:%d", userID)
+	account, err := s.repository.EnsureExternalAccount(context.Background(), domain.ExternalAccount{
+		UserID:         userID,
+		Provider:       domain.AgentProviderWeb,
+		CorpID:         domain.AgentProviderWeb,
+		AgentID:        "assistant",
+		ExternalUserID: externalUserID,
+		BindingStatus:  domain.ExternalAccountBindingStatusActive,
+		VerifiedAt:     &now,
+		LastSeenAt:     &now,
+	})
+	if err != nil {
+		return
+	}
+	session, err := s.resolveWebConversationSession(context.Background(), account, 0, "assistant", now)
+	if err != nil {
+		return
+	}
+	meta := domain.AgentJSON{"steered": true, "provider": domain.AgentProviderWeChatILink}
+	if len(images) > 0 {
+		meta["images"] = images
+	}
+	if _, err := s.repository.AppendTranscriptEntry(context.Background(), domain.AgentTranscriptEntry{
+		SessionID: session.ID,
+		TurnID:    turnID,
+		UserID:    userID,
+		Role:      domain.AgentTranscriptRoleUser,
+		Content:   text,
+		Metadata:  meta,
+		CreatedAt: now,
+	}); err != nil {
+		slog.Warn("append wechat steer transcript failed", "user_id", userID, "turn_id", turnID, "error", err)
+	}
+}
+
 func (s *AgentConversationService) cancelSupersededWeChatTurn(userID int64, turnID int64) {
 	if s == nil || turnID < 1 {
 		return
@@ -364,6 +533,7 @@ func (s *AgentConversationService) claimWeChatTurnDelivery(extID string, turnID 
 			if cur.ActiveTurnID != turnID || !cur.Flushed {
 				return false
 			}
+			// 若已有尚未触发防抖的 Steer 追问，保留 SteerTimer 让它在稍后检测到 not_active 时无损开启新轮次。
 			if cur.Timer != nil {
 				cur.Timer.Stop()
 			}
