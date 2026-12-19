@@ -100,6 +100,16 @@ func (s *AgentConversationService) executeMarketQuote(ctx context.Context, rawAr
 		if q.IsDelayed {
 			delayTag = "延迟"
 		}
+		if q.AssetClass == "perp" {
+			line := fmt.Sprintf("- **%s (%s)**: %s %s | 24h 涨跌 %+.2f%% (%s) | 24h 成交额 %s | 1h 资金费率 %.6f%% | 状态 %s | 时间 %s (%s, %s)\n",
+				name, q.Symbol, formatMarketNumber(q.Price), q.Currency, q.ChangePct, formatSignedNumber(q.Change),
+				formatMarketNumber(q.Turnover), fundingRatePct(q.FundingRate), q.MarketState, q.AsOf, q.Source, delayTag)
+			if q.Note != "" {
+				line += fmt.Sprintf("  - %s\n", q.Note)
+			}
+			b.WriteString(line)
+			continue
+		}
 		line := fmt.Sprintf("- **%s (%s)**: %s %s | 涨跌 %+.2f%% (%s) | 最高 %s / 最低 %s",
 			name, q.Symbol, formatMarketNumber(q.Price), q.Currency, q.ChangePct, formatSignedNumber(q.Change), formatMarketNumber(q.High), formatMarketNumber(q.Low))
 		if q.MarketState != "" {
@@ -400,6 +410,13 @@ func formatSignedNumber(v float64) string {
 		return "+" + formatted
 	}
 	return formatted
+}
+
+func fundingRatePct(v *float64) float64 {
+	if v == nil {
+		return 0
+	}
+	return *v * 100
 }
 
 func firstNonEmpty(values ...string) string {

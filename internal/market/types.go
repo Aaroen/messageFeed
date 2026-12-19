@@ -25,6 +25,10 @@ type Quote struct {
 	PostChangePct *float64 `json:"post_change_pct,omitempty"`
 	PrePrice      *float64 `json:"pre_price,omitempty"`
 	PreChangePct  *float64 `json:"pre_change_pct,omitempty"`
+	FundingRate   *float64 `json:"funding_rate,omitempty"`
+	OpenInterest  *float64 `json:"open_interest,omitempty"`
+	OraclePrice   *float64 `json:"oracle_price,omitempty"`
+	Note          string   `json:"note,omitempty"`
 }
 
 type HistoryBar struct {

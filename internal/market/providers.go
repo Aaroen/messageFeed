@@ -27,6 +27,7 @@ const (
 	defaultSECDataURL         = "https://data.sec.gov"
 	defaultCoinbaseBaseURL    = "https://api.coinbase.com"
 	defaultFrankfurterBaseURL = "https://api.frankfurter.dev"
+	defaultHyperliquidBaseURL = "https://api.hyperliquid.xyz"
 	defaultBrowserUA          = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 	maxJSONReadBytes          = 4 << 20
 	maxSECCompanyFactsBytes   = 16 << 20
@@ -86,6 +87,166 @@ func (s *Service) doGetJSON(ctx context.Context, targetURL string, headers map[s
 		return fmt.Errorf("decode json response: %w", err)
 	}
 	return nil
+}
+
+func (s *Service) doPostJSON(ctx context.Context, targetURL string, payload []byte, headers map[string]string, limitBytes int64, dst any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+	if err != nil {
+		return s.sanitizeErr(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		if strings.TrimSpace(v) != "" {
+			req.Header.Set(k, v)
+		}
+	}
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return s.sanitizeErr(err)
+	}
+	defer resp.Body.Close()
+	if limitBytes <= 0 {
+		limitBytes = maxJSONReadBytes
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limitBytes))
+	if err != nil {
+		return s.sanitizeErr(err)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return fmt.Errorf("upstream rate limited (HTTP 429)")
+	}
+	if resp.StatusCode >= http.StatusBadRequest {
+		return fmt.Errorf("upstream HTTP %d", resp.StatusCode)
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return fmt.Errorf("decode json response: %w", err)
+	}
+	return nil
+}
+
+type hyperliquidAssetCtx struct {
+	MarkPx       *string `json:"markPx"`
+	MidPx        *string `json:"midPx"`
+	OraclePx     *string `json:"oraclePx"`
+	PrevDayPx    *string `json:"prevDayPx"`
+	DayNtlVlm    *string `json:"dayNtlVlm"`
+	OpenInterest *string `json:"openInterest"`
+	Funding      *string `json:"funding"`
+}
+
+func (s *Service) fetchHyperliquidPerpSnapshot(ctx context.Context, dex string) (map[string]hyperliquidAssetCtx, error) {
+	cacheKey := "hl:metaAndAssetCtxs:" + dex
+	if cached, ok := s.cache.Get(cacheKey); ok {
+		return cached.(map[string]hyperliquidAssetCtx), nil
+	}
+	payload, err := json.Marshal(map[string]string{"type": "metaAndAssetCtxs", "dex": dex})
+	if err != nil {
+		return nil, err
+	}
+	var raw []json.RawMessage
+	if err := s.doPostJSON(ctx, s.hyperliquidBaseURL+"/info", payload, map[string]string{"User-Agent": s.userAgent}, maxJSONReadBytes, &raw); err != nil {
+		return nil, err
+	}
+	if len(raw) != 2 {
+		return nil, fmt.Errorf("unexpected hyperliquid metaAndAssetCtxs payload for dex %s", dex)
+	}
+	var meta struct {
+		Universe []struct {
+			Name string `json:"name"`
+		} `json:"universe"`
+	}
+	var ctxs []hyperliquidAssetCtx
+	if err := json.Unmarshal(raw[0], &meta); err != nil {
+		return nil, fmt.Errorf("decode hyperliquid meta: %w", err)
+	}
+	if err := json.Unmarshal(raw[1], &ctxs); err != nil {
+		return nil, fmt.Errorf("decode hyperliquid asset ctxs: %w", err)
+	}
+	if len(meta.Universe) != len(ctxs) {
+		return nil, fmt.Errorf("hyperliquid universe/ctx length mismatch for dex %s", dex)
+	}
+	out := make(map[string]hyperliquidAssetCtx, len(meta.Universe))
+	for i, asset := range meta.Universe {
+		name := strings.ToLower(strings.TrimSpace(asset.Name))
+		if name != "" {
+			out[name] = ctxs[i]
+		}
+	}
+	s.cache.Set(cacheKey, out, 20*time.Second)
+	return out, nil
+}
+
+func (s *Service) fetchHyperliquidPerpQuote(ctx context.Context, symbol string) (Quote, error) {
+	symbol = strings.TrimSpace(symbol)
+	parts := strings.SplitN(symbol, ":", 2)
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+		return Quote{}, fmt.Errorf("invalid hyperliquid perp symbol: %s", symbol)
+	}
+	dex := strings.ToLower(strings.TrimSpace(parts[0]))
+	snapshot, err := s.fetchHyperliquidPerpSnapshot(ctx, dex)
+	if err != nil {
+		return Quote{}, err
+	}
+	canonical := symbol
+	ctxData, ok := snapshot[strings.ToLower(symbol)]
+	if !ok {
+		return Quote{}, fmt.Errorf("contract %s not found on hyperliquid dex %s", symbol, dex)
+	}
+	midPx, ok := parseOptionalFloat(ctxData.MidPx)
+	if !ok || midPx <= 0 {
+		return Quote{}, fmt.Errorf("contract %s has no active orderbook liquidity", canonical)
+	}
+	dayNtlVlm, ok := parseOptionalFloat(ctxData.DayNtlVlm)
+	if !ok || dayNtlVlm <= 0 {
+		return Quote{}, fmt.Errorf("contract %s has no active orderbook liquidity", canonical)
+	}
+	markPx, markOK := parseOptionalFloat(ctxData.MarkPx)
+	if !markOK || markPx <= 0 {
+		markPx = midPx
+	}
+	prevDayPx, _ := parseOptionalFloat(ctxData.PrevDayPx)
+	var change, changePct float64
+	if prevDayPx > 0 {
+		change = markPx - prevDayPx
+		changePct = (change / prevDayPx) * 100
+	}
+	var fundingRate, openInterest, oraclePrice *float64
+	if v, ok := parseOptionalFloat(ctxData.Funding); ok {
+		fundingRate = &v
+	}
+	if v, ok := parseOptionalFloat(ctxData.OpenInterest); ok {
+		openInterest = &v
+	}
+	if v, ok := parseOptionalFloat(ctxData.OraclePx); ok {
+		oraclePrice = &v
+	}
+	return Quote{
+		Symbol:       canonical,
+		Name:         perpFriendlyName(canonical),
+		AssetClass:   "perp",
+		Exchange:     "Hyperliquid (" + dex + ")",
+		Currency:     "USD",
+		Price:        markPx,
+		PrevClose:    prevDayPx,
+		Change:       round4(change),
+		ChangePct:    round4(changePct),
+		Turnover:     dayNtlVlm,
+		FundingRate:  fundingRate,
+		OpenInterest: openInterest,
+		OraclePrice:  oraclePrice,
+		MarketState:  "PERP_24_7",
+		AsOf:         s.now().UTC().Format(time.RFC3339),
+		Source:       "hyperliquid:" + dex,
+		IsDelayed:    false,
+		Note:         "加密永续 24/7 报价，非官方现货；休市期间盘口可能偏薄，传统市场开盘后存在跳空回补风险",
+	}, nil
+}
+
+func parseOptionalFloat(raw *string) (float64, bool) {
+	if raw == nil {
+		return 0, false
+	}
+	return parseFloat(*raw)
 }
 
 func toTencentCode(symbol string) (string, string, string) {

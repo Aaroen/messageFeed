@@ -32,6 +32,11 @@ func TestNormalizeSymbolAndMacroAliases(t *testing.T) {
 		{"黄金", "GC=F", "commodity"},
 		{"比特币", "BTC-USD", "crypto"},
 		{"USDCNY", "USDCNY=X", "fx"},
+		{"xyz:sp500", "xyz:SP500", "perp"},
+		{"标普永续", "xyz:SP500", "perp"},
+		{"黄金永续", "xyz:GOLD", "perp"},
+		{"PAXG", "PAXG-USD", "crypto"},
+		{"黄金代币", "PAXG-USD", "crypto"},
 	}
 	for _, tc := range cases {
 		sym, cls, ok := NormalizeSymbol(tc.in)
@@ -247,5 +252,88 @@ func TestMarketServiceQuotesHistoryFundamentalsMacroFX(t *testing.T) {
 	fx, err := svc.GetFXRates(context.Background(), "USD", []string{"CNY", "HKD"})
 	if err != nil || fx.Rates["CNY"] != 6.7051 {
 		t.Fatalf("GetFXRates = %+v, err=%v", fx, err)
+	}
+}
+
+func TestHyperliquidPerpQuoteCacheAndPAXG(t *testing.T) {
+	var hlCalls atomic.Int32
+	hlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/info" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		hlCalls.Add(1)
+		var req map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req["type"] != "metaAndAssetCtxs" || req["dex"] != "xyz" {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`[
+			{"universe":[{"name":"xyz:SP500"},{"name":"xyz:GOLD"},{"name":"xyz:DXY"}]},
+			[
+				{"markPx":"7320.6","midPx":"7320.65","oraclePx":"7318.8","prevDayPx":"7291.3","dayNtlVlm":"131116360.06","openInterest":"62872.226","funding":"0.00000625"},
+				{"markPx":"3658.9","midPx":"3658.85","oraclePx":"3658.9","prevDayPx":"3650.5","dayNtlVlm":"11773983.72","openInterest":"58565.1528","funding":"0.00000625"},
+				{"markPx":"97.15","midPx":null,"oraclePx":"97.15","prevDayPx":"97.15","dayNtlVlm":"0.0","openInterest":"0.0","funding":"0.0"}
+			]
+		]`))
+	}))
+	defer hlSrv.Close()
+
+	coinbaseSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/prices/PAXG-USD/spot" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"amount": "3635.24", "base": "PAXG", "currency": "USD"}})
+	}))
+	defer coinbaseSrv.Close()
+
+	yahooSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer yahooSrv.Close()
+
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	svc := NewService(Options{
+		AllowLoopback:      true,
+		HyperliquidBaseURL: hlSrv.URL,
+		CoinbaseBaseURL:    coinbaseSrv.URL,
+		YahooBaseURL:       yahooSrv.URL,
+		YahooSearchURL:     yahooSrv.URL,
+		Now:                func() time.Time { return now },
+	})
+
+	q, err := svc.fetchHyperliquidPerpQuote(context.Background(), "xyz:SP500")
+	if err != nil {
+		t.Fatalf("fetchHyperliquidPerpQuote error: %v", err)
+	}
+	if q.Price != 7320.6 || q.PrevClose != 7291.3 || q.Turnover != 131116360.06 || q.AssetClass != "perp" || q.Exchange != "Hyperliquid (xyz)" || q.MarketState != "PERP_24_7" || q.Source != "hyperliquid:xyz" {
+		t.Fatalf("unexpected perp quote: %+v", q)
+	}
+	if q.FundingRate == nil || *q.FundingRate != 0.00000625 || q.OpenInterest == nil || *q.OpenInterest != 62872.226 || q.OraclePrice == nil || *q.OraclePrice != 7318.8 {
+		t.Fatalf("unexpected perp optional fields: %+v", q)
+	}
+	if q.Name != "标普500永续 (Hyperliquid)" || q.AsOf != "2026-12-20T12:00:00Z" || q.Note == "" {
+		t.Fatalf("unexpected perp metadata: %+v", q)
+	}
+	if _, err := svc.fetchHyperliquidPerpQuote(context.Background(), "xyz:GOLD"); err != nil {
+		t.Fatalf("gold perp error: %v", err)
+	}
+	if hlCalls.Load() != 1 {
+		t.Fatalf("expected cached snapshot reused, hlCalls=%d", hlCalls.Load())
+	}
+
+	if _, err := svc.fetchHyperliquidPerpQuote(context.Background(), "xyz:DXY"); err == nil || !strings.Contains(err.Error(), "no active orderbook liquidity") {
+		t.Fatalf("expected dormant contract error, got %v", err)
+	}
+
+	quotes, errs := svc.GetQuotes(context.Background(), []string{"PAXG-USD"})
+	if len(errs) != 0 || len(quotes) != 1 || quotes[0].Symbol != "PAXG-USD" || quotes[0].Price != 3635.24 || quotes[0].Source != "coinbase" {
+		t.Fatalf("PAXG quote = %+v errs=%v", quotes, errs)
+	}
+
+	matches, err := svc.SearchSymbols(context.Background(), "标普永续", 6)
+	if err != nil || len(matches) == 0 || matches[0].Symbol != "xyz:SP500" {
+		t.Fatalf("SearchSymbols(标普永续) = %+v err=%v", matches, err)
 	}
 }

@@ -122,6 +122,50 @@ var symbolAliases = map[string]aliasTarget{
 	"比亚迪港股": {Symbol: "1211.HK", Class: "hk"},
 	"中芯国际":  {Symbol: "0981.HK", Class: "hk"},
 
+	// Hyperliquid HIP-3 xyz perpetuals
+	"XYZ:SP500":    {Symbol: "xyz:SP500", Class: "perp"},
+	"HL:SP500":     {Symbol: "xyz:SP500", Class: "perp"},
+	"SP500PERP":    {Symbol: "xyz:SP500", Class: "perp"},
+	"标普永续":         {Symbol: "xyz:SP500", Class: "perp"},
+	"标普500永续":      {Symbol: "xyz:SP500", Class: "perp"},
+	"XYZ:XYZ100":   {Symbol: "xyz:XYZ100", Class: "perp"},
+	"HL:XYZ100":    {Symbol: "xyz:XYZ100", Class: "perp"},
+	"HL:NDX":       {Symbol: "xyz:XYZ100", Class: "perp"},
+	"NDXPERP":      {Symbol: "xyz:XYZ100", Class: "perp"},
+	"纳指永续":         {Symbol: "xyz:XYZ100", Class: "perp"},
+	"纳指100永续":      {Symbol: "xyz:XYZ100", Class: "perp"},
+	"纳斯达克永续":       {Symbol: "xyz:XYZ100", Class: "perp"},
+	"XYZ:GOLD":     {Symbol: "xyz:GOLD", Class: "perp"},
+	"HL:GOLD":      {Symbol: "xyz:GOLD", Class: "perp"},
+	"GOLDPERP":     {Symbol: "xyz:GOLD", Class: "perp"},
+	"黄金永续":         {Symbol: "xyz:GOLD", Class: "perp"},
+	"XYZ:SILVER":   {Symbol: "xyz:SILVER", Class: "perp"},
+	"HL:SILVER":    {Symbol: "xyz:SILVER", Class: "perp"},
+	"白银永续":         {Symbol: "xyz:SILVER", Class: "perp"},
+	"XYZ:CL":       {Symbol: "xyz:CL", Class: "perp"},
+	"HL:CL":        {Symbol: "xyz:CL", Class: "perp"},
+	"WTI永续":        {Symbol: "xyz:CL", Class: "perp"},
+	"原油永续":         {Symbol: "xyz:CL", Class: "perp"},
+	"WTI原油永续":      {Symbol: "xyz:CL", Class: "perp"},
+	"XYZ:BRENTOIL": {Symbol: "xyz:BRENTOIL", Class: "perp"},
+	"HL:BRENTOIL":  {Symbol: "xyz:BRENTOIL", Class: "perp"},
+	"布伦特永续":        {Symbol: "xyz:BRENTOIL", Class: "perp"},
+	"布伦特原油永续":      {Symbol: "xyz:BRENTOIL", Class: "perp"},
+	"XYZ:JP225":    {Symbol: "xyz:JP225", Class: "perp"},
+	"HL:JP225":     {Symbol: "xyz:JP225", Class: "perp"},
+	"日经永续":         {Symbol: "xyz:JP225", Class: "perp"},
+	"日经225永续":      {Symbol: "xyz:JP225", Class: "perp"},
+	"XYZ:JPY":      {Symbol: "xyz:JPY", Class: "perp"},
+	"HL:JPY":       {Symbol: "xyz:JPY", Class: "perp"},
+	"XYZ:EUR":      {Symbol: "xyz:EUR", Class: "perp"},
+	"HL:EUR":       {Symbol: "xyz:EUR", Class: "perp"},
+
+	// PAXG 黄金代币
+	"PAXG":     {Symbol: "PAXG-USD", Class: "crypto"},
+	"PAXG-USD": {Symbol: "PAXG-USD", Class: "crypto"},
+	"PAXGUSD":  {Symbol: "PAXG-USD", Class: "crypto"},
+	"黄金代币":     {Symbol: "PAXG-USD", Class: "crypto"},
+
 	// Popular CN Equities
 	"贵州茅台": {Symbol: "600519.SS", Class: "cn"},
 	"茅台":   {Symbol: "600519.SS", Class: "cn"},
@@ -219,6 +263,14 @@ func NormalizeSymbol(input string) (string, string, bool) {
 	if fxPairPattern.MatchString(upper) && looksLikeFXPair(upper) {
 		return upper + "=X", "fx", true
 	}
+	if strings.HasPrefix(upper, "XYZ:") {
+		ticker := strings.TrimPrefix(upper, "XYZ:")
+		if ticker == "" {
+			return "", "", false
+		}
+		sym := "xyz:" + strings.ToUpper(ticker)
+		return sym, "perp", true
+	}
 	if isASCIIStockTicker(upper) {
 		return upper, "us", true
 	}
@@ -240,6 +292,8 @@ func ClassifySymbol(symbol string) string {
 		return "commodity"
 	case strings.HasSuffix(u, "=X"):
 		return "fx"
+	case strings.HasPrefix(u, "XYZ:"):
+		return "perp"
 	default:
 		return "us"
 	}

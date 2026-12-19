@@ -27,6 +27,7 @@ type Options struct {
 	SECDataURL         string
 	CoinbaseBaseURL    string
 	FrankfurterBaseURL string
+	HyperliquidBaseURL string
 	Now                func() time.Time
 }
 
@@ -44,6 +45,7 @@ type Service struct {
 	secDataURL         string
 	coinbaseBaseURL    string
 	frankfurterBaseURL string
+	hyperliquidBaseURL string
 	cache              *ttlCache
 	now                func() time.Time
 }
@@ -79,6 +81,7 @@ func NewService(opts Options) *Service {
 		secDataURL:         strings.TrimRight(firstNonEmpty(opts.SECDataURL, defaultSECDataURL), "/"),
 		coinbaseBaseURL:    strings.TrimRight(firstNonEmpty(opts.CoinbaseBaseURL, defaultCoinbaseBaseURL), "/"),
 		frankfurterBaseURL: strings.TrimRight(firstNonEmpty(opts.FrankfurterBaseURL, defaultFrankfurterBaseURL), "/"),
+		hyperliquidBaseURL: strings.TrimRight(firstNonEmpty(opts.HyperliquidBaseURL, defaultHyperliquidBaseURL), "/"),
 		cache:              newTTLCache(512, nowFn),
 		now:                nowFn,
 	}
@@ -182,6 +185,8 @@ func (s *Service) getSingleQuote(ctx context.Context, rawQuery string) (Quote, e
 				}
 			}
 		}
+	case "perp":
+		q, fetchErr = s.fetchHyperliquidPerpQuote(ctx, symbol)
 	case "us":
 		var fhQ, yQ Quote
 		var fhErr, yErr error
@@ -266,8 +271,9 @@ func (s *Service) SearchSymbols(ctx context.Context, query string, limit int) ([
 			QuoteType string `json:"quoteType"`
 		} `json:"quotes"`
 	}
+	candidates := perpSearchCandidates(q, limit)
 	if err := s.doGetJSON(ctx, u, map[string]string{"User-Agent": defaultBrowserUA}, maxJSONReadBytes, &yResp); err == nil && len(yResp.Quotes) > 0 {
-		out := make([]SymbolMatch, 0, len(yResp.Quotes))
+		out := make([]SymbolMatch, 0, len(yResp.Quotes)+len(candidates))
 		for _, item := range yResp.Quotes {
 			if strings.TrimSpace(item.Symbol) == "" {
 				continue
@@ -279,10 +285,11 @@ func (s *Service) SearchSymbols(ctx context.Context, query string, limit int) ([
 				Type:     item.QuoteType,
 				Source:   "yahoo",
 			})
-			if len(out) >= limit {
+			if len(out)+len(candidates) >= limit {
 				break
 			}
 		}
+		out = mergeSearchCandidates(candidates, out, limit)
 		if len(out) > 0 {
 			s.cache.Set(cacheKey, out, 30*time.Minute)
 			return out, nil
@@ -299,7 +306,7 @@ func (s *Service) SearchSymbols(ctx context.Context, query string, limit int) ([
 			} `json:"result"`
 		}
 		if err := s.doGetJSON(ctx, fu, map[string]string{"X-Finnhub-Token": s.finnhubAPIKey}, maxJSONReadBytes, &fResp); err == nil && len(fResp.Result) > 0 {
-			out := make([]SymbolMatch, 0, len(fResp.Result))
+			out := make([]SymbolMatch, 0, len(fResp.Result)+len(candidates))
 			for _, item := range fResp.Result {
 				if strings.TrimSpace(item.Symbol) == "" {
 					continue
@@ -310,17 +317,119 @@ func (s *Service) SearchSymbols(ctx context.Context, query string, limit int) ([
 					Type:   item.Type,
 					Source: "finnhub",
 				})
-				if len(out) >= limit {
+				if len(out)+len(candidates) >= limit {
 					break
 				}
 			}
+			out = mergeSearchCandidates(candidates, out, limit)
 			if len(out) > 0 {
 				s.cache.Set(cacheKey, out, 30*time.Minute)
 				return out, nil
 			}
 		}
 	}
+	if len(candidates) > 0 {
+		s.cache.Set(cacheKey, candidates, 30*time.Minute)
+		return candidates, nil
+	}
 	return nil, fmt.Errorf("no matching symbols found for %q", q)
+}
+
+var perpSearchCatalog = []string{
+	"xyz:SP500",
+	"xyz:XYZ100",
+	"xyz:GOLD",
+	"xyz:SILVER",
+	"xyz:CL",
+	"xyz:BRENTOIL",
+	"xyz:JP225",
+	"xyz:JPY",
+	"xyz:EUR",
+	"PAXG-USD",
+}
+
+func perpSearchCandidates(query string, limit int) []SymbolMatch {
+	upper := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(query), " ", ""))
+	if upper == "" {
+		return nil
+	}
+	if strings.HasPrefix(upper, "XYZ:") {
+		sym, cls, ok := NormalizeSymbol(query)
+		if !ok || cls != "perp" {
+			return nil
+		}
+		return []SymbolMatch{{Symbol: sym, Name: perpFriendlyName(sym), Exchange: "Hyperliquid", Type: "PERP", Source: "hyperliquid"}}
+	}
+	isPerpHint := strings.Contains(upper, "永续") || strings.Contains(upper, "PERP")
+	out := make([]SymbolMatch, 0, len(perpSearchCatalog))
+	for _, symbol := range perpSearchCatalog {
+		matched := false
+		for alias, target := range symbolAliases {
+			if target.Symbol != symbol {
+				continue
+			}
+			aliasUpper := strings.ToUpper(strings.ReplaceAll(alias, " ", ""))
+			if aliasUpper == upper || (isPerpHint && target.Class == "perp" && strings.Contains(aliasUpper, upper)) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		item := SymbolMatch{Symbol: symbol, Name: perpFriendlyName(symbol), Exchange: "Hyperliquid", Type: "PERP", Source: "hyperliquid"}
+		if symbol == "PAXG-USD" {
+			item.Exchange = "Coinbase"
+			item.Type = "CRYPTO"
+			item.Source = "coinbase"
+		}
+		out = append(out, item)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+func mergeSearchCandidates(candidates, other []SymbolMatch, limit int) []SymbolMatch {
+	out := make([]SymbolMatch, 0, len(candidates)+len(other))
+	seen := make(map[string]struct{})
+	for _, list := range [][]SymbolMatch{candidates, other} {
+		for _, m := range list {
+			key := strings.ToUpper(m.Symbol)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, m)
+			if len(out) >= limit {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+func perpFriendlyName(symbol string) string {
+	switch strings.ToLower(strings.TrimSpace(symbol)) {
+	case "xyz:sp500":
+		return "标普500永续 (Hyperliquid)"
+	case "xyz:xyz100":
+		return "纳指100永续 (Hyperliquid)"
+	case "xyz:gold":
+		return "黄金永续 (Hyperliquid)"
+	case "xyz:silver":
+		return "白银永续 (Hyperliquid)"
+	case "xyz:cl":
+		return "WTI原油永续 (Hyperliquid)"
+	case "xyz:brentoil":
+		return "布伦特原油永续 (Hyperliquid)"
+	case "xyz:jp225":
+		return "日经225永续 (Hyperliquid)"
+	case "paxg-usd":
+		return "PAXG 黄金代币 (Coinbase)"
+	}
+	return symbol
 }
 
 func normalizeRangeAndInterval(rangeStr, interval string) (string, string) {

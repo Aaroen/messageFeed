@@ -110,3 +110,39 @@ func TestExecuteInternalMarketTools(t *testing.T) {
 		t.Fatalf("market_macro fx failed: res=%+v err=%v", fxRes, err)
 	}
 }
+
+func TestExecuteMarketQuotePerpFormatting(t *testing.T) {
+	hlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/info" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`[
+			{"universe":[{"name":"xyz:SP500"}]},
+			[{"markPx":"7320.6","midPx":"7320.65","oraclePx":"7318.8","prevDayPx":"7291.3","dayNtlVlm":"131116360.06","openInterest":"62872.226","funding":"0.00000625"}]
+		]`))
+	}))
+	defer hlSrv.Close()
+
+	mkt := market.NewService(market.Options{
+		AllowLoopback:      true,
+		HyperliquidBaseURL: hlSrv.URL,
+		Now:                func() time.Time { return time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC) },
+	})
+	svc := NewAgentConversationService(newFakeAgentConversationRepository(), WithAgentConversationMarketService(mkt))
+
+	res, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
+		UserID: 1, Tool: PiToolMarketQuote, Arguments: json.RawMessage(`{"symbols":["标普永续"]}`),
+	})
+	if err != nil || !res.OK {
+		t.Fatalf("perp quote tool failed: res=%+v err=%v", res, err)
+	}
+	for _, want := range []string{"7320.6", "24h 涨跌", "24h 成交额 131116360.06", "1h 资金费率 0.000625%", "状态 PERP_24_7", "hyperliquid:xyz", "加密永续 24/7 报价"} {
+		if !strings.Contains(res.Content, want) {
+			t.Fatalf("perp quote content missing %q: %s", want, res.Content)
+		}
+	}
+	if strings.Contains(res.Content, "最高") || strings.Contains(res.Content, "最低") {
+		t.Fatalf("perp quote should not contain high/low: %s", res.Content)
+	}
+}

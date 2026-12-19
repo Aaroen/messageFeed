@@ -386,9 +386,9 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
     name: "market_quote",
     label: "查询金融实时报价与代码",
     description:
-      "查询美股、港股、A股、全球指数（标普500/纳指/恒指/上证）、黄金原油、外汇和加密货币的最新报价与时间戳；也可通过 action=search 搜索股票代码。支持中文别名如 英伟达、腾讯、茅台、黄金、比特币。",
+      "查询美股、港股、A股、全球指数（标普500/纳指/恒指/上证）、黄金原油、外汇、加密货币及 Hyperliquid 24/7 永续合约（标普永续 xyz:SP500、纳指永续 xyz:XYZ100、黄金永续 xyz:GOLD、白银永续 xyz:SILVER、WTI原油永续 xyz:CL、布伦特原油永续 xyz:BRENTOIL）与黄金代币 PAXG-USD 的最新报价与时间戳；也可通过 action=search 搜索股票代码。支持中文别名如 英伟达、腾讯、茅台、黄金、比特币、标普永续、黄金永续、PAXG。休市日引用永续报价时须标明「加密永续周末参考口径、非官方现货、周一开盘可能回补」。",
     promptSnippet:
-      "Fetch live or latest closing quotes for US/HK/CN stocks, indices, commodities, FX, and crypto (or search ticker symbols).",
+      "Fetch live or latest closing quotes for US/HK/CN stocks, indices, commodities, FX, crypto, and Hyperliquid 24/7 perpetuals (标普永续/xyz:SP500, 纳指永续/xyz:XYZ100, 黄金永续/xyz:GOLD, 白银永续/xyz:SILVER, WTI原油永续/xyz:CL, 布伦特原油永续/xyz:BRENTOIL) plus tokenized gold PAXG-USD (or search ticker symbols). When quoting perps on market holidays or weekends, label them as 加密永续周末参考口径、非官方现货、周一开盘可能回补.",
     parameters: Type.Object({
       action: Type.Optional(
         Type.Union([Type.Literal("quote"), Type.Literal("search")], {
