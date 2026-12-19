@@ -429,7 +429,7 @@ watch(() => route.query.feed_item, () => {
 
 function currentRouteSession() {
   const explicit = Number(route.query.session ?? 0)
-  if (route.query.session !== undefined && Number.isSafeInteger(explicit) && explicit > 0) {
+  if (route.query.session !== undefined && Number.isSafeInteger(explicit) && explicit >= 0) {
     return explicit
   }
   const id = Number(store.sessions.find((session) => session.is_primary)?.id ?? store.sessions[0]?.id ?? 0)
