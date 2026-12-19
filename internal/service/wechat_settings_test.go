@@ -780,3 +780,85 @@ func TestWeChatPollLoginStatusTimeoutKeepsWaiting(t *testing.T) {
 		t.Fatalf("unexpected timeout poll response: %+v", poll)
 	}
 }
+
+func TestWeChatPollLoginStatusEmptyStatusKeepsWait(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	server := newCaptureWeChatServer(t)
+	store := newMemoryWeChatStore()
+	svc := newTestWeChatService(t, store, server.srv.URL, newFakeWeChatAccountBinder(), now)
+	ctx := context.Background()
+	login, err := svc.StartLogin(ctx, 9)
+	if err != nil || login.State != "wait" {
+		t.Fatalf("StartLogin error=%v res=%+v", err, login)
+	}
+	svc.mu.Lock()
+	qrCode := svc.loginSessions[9].QRCode
+	svc.mu.Unlock()
+	server.setQRState(qrCode, map[string]any{"ret": 0})
+	poll, err := svc.PollLoginStatus(ctx, 9, "")
+	if err != nil || poll.State != "wait" {
+		t.Fatalf("PollLoginStatus empty status = %+v err=%v", poll, err)
+	}
+	svc.mu.Lock()
+	sessionStatus := svc.loginSessions[9].Status
+	svc.mu.Unlock()
+	if sessionStatus != "wait" {
+		t.Fatalf("session status overwritten to %q", sessionStatus)
+	}
+}
+
+func TestWeChatBindWindowFallbackAfterRestart(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	server := newCaptureWeChatServer(t)
+	store := newMemoryWeChatStore()
+	binder := newFakeWeChatAccountBinder()
+	svc := newTestWeChatService(t, store, server.srv.URL, binder, now)
+	ctx := context.Background()
+	tokenCipher, err := svc.codec.Seal("tok-restart")
+	if err != nil {
+		t.Fatalf("seal token: %v", err)
+	}
+	loginAt := now.Add(-2 * time.Minute)
+	if err := store.SaveWeChatUserSettings(ctx, domain.WeChatUserSettings{
+		UserID: 7, Enabled: true, BotTokenCiphertext: tokenCipher, BaseURL: server.srv.URL,
+		BotID: "bot-7", Status: domain.WeChatStatusWaitingBind, LoginAt: &loginAt,
+	}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	// 模拟服务重启后内存 bindWindows 丢失，数据库中的 waiting_bind 仍应打开绑定窗口。
+	restarted := newTestWeChatService(t, store, server.srv.URL, binder, now)
+	status, err := restarted.UserStatus(ctx, 7)
+	if err != nil {
+		t.Fatalf("UserStatus error: %v", err)
+	}
+	wantExpiresAt := loginAt.Add(wechatBindWindowTTL).UTC().Format(time.RFC3339)
+	if !status.BindWindowOpen || status.BindWindowExpiresAt != wantExpiresAt {
+		t.Fatalf("restart bind window = open %v expires %q, want %q", status.BindWindowOpen, status.BindWindowExpiresAt, wantExpiresAt)
+	}
+	dispatched := []WeChatInboundDispatch{}
+	if err := restarted.handlePollBatch(ctx, 7, wechatchannel.PollBatch{
+		Events: []wechatchannel.InboundEvent{{
+			MessageID: "m-restart-bind", ExternalUserID: "ext7@im.wechat", ContextToken: "ctx-7", Text: "hello",
+		}},
+	}, func(_ context.Context, d WeChatInboundDispatch) error {
+		dispatched = append(dispatched, d)
+		return nil
+	}); err != nil {
+		t.Fatalf("handlePollBatch error: %v", err)
+	}
+	if len(dispatched) != 0 {
+		t.Fatalf("bind window event must not reach agent: %+v", dispatched)
+	}
+	settings, err := store.GetWeChatUserSettings(ctx, 7)
+	if err != nil || settings.ExternalUserID != "ext7@im.wechat" || settings.Status != domain.WeChatStatusActive {
+		t.Fatalf("settings after restart bind = %+v err=%v", settings, err)
+	}
+	binds, _ := binder.snapshot()
+	if len(binds) != 1 || binds[0].UserID != 7 || binds[0].ExternalUserID != "ext7@im.wechat" {
+		t.Fatalf("binder calls = %+v", binds)
+	}
+	status, err = restarted.UserStatus(ctx, 7)
+	if err != nil || status.BindWindowOpen {
+		t.Fatalf("bind window should close after bind: %+v err=%v", status, err)
+	}
+}

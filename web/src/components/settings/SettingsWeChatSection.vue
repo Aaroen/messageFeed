@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import type { CurrentAuth } from '@/api/auth'
 import { formatAPIError } from '@/api/client'
@@ -37,8 +37,10 @@ const loginPolling = ref(false)
 const verifyCode = ref('')
 const testMessage = ref('')
 let pollTimer: ReturnType<typeof setTimeout> | null = null
+let bindPollTimer: ReturnType<typeof setTimeout> | null = null
 let disposed = false
 let pollInFlight = false
+let bindPollInFlight = false
 let pollFailureCount = 0
 const maxPollTransientFailures = 10
 
@@ -64,6 +66,7 @@ const loginStateHint = computed(() => {
     case 'wait':
       return '请使用个人微信扫描下方二维码。'
     case 'scaned':
+    case 'scanned':
       return '已扫码，请在手机微信上点击“确认登录”。'
     case 'confirmed':
       return '微信登录已确认。'
@@ -100,7 +103,7 @@ function isLoginSessionExpired() {
 }
 
 function isWaitingForScan() {
-  return Boolean(loginSession.value && ['wait', 'scaned'].includes(loginSession.value.state))
+  return Boolean(loginSession.value && ['wait', 'scaned', 'scanned'].includes(loginSession.value.state))
 }
 
 async function refresh() {
@@ -176,10 +179,71 @@ async function pollLoginOnce() {
   }
 }
 
+function stopBindPollTimer() {
+  if (bindPollTimer !== null) {
+    clearTimeout(bindPollTimer)
+    bindPollTimer = null
+  }
+}
+
+function shouldPollBindCompletion() {
+  const current = status.value
+  return Boolean(current && current.status === 'waiting_bind' && current.bind_window_open && !current.external_user_id)
+}
+
+function scheduleBindPoll(delay = 3000) {
+  stopBindPollTimer()
+  if (disposed || !shouldPollBindCompletion()) return
+  bindPollTimer = setTimeout(() => {
+    bindPollTimer = null
+    void pollBindStatusOnce()
+  }, delay)
+}
+
+async function pollBindStatusOnce() {
+  if (disposed || bindPollInFlight || !shouldPollBindCompletion()) return
+  bindPollInFlight = true
+  try {
+    const next = await getMyWeChatStatus()
+    if (disposed) return
+    status.value = next
+    if (next.external_user_id) {
+      stopBindPollTimer()
+      sectionError.value = ''
+      sectionMessage.value = '个人微信绑定成功，现在可以直接对话和接收推送。'
+      emit('updated')
+      return
+    }
+    if (!shouldPollBindCompletion()) {
+      stopBindPollTimer()
+      return
+    }
+    scheduleBindPoll(3000)
+  } catch (error) {
+    if (disposed) return
+    if (!isTransientPollError(error)) {
+      sectionError.value = formatAPIError(error)
+    }
+    if (shouldPollBindCompletion()) {
+      scheduleBindPoll(3000)
+    } else {
+      stopBindPollTimer()
+    }
+  } finally {
+    bindPollInFlight = false
+  }
+}
+
 function handleVisibilityChange() {
   if (disposed || document.visibilityState !== 'visible') return
+  if (shouldPollBindCompletion() && !bindPollInFlight) scheduleBindPoll(0)
   if (!isWaitingForScan() || pollInFlight) return
   schedulePoll(0)
+}
+
+function handlePageHide() {
+  stopPollTimer()
+  stopBindPollTimer()
 }
 
 async function handleStartLogin() {
@@ -290,14 +354,25 @@ async function handleTestPush() {
   }
 }
 
+watch(shouldPollBindCompletion, (active) => {
+  if (active) {
+    scheduleBindPoll(3000)
+  } else {
+    stopBindPollTimer()
+  }
+})
+
 onMounted(() => {
   document.addEventListener('visibilitychange', handleVisibilityChange)
+  window.addEventListener('pagehide', handlePageHide)
   void refresh()
 })
 onUnmounted(() => {
   disposed = true
   document.removeEventListener('visibilitychange', handleVisibilityChange)
+  window.removeEventListener('pagehide', handlePageHide)
   stopPollTimer()
+  stopBindPollTimer()
 })
 defineExpose({ refresh })
 </script>

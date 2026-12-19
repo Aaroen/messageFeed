@@ -26,7 +26,9 @@ function rememberFeedViewMode(mode: FeedViewMode) {
   if (typeof window !== 'undefined') {
     window.localStorage.setItem(feedViewModeStorageKey, mode)
   }
-  void saveFeedViewMode(mode).catch(() => undefined)
+  if (mode === 'timeline') {
+    void saveFeedViewMode(mode).catch(() => undefined)
+  }
 }
 
 async function restoreFeedViewModeForRoute(routeName: string | symbol | null | undefined) {

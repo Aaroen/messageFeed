@@ -283,6 +283,17 @@ func formatOptionalWeChatTime(value *time.Time) string {
 	return value.UTC().Format(time.RFC3339)
 }
 
+func weChatBindWindowExpiry(settings *domain.WeChatUserSettings, now time.Time) (time.Time, bool) {
+	if settings == nil || settings.Status != domain.WeChatStatusWaitingBind || strings.TrimSpace(settings.ExternalUserID) != "" || settings.LoginAt == nil {
+		return time.Time{}, false
+	}
+	expiresAt := settings.LoginAt.Add(wechatBindWindowTTL)
+	if !now.Before(expiresAt) {
+		return time.Time{}, false
+	}
+	return expiresAt, true
+}
+
 func (s *WeChatSettingsService) UserStatus(ctx context.Context, userID int64) (WeChatUserStatus, error) {
 	status := WeChatUserStatus{UserID: userID, Status: domain.WeChatStatusUnconfigured}
 	if s == nil || s.store == nil {
@@ -324,6 +335,12 @@ func (s *WeChatSettingsService) UserStatus(ctx context.Context, userID int64) (W
 	}
 	status.Warning = s.userWarnings[userID]
 	s.mu.Unlock()
+	if !status.BindWindowOpen {
+		if expiresAt, ok := weChatBindWindowExpiry(&settings, now); ok {
+			status.BindWindowOpen = true
+			status.BindWindowExpiresAt = expiresAt.UTC().Format(time.RFC3339)
+		}
+	}
 	return status, nil
 }
 
@@ -471,12 +488,15 @@ func (s *WeChatSettingsService) PollLoginStatus(ctx context.Context, userID int6
 	}
 
 	s.mu.Lock()
-	session.Status = st.Status
+	if strings.TrimSpace(st.Status) != "" {
+		session.Status = st.Status
+	}
 	session.VerifyURL = st.VerifyURL
 	session.NeedCode = st.NeedVerifyCode
+	state := session.Status
 	s.mu.Unlock()
 	return WeChatLoginSessionResponse{
-		State:      st.Status,
+		State:      state,
 		QRImageURI: session.ImageURI,
 		VerifyURL:  st.VerifyURL,
 		NeedCode:   st.NeedVerifyCode,
@@ -1091,7 +1111,9 @@ func (s *WeChatSettingsService) tryClaimUserBindWindow(ctx context.Context, sett
 	}
 	s.mu.Unlock()
 	if !valid {
-		return
+		if _, ok := weChatBindWindowExpiry(settings, now); !ok {
+			return
+		}
 	}
 	extID := strings.TrimSpace(event.ExternalUserID)
 	if extID == "" {
