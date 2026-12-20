@@ -51,6 +51,8 @@ type AgentProactiveServiceOptions struct {
 	SlackDefaultChannel  string
 	SlackChannelResolver func(ctx context.Context, userID int64) (string, error)
 	WeChatSender         AgentWeChatILinkSender
+	OwnerChecker         func(ctx context.Context, userID int64) (bool, error)
+	AccountDirectory     externalAccountDirectory
 	Now                  func() time.Time
 }
 
@@ -63,6 +65,8 @@ type AgentProactiveService struct {
 	slackDefaultChannel  string
 	slackChannelResolver func(ctx context.Context, userID int64) (string, error)
 	wechatSender         AgentWeChatILinkSender
+	ownerChecker         channelOwnerChecker
+	accountDirectory     externalAccountDirectory
 	now                  func() time.Time
 	retryMu              sync.Mutex
 	retryCounts          map[int64]int
@@ -82,6 +86,8 @@ func NewAgentProactiveService(options AgentProactiveServiceOptions) *AgentProact
 		slackDefaultChannel:  strings.TrimSpace(options.SlackDefaultChannel),
 		slackChannelResolver: options.SlackChannelResolver,
 		wechatSender:         options.WeChatSender,
+		ownerChecker:         options.OwnerChecker,
+		accountDirectory:     options.AccountDirectory,
 		now:                  nowFn,
 		retryCounts:          map[int64]int{},
 	}
@@ -548,9 +554,13 @@ func (s *AgentProactiveService) executeRule(
 
 	targetChannel := strings.TrimSpace(rule.TargetChannel)
 	formatted := formatProactiveSlackBrief(rule, turnRes.Reply)
+	policy := s.channelPolicy()
+	userIsOwner := policy.isOwner(ctx, rule.UserID)
 	if strings.EqualFold(targetChannel, domain.AgentProviderWeChatILink) {
 		var weErr error
-		if s.wechatSender != nil {
+		if bindErr := policy.verifyWeChatTarget(ctx, rule.UserID, domain.AgentProviderWeChatILink, ""); bindErr != nil {
+			weErr = bindErr
+		} else if s.wechatSender != nil {
 			sendRes, _, sendErr := s.wechatSender.SendProactive(ctx, rule.UserID, "", fmt.Sprintf("proactive:%d:%d", rule.ID, run.ID), formatted)
 			if sendErr == nil {
 				return finishRun(domain.AgentProactiveRunStatusPushed, domain.AgentProviderWeChatILink, sendRes.MessageID, turnRes.Reply, "", turnRes.TurnID, true)
@@ -559,23 +569,32 @@ func (s *AgentProactiveService) executeRule(
 		} else {
 			weErr = ErrWeChatUnavailable
 		}
-		if !shouldFallbackWeChatToSlack(weErr) || s.slackSender == nil {
+		if !userIsOwner || !shouldFallbackWeChatToSlack(weErr) || s.slackSender == nil {
 			return finishRun(domain.AgentProactiveRunStatusFailed, domain.AgentProviderWeChatILink, "", turnRes.Reply, weErr.Error(), turnRes.TurnID, false)
 		}
 		targetChannel = ""
 	}
 
-	channelID := targetChannel
-	if channelID == "" {
-		channelID = s.slackDefaultChannel
-	}
-	if channelID == "" && s.slackChannelResolver != nil {
-		if resolved, resolveErr := s.slackChannelResolver(ctx, rule.UserID); resolveErr == nil {
-			channelID = strings.TrimSpace(resolved)
-		}
-	}
 	if s.slackSender == nil {
-		return finishRun(domain.AgentProactiveRunStatusFailed, channelID, "", turnRes.Reply, "slack sender not configured", turnRes.TurnID, false)
+		return finishRun(domain.AgentProactiveRunStatusFailed, targetChannel, "", turnRes.Reply, "slack sender not configured", turnRes.TurnID, false)
+	}
+	var channelID string
+	if userIsOwner {
+		channelID = targetChannel
+		if channelID == "" {
+			channelID = s.slackDefaultChannel
+		}
+		if channelID == "" && s.slackChannelResolver != nil {
+			if resolved, resolveErr := s.slackChannelResolver(ctx, rule.UserID); resolveErr == nil {
+				channelID = strings.TrimSpace(resolved)
+			}
+		}
+	} else {
+		resolved, resolveErr := policy.resolveMemberSlackChannel(ctx, rule.UserID, targetChannel)
+		if resolveErr != nil {
+			return finishRun(domain.AgentProactiveRunStatusFailed, targetChannel, "", turnRes.Reply, resolveErr.Error(), turnRes.TurnID, false)
+		}
+		channelID = resolved
 	}
 	if channelID == "" {
 		return finishRun(domain.AgentProactiveRunStatusFailed, "", "", turnRes.Reply, "未找到可用的 Slack 推送频道：请在规则中指定 target_channel、配置 SLACK_DEFAULT_CHANNEL_ID，或先在 Slack 中向机器人发送一条消息以绑定默认频道", turnRes.TurnID, false)
@@ -625,10 +644,15 @@ func (s *AgentProactiveService) sendProactiveFailureAlert(ctx context.Context, r
 	}
 	alertText := fmt.Sprintf("「%s」定时任务连续执行失败（已自动重试），暂未能生成本次推送。\n原因：%s", rule.Name, reason)
 	targetChannel := strings.TrimSpace(rule.TargetChannel)
+	policy := s.channelPolicy()
+	userIsOwner := policy.isOwner(ctx, rule.UserID)
 	if strings.EqualFold(targetChannel, domain.AgentProviderWeChatILink) {
+		if bindErr := policy.verifyWeChatTarget(ctx, rule.UserID, domain.AgentProviderWeChatILink, ""); bindErr != nil {
+			return
+		}
 		if s.wechatSender != nil {
 			_, _, weErr := s.wechatSender.SendProactive(ctx, rule.UserID, "", fmt.Sprintf("proactive-alert:%d:%d", rule.ID, runID), alertText)
-			if weErr == nil || !shouldFallbackWeChatToSlack(weErr) {
+			if weErr == nil || !userIsOwner || !shouldFallbackWeChatToSlack(weErr) {
 				return
 			}
 		}
@@ -637,14 +661,23 @@ func (s *AgentProactiveService) sendProactiveFailureAlert(ctx context.Context, r
 	if s.slackSender == nil {
 		return
 	}
-	channelID := targetChannel
-	if channelID == "" {
-		channelID = s.slackDefaultChannel
-	}
-	if channelID == "" && s.slackChannelResolver != nil {
-		if resolved, resolveErr := s.slackChannelResolver(ctx, rule.UserID); resolveErr == nil {
-			channelID = strings.TrimSpace(resolved)
+	var channelID string
+	if userIsOwner {
+		channelID = targetChannel
+		if channelID == "" {
+			channelID = s.slackDefaultChannel
 		}
+		if channelID == "" && s.slackChannelResolver != nil {
+			if resolved, resolveErr := s.slackChannelResolver(ctx, rule.UserID); resolveErr == nil {
+				channelID = strings.TrimSpace(resolved)
+			}
+		}
+	} else {
+		resolved, resolveErr := policy.resolveMemberSlackChannel(ctx, rule.UserID, targetChannel)
+		if resolveErr != nil {
+			return
+		}
+		channelID = resolved
 	}
 	if channelID == "" {
 		return

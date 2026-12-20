@@ -83,7 +83,7 @@ func NewRouter(options RouterOptions) *gin.Engine {
 	router.GET("/", rootHandler)
 	router.GET("/healthz", healthzHandler)
 	router.GET("/readyz", readyzHandler(options.Database, options.Logger, options.Now))
-	router.GET("/api/runtime/node", requireAuth(options.AuthService), runtimeNodeHandler(options.NodeInfo))
+	router.GET("/api/runtime/node", requireAuth(options.AuthService), requireOwnerMiddleware(), runtimeNodeHandler(options.NodeInfo))
 	router.GET("/metrics", requireLoopbackDirect(), gin.WrapH(promhttp.HandlerFor(metrics.Gatherer, promhttp.HandlerOpts{})))
 	registerInternalAgentToolRoutes(router, options.AgentInternalToolsService, options.AgentInternalToolToken)
 
@@ -248,5 +248,16 @@ func readyzHandler(database *gorm.DB, logger *slog.Logger, now func() time.Time)
 func runtimeNodeHandler(nodeInfo appRuntime.NodeInfo) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.JSON(http.StatusOK, nodeInfo)
+	}
+}
+
+// requireOwnerMiddleware 限制路由仅 owner 角色可访问。
+func requireOwnerMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !requireOwnerRole(c) {
+			c.Abort()
+			return
+		}
+		c.Next()
 	}
 }

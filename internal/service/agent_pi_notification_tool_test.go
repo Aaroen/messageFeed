@@ -18,6 +18,7 @@ func TestExecuteNotificationSend(t *testing.T) {
 		slackSender := &fakeSlackSender{}
 		svc := NewAgentConversationService(
 			nil,
+			WithAgentConversationOwnerChecker(ownerCheckerFor(7)),
 			WithAgentConversationSlackSender(slackSender),
 			WithAgentConversationSlackChannelResolver(func(ctx context.Context, userID int64) (string, error) {
 				if userID == 7 {
@@ -60,6 +61,7 @@ func TestExecuteNotificationSend(t *testing.T) {
 		slackSender := &fakeSlackSender{}
 		svc := NewAgentConversationService(
 			nil,
+			WithAgentConversationOwnerChecker(ownerCheckerFor(1)),
 			WithAgentConversationSlackSender(slackSender),
 			WithAgentConversationSlackDefaultChannel("C_DEFAULT"),
 		)
@@ -87,7 +89,7 @@ func TestExecuteNotificationSend(t *testing.T) {
 
 	t.Run("slack returns actionable error when no channel can be resolved", func(t *testing.T) {
 		slackSender := &fakeSlackSender{}
-		svc := NewAgentConversationService(nil, WithAgentConversationSlackSender(slackSender))
+		svc := NewAgentConversationService(nil, WithAgentConversationOwnerChecker(ownerCheckerFor(1)), WithAgentConversationSlackSender(slackSender))
 
 		res, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
 			UserID:    1,
@@ -192,7 +194,7 @@ func TestExecuteNotificationSend(t *testing.T) {
 			sentMsgs = append(sentMsgs, msg)
 			return notifier.ChannelSendResult{MessageID: "wx-msg-1"}, nil
 		})
-		svc := NewAgentConversationService(nil, WithAgentConversationSender(fakeWeChat))
+		svc := NewAgentConversationService(nil, WithAgentConversationOwnerChecker(ownerCheckerFor(1)), WithAgentConversationSender(fakeWeChat))
 		res, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
 			UserID: 1,
 			Tool:   PiToolNotificationSend,

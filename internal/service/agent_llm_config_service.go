@@ -430,17 +430,18 @@ func (s *AgentLLMConfigService) clientForConfig(config domain.AgentLLMProviderCo
 }
 
 type AgentLLMRuntime struct {
-	store              AgentLLMProviderConfigStore
-	defaultClient      AgentConversationLLM
-	defaultConfig      config.LLMConfig
-	defaultModelConfig domain.AgentJSON
-	runManager         *agent.RunManager
-	modelCatalog       *AgentLLMConfigService
-	codec              agentLLMConfigCodec
-	now                func() time.Time
-	allowPrivateURL    bool
-	mu                 sync.Mutex
-	cache              map[string]AgentConversationLLM
+	store               AgentLLMProviderConfigStore
+	defaultClient       AgentConversationLLM
+	defaultConfig       config.LLMConfig
+	defaultModelConfig  domain.AgentJSON
+	runManager          *agent.RunManager
+	modelCatalog        *AgentLLMConfigService
+	codec               agentLLMConfigCodec
+	now                 func() time.Time
+	allowPrivateURL     bool
+	sharedAllowedModels []string
+	mu                  sync.Mutex
+	cache               map[string]AgentConversationLLM
 }
 
 type AgentLLMRuntimeOption func(*AgentLLMRuntime)
@@ -466,6 +467,12 @@ func WithAgentLLMRuntimeSecret(secret string) AgentLLMRuntimeOption {
 func WithAgentLLMRuntimeAllowPrivateBaseURL(allow bool) AgentLLMRuntimeOption {
 	return func(runtime *AgentLLMRuntime) {
 		runtime.allowPrivateURL = allow
+	}
+}
+
+func WithAgentLLMRuntimeSharedAllowedModels(models []string) AgentLLMRuntimeOption {
+	return func(runtime *AgentLLMRuntime) {
+		runtime.sharedAllowedModels = append([]string(nil), models...)
 	}
 }
 

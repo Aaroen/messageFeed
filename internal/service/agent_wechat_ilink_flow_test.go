@@ -221,6 +221,7 @@ func TestWeChatILinkPushAndSlackFallbackAcrossAllDeliveryPaths(t *testing.T) {
 		slack := &fakeSlackSender{}
 		svc := NewAgentConversationService(
 			repo,
+			WithAgentConversationOwnerChecker(ownerCheckerFor(1)),
 			WithAgentConversationWeChatILinkSender(wechat),
 			WithAgentConversationSlackSender(slack),
 			WithAgentConversationSlackDefaultChannel("C_FALLBACK"),
@@ -307,6 +308,7 @@ func TestWeChatILinkPushAndSlackFallbackAcrossAllDeliveryPaths(t *testing.T) {
 		wechat := &fakeWeChatILinkSender{}
 		slack := &fakeSlackSender{}
 		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			OwnerChecker:        ownerCheckerFor(1),
 			Store:               store,
 			Conversation:        runner,
 			WeChatSender:        wechat,
@@ -363,6 +365,7 @@ func TestWeChatILinkPushAndSlackFallbackAcrossAllDeliveryPaths(t *testing.T) {
 		worker := NewNotificationWorkerService(
 			store,
 			nil,
+			WithNotificationWorkerOwnerChecker(ownerCheckerFor(1)),
 			WithNotificationWorkerWeChatILinkSender(wechat),
 			WithNotificationWorkerSlackSender(slack),
 			WithNotificationWorkerSlackDefaultChannel("C_WORKER_FB"),

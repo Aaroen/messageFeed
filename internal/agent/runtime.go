@@ -780,7 +780,7 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 				"mode":                        map[string]any{"type": "string", "enum": []string{"live", "shadow"}},
 				"triage_threshold":            map[string]any{"type": "integer", "minimum": 0, "maximum": 100},
 				"critical_threshold":          map[string]any{"type": "integer", "minimum": 0, "maximum": 100},
-				"daily_research_limit":        map[string]any{"type": "integer", "minimum": 0, "maximum": 200},
+				"daily_research_limit":        map[string]any{"type": "integer", "minimum": 0, "maximum": 200, "description": "每日深度研究上限；非 owner 且使用 owner 共享 Key 时运行时强制不超过 5，仅自有 Key 与 owner 可调至 200。"},
 				"daily_push_limit":            map[string]any{"type": "integer", "minimum": 0, "maximum": 100},
 				"allow_critical_break_quiet":  map[string]any{"type": "boolean"},
 				"allow_unverified_rumor_push": map[string]any{"type": "boolean"},

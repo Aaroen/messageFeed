@@ -94,7 +94,7 @@ func TestRuntimeNodeRouteRequiresAuthWhenAuthServiceConfigured(t *testing.T) {
 
 	authenticatedRouter := newTestRouter(t, RouterOptions{
 		NodeInfo:    nodeInfo,
-		AuthService: fakeAuthEndpointService{auth: service.CurrentAuth{Authenticated: true, User: domain.User{ID: 1}}},
+		AuthService: fakeAuthEndpointService{auth: service.CurrentAuth{Authenticated: true, User: domain.User{ID: 1, Role: domain.UserRoleOwner, Status: domain.UserStatusActive}}},
 	})
 	authenticatedRequest := httptest.NewRequest(http.MethodGet, "/api/runtime/node", nil)
 	authenticatedRequest.AddCookie(&http.Cookie{Name: "messagefeed_session", Value: "session-token"})
@@ -102,6 +102,18 @@ func TestRuntimeNodeRouteRequiresAuthWhenAuthServiceConfigured(t *testing.T) {
 	authenticatedRouter.ServeHTTP(authenticatedRecorder, authenticatedRequest)
 	if authenticatedRecorder.Code != http.StatusOK {
 		t.Fatalf("authenticated status code = %d, want %d", authenticatedRecorder.Code, http.StatusOK)
+	}
+
+	memberRouter := newTestRouter(t, RouterOptions{
+		NodeInfo:    nodeInfo,
+		AuthService: fakeAuthEndpointService{auth: service.CurrentAuth{Authenticated: true, User: domain.User{ID: 2, Role: domain.UserRoleUser, Status: domain.UserStatusActive}}},
+	})
+	memberRequest := httptest.NewRequest(http.MethodGet, "/api/runtime/node", nil)
+	memberRequest.AddCookie(&http.Cookie{Name: "messagefeed_session", Value: "session-token"})
+	memberRecorder := httptest.NewRecorder()
+	memberRouter.ServeHTTP(memberRecorder, memberRequest)
+	if memberRecorder.Code != http.StatusForbidden {
+		t.Fatalf("member status code = %d, want %d", memberRecorder.Code, http.StatusForbidden)
 	}
 }
 

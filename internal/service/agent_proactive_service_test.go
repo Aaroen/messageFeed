@@ -190,6 +190,7 @@ func TestAgentProactiveServiceQuietHoursNoPushAndSlackDelivery(t *testing.T) {
 		runner := &fakeProactiveTurnRunner{}
 		slack := &fakeSlackSender{}
 		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			OwnerChecker:        ownerCheckerFor(1),
 			Store:               store,
 			Conversation:        runner,
 			SlackSender:         slack,
@@ -231,6 +232,7 @@ func TestAgentProactiveServiceQuietHoursNoPushAndSlackDelivery(t *testing.T) {
 		}
 		slack := &fakeSlackSender{}
 		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			OwnerChecker:        ownerCheckerFor(1),
 			Store:               store,
 			Conversation:        runner,
 			SlackSender:         slack,
@@ -270,6 +272,7 @@ func TestAgentProactiveServiceQuietHoursNoPushAndSlackDelivery(t *testing.T) {
 			},
 		}
 		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			OwnerChecker:        ownerCheckerFor(1),
 			Store:               store,
 			Conversation:        runner,
 			ItemLister:          lister,
@@ -292,8 +295,9 @@ func TestAgentProactiveServiceQuietHoursNoPushAndSlackDelivery(t *testing.T) {
 		now := time.Date(2026, 12, 11, 10, 0, 0, 0, shanghai).UTC()
 		store := newFakeProactiveStore(domain.AgentNotificationPreference{UserID: 1})
 		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
-			Store: store,
-			Now:   func() time.Time { return now },
+			OwnerChecker: ownerCheckerFor(1),
+			Store:        store,
+			Now:          func() time.Time { return now },
 		})
 
 		text, _, err := svc.HandleToolCall(context.Background(), 1, `{"action":"create","name":"每日精选","rule_type":"daily_digest","schedule_cron":"0 8 * * *"}`)
@@ -342,6 +346,7 @@ func TestAgentProactiveSlackChannelFallbackAndManualRunPreservesNextRunAt(t *tes
 		}
 		slack := &fakeSlackSender{}
 		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			OwnerChecker: ownerCheckerFor(1),
 			Store:        store,
 			Conversation: runner,
 			SlackSender:  slack,
@@ -388,6 +393,7 @@ func TestAgentProactiveSlackChannelFallbackAndManualRunPreservesNextRunAt(t *tes
 		}
 		slack := &fakeSlackSender{}
 		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			OwnerChecker: ownerCheckerFor(1),
 			Store:        store,
 			Conversation: runner,
 			SlackSender:  slack,
@@ -451,6 +457,7 @@ func TestHandleToolCallRunNowInsideActiveTurnQueuesAsync(t *testing.T) {
 	}
 	slack := &fakeSlackSender{}
 	svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+		OwnerChecker: ownerCheckerFor(1),
 		Store:        store,
 		Conversation: runner,
 		SlackSender:  slack,
@@ -519,6 +526,7 @@ func TestAgentProactiveSkipsFallbackPushWhenNotificationToolAlreadySent(test *te
 		}}
 		slack := &fakeSlackSender{}
 		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			OwnerChecker:        ownerCheckerFor(1),
 			Store:               store,
 			Conversation:        runner,
 			SlackSender:         slack,
@@ -569,6 +577,7 @@ func TestAgentProactiveSkipsFallbackPushWhenNotificationToolAlreadySent(test *te
 		runner := &fakeProactiveTurnRunner{result: ProactivePrimaryTurnResult{TurnID: 92, Reply: "今日三条重要进展。"}}
 		slack := &fakeSlackSender{}
 		svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+			OwnerChecker:        ownerCheckerFor(1),
 			Store:               store,
 			Conversation:        runner,
 			SlackSender:         slack,
@@ -593,7 +602,7 @@ func TestAgentProactiveSkipsFallbackPushWhenNotificationToolAlreadySent(test *te
 func TestProactiveNotificationTrackingAndChannelInheritance(test *testing.T) {
 	now := time.Date(2026, 12, 12, 11, 0, 0, 0, time.UTC)
 	slack := &fakeSlackSender{}
-	svc := &AgentConversationService{slackSender: slack, slackDefaultChannel: "C_DEFAULT", now: func() time.Time { return now }}
+	svc := &AgentConversationService{ownerChecker: ownerCheckerFor(1), slackSender: slack, slackDefaultChannel: "C_DEFAULT", now: func() time.Time { return now }}
 
 	svc.setProactiveTurnDefaults(7, "C_RULE")
 	result, err := svc.executeNotificationSend(context.Background(), ExecuteInternalToolInput{
@@ -651,6 +660,7 @@ func TestAgentProactiveFailureRetryAndAlert(t *testing.T) {
 	runner := &fakeProactiveTurnRunner{err: errors.New("pi timeout")}
 	wechat := &fakeWeChatILinkSender{}
 	svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+		OwnerChecker: ownerCheckerFor(1),
 		Store:        store,
 		Conversation: runner,
 		WeChatSender: wechat,

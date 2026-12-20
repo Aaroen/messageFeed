@@ -74,7 +74,18 @@ func (s *AgentSessionService) ExecuteCallbackReplay(ctx context.Context, auth Cu
 	executionGate := "blocked_until_approved"
 	auditEvent := "agent.callback_replay_execute_blocked"
 	summary := fmt.Sprintf("callback replay execution for %s is blocked until approval", callbackKey)
-	if input.Approved {
+	planApproved := false
+	if input.PlanID > 0 {
+		plan, planErr := s.repository.GetAgentPlan(ctx, auth.User.ID, input.PlanID)
+		if planErr != nil {
+			return AgentCallbackReplayAPIResult{}, planErr
+		}
+		if plan.UserID != auth.User.ID {
+			return AgentCallbackReplayAPIResult{}, domain.NewAppError(domain.ErrorKindForbidden, "agent_callback_replay_plan_forbidden", "callback replay plan does not belong to current user", "service.agent_session.callback_replay.execute", false, nil)
+		}
+		planApproved = callbackReplayPlanApproved(plan)
+	}
+	if input.Approved && planApproved {
 		status = "ready"
 		approvalStatus = "approved"
 		executionGate = "approved_and_idempotency_verified"
@@ -111,6 +122,22 @@ func (s *AgentSessionService) ExecuteCallbackReplay(ctx context.Context, auth Cu
 	})
 	return AgentCallbackReplayAPIResult{ReplayExecution: execution, AuditEvent: auditEvent}, nil
 }
+func callbackReplayPlanApproved(plan domain.AgentPlan) bool {
+	if plan.ApprovedAt != nil {
+		return true
+	}
+	switch plan.Status {
+	case domain.AgentPlanStatusApproved, domain.AgentPlanStatusExecuting, domain.AgentPlanStatusCompleted:
+		return true
+	}
+	for _, approval := range plan.Approvals {
+		if approval.Status == domain.AgentApprovalStatusApproved {
+			return true
+		}
+	}
+	return false
+}
+
 func callbackReplayIdempotencyKey(userID int64, planID int64, callbackKey string, replayEntry string) string {
 	return fmt.Sprintf("agent_callback_replay:%d:%d:%s:%s", userID, planID, strings.TrimSpace(callbackKey), strings.TrimSpace(replayEntry))
 }

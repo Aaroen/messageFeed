@@ -1,0 +1,136 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"messagefeed/internal/domain"
+)
+
+// externalAccountDirectory 提供用户外部账号绑定查询能力。
+type externalAccountDirectory interface {
+	ListExternalAccounts(ctx context.Context, userID int64) ([]domain.ExternalAccount, error)
+}
+
+// channelOwnerChecker 判定用户是否为部署 owner。
+type channelOwnerChecker func(ctx context.Context, userID int64) (bool, error)
+
+var errChannelBindingRequired = errors.New("current user has no active binding for this channel")
+
+// isChannelOwner 在判定函数缺失或出错时返回 false，保证普通用户权限默认关闭。
+func isChannelOwner(ctx context.Context, checker channelOwnerChecker, userID int64) bool {
+	if checker == nil || userID < 1 {
+		return false
+	}
+	ok, err := checker(ctx, userID)
+	if err != nil {
+		return false
+	}
+	return ok
+}
+
+// userHasActiveChannelBinding 校验用户是否存在指定渠道的活跃外部账号绑定。
+// target 为空时只要求存在活跃绑定；target 非空时要求 ExternalUserID 精确匹配。
+func userHasActiveChannelBinding(
+	ctx context.Context,
+	directory externalAccountDirectory,
+	userID int64,
+	providers []string,
+	target string,
+) (bool, error) {
+	if directory == nil || userID < 1 {
+		return false, nil
+	}
+	accounts, err := directory.ListExternalAccounts(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	trimmedTarget := strings.TrimSpace(target)
+	for _, account := range accounts {
+		if account.BindingStatus != domain.ExternalAccountBindingStatusActive {
+			continue
+		}
+		providerMatched := false
+		for _, provider := range providers {
+			if strings.EqualFold(strings.TrimSpace(account.Provider), provider) {
+				providerMatched = true
+				break
+			}
+		}
+		if !providerMatched {
+			continue
+		}
+		externalID := strings.TrimSpace(account.ExternalUserID)
+		if trimmedTarget == "" {
+			if externalID != "" {
+				return true, nil
+			}
+			continue
+		}
+		if strings.EqualFold(externalID, trimmedTarget) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// userChannelPolicy 收口外发通知渠道的租户归属判定。
+type userChannelPolicy struct {
+	ownerChecker         channelOwnerChecker
+	accounts             externalAccountDirectory
+	slackChannelResolver func(ctx context.Context, userID int64) (string, error)
+	slackDefaultChannel  string
+}
+
+func (p userChannelPolicy) isOwner(ctx context.Context, userID int64) bool {
+	return isChannelOwner(ctx, p.ownerChecker, userID)
+}
+
+// resolveMemberSlackChannel 解析普通用户自己的 Slack 频道。
+// 普通用户必须存在活跃 Slack 绑定；显式目标必须与绑定解析结果一致，禁止回退全局默认频道。
+func (p userChannelPolicy) resolveMemberSlackChannel(ctx context.Context, userID int64, explicit string) (string, error) {
+	bound, err := userHasActiveChannelBinding(ctx, p.accounts, userID, []string{domain.AgentProviderSlack}, "")
+	if err != nil {
+		return "", err
+	}
+	if !bound {
+		return "", errChannelBindingRequired
+	}
+	if p.slackChannelResolver == nil {
+		return "", errChannelBindingRequired
+	}
+	resolved, err := p.slackChannelResolver(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	resolved = strings.TrimSpace(resolved)
+	if resolved == "" {
+		return "", errChannelBindingRequired
+	}
+	explicit = strings.TrimSpace(explicit)
+	if explicit != "" && !strings.EqualFold(explicit, resolved) {
+		return "", fmt.Errorf("%w: Slack 目标不属于当前用户绑定", domain.ErrInvalidInput)
+	}
+	return resolved, nil
+}
+
+// verifyWeChatTarget 校验微信渠道目标归属当前用户；owner 保留既有发送行为。
+func (p userChannelPolicy) verifyWeChatTarget(ctx context.Context, userID int64, provider string, target string) error {
+	if p.isOwner(ctx, userID) {
+		return nil
+	}
+	providers := []string{provider}
+	if strings.EqualFold(provider, string(domain.NotificationChannelWeChatWork)) || strings.EqualFold(provider, domain.AgentProviderWeChatWorkApp) {
+		providers = []string{domain.AgentProviderWeChatWorkApp, string(domain.NotificationChannelWeChatWork)}
+	}
+	ok, err := userHasActiveChannelBinding(ctx, p.accounts, userID, providers, target)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: 微信目标不属于当前用户绑定", domain.ErrInvalidInput)
+	}
+	return nil
+}

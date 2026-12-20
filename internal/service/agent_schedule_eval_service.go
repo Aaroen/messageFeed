@@ -56,12 +56,15 @@ type AgentScheduledTaskWorkerRepository interface {
 }
 
 type AgentScheduledTaskWorkerService struct {
-	repository          AgentScheduledTaskWorkerRepository
-	sender              NotificationSender
-	schedule            *AgentScheduleEvalService
-	now                 func() time.Time
-	slackSender         AgentSlackSender
-	slackDefaultChannel string
+	repository           AgentScheduledTaskWorkerRepository
+	sender               NotificationSender
+	schedule             *AgentScheduleEvalService
+	now                  func() time.Time
+	slackSender          AgentSlackSender
+	slackDefaultChannel  string
+	ownerChecker         channelOwnerChecker
+	accountDirectory     externalAccountDirectory
+	slackChannelResolver func(ctx context.Context, userID int64) (string, error)
 }
 
 type AgentScheduleEvalServiceOption func(*AgentScheduleEvalService)
@@ -103,6 +106,18 @@ func (s *AgentScheduledTaskWorkerService) SetSlackReportSender(sender AgentSlack
 	if s != nil {
 		s.slackSender = sender
 		s.slackDefaultChannel = strings.TrimSpace(defaultChannel)
+	}
+}
+
+func (s *AgentScheduledTaskWorkerService) SetChannelAccessControl(
+	ownerChecker func(ctx context.Context, userID int64) (bool, error),
+	directory externalAccountDirectory,
+	resolver func(ctx context.Context, userID int64) (string, error),
+) {
+	if s != nil {
+		s.ownerChecker = ownerChecker
+		s.accountDirectory = directory
+		s.slackChannelResolver = resolver
 	}
 }
 
@@ -305,10 +320,18 @@ func (s *AgentScheduledTaskWorkerService) reportScheduledTask(ctx context.Contex
 		metadata["quiet_hours_resume_at"] = resumeAt.UTC().Format(time.RFC3339)
 	} else if task.TargetChannel == domain.AgentProviderSlack && s.slackSender != nil {
 		channelID := strings.TrimSpace(task.TargetRef)
-		if channelID == "" {
+		policy := s.channelPolicy()
+		var resolveErr error
+		if !policy.isOwner(ctx, task.UserID) {
+			channelID, resolveErr = policy.resolveMemberSlackChannel(ctx, task.UserID, channelID)
+		} else if channelID == "" {
 			channelID = s.slackDefaultChannel
 		}
-		if channelID != "" {
+		if resolveErr != nil {
+			status = "failed"
+			message = resolveErr.Error()
+			metadata["send_error"] = truncateError(resolveErr.Error(), 500)
+		} else if channelID != "" {
 			sendResult, err := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
 				Channel: channelID,
 				Text:    reportText,
@@ -325,19 +348,26 @@ func (s *AgentScheduledTaskWorkerService) reportScheduledTask(ctx context.Contex
 			}
 		}
 	} else if task.TargetChannel == domain.AgentProviderWeChatWorkApp && strings.TrimSpace(task.TargetRef) != "" && s.sender != nil {
-		sendResult, err := s.sender.SendText(ctx, notifier.ChannelTextMessage{
-			ToUser:  strings.TrimSpace(task.TargetRef),
-			Content: reportText,
-		})
-		metadata["wechat_msgid"] = sendResult.MessageID
-		metadata["invalid_user"] = sendResult.InvalidUser
-		if err != nil {
+		policy := s.channelPolicy()
+		if err := policy.verifyWeChatTarget(ctx, task.UserID, domain.AgentProviderWeChatWorkApp, strings.TrimSpace(task.TargetRef)); err != nil {
 			status = "failed"
 			message = err.Error()
 			metadata["send_error"] = truncateError(err.Error(), 500)
 		} else {
-			status = "succeeded"
-			message = "agent scheduled task report sent"
+			sendResult, err := s.sender.SendText(ctx, notifier.ChannelTextMessage{
+				ToUser:  strings.TrimSpace(task.TargetRef),
+				Content: reportText,
+			})
+			metadata["wechat_msgid"] = sendResult.MessageID
+			metadata["invalid_user"] = sendResult.InvalidUser
+			if err != nil {
+				status = "failed"
+				message = err.Error()
+				metadata["send_error"] = truncateError(err.Error(), 500)
+			} else {
+				status = "succeeded"
+				message = "agent scheduled task report sent"
+			}
 		}
 	}
 	_, _ = s.repository.CreateAuditLog(ctx, domain.AgentAuditLog{

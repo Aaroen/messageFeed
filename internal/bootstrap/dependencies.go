@@ -70,6 +70,14 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	slackSettings := service.NewSlackSettingsService(repository.NewSlackSettingsRepository(database), cfg)
 	authRepository := repository.NewAuthRepository(database)
 	authService := service.NewAuthService(authRepository, cfg)
+	agentRepository := repository.NewAgentRepository(database)
+	ownerChecker := func(ctx context.Context, userID int64) (bool, error) {
+		user, err := authRepository.GetUserByID(ctx, userID)
+		if err != nil {
+			return false, err
+		}
+		return user.Role == domain.UserRoleOwner, nil
+	}
 	taskLockRepository := repository.NewTaskLockRepository(database)
 	wechatSettings := service.NewWeChatSettingsService(
 		repository.NewWeChatSettingsRepository(database),
@@ -123,11 +131,15 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	if plan.NotificationWorker {
 		result.workers.notification = service.NewNotificationWorkerService(repository.NewNotificationRepository(database), nil,
 			service.WithNotificationWorkerSlackSender(slackSettings), service.WithNotificationWorkerSlackDefaultChannel(cfg.Slack.DefaultChannelID),
-			service.WithNotificationWorkerWeChatILinkSender(wechatSettings))
+			service.WithNotificationWorkerWeChatILinkSender(wechatSettings),
+			service.WithNotificationWorkerOwnerChecker(ownerChecker),
+			service.WithNotificationWorkerAccountDirectory(agentRepository),
+			service.WithNotificationWorkerSlackChannelResolver(agentRepository.ResolveUserSlackChannel))
 	}
 	if plan.AgentSchedulerWorker {
-		result.workers.agentScheduler = service.NewAgentScheduledTaskWorkerService(repository.NewAgentRepository(database))
+		result.workers.agentScheduler = service.NewAgentScheduledTaskWorkerService(agentRepository)
 		result.workers.agentScheduler.SetSlackReportSender(slackSettings, cfg.Slack.DefaultChannelID)
+		result.workers.agentScheduler.SetChannelAccessControl(ownerChecker, agentRepository, agentRepository.ResolveUserSlackChannel)
 	}
 	if plan.EmbeddingWorker && embeddingClient != nil {
 		result.workers.embedding = service.NewAgentEmbeddingWorkerService(repository.NewAgentRepository(database), embeddingClient, cfg.Embedding.Model, time.Now)
@@ -135,7 +147,8 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	if plan.ItemEventWorker {
 		alertRuleService := service.NewAlertRuleService(repository.NewAlertRuleRepository(database), repository.NewAlertCandidateRepository(database))
 		eventWatchIngest := service.NewAgentEventWatchService(service.AgentEventWatchServiceOptions{
-			Store: repository.NewAgentEventWatchRepository(database),
+			Store:        repository.NewAgentEventWatchRepository(database),
+			OwnerChecker: ownerChecker,
 		})
 		result.workers.itemEvent = service.NewItemEventWorkerService(
 			repository.NewItemEventRepository(database),
@@ -157,7 +170,6 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	itemRepository := repository.NewItemRepository(database)
 	sourceFetchJobRepository := repository.NewSourceFetchJobRepository(database)
 	notificationRepository := repository.NewNotificationRepository(database)
-	agentRepository := repository.NewAgentRepository(database)
 
 	sourceService := service.NewSourceService(sourceRepository,
 		service.WithSourceCatalogRepository(sourceCatalogRepository),
@@ -168,13 +180,6 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithSourceCatalogCheckHTTPClient(fetcher.NewPublicHTTPClient(5*time.Second)),
 	)
 
-	ownerChecker := func(ctx context.Context, userID int64) (bool, error) {
-		user, err := authRepository.GetUserByID(ctx, userID)
-		if err != nil {
-			return false, err
-		}
-		return user.Role == domain.UserRoleOwner, nil
-	}
 	timelineService := service.NewTimelineService(itemRepository)
 	recommendationService := service.NewRecommendationService(sourceCatalogRepository, feedFetcher)
 	recommendationService.SetLocalHistoryRepositories(sourceRepository, itemRepository)
@@ -256,6 +261,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		Conversation: agentConversationService,
 		WeChatSender: wechatSettings,
 		TaskLocker:   taskLockRepository,
+		OwnerChecker: ownerChecker,
 	})
 	agentConversationService.SetEventWatchService(agentEventWatchService)
 	agentProactiveService := service.NewAgentProactiveService(service.AgentProactiveServiceOptions{
@@ -267,6 +273,8 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		SlackDefaultChannel:  cfg.Slack.DefaultChannelID,
 		SlackChannelResolver: agentRepository.ResolveUserSlackChannel,
 		WeChatSender:         wechatSettings,
+		OwnerChecker:         ownerChecker,
+		AccountDirectory:     agentRepository,
 	})
 	agentConversationService.SetProactiveService(agentProactiveService)
 	if plan.AgentWorker {
@@ -300,7 +308,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 			service.WithAgentApprovalMCPApplier(agentPiClient),
 			service.WithAgentApprovalOwnerChecker(ownerChecker),
 		),
-		agentSession:   service.NewAgentSessionService(agentRepository, service.WithAgentSessionEmbeddingClient(embeddingClient, cfg.Embedding.Model)),
+		agentSession:    service.NewAgentSessionService(agentRepository, service.WithAgentSessionEmbeddingClient(embeddingClient, cfg.Embedding.Model)),
 		agentSchedule:   service.NewAgentScheduleEvalService(agentRepository),
 		agentProactive:  agentProactiveService,
 		agentEventWatch: agentEventWatchService,

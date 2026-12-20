@@ -24,7 +24,12 @@ func TestNotificationWorkerSendsDueWeChatWorkJob(t *testing.T) {
 		},
 	}
 	sender := &fakeNotificationSender{result: notifier.ChannelSendResult{MessageID: "wx-1", ResponseBody: `{"errcode":0}`}}
-	worker := NewNotificationWorkerService(store, sender, WithNotificationWorkerNow(func() time.Time { return now }))
+	worker := NewNotificationWorkerService(store, sender,
+		WithNotificationWorkerNow(func() time.Time { return now }),
+		WithNotificationWorkerAccountDirectory(fakeChannelAccountDirectory{accounts: map[int64][]domain.ExternalAccount{
+			2: {activeChannelAccount(2, domain.AgentProviderWeChatWorkApp, "zhangsan")},
+		}}),
+	)
 
 	result, err := worker.RunOnce(context.Background(), RunNotificationWorkerOnceInput{WorkerID: "worker-a", Limit: 10})
 	if err != nil {

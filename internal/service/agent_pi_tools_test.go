@@ -79,6 +79,7 @@ func TestExecuteInternalToolRecordsDirectPiToolRun(t *testing.T) {
 	repository := newFakeAgentConversationRepository()
 	svc := NewAgentConversationService(
 		repository,
+		WithAgentConversationOwnerChecker(ownerCheckerFor(1)),
 		WithAgentConversationSlackSender(&fakeSlackSender{}),
 		WithAgentConversationSlackDefaultChannel("C_DEFAULT"),
 	)

@@ -241,6 +241,7 @@ type AgentPiTurnRequest struct {
 	LLM             AgentPiLLMConfig         `json:"llm"`
 	History         []AgentPiHistoryItem     `json:"history,omitempty"`
 	Callback        AgentPiCallback          `json:"callback"`
+	Capabilities    *AgentPiTurnCapabilities `json:"capabilities,omitempty"`
 }
 
 type AgentPiStreamEvent struct {
@@ -744,7 +745,8 @@ func (s *AgentConversationService) processPiEngineTurn(
 	}
 
 	webSearchMode := normalizeWebSearchMode(metadataString(inbound.Payload, "web_search_mode"))
-	enabledTools := piInteractiveToolsForWebSearchMode(webSearchMode, s.proactiveService != nil, s.isOwner(ctx, account.UserID))
+	userIsOwner := s.isOwner(ctx, account.UserID)
+	enabledTools := piInteractiveToolsForWebSearchMode(webSearchMode, s.proactiveService != nil, userIsOwner)
 	modelKey := directLLM.ModelKey
 
 	var (
@@ -874,6 +876,7 @@ func (s *AgentConversationService) processPiEngineTurn(
 		UserContext:     userContextText,
 		WebSearchMode:   webSearchMode,
 		EnabledTools:    enabledTools,
+		Capabilities:    buildAgentPiCapabilities(userIsOwner),
 		RequestID:       input.RequestID,
 		TraceID:         input.TraceID,
 		LLM: AgentPiLLMConfig{

@@ -125,6 +125,7 @@ func TestNotificationWorkerProcessesSlackProactiveJob(t *testing.T) {
 	worker := NewNotificationWorkerService(
 		store,
 		nil,
+		WithNotificationWorkerOwnerChecker(ownerCheckerFor(1)),
 		WithNotificationWorkerSlackSender(slackSender),
 		WithNotificationWorkerSlackDefaultChannel("C_DEFAULT"),
 		WithNotificationWorkerNow(func() time.Time { return now }),

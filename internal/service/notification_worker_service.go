@@ -30,12 +30,15 @@ type NotificationSender interface {
 }
 
 type NotificationWorkerService struct {
-	store               NotificationWorkerStore
-	sender              NotificationSender
-	slackSender         AgentSlackSender
-	slackDefaultChannel string
-	wechatILinkSender   AgentWeChatILinkSender
-	now                 func() time.Time
+	store                NotificationWorkerStore
+	sender               NotificationSender
+	slackSender          AgentSlackSender
+	slackDefaultChannel  string
+	wechatILinkSender    AgentWeChatILinkSender
+	ownerChecker         channelOwnerChecker
+	accountDirectory     externalAccountDirectory
+	slackChannelResolver func(ctx context.Context, userID int64) (string, error)
+	now                  func() time.Time
 }
 
 type NotificationWorkerServiceOption func(*NotificationWorkerService)
@@ -63,6 +66,24 @@ func WithNotificationWorkerSlackDefaultChannel(channelID string) NotificationWor
 func WithNotificationWorkerWeChatILinkSender(sender AgentWeChatILinkSender) NotificationWorkerServiceOption {
 	return func(service *NotificationWorkerService) {
 		service.wechatILinkSender = sender
+	}
+}
+
+func WithNotificationWorkerOwnerChecker(checker func(ctx context.Context, userID int64) (bool, error)) NotificationWorkerServiceOption {
+	return func(service *NotificationWorkerService) {
+		service.ownerChecker = checker
+	}
+}
+
+func WithNotificationWorkerAccountDirectory(directory externalAccountDirectory) NotificationWorkerServiceOption {
+	return func(service *NotificationWorkerService) {
+		service.accountDirectory = directory
+	}
+}
+
+func WithNotificationWorkerSlackChannelResolver(resolver func(ctx context.Context, userID int64) (string, error)) NotificationWorkerServiceOption {
+	return func(service *NotificationWorkerService) {
+		service.slackChannelResolver = resolver
 	}
 }
 
@@ -156,22 +177,43 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 	if slackChannel == "" {
 		slackChannel = toUser
 	}
-	if slackChannel == "" {
+	policy := s.channelPolicy()
+	userIsOwner := policy.isOwner(ctx, job.UserID)
+	if userIsOwner && slackChannel == "" {
 		slackChannel = s.slackDefaultChannel
 	}
 	unsupported := content == ""
+	failureReason := "unsupported or incomplete notification job"
 	switch job.Channel {
 	case domain.NotificationChannelWeChatWork:
 		if toUser == "" || s.sender == nil {
 			unsupported = true
+		} else if err := policy.verifyWeChatTarget(ctx, job.UserID, string(domain.NotificationChannelWeChatWork), toUser); err != nil {
+			unsupported = true
+			failureReason = err.Error()
 		}
 	case domain.NotificationChannelSlack:
-		if slackChannel == "" || s.slackSender == nil {
+		if s.slackSender == nil {
 			unsupported = true
+		} else if userIsOwner {
+			if slackChannel == "" {
+				unsupported = true
+			}
+		} else {
+			resolved, resolveErr := policy.resolveMemberSlackChannel(ctx, job.UserID, slackChannel)
+			if resolveErr != nil {
+				unsupported = true
+				failureReason = resolveErr.Error()
+			} else {
+				slackChannel = resolved
+			}
 		}
 	case domain.NotificationChannelWeChatILink:
-		if s.wechatILinkSender == nil && (slackChannel == "" || s.slackSender == nil) {
+		if s.wechatILinkSender == nil {
 			unsupported = true
+		} else if err := policy.verifyWeChatTarget(ctx, job.UserID, domain.AgentProviderWeChatILink, toUser); err != nil {
+			unsupported = true
+			failureReason = err.Error()
 		}
 	default:
 		unsupported = true
@@ -179,7 +221,7 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 	if unsupported {
 		workerID := job.LockedBy
 		job.Status = domain.NotificationJobStatusFailed
-		job.LastError = "unsupported or incomplete notification job"
+		job.LastError = failureReason
 		finishedAt := now.UTC()
 		job.FinishedAt = &finishedAt
 		job.LockedBy = ""
@@ -207,7 +249,7 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 		} else {
 			err = ErrWeChatUnavailable
 		}
-		if err != nil && shouldFallbackWeChatToSlack(err) && s.slackSender != nil && slackChannel != "" {
+		if err != nil && userIsOwner && shouldFallbackWeChatToSlack(err) && s.slackSender != nil && slackChannel != "" {
 			res, fbErr := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
 				Channel: slackChannel,
 				Text:    content,

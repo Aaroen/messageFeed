@@ -70,6 +70,7 @@ type AgentEventWatchServiceOptions struct {
 	Conversation AgentEventWatchConversationBridge
 	WeChatSender AgentWeChatILinkSender
 	TaskLocker   AgentEventWatchTaskLocker
+	OwnerChecker func(ctx context.Context, userID int64) (bool, error)
 	Now          func() time.Time
 }
 
@@ -83,6 +84,7 @@ type AgentEventWatchService struct {
 	conversation AgentEventWatchConversationBridge
 	wechatSender AgentWeChatILinkSender
 	taskLocker   AgentEventWatchTaskLocker
+	ownerChecker func(ctx context.Context, userID int64) (bool, error)
 	now          func() time.Time
 }
 
@@ -101,6 +103,7 @@ func NewAgentEventWatchService(options AgentEventWatchServiceOptions) *AgentEven
 		conversation: options.Conversation,
 		wechatSender: options.WeChatSender,
 		taskLocker:   options.TaskLocker,
+		ownerChecker: options.OwnerChecker,
 		now:          nowFn,
 	}
 }
@@ -877,9 +880,15 @@ func (s *AgentEventWatchService) processClaimedCluster(
 	dayStart := s.userTimezoneStartOfDayUTC(ctx, cluster.UserID, now)
 	researchUsed, pushUsed, _ := s.store.CountEventWatchDailyUsage(ctx, cluster.UserID, dayStart)
 	allowOverResearchCap := runKind == domain.AgentEventRunKindManual || (isRecheck && prevStatus == domain.AgentEventClusterStatusPushed)
-	if !allowOverResearchCap && settings.DailyResearchLimit >= 0 && researchUsed >= settings.DailyResearchLimit {
+	dailyResearchLimit, softToolCalls, hardToolCalls := applySharedOwnerEventWatchLimits(
+		settings.DailyResearchLimit,
+		settings.SoftToolCalls,
+		settings.HardToolCalls,
+		s.usesSharedOwnerLLM(ctx, cluster.UserID),
+	)
+	if !allowOverResearchCap && dailyResearchLimit >= 0 && researchUsed >= dailyResearchLimit {
 		cluster.Status = domain.AgentEventClusterStatusWatch
-		cluster.WatchReason = fmt.Sprintf("达到每日研究上限（%d/%d），次日待复查", researchUsed, settings.DailyResearchLimit)
+		cluster.WatchReason = fmt.Sprintf("达到每日研究上限（%d/%d），次日待复查", researchUsed, dailyResearchLimit)
 		recheck := dayStart.Add(24 * time.Hour)
 		cluster.NextRecheckAt = &recheck
 		_, _ = s.store.UpdateEventCluster(ctx, cluster)
@@ -905,11 +914,12 @@ func (s *AgentEventWatchService) processClaimedCluster(
 	defer researchCancel()
 
 	piRes, piErr := s.piClient.StreamTurn(researchCtx, AgentPiTurnRequest{
-		SessionKey:  fmt.Sprintf("research:event:%d", cluster.ID),
-		UserID:      cluster.UserID,
-		Channel:     "event_research",
-		Message:     contextPack,
-		ActiveSkill: "event-research",
+		SessionKey:   fmt.Sprintf("research:event:%d", cluster.ID),
+		UserID:       cluster.UserID,
+		Channel:      "event_research",
+		Message:      contextPack,
+		ActiveSkill:  "event-research",
+		Capabilities: buildAgentPiCapabilities(s.isOwner(ctx, cluster.UserID)),
 		EnabledTools: []string{
 			PiToolFeedRecent,
 			PiToolSourceLatest,
@@ -924,8 +934,8 @@ func (s *AgentEventWatchService) processClaimedCluster(
 			PiToolMarketMacro,
 		},
 		ResearchGuard: &AgentPiResearchGuard{
-			SoftToolCalls:        settings.SoftToolCalls,
-			HardToolCalls:        settings.HardToolCalls,
+			SoftToolCalls:        softToolCalls,
+			HardToolCalls:        hardToolCalls,
 			SoftDurationMs:       settings.SoftDurationSeconds * 1000,
 			HardDurationMs:       settings.HardDurationSeconds * 1000,
 			PerToolTimeoutMs:     20000,

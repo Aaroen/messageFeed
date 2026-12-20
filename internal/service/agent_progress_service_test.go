@@ -334,7 +334,15 @@ func TestAgentSessionServiceCancelScheduledTaskWritesAuditAndProgressEvent(t *te
 
 func TestAgentSessionServiceCallbackReplayAPIsWriteAuditAndGateExecution(t *testing.T) {
 	now := time.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC)
-	repository := &fakeAgentProgressRepository{}
+	repository := &fakeAgentProgressRepository{
+		enforceUserScope: true,
+		plan: domain.AgentPlan{
+			ID:         10,
+			UserID:     1,
+			Status:     domain.AgentPlanStatusApproved,
+			ApprovedAt: &now,
+		},
+	}
 	service := NewAgentSessionService(repository, WithAgentSessionNow(func() time.Time { return now }))
 	auth := CurrentAuth{Authenticated: true, User: domain.User{ID: 1}}
 
@@ -365,6 +373,22 @@ func TestAgentSessionServiceCallbackReplayAPIsWriteAuditAndGateExecution(t *test
 		!auditEventExists(repository.audits, "agent.callback_replay_execute_blocked") ||
 		!auditEventExists(repository.audits, "agent.callback_replay_execute_requested") {
 		t.Fatalf("audits = %#v", repository.audits)
+	}
+
+	// 跨用户回放必须被拒绝。
+	crossAuth := CurrentAuth{Authenticated: true, User: domain.User{ID: 2}}
+	if _, err := service.ExecuteCallbackReplay(context.Background(), crossAuth, AgentCallbackReplayInput{PlanID: 10, CallbackKey: "approval", ReplayEntry: "web.agent.callback.replay.approval", Approved: true}); err == nil {
+		t.Fatalf("expected cross-user callback replay to be rejected")
+	}
+
+	// 客户端伪造 Approved=true 但服务端计划尚未审批时必须保持 blocked。
+	repository.plan = domain.AgentPlan{ID: 10, UserID: 1, Status: domain.AgentPlanStatusAwaitingApproval}
+	forged, err := service.ExecuteCallbackReplay(context.Background(), auth, AgentCallbackReplayInput{PlanID: 10, CallbackKey: "approval", ReplayEntry: "web.agent.callback.replay.approval", Approved: true})
+	if err != nil {
+		t.Fatalf("ExecuteCallbackReplay() forged error = %v", err)
+	}
+	if forged.ReplayExecution.Status == "ready" || forged.ReplayExecution.ApprovalStatus == "approved" {
+		t.Fatalf("client-forged approval must not pass, got %#v", forged)
 	}
 }
 

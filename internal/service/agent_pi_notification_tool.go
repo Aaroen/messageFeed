@@ -145,21 +145,44 @@ func (s *AgentConversationService) sendDirectSlackNotification(
 		}
 	}
 
-	channelID := strings.TrimSpace(args.Target)
-	if channelID == "" && isProactiveProvider(input.Provider) {
-		// 主动轮次未显式传频道时继承当前规则的 target_channel。
-		channelID = s.proactiveChannelFor(input.SessionID)
-	}
-	if channelID == "" {
-		channelID = strings.TrimSpace(s.slackDefaultChannel)
-	}
-	if channelID == "" && s.slackChannelResolver != nil {
-		if resolved, err := s.slackChannelResolver(ctx, input.UserID); err == nil {
-			channelID = strings.TrimSpace(resolved)
+	policy := s.memberChannelPolicy()
+	var channelID string
+	if policy.isOwner(ctx, input.UserID) {
+		channelID = strings.TrimSpace(args.Target)
+		if channelID == "" && isProactiveProvider(input.Provider) {
+			// 主动轮次未显式传频道时继承当前规则的 target_channel。
+			channelID = s.proactiveChannelFor(input.SessionID)
 		}
-	}
-	if channelID == "" && strings.EqualFold(strings.TrimSpace(input.Provider), domain.AgentProviderSlack) {
-		channelID = strings.TrimSpace(input.ChatID)
+		if channelID == "" {
+			channelID = strings.TrimSpace(s.slackDefaultChannel)
+		}
+		if channelID == "" && s.slackChannelResolver != nil {
+			if resolved, err := s.slackChannelResolver(ctx, input.UserID); err == nil {
+				channelID = strings.TrimSpace(resolved)
+			}
+		}
+		if channelID == "" && strings.EqualFold(strings.TrimSpace(input.Provider), domain.AgentProviderSlack) {
+			channelID = strings.TrimSpace(input.ChatID)
+		}
+	} else {
+		explicit := strings.TrimSpace(args.Target)
+		if explicit == "" && isProactiveProvider(input.Provider) {
+			explicit = s.proactiveChannelFor(input.SessionID)
+		}
+		if explicit == "" && strings.EqualFold(strings.TrimSpace(input.Provider), domain.AgentProviderSlack) {
+			explicit = strings.TrimSpace(input.ChatID)
+		}
+		resolved, err := policy.resolveMemberSlackChannel(ctx, input.UserID, explicit)
+		if err != nil {
+			return ExecuteInternalToolResult{
+				OK:         false,
+				Tool:       PiToolNotificationSend,
+				Capability: "notification.send_message",
+				Content:    "未找到当前用户的 Slack 绑定，无法推送消息。请先在设置中绑定 Slack 账号。",
+				Error:      err.Error(),
+			}
+		}
+		channelID = resolved
 	}
 	if channelID == "" {
 		return ExecuteInternalToolResult{
@@ -230,6 +253,16 @@ func (s *AgentConversationService) sendDirectWeChatILinkNotification(
 			}
 		}
 	}
+	policy := s.memberChannelPolicy()
+	if err := policy.verifyWeChatTarget(ctx, input.UserID, domain.AgentProviderWeChatILink, strings.TrimSpace(args.Target)); err != nil {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    "个人微信目标未绑定当前账号，无法推送消息。",
+			Error:      err.Error(),
+		}
+	}
 	var err error
 	var res notifier.ChannelSendResult
 	var chunks int
@@ -253,7 +286,7 @@ func (s *AgentConversationService) sendDirectWeChatILinkNotification(
 			},
 		}
 	}
-	if shouldFallbackWeChatToSlack(err) && s.slackSender != nil {
+	if policy.isOwner(ctx, input.UserID) && shouldFallbackWeChatToSlack(err) && s.slackSender != nil {
 		fbArgs := args
 		if strings.Contains(fbArgs.Target, "@") {
 			fbArgs.Target = ""
@@ -315,6 +348,15 @@ func (s *AgentConversationService) sendDirectWeChatNotification(
 			Capability: "notification.send_message",
 			Content:    "未找到可用的企业微信接收人：请传入 target（企微成员 ID）或先绑定企业微信账号。",
 			Error:      "wechat_work target not resolved",
+		}
+	}
+	if err := s.memberChannelPolicy().verifyWeChatTarget(ctx, input.UserID, string(domain.NotificationChannelWeChatWork), toUser); err != nil {
+		return ExecuteInternalToolResult{
+			OK:         false,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    "企业微信接收人未绑定当前账号，无法推送消息。",
+			Error:      err.Error(),
 		}
 	}
 

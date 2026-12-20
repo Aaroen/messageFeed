@@ -419,6 +419,7 @@ func TestAgentScheduledTaskWorkerServiceRunDueOnceCreatesControllerRun(t *testin
 	sender := &fakeNotificationSender{}
 	worker := NewAgentScheduledTaskWorkerService(store, WithAgentScheduleEvalNow(func() time.Time { return now }))
 	worker.SetReportSender(sender)
+	worker.SetChannelAccessControl(ownerCheckerFor(1), nil, nil)
 
 	result, err := worker.RunDueOnce(context.Background(), RunDueAgentScheduledTasksInput{WorkerID: "worker-1", Limit: 5})
 	if err != nil {
@@ -533,6 +534,7 @@ func TestAgentScheduledTaskWorkerServiceSkipsReportWhenPreferenceDisablesFinalRe
 	sender := &fakeNotificationSender{}
 	worker := NewAgentScheduledTaskWorkerService(store, WithAgentScheduleEvalNow(func() time.Time { return now }))
 	worker.SetReportSender(sender)
+	worker.SetChannelAccessControl(ownerCheckerFor(1), nil, nil)
 
 	result, err := worker.RunDueOnce(context.Background(), RunDueAgentScheduledTasksInput{WorkerID: "worker-1", Limit: 5})
 	if err != nil {
@@ -616,6 +618,7 @@ func TestAgentScheduleTaskKeepsSlackChannelAndThread(t *testing.T) {
 		}
 		sender := &fakeSlackSender{}
 		worker := NewAgentScheduledTaskWorkerService(store)
+		worker.SetChannelAccessControl(ownerCheckerFor(1), nil, nil)
 		worker.SetSlackReportSender(sender, "C999")
 		worker.reportScheduledTask(context.Background(), task, domain.AgentRun{}, "定时报告", "")
 		messages := sender.snapshot()

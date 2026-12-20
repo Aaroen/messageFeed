@@ -111,6 +111,7 @@ type agentLLMResolvedClient struct {
 
 type AgentLLMDirectConfig struct {
 	ConfigID        int64
+	ConfigUserID    int64
 	Provider        string
 	BaseURL         string
 	APIKey          string
@@ -141,7 +142,7 @@ func (r *AgentLLMRuntime) resolveProviderConfig(ctx context.Context, userID int6
 	return configuration, err
 }
 
-func (r *AgentLLMRuntime) validateSelectedModelEnabled(ctx context.Context, configuration domain.AgentLLMProviderConfig, model string) error {
+func (r *AgentLLMRuntime) validateSelectedModelEnabled(ctx context.Context, userID int64, configuration domain.AgentLLMProviderConfig, model string) error {
 	store, ok := r.store.(agentLLMModelStore)
 	if !ok {
 		return fmt.Errorf("模型目录存储不可用")
@@ -152,6 +153,9 @@ func (r *AgentLLMRuntime) validateSelectedModelEnabled(ctx context.Context, conf
 	}
 	for _, entry := range models {
 		if entry.Model == model && entry.Enabled {
+			if agentLLMUsesSharedOwnerProvider(configuration.UserID, userID) && !r.ownerSharedModelAllowed(ctx, model) {
+				return fmt.Errorf("%w: 共享供应商仅允许使用 owner 默认模型或白名单内模型", domain.ErrInvalidInput)
+			}
 			return nil
 		}
 	}
@@ -174,7 +178,7 @@ func (r *AgentLLMRuntime) ResolveDirectConfig(ctx context.Context, userID int64)
 				if !configuration.Enabled {
 					return AgentLLMDirectConfig{}, fmt.Errorf("%w: 模型供应商已停用", domain.ErrInvalidInput)
 				}
-				if err := r.validateSelectedModelEnabled(ctx, configuration, selection.Model); err != nil {
+				if err := r.validateSelectedModelEnabled(ctx, userID, configuration, selection.Model); err != nil {
 					return AgentLLMDirectConfig{}, err
 				}
 				model = selection.Model
@@ -195,6 +199,7 @@ func (r *AgentLLMRuntime) ResolveDirectConfig(ctx context.Context, userID int64)
 			}
 			return AgentLLMDirectConfig{
 				ConfigID:        configuration.ID,
+				ConfigUserID:    configuration.UserID,
 				Provider:        configuration.Provider,
 				BaseURL:         baseURL,
 				APIKey:          apiKey,
@@ -259,6 +264,9 @@ func (r *AgentLLMRuntime) ResolveDirectConfigForModel(ctx context.Context, userI
 					if !configuration.Enabled {
 						return AgentLLMDirectConfig{}, fmt.Errorf("%w: 模型供应商已停用", domain.ErrInvalidInput)
 					}
+					if agentLLMUsesSharedOwnerProvider(configuration.UserID, userID) && !r.ownerSharedModelAllowed(ctx, modelName) {
+						return AgentLLMDirectConfig{}, fmt.Errorf("%w: 共享供应商仅允许使用 owner 默认模型或白名单内模型", domain.ErrInvalidInput)
+					}
 					if modelStore, ok := r.store.(agentLLMModelStore); ok {
 						models, mErr := modelStore.ListAgentLLMModels(ctx, configuration.UserID, configuration.ID)
 						if mErr != nil {
@@ -319,6 +327,9 @@ func (r *AgentLLMRuntime) ResolveDirectConfigForModel(ctx context.Context, userI
 						if cfgErr != nil {
 							continue
 						}
+						if agentLLMUsesSharedOwnerProvider(cfg.UserID, userID) && !r.ownerSharedModelAllowed(ctx, m.Model) {
+							return AgentLLMDirectConfig{}, fmt.Errorf("%w: 共享供应商仅允许使用 owner 默认模型或白名单内模型", domain.ErrInvalidInput)
+						}
 						return r.buildDirectConfigFromProvider(ctx, cfg, m.Model, reasoningEffort)
 					}
 				}
@@ -329,6 +340,9 @@ func (r *AgentLLMRuntime) ResolveDirectConfigForModel(ctx context.Context, userI
 	baseCfg, err := r.ResolveDirectConfig(ctx, userID)
 	if err != nil {
 		return AgentLLMDirectConfig{}, err
+	}
+	if agentLLMUsesSharedOwnerProvider(baseCfg.ConfigUserID, userID) && !r.ownerSharedModelAllowed(ctx, selector) {
+		return AgentLLMDirectConfig{}, fmt.Errorf("%w: 共享供应商仅允许使用 owner 默认模型或白名单内模型", domain.ErrInvalidInput)
 	}
 	baseCfg.Model = selector
 	baseCfg.ModelKey = baseCfg.Provider + "/" + selector
@@ -356,6 +370,7 @@ func (r *AgentLLMRuntime) buildDirectConfigFromProvider(ctx context.Context, con
 	}
 	return AgentLLMDirectConfig{
 		ConfigID:        configuration.ID,
+		ConfigUserID:    configuration.UserID,
 		Provider:        configuration.Provider,
 		BaseURL:         baseURL,
 		APIKey:          apiKey,
@@ -407,7 +422,7 @@ func (r *AgentLLMRuntime) clientForUser(ctx context.Context, userID int64) (agen
 				if !configuration.Enabled {
 					return agentLLMResolvedClient{}, fmt.Errorf("%w: 模型供应商已停用", domain.ErrInvalidInput)
 				}
-				if err := r.validateSelectedModelEnabled(ctx, configuration, selection.Model); err != nil {
+				if err := r.validateSelectedModelEnabled(ctx, userID, configuration, selection.Model); err != nil {
 					return agentLLMResolvedClient{}, err
 				}
 				configuration.Model = selection.Model
