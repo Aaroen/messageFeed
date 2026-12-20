@@ -1,5 +1,5 @@
 import { AxiosError, AxiosHeaders } from 'axios'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import {
   apiClient,
@@ -26,8 +26,16 @@ function makeAxiosError(options: { status?: number; code?: string; message?: str
   return new AxiosError(options.message || 'error', options.code, config, undefined, response)
 }
 
+const originalAdapter = apiClient.defaults.adapter
+
 describe('api client helpers', () => {
   beforeEach(() => {
+    apiClient.defaults.adapter = originalAdapter
+    markBackendOnline()
+  })
+
+  afterEach(() => {
+    apiClient.defaults.adapter = originalAdapter
     markBackendOnline()
   })
 
@@ -84,5 +92,60 @@ describe('api client helpers', () => {
       }),
     ).rejects.toThrow()
     expect(backendMaintenanceState.unavailable).toBe(false)
+  })
+
+  it('does not mark backend unavailable for ERR_NETWORK when healthz is reachable', async () => {
+    const requested: string[] = []
+    apiClient.defaults.adapter = async (config) => {
+      const url = config.url ?? ''
+      requested.push(url)
+      if (url === '/healthz') {
+        return {
+          data: { status: 'ok' },
+          status: 200,
+          statusText: 'OK',
+          headers: new AxiosHeaders(),
+          config,
+        }
+      }
+      throw new AxiosError('Network Error', 'ERR_NETWORK', config)
+    }
+
+    await expect(apiClient.get('/api/v1/agent/models')).rejects.toThrow('Network Error')
+    expect(requested).toEqual(['/api/v1/agent/models', '/healthz'])
+    expect(backendMaintenanceState.unavailable).toBe(false)
+  })
+
+  it('marks backend unavailable for ERR_NETWORK when healthz is also unreachable', async () => {
+    const requested: string[] = []
+    apiClient.defaults.adapter = async (config) => {
+      requested.push(config.url ?? '')
+      throw new AxiosError('Network Error', 'ERR_NETWORK', config)
+    }
+
+    await expect(apiClient.get('/api/v1/agent/models')).rejects.toThrow('Network Error')
+    expect(requested).toEqual(['/api/v1/agent/models', '/healthz'])
+    expect(backendMaintenanceState.unavailable).toBe(true)
+  })
+
+  it('marks backend unavailable immediately for explicit 503 and 530 responses', async () => {
+    for (const status of [503, 530]) {
+      markBackendOnline()
+      const requested: string[] = []
+      apiClient.defaults.adapter = async (config) => {
+        requested.push(config.url ?? '')
+        throw new AxiosError('Service Unavailable', undefined, config, undefined, {
+          status,
+          statusText: 'Service Unavailable',
+          headers: new AxiosHeaders(),
+          config,
+          data: {},
+        })
+      }
+
+      await expect(apiClient.get('/api/v1/agent/models')).rejects.toThrow('Service Unavailable')
+      expect(requested).toEqual(['/api/v1/agent/models'])
+      expect(backendMaintenanceState.unavailable).toBe(true)
+    }
   })
 })

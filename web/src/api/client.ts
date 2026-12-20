@@ -75,9 +75,11 @@ export function markBackendOnline() {
   maintenanceState.since = null
 }
 
+let backendRecoveryProbe: Promise<boolean> | null = null
+
 export async function checkBackendRecovery(): Promise<boolean> {
   try {
-    await apiClient.get('/healthz', { timeout: 5000 })
+    await apiClient.get('/healthz', { timeout: 5000, silentMaintenance: true })
     markBackendOnline()
     return true
   } catch (error) {
@@ -88,14 +90,32 @@ export async function checkBackendRecovery(): Promise<boolean> {
   }
 }
 
+function checkBackendRecoveryDedup(): Promise<boolean> {
+  if (!backendRecoveryProbe) {
+    backendRecoveryProbe = checkBackendRecovery().finally(() => {
+      backendRecoveryProbe = null
+    })
+  }
+  return backendRecoveryProbe
+}
+
 apiClient.interceptors.response.use(
   (response) => {
     markBackendOnline()
     return response
   },
-  (error) => {
+  async (error) => {
     if (!error?.config?.silentMaintenance && isBackendUnavailableError(error)) {
-      markBackendMaintenance()
+      const status = error?.response?.status
+      if (status !== undefined && isMaintenanceStatusCode(status)) {
+        markBackendMaintenance()
+      } else if (status === undefined) {
+        if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+          await checkBackendRecoveryDedup()
+        }
+      } else {
+        markBackendMaintenance()
+      }
     }
     return Promise.reject(error)
   },

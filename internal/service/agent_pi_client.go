@@ -28,7 +28,33 @@ import (
 
 var approvalTokenPattern = regexp.MustCompile(`/agent/approvals/([A-Za-z0-9_-]{8,})`)
 
+const maxPiStreamLineBytes = 16 * 1024 * 1024
+
 var errPiEngineFallback = errors.New("agent pi engine fallback")
+
+func readPiStreamLine(reader *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		fragment, err := reader.ReadSlice('\n')
+		if len(line)+len(fragment) > maxPiStreamLineBytes {
+			return nil, fmt.Errorf("pi stream line exceeds %d bytes", maxPiStreamLineBytes)
+		}
+		line = append(line, fragment...)
+		if err == nil {
+			return line, nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if errors.Is(err, io.EOF) {
+			if len(line) > 0 {
+				return line, nil
+			}
+			return nil, io.EOF
+		}
+		return nil, err
+	}
+}
 
 // friendlyAgentImageError 在携带图片的轮次失败时补充切换视觉模型的提示。
 func friendlyAgentImageError(err error) error {
@@ -298,16 +324,25 @@ func (c *AgentPiClient) StreamTurn(ctx context.Context, req AgentPiTurnRequest, 
 		return AgentPiStreamResult{}, fmt.Errorf("pi engine rejected request (%d): %s", resp.StatusCode, strings.TrimSpace(string(bodySnippet)))
 	}
 
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	reader := bufio.NewReaderSize(resp.Body, 64*1024)
 
 	var (
 		streamedAny bool
 		result      AgentPiStreamResult
 		textBuf     strings.Builder
 	)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	for {
+		lineBytes, readErr := readPiStreamLine(reader)
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			if !streamedAny {
+				return AgentPiStreamResult{}, fmt.Errorf("%w: stream read error: %v", errPiEngineFallback, readErr)
+			}
+			return AgentPiStreamResult{}, readErr
+		}
+		line := strings.TrimSpace(string(lineBytes))
 		if line == "" {
 			continue
 		}
@@ -376,12 +411,6 @@ func (c *AgentPiClient) StreamTurn(ctx context.Context, req AgentPiTurnRequest, 
 				return AgentPiStreamResult{}, cbErr
 			}
 		}
-	}
-	if scanErr := scanner.Err(); scanErr != nil {
-		if !streamedAny {
-			return AgentPiStreamResult{}, fmt.Errorf("%w: stream read error: %v", errPiEngineFallback, scanErr)
-		}
-		return AgentPiStreamResult{}, scanErr
 	}
 	if strings.TrimSpace(result.Reply) == "" {
 		result.Reply = textBuf.String()

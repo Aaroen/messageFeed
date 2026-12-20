@@ -89,7 +89,7 @@ func (c *OpenAICompatibleClient) chatWithStream(ctx context.Context, request Cha
 
 func readSSEFrames(reader io.Reader, consume func([]byte) error) error {
 	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	var data []string
 	flush := func() error {
 		if len(data) == 0 {

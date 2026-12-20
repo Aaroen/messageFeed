@@ -70,6 +70,52 @@ func TestAgentPiClientStreamTurn(t *testing.T) {
 		}
 	})
 
+	t.Run("reads NDJSON frames larger than 1MB including trailing frame without newline", func(t *testing.T) {
+		bigToolResult := strings.Repeat("tool-result-", 150*1024)
+		bigReply := strings.Repeat("reply-", 180*1024)
+		toolFrame, err := json.Marshal(map[string]any{
+			"type":      "tool_end",
+			"tool_name": "feed_recent",
+			"result":    bigToolResult,
+		})
+		if err != nil {
+			t.Fatalf("marshal tool frame: %v", err)
+		}
+		doneFrame, err := json.Marshal(map[string]any{
+			"type":  "done",
+			"reply": bigReply,
+		})
+		if err != nil {
+			t.Fatalf("marshal done frame: %v", err)
+		}
+		if len(toolFrame) <= 1024*1024 || len(doneFrame) <= 1024*1024 {
+			t.Fatalf("test frames must exceed 1MB: tool=%d done=%d", len(toolFrame), len(doneFrame))
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = w.Write(toolFrame)
+			_, _ = w.Write([]byte("\n"))
+			_, _ = w.Write(doneFrame)
+		}))
+		defer srv.Close()
+
+		client := NewAgentPiClient(AgentPiClientOptions{
+			BaseURL:       srv.URL,
+			InternalToken: "tok-large",
+			Timeout:       10 * time.Second,
+		})
+		res, err := client.StreamTurn(context.Background(), AgentPiTurnRequest{Message: "hi"}, nil)
+		if err != nil {
+			t.Fatalf("StreamTurn large frame error: %v", err)
+		}
+		if res.Reply != bigReply {
+			t.Fatalf("large done reply length = %d, want %d", len(res.Reply), len(bigReply))
+		}
+		if len(res.ToolResults) != 1 || res.ToolResults[0].ToolName != "feed_recent" || !strings.HasPrefix(res.ToolResults[0].Result, "tool-result-") {
+			t.Fatalf("large tool result not parsed: %+v", res.ToolResults)
+		}
+	})
+
 	t.Run("returns fallback when sidecar unavailable before stream", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "starting up", http.StatusServiceUnavailable)
