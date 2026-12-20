@@ -20,6 +20,9 @@ import (
 
 const (
 	wechatLoginSessionTTL    = 300 * time.Second
+	wechatLoginPollTimeout   = 8 * time.Second
+	wechatLoginWatchInterval = 1 * time.Second
+	wechatLoginWatchSyncWait = 30 * time.Millisecond
 	wechatLoginMaxRefreshes  = 3
 	wechatBindWindowTTL      = 10 * time.Minute
 	wechatTypingTicketTTL    = 9 * time.Minute
@@ -84,14 +87,20 @@ type WeChatInboundDispatch struct {
 type WeChatInboundHandler func(ctx context.Context, dispatch WeChatInboundDispatch) error
 
 type wechatLoginSession struct {
-	UserID    int64
-	QRCode    string
-	ImageURI  string
-	VerifyURL string
-	NeedCode  bool
-	Status    string
-	Refreshes int
-	ExpiresAt time.Time
+	UserID     int64
+	QRCode     string
+	ImageURI   string
+	VerifyURL  string
+	NeedCode   bool
+	Status     string
+	Error      string
+	Refreshes  int
+	ExpiresAt  time.Time
+	verifyCode string
+	cancel     context.CancelFunc
+	wake       chan struct{}
+	stepDone   chan struct{}
+	done       chan struct{}
 }
 
 type wechatBindWindowState struct {
@@ -152,13 +161,15 @@ type WeChatSettingsService struct {
 	reloadCh chan struct{}
 	syncCh   chan struct{}
 
-	mu            sync.Mutex
+	loginMu       sync.Mutex
 	loginSessions map[int64]*wechatLoginSession
-	bindWindows   map[int64]*wechatBindWindowState
-	typingCache   map[string]wechatTypingCacheEntry
-	userWarnings  map[int64]string
-	lastAlertAt   map[int64]time.Time
-	batchCount    int
+
+	mu           sync.Mutex
+	bindWindows  map[int64]*wechatBindWindowState
+	typingCache  map[string]wechatTypingCacheEntry
+	userWarnings map[int64]string
+	lastAlertAt  map[int64]time.Time
+	batchCount   int
 }
 
 type WeChatSettingsOption func(*WeChatSettingsService)
@@ -360,18 +371,35 @@ func (s *WeChatSettingsService) StartLogin(ctx context.Context, userID int64) (W
 	}
 	now := s.now().UTC()
 	deadline := now.Add(wechatLoginSessionTTL)
-
-	s.mu.Lock()
-	s.loginSessions[userID] = &wechatLoginSession{
+	watchCtx, cancel := context.WithTimeout(context.Background(), wechatLoginSessionTTL)
+	session := &wechatLoginSession{
 		UserID:    userID,
 		QRCode:    qr.QRCode,
 		ImageURI:  qr.ImageDataURI,
 		Status:    "wait",
 		Refreshes: 0,
 		ExpiresAt: deadline,
+		cancel:    cancel,
+		wake:      make(chan struct{}, 1),
+		stepDone:  make(chan struct{}),
+		done:      make(chan struct{}),
 	}
+
+	s.loginMu.Lock()
+	if old := s.loginSessions[userID]; old != nil && old.cancel != nil {
+		old.cancel()
+	}
+	s.loginSessions[userID] = session
+	s.loginMu.Unlock()
+	s.mu.Lock()
 	delete(s.userWarnings, userID)
 	s.mu.Unlock()
+
+	go func() {
+		defer close(session.done)
+		defer cancel()
+		s.watchLoginSession(watchCtx, userID, session)
+	}()
 
 	return WeChatLoginSessionResponse{
 		State:      "wait",
@@ -391,6 +419,26 @@ func isWeChatPollTimeout(err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
+func isWeChatLoginTerminalStatus(status string) bool {
+	switch status {
+	case "confirmed", "expired", "canceled", "timeout", "error":
+		return true
+	default:
+		return false
+	}
+}
+
+func weChatLoginResponseLocked(session *wechatLoginSession) WeChatLoginSessionResponse {
+	return WeChatLoginSessionResponse{
+		State:      session.Status,
+		QRImageURI: session.ImageURI,
+		VerifyURL:  session.VerifyURL,
+		NeedCode:   session.NeedCode,
+		ExpiresAt:  session.ExpiresAt.Format(time.RFC3339),
+		Error:      session.Error,
+	}
+}
+
 func (s *WeChatSettingsService) PollLoginStatus(ctx context.Context, userID int64, verifyCode string) (WeChatLoginSessionResponse, error) {
 	if userID < 1 {
 		return WeChatLoginSessionResponse{}, fmt.Errorf("%w: user_id required", domain.ErrInvalidInput)
@@ -398,110 +446,227 @@ func (s *WeChatSettingsService) PollLoginStatus(ctx context.Context, userID int6
 	if err := s.ensureUserActive(ctx, userID); err != nil {
 		return WeChatLoginSessionResponse{State: "error", Error: err.Error()}, err
 	}
-	s.mu.Lock()
+	now := s.now().UTC()
+	s.loginMu.Lock()
 	session := s.loginSessions[userID]
-	s.mu.Unlock()
 	if session == nil {
+		s.loginMu.Unlock()
 		return WeChatLoginSessionResponse{State: "idle"}, nil
 	}
-	now := s.now().UTC()
-	if now.After(session.ExpiresAt) {
-		s.mu.Lock()
-		if s.loginSessions[userID] == session {
-			delete(s.loginSessions, userID)
+	if code := strings.TrimSpace(verifyCode); code != "" {
+		session.verifyCode = code
+	}
+	if now.After(session.ExpiresAt) && !isWeChatLoginTerminalStatus(session.Status) {
+		session.Status = "timeout"
+		session.Error = "登录超时，请重新发起扫码登录"
+		if session.cancel != nil {
+			session.cancel()
 		}
-		s.mu.Unlock()
-		return WeChatLoginSessionResponse{State: "timeout", Error: "登录超时，请重新发起扫码登录"}, nil
+	}
+	resp := weChatLoginResponseLocked(session)
+	var waitCh <-chan struct{}
+	if !isWeChatLoginTerminalStatus(resp.State) && session.stepDone != nil {
+		waitCh = session.stepDone
+		select {
+		case session.wake <- struct{}{}:
+		default:
+		}
+	}
+	s.loginMu.Unlock()
+
+	if waitCh != nil {
+		timer := time.NewTimer(wechatLoginWatchSyncWait)
+		select {
+		case <-waitCh:
+			timer.Stop()
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+		}
+		s.loginMu.Lock()
+		if current := s.loginSessions[userID]; current != nil {
+			resp = weChatLoginResponseLocked(current)
+		} else {
+			resp = WeChatLoginSessionResponse{State: "idle"}
+		}
+		s.loginMu.Unlock()
+	}
+	if resp.State == "confirmed" {
+		detail, err := s.UserStatus(ctx, userID)
+		if err == nil {
+			resp.StatusDetail = &detail
+		}
+	}
+	return resp, nil
+}
+
+func waitWeChatLoginWatch(ctx context.Context, wake <-chan struct{}, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-wake:
+		return true
+	case <-timer.C:
+		return true
+	}
+}
+
+func (s *WeChatSettingsService) markLoginWatcherStep(session *wechatLoginSession) {
+	s.loginMu.Lock()
+	if session.stepDone != nil {
+		close(session.stepDone)
+		session.stepDone = make(chan struct{})
+	}
+	s.loginMu.Unlock()
+}
+
+func (s *WeChatSettingsService) finishLoginWatcher(session *wechatLoginSession) {
+	s.loginMu.Lock()
+	if session.stepDone != nil {
+		close(session.stepDone)
+		session.stepDone = nil
+	}
+	s.loginMu.Unlock()
+}
+
+func (s *WeChatSettingsService) watchLoginSession(ctx context.Context, userID int64, session *wechatLoginSession) {
+	defer s.finishLoginWatcher(session)
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		if s.watchLoginSessionStep(ctx, userID, session) {
+			return
+		}
+		s.markLoginWatcherStep(session)
+		if !waitWeChatLoginWatch(ctx, session.wake, wechatLoginWatchInterval) {
+			return
+		}
+	}
+}
+
+func (s *WeChatSettingsService) watchLoginSessionStep(ctx context.Context, userID int64, session *wechatLoginSession) bool {
+	s.loginMu.Lock()
+	if s.loginSessions[userID] != session || isWeChatLoginTerminalStatus(session.Status) {
+		s.loginMu.Unlock()
+		return true
+	}
+	if s.now().UTC().After(session.ExpiresAt) {
+		session.Status = "timeout"
+		session.Error = "登录超时，请重新发起扫码登录"
+		if session.cancel != nil {
+			session.cancel()
+		}
+		s.loginMu.Unlock()
+		return true
+	}
+	qrCode := session.QRCode
+	verifyCode := session.verifyCode
+	s.loginMu.Unlock()
+
+	pollCtx, pollCancel := context.WithTimeout(ctx, wechatLoginPollTimeout)
+	st, err := s.client.GetQRCodeStatus(pollCtx, qrCode, verifyCode)
+	pollCancel()
+	if ctx.Err() != nil {
+		return true
+	}
+	if err != nil || strings.TrimSpace(st.Status) == "" {
+		return false
 	}
 
-	pollCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	st, err := s.client.GetQRCodeStatus(pollCtx, session.QRCode, verifyCode)
-	if err != nil {
-		if ctx.Err() == nil && isWeChatPollTimeout(err) {
-			return WeChatLoginSessionResponse{
-				State:      session.Status,
-				QRImageURI: session.ImageURI,
-				VerifyURL:  session.VerifyURL,
-				NeedCode:   session.NeedCode,
-				ExpiresAt:  session.ExpiresAt.Format(time.RFC3339),
-			}, nil
+	switch st.Status {
+	case "expired":
+		s.loginMu.Lock()
+		if s.loginSessions[userID] != session || isWeChatLoginTerminalStatus(session.Status) {
+			s.loginMu.Unlock()
+			return true
 		}
-		return WeChatLoginSessionResponse{
-			State:      session.Status,
-			QRImageURI: session.ImageURI,
-			ExpiresAt:  session.ExpiresAt.Format(time.RFC3339),
-			Error:      err.Error(),
-		}, nil
-	}
-
-	if st.Status == "expired" {
 		if session.Refreshes >= wechatLoginMaxRefreshes {
-			s.mu.Lock()
-			if s.loginSessions[userID] == session {
-				delete(s.loginSessions, userID)
-			}
-			s.mu.Unlock()
-			return WeChatLoginSessionResponse{State: "expired", Error: "二维码多次过期，请重新扫码"}, nil
+			session.Status = "expired"
+			session.Error = "二维码多次过期，请重新扫码"
+			s.loginMu.Unlock()
+			return true
 		}
-		qr, qrErr := s.client.GetBotQRCode(ctx)
+		s.loginMu.Unlock()
+
+		refreshCtx, refreshCancel := context.WithTimeout(ctx, wechatLoginPollTimeout)
+		qr, qrErr := s.client.GetBotQRCode(refreshCtx)
+		refreshCancel()
+		if ctx.Err() != nil {
+			return true
+		}
+		s.loginMu.Lock()
+		if s.loginSessions[userID] != session || isWeChatLoginTerminalStatus(session.Status) {
+			s.loginMu.Unlock()
+			return true
+		}
 		if qrErr != nil {
-			return WeChatLoginSessionResponse{State: "expired", Error: "刷新二维码失败: " + qrErr.Error()}, nil
+			session.Error = "刷新二维码失败: " + qrErr.Error()
+			s.loginMu.Unlock()
+			return false
 		}
-		s.mu.Lock()
 		session.QRCode = qr.QRCode
 		session.ImageURI = qr.ImageDataURI
 		session.Refreshes++
 		session.Status = "wait"
-		s.mu.Unlock()
-		return WeChatLoginSessionResponse{
-			State:      "wait",
-			QRImageURI: qr.ImageDataURI,
-			ExpiresAt:  session.ExpiresAt.Format(time.RFC3339),
-		}, nil
-	}
+		session.VerifyURL = ""
+		session.NeedCode = false
+		session.verifyCode = ""
+		session.Error = ""
+		s.loginMu.Unlock()
+		return false
 
-	if st.Status == "canceled" {
-		s.mu.Lock()
-		if s.loginSessions[userID] == session {
-			delete(s.loginSessions, userID)
+	case "canceled":
+		s.loginMu.Lock()
+		if s.loginSessions[userID] != session || isWeChatLoginTerminalStatus(session.Status) {
+			s.loginMu.Unlock()
+			return true
 		}
-		s.mu.Unlock()
-		return WeChatLoginSessionResponse{State: "canceled", Error: "已取消微信登录"}, nil
+		session.Status = "canceled"
+		session.Error = "已取消微信登录"
+		s.loginMu.Unlock()
+		return true
 	}
 
 	isConfirmed := (st.Status == "confirmed" || st.Status == "binded" || strings.TrimSpace(st.BindedRedirect) != "") && strings.TrimSpace(st.BotToken) != ""
 	if isConfirmed {
+		s.loginMu.Lock()
+		if s.loginSessions[userID] != session || isWeChatLoginTerminalStatus(session.Status) || ctx.Err() != nil {
+			s.loginMu.Unlock()
+			return true
+		}
 		if err := s.completeLogin(ctx, userID, st); err != nil {
-			return WeChatLoginSessionResponse{State: "error", Error: err.Error()}, err
+			session.Status = "error"
+			session.Error = err.Error()
+			if session.cancel != nil {
+				session.cancel()
+			}
+			s.loginMu.Unlock()
+			return true
 		}
-		s.mu.Lock()
-		if s.loginSessions[userID] == session {
-			delete(s.loginSessions, userID)
-		}
-		s.mu.Unlock()
-		detail, _ := s.UserStatus(ctx, userID)
-		return WeChatLoginSessionResponse{
-			State:        "confirmed",
-			StatusDetail: &detail,
-		}, nil
+		session.Status = "confirmed"
+		session.Error = ""
+		session.VerifyURL = ""
+		session.NeedCode = false
+		s.loginMu.Unlock()
+		return true
 	}
 
-	s.mu.Lock()
+	s.loginMu.Lock()
+	if s.loginSessions[userID] != session || isWeChatLoginTerminalStatus(session.Status) {
+		s.loginMu.Unlock()
+		return true
+	}
 	if strings.TrimSpace(st.Status) != "" {
 		session.Status = st.Status
 	}
 	session.VerifyURL = st.VerifyURL
 	session.NeedCode = st.NeedVerifyCode
-	state := session.Status
-	s.mu.Unlock()
-	return WeChatLoginSessionResponse{
-		State:      state,
-		QRImageURI: session.ImageURI,
-		VerifyURL:  st.VerifyURL,
-		NeedCode:   st.NeedVerifyCode,
-		ExpiresAt:  session.ExpiresAt.Format(time.RFC3339),
-	}, nil
+	session.Error = ""
+	s.loginMu.Unlock()
+	return false
 }
 
 func (s *WeChatSettingsService) completeLogin(ctx context.Context, userID int64, st wechatchannel.QRStatusPayload) error {
@@ -667,6 +832,14 @@ func (s *WeChatSettingsService) ClearLogin(ctx context.Context, userID int64) (W
 	if userID < 1 {
 		return WeChatUserStatus{}, fmt.Errorf("%w: user_id required", domain.ErrInvalidInput)
 	}
+	s.loginMu.Lock()
+	if session := s.loginSessions[userID]; session != nil {
+		if session.cancel != nil {
+			session.cancel()
+		}
+		delete(s.loginSessions, userID)
+	}
+	s.loginMu.Unlock()
 	settings, err := s.store.GetWeChatUserSettings(ctx, userID)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return WeChatUserStatus{}, err
@@ -683,7 +856,6 @@ func (s *WeChatSettingsService) ClearLogin(ctx context.Context, userID int64) (W
 		return WeChatUserStatus{}, err
 	}
 	s.mu.Lock()
-	delete(s.loginSessions, userID)
 	delete(s.bindWindows, userID)
 	delete(s.userWarnings, userID)
 	s.clearTypingCacheLocked(userID)

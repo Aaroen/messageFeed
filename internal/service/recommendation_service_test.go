@@ -6,6 +6,8 @@ import (
 	"messagefeed/internal/domain"
 	"testing"
 	"time"
+
+	"sync"
 )
 
 func TestListRecommendationsRefreshReturnsCacheAndUpdatesAsync(t *testing.T) {
@@ -472,12 +474,15 @@ func waitForRecommendationCache(t *testing.T, service *RecommendationService, ke
 }
 
 type multiItemRecommendationFetcher struct {
+	mu             sync.Mutex
 	calls          int
 	itemsPerSource int
 }
 
 func (f *multiItemRecommendationFetcher) Fetch(_ context.Context, source domain.Source) (domain.FeedFetchResult, error) {
+	f.mu.Lock()
 	f.calls++
+	f.mu.Unlock()
 	items := make([]domain.Item, 0, f.itemsPerSource)
 	for index := 0; index < f.itemsPerSource; index++ {
 		url := fmt.Sprintf("https://example.com/%d/items/%d", source.ID, index)

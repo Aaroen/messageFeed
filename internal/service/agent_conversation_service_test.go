@@ -1960,12 +1960,18 @@ func TestAgentConversationServiceAsyncWeChatDoesNotWaitForMemoryCapture(t *testi
 
 	deadline := time.After(2 * time.Second)
 	for {
-		if len(repository.memoryCandidates) == 1 {
+		repository.mu.Lock()
+		candidateCount := len(repository.memoryCandidates)
+		repository.mu.Unlock()
+		if candidateCount == 1 {
 			return
 		}
 		select {
 		case <-deadline:
-			t.Fatalf("memory candidates = %d, want async candidate", len(repository.memoryCandidates))
+			repository.mu.Lock()
+			candidateCount = len(repository.memoryCandidates)
+			repository.mu.Unlock()
+			t.Fatalf("memory candidates = %d, want async candidate", candidateCount)
 		default:
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -2057,15 +2063,18 @@ func TestAgentConversationServiceAsyncWeChatDoesNotWaitForFollowupIntent(t *test
 
 	deadline := time.After(2 * time.Second)
 	for {
-		if len(repository.turns) > 0 && repository.turns[0].Status == domain.AgentTurnStatusSucceeded {
-			if !strings.Contains(repository.turns[0].OutputText, "后续比赛") {
-				t.Fatalf("turn output = %q", repository.turns[0].OutputText)
+		repository.mu.Lock()
+		turns := append([]domain.AgentTurn(nil), repository.turns...)
+		repository.mu.Unlock()
+		if len(turns) > 0 && turns[0].Status == domain.AgentTurnStatusSucceeded {
+			if !strings.Contains(turns[0].OutputText, "后续比赛") {
+				t.Fatalf("turn output = %q", turns[0].OutputText)
 			}
 			return
 		}
 		select {
 		case <-deadline:
-			t.Fatalf("turns = %#v", repository.turns)
+			t.Fatalf("turns = %#v", turns)
 		default:
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -2321,27 +2330,38 @@ func TestAgentConversationServiceQueuesTurnAndProcessesAsync(t *testing.T) {
 			t.Fatalf("completion feedback leaked %q: %q", forbidden, completionMessage.Content)
 		}
 	}
-	if !fakeAuditContains(repository.audits, "wechat_work.task_accepted_feedback") ||
-		!fakeAuditContains(repository.audits, "agent.plan_started_feedback") {
-		t.Fatalf("audits = %#v", repository.audits)
+	repository.mu.Lock()
+	audits := append([]domain.AgentAuditLog(nil), repository.audits...)
+	inboundStatus := repository.inbound.Status
+	turns := append([]domain.AgentTurn(nil), repository.turns...)
+	repository.mu.Unlock()
+	if !fakeAuditContains(audits, "wechat_work.task_accepted_feedback") ||
+		!fakeAuditContains(audits, "agent.plan_started_feedback") {
+		t.Fatalf("audits = %#v", audits)
 	}
-	acceptedAudit := fakeAuditByType(repository.audits, "wechat_work.task_accepted_feedback")
+	acceptedAudit := fakeAuditByType(audits, "wechat_work.task_accepted_feedback")
 	if acceptedAudit.Status != "succeeded" ||
 		acceptedAudit.Metadata["target_channel"] != domain.AgentProviderWeChatWorkApp ||
 		acceptedAudit.Metadata["send_count"] != 1 {
 		t.Fatalf("acceptance audit = %#v", acceptedAudit)
 	}
 	deadline := time.After(time.Second)
-	for repository.inbound.Status != domain.AgentInboundMessageStatusSucceeded {
+	for inboundStatus != domain.AgentInboundMessageStatusSucceeded {
 		select {
 		case <-deadline:
-			t.Fatalf("inbound status = %q", repository.inbound.Status)
+			t.Fatalf("inbound status = %q", inboundStatus)
 		default:
 			time.Sleep(10 * time.Millisecond)
 		}
+		repository.mu.Lock()
+		inboundStatus = repository.inbound.Status
+		repository.mu.Unlock()
 	}
-	if repository.turns[0].Status != domain.AgentTurnStatusSucceeded {
-		t.Fatalf("final turn status = %q", repository.turns[0].Status)
+	repository.mu.Lock()
+	turns = append([]domain.AgentTurn(nil), repository.turns...)
+	repository.mu.Unlock()
+	if turns[0].Status != domain.AgentTurnStatusSucceeded {
+		t.Fatalf("final turn status = %q", turns[0].Status)
 	}
 }
 

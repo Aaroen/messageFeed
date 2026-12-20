@@ -404,9 +404,9 @@ func TestWeChatPerUserLoginSessionsAndBindWindow(t *testing.T) {
 	server.setQRState("qr-1", map[string]any{"ret": 0, "status": "confirmed", "bot_token": "tok-1", "ilink_bot_id": "bot-1"})
 	server.setQRState("qr-2", map[string]any{"ret": 0, "status": "wait"})
 
-	poll1, err := svc.PollLoginStatus(ctx, 1, "")
-	if err != nil || poll1.State != "confirmed" || poll1.StatusDetail == nil {
-		t.Fatalf("PollLoginStatus(1) = %+v err=%v", poll1, err)
+	poll1 := waitForWeChatLoginState(t, svc, 1, "confirmed")
+	if poll1.StatusDetail == nil {
+		t.Fatalf("PollLoginStatus(1) missing status detail: %+v", poll1)
 	}
 	poll2, err := svc.PollLoginStatus(ctx, 2, "")
 	if err != nil || poll2.State != "wait" {
@@ -425,10 +425,7 @@ func TestWeChatPerUserLoginSessionsAndBindWindow(t *testing.T) {
 	}
 
 	server.setQRState("qr-2", map[string]any{"ret": 0, "status": "confirmed", "bot_token": "tok-2", "ilink_bot_id": "bot-2"})
-	poll2, err = svc.PollLoginStatus(ctx, 2, "")
-	if err != nil || poll2.State != "confirmed" {
-		t.Fatalf("PollLoginStatus(2) confirmed = %+v err=%v", poll2, err)
-	}
+	poll2 = waitForWeChatLoginState(t, svc, 2, "confirmed")
 	settings2, err := store.GetWeChatUserSettings(ctx, 2)
 	if err != nil || settings2.BotID != "bot-2" || settings2.ExternalUserID != "ext2@im.wechat" || settings2.Status != domain.WeChatStatusActive {
 		t.Fatalf("user2 settings = %+v err=%v", settings2, err)
@@ -772,6 +769,7 @@ func TestWeChatPollLoginStatusTimeoutKeepsWaiting(t *testing.T) {
 	if err != nil || login.State != "wait" {
 		t.Fatalf("StartLogin error=%v res=%+v", err, login)
 	}
+	t.Cleanup(func() { _, _ = svc.ClearLogin(context.Background(), 9) })
 	poll, err := svc.PollLoginStatus(ctx, 9, "")
 	if err != nil {
 		t.Fatalf("PollLoginStatus timeout must not return error: %v", err)
@@ -791,17 +789,18 @@ func TestWeChatPollLoginStatusEmptyStatusKeepsWait(t *testing.T) {
 	if err != nil || login.State != "wait" {
 		t.Fatalf("StartLogin error=%v res=%+v", err, login)
 	}
-	svc.mu.Lock()
+	t.Cleanup(func() { _, _ = svc.ClearLogin(context.Background(), 9) })
+	svc.loginMu.Lock()
 	qrCode := svc.loginSessions[9].QRCode
-	svc.mu.Unlock()
+	svc.loginMu.Unlock()
 	server.setQRState(qrCode, map[string]any{"ret": 0})
 	poll, err := svc.PollLoginStatus(ctx, 9, "")
 	if err != nil || poll.State != "wait" {
 		t.Fatalf("PollLoginStatus empty status = %+v err=%v", poll, err)
 	}
-	svc.mu.Lock()
+	svc.loginMu.Lock()
 	sessionStatus := svc.loginSessions[9].Status
-	svc.mu.Unlock()
+	svc.loginMu.Unlock()
 	if sessionStatus != "wait" {
 		t.Fatalf("session status overwritten to %q", sessionStatus)
 	}
@@ -860,5 +859,148 @@ func TestWeChatBindWindowFallbackAfterRestart(t *testing.T) {
 	status, err = restarted.UserStatus(ctx, 7)
 	if err != nil || status.BindWindowOpen {
 		t.Fatalf("bind window should close after bind: %+v err=%v", status, err)
+	}
+}
+
+func waitForWeChatLoginState(t *testing.T, svc *WeChatSettingsService, userID int64, want string) WeChatLoginSessionResponse {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	var last WeChatLoginSessionResponse
+	for time.Now().Before(deadline) {
+		resp, err := svc.PollLoginStatus(context.Background(), userID, "")
+		if err != nil {
+			t.Fatalf("PollLoginStatus(%d) error: %v", userID, err)
+		}
+		last = resp
+		if resp.State == want {
+			return resp
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("PollLoginStatus(%d) state = %q, want %q (last=%+v)", userID, last.State, want, last)
+	return WeChatLoginSessionResponse{}
+}
+
+func TestWeChatLoginWatcherConfirmsWithoutFrontendPolling(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	server := newCaptureWeChatServer(t)
+	store := newMemoryWeChatStore()
+	binder := newFakeWeChatAccountBinder()
+	svc := newTestWeChatService(t, store, server.srv.URL, binder, now)
+	ctx := context.Background()
+
+	login, err := svc.StartLogin(ctx, 9)
+	if err != nil || login.State != "wait" {
+		t.Fatalf("StartLogin error=%v res=%+v", err, login)
+	}
+	t.Cleanup(func() { _, _ = svc.ClearLogin(context.Background(), 9) })
+	svc.loginMu.Lock()
+	qrCode := svc.loginSessions[9].QRCode
+	svc.loginMu.Unlock()
+	server.setQRState(qrCode, map[string]any{"ret": 0, "status": "confirmed", "bot_token": "tok-watch", "ilink_bot_id": "bot-watch"})
+
+	deadline := time.Now().Add(2 * time.Second)
+	var settings domain.WeChatUserSettings
+	for {
+		settings, err = store.GetWeChatUserSettings(ctx, 9)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("watcher did not persist wechat settings without PollLoginStatus: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if settings.BotID != "bot-watch" || settings.Status != domain.WeChatStatusWaitingBind || settings.ExternalUserID != "" {
+		t.Fatalf("settings after watcher confirm = %+v", settings)
+	}
+	token, err := svc.codec.Open(settings.BotTokenCiphertext)
+	if err != nil || token != "tok-watch" {
+		t.Fatalf("stored bot token mismatch err=%v", err)
+	}
+	select {
+	case <-svc.reloadCh:
+	case <-time.After(time.Second):
+		t.Fatal("watcher did not notify reload")
+	}
+	select {
+	case <-svc.syncCh:
+	case <-time.After(time.Second):
+		t.Fatal("watcher did not notify poller sync")
+	}
+	resp, err := svc.PollLoginStatus(ctx, 9, "")
+	if err != nil || resp.State != "confirmed" || resp.StatusDetail == nil || !resp.StatusDetail.BindWindowOpen {
+		t.Fatalf("PollLoginStatus after watcher confirm = %+v err=%v", resp, err)
+	}
+}
+
+func TestWeChatLoginWatcherCanceledByReplaceAndClear(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	server := newCaptureWeChatServer(t)
+	store := newMemoryWeChatStore()
+	binder := newFakeWeChatAccountBinder()
+	svc := newTestWeChatService(t, store, server.srv.URL, binder, now)
+	ctx := context.Background()
+
+	if _, err := svc.StartLogin(ctx, 5); err != nil {
+		t.Fatalf("first StartLogin error: %v", err)
+	}
+	svc.loginMu.Lock()
+	oldSession := svc.loginSessions[5]
+	svc.loginMu.Unlock()
+
+	if _, err := svc.StartLogin(ctx, 5); err != nil {
+		t.Fatalf("second StartLogin error: %v", err)
+	}
+	select {
+	case <-oldSession.done:
+	case <-time.After(time.Second):
+		t.Fatal("old login watcher was not canceled after replacing session")
+	}
+	svc.loginMu.Lock()
+	current := svc.loginSessions[5]
+	svc.loginMu.Unlock()
+	if current == nil || current == oldSession {
+		t.Fatalf("expected replaced login session, current=%p old=%p", current, oldSession)
+	}
+
+	if _, err := svc.ClearLogin(ctx, 5); err != nil {
+		t.Fatalf("ClearLogin error: %v", err)
+	}
+	select {
+	case <-current.done:
+	case <-time.After(time.Second):
+		t.Fatal("login watcher was not canceled by ClearLogin")
+	}
+	svc.loginMu.Lock()
+	_, exists := svc.loginSessions[5]
+	svc.loginMu.Unlock()
+	if exists {
+		t.Fatal("login session still present after ClearLogin")
+	}
+}
+
+func TestWeChatPollLoginStatusTimeoutAfterExpiry(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	server := newCaptureWeChatServer(t)
+	store := newMemoryWeChatStore()
+	binder := newFakeWeChatAccountBinder()
+	svc := newTestWeChatService(t, store, server.srv.URL, binder, now)
+	ctx := context.Background()
+	if _, err := svc.StartLogin(ctx, 5); err != nil {
+		t.Fatalf("StartLogin error: %v", err)
+	}
+	svc.loginMu.Lock()
+	session := svc.loginSessions[5]
+	session.ExpiresAt = now.Add(-time.Second)
+	svc.loginMu.Unlock()
+	resp, err := svc.PollLoginStatus(ctx, 5, "")
+	if err != nil || resp.State != "timeout" || resp.Error == "" {
+		t.Fatalf("PollLoginStatus expired = %+v err=%v", resp, err)
+	}
+	select {
+	case <-session.done:
+	case <-time.After(time.Second):
+		t.Fatal("expired login watcher did not stop")
 	}
 }

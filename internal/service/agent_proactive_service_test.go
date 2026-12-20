@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 )
 
 type fakeProactiveStore struct {
+	mu         sync.Mutex
 	rules      map[int64]domain.AgentProactiveRule
 	runs       []domain.AgentProactiveRun
 	nextRuleID int64
@@ -28,6 +30,8 @@ func newFakeProactiveStore(pref domain.AgentNotificationPreference) *fakeProacti
 }
 
 func (f *fakeProactiveStore) CreateAgentProactiveRule(_ context.Context, rule domain.AgentProactiveRule) (domain.AgentProactiveRule, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	rule.ID = f.nextRuleID
 	f.nextRuleID++
 	f.rules[rule.ID] = rule
@@ -35,6 +39,8 @@ func (f *fakeProactiveStore) CreateAgentProactiveRule(_ context.Context, rule do
 }
 
 func (f *fakeProactiveStore) GetAgentProactiveRule(_ context.Context, userID int64, ruleID int64) (domain.AgentProactiveRule, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	rule, ok := f.rules[ruleID]
 	if !ok || rule.UserID != userID {
 		return domain.AgentProactiveRule{}, domain.ErrNotFound
@@ -43,6 +49,8 @@ func (f *fakeProactiveStore) GetAgentProactiveRule(_ context.Context, userID int
 }
 
 func (f *fakeProactiveStore) ListAgentProactiveRules(_ context.Context, userID int64, _ int) ([]domain.AgentProactiveRule, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []domain.AgentProactiveRule
 	for _, r := range f.rules {
 		if r.UserID == userID {
@@ -53,6 +61,8 @@ func (f *fakeProactiveStore) ListAgentProactiveRules(_ context.Context, userID i
 }
 
 func (f *fakeProactiveStore) ListDueAgentProactiveRules(_ context.Context, now time.Time, _ int) ([]domain.AgentProactiveRule, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []domain.AgentProactiveRule
 	for _, r := range f.rules {
 		if r.Enabled && r.TriggerKind == domain.AgentProactiveTriggerSchedule && r.NextRunAt != nil && !r.NextRunAt.After(now) {
@@ -63,6 +73,8 @@ func (f *fakeProactiveStore) ListDueAgentProactiveRules(_ context.Context, now t
 }
 
 func (f *fakeProactiveStore) ListEnabledEventProactiveRules(_ context.Context, _ int) ([]domain.AgentProactiveRule, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []domain.AgentProactiveRule
 	for _, r := range f.rules {
 		if r.Enabled && r.TriggerKind == domain.AgentProactiveTriggerEvent {
@@ -73,6 +85,8 @@ func (f *fakeProactiveStore) ListEnabledEventProactiveRules(_ context.Context, _
 }
 
 func (f *fakeProactiveStore) UpdateAgentProactiveRule(_ context.Context, rule domain.AgentProactiveRule) (domain.AgentProactiveRule, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if _, ok := f.rules[rule.ID]; !ok {
 		return domain.AgentProactiveRule{}, domain.ErrNotFound
 	}
@@ -81,6 +95,8 @@ func (f *fakeProactiveStore) UpdateAgentProactiveRule(_ context.Context, rule do
 }
 
 func (f *fakeProactiveStore) DeleteAgentProactiveRule(_ context.Context, userID int64, ruleID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	r, ok := f.rules[ruleID]
 	if !ok || r.UserID != userID {
 		return domain.ErrNotFound
@@ -90,6 +106,8 @@ func (f *fakeProactiveStore) DeleteAgentProactiveRule(_ context.Context, userID 
 }
 
 func (f *fakeProactiveStore) CreateAgentProactiveRun(_ context.Context, run domain.AgentProactiveRun) (domain.AgentProactiveRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	run.ID = f.nextRunID
 	f.nextRunID++
 	f.runs = append(f.runs, run)
@@ -97,6 +115,8 @@ func (f *fakeProactiveStore) CreateAgentProactiveRun(_ context.Context, run doma
 }
 
 func (f *fakeProactiveStore) UpdateAgentProactiveRun(_ context.Context, run domain.AgentProactiveRun) (domain.AgentProactiveRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for i := range f.runs {
 		if f.runs[i].ID == run.ID {
 			f.runs[i] = run
@@ -106,6 +126,8 @@ func (f *fakeProactiveStore) UpdateAgentProactiveRun(_ context.Context, run doma
 }
 
 func (f *fakeProactiveStore) ListAgentProactiveRuns(_ context.Context, userID int64, _ int) ([]domain.AgentProactiveRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []domain.AgentProactiveRun
 	for _, run := range f.runs {
 		if run.UserID == userID {
@@ -116,6 +138,8 @@ func (f *fakeProactiveStore) ListAgentProactiveRuns(_ context.Context, userID in
 }
 
 func (f *fakeProactiveStore) GetAgentNotificationPreference(_ context.Context, _ int64) (domain.AgentNotificationPreference, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.pref, nil
 }
 

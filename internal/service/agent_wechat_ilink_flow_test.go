@@ -709,15 +709,18 @@ func TestWeChatLivePiSteeringWithoutCancelingTurn(t *testing.T) {
 		t.Fatalf("unexpected steer message: %q", gotCalls[0].Message)
 	}
 	// Verify steer transcript entry recorded
+	repo.mu.Lock()
+	transcripts := append([]domain.AgentTranscriptEntry(nil), repo.transcripts...)
+	repo.mu.Unlock()
 	foundSteerTranscript := false
-	for _, tr := range repo.transcripts {
+	for _, tr := range transcripts {
 		if tr.TurnID == 201 && tr.Role == domain.AgentTranscriptRoleUser && strings.Contains(tr.Content, "加上恒生科技") {
 			foundSteerTranscript = true
 			break
 		}
 	}
 	if !foundSteerTranscript {
-		t.Fatalf("expected steer transcript entry appended for turn 201, got %+v", repo.transcripts)
+		t.Fatalf("expected steer transcript entry appended for turn 201, got %+v", transcripts)
 	}
 
 	// Fallback when sidecar reports not_active: must enqueue new turn without dropping message
@@ -727,10 +730,13 @@ func TestWeChatLivePiSteeringWithoutCancelingTurn(t *testing.T) {
 	svc.enqueueCoalescedWeChatBurst(1, "wx_owner@im.wechat", "m4", "补充一条新请求", nil)
 	time.Sleep(150 * time.Millisecond)
 
-	if len(repo.turns) == 0 {
+	repo.mu.Lock()
+	turns := append([]domain.AgentTurn(nil), repo.turns...)
+	repo.mu.Unlock()
+	if len(turns) == 0 {
 		t.Fatal("expected fallback new turn enqueued when steer returned not_active")
 	}
-	lastTurn := repo.turns[len(repo.turns)-1]
+	lastTurn := turns[len(turns)-1]
 	if !strings.Contains(lastTurn.InputText, "补充一条新请求") {
 		t.Fatalf("expected fallback turn text to contain new request, got %q", lastTurn.InputText)
 	}
