@@ -191,6 +191,7 @@ func (h authHandler) register(c *gin.Context) {
 }
 
 func (h authHandler) logout(c *gin.Context) {
+	c.Header("Clear-Site-Data", "\"cache\"")
 	if h.service == nil {
 		Success(c, gin.H{"logged_out": true})
 		return

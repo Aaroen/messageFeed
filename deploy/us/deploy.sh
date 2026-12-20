@@ -70,7 +70,7 @@ if [[ "$DEPLOY_AGENT_ENGINE" == "1" ]]; then
   if [[ -f agent-engine/bun.lock ]]; then
     FROZEN_FLAG="--frozen-lockfile"
   fi
-  rsync -az --delete --exclude node_modules -e "ssh -o ConnectTimeout=10" agent-engine/ "${US_HOST}:${AGENT_ENGINE_DIR}/"
+  rsync -az --delete --exclude node_modules --exclude skills/ --exclude mcp.json --exclude sessions/ --exclude .env -e "ssh -o ConnectTimeout=10" agent-engine/ "${US_HOST}:${AGENT_ENGINE_DIR}/"
   ssh -o ConnectTimeout=10 "$US_HOST" "bash -s" <<EOF
 set -euo pipefail
 cd "${AGENT_ENGINE_DIR}"

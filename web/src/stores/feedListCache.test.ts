@@ -35,38 +35,32 @@ function makeItem(id: number, extra: Partial<FeedItem> = {}): FeedItem {
   }
 }
 
-describe('feedListCache persistence', () => {
+describe('feedListCache memory isolation', () => {
   beforeEach(() => {
     vi.stubGlobal('localStorage', createMemoryStorage())
     setActivePinia(createPinia())
   })
 
-  it('persists entries to localStorage and hydrates on fresh pinia instance', () => {
+  it('only keeps entries in memory and clears legacy localStorage cache', () => {
+    localStorage.setItem('mf-feed-list-cache-v1', JSON.stringify({ stale: { items: [makeItem(99)] } }))
     const store = useFeedListCacheStore()
-    const items = Array.from({ length: 35 }, (_, idx) => makeItem(idx + 1, { content_html: 'x'.repeat(40000) }))
+    expect(localStorage.getItem('mf-feed-list-cache-v1')).toBeNull()
+    expect(store.get('recommendations:all')).toBeNull()
+
     store.set('recommendations:all', {
-      items,
-      total: 35,
-      nextOffset: 35,
-      reachedEnd: false,
+      items: [makeItem(1)],
+      total: 1,
+      nextOffset: 1,
+      reachedEnd: true,
       lastUpdatedAt: '16:00:00',
       cachedAt: 1000,
     })
+    expect(store.get('recommendations:all')?.items[0]?.id).toBe(1)
+    expect(localStorage.getItem('mf-feed-list-cache-v1')).toBeNull()
 
     setActivePinia(createPinia())
-    const hydrated = useFeedListCacheStore()
-    const entry = hydrated.get('recommendations:all')
-    expect(entry).not.toBeNull()
-    expect(entry?.items).toHaveLength(30)
-    expect(entry?.items[0]?.content_html?.length).toBe(32768)
-    expect(hydrated.findItemByID(12)?.title).toBe('Article 12')
-  })
-
-  it('ignores corrupt JSON in localStorage safely', () => {
-    localStorage.setItem('mf-feed-list-cache-v1', '{invalid-json')
-    const store = useFeedListCacheStore()
-    expect(store.get('recommendations:all')).toBeNull()
-    expect(store.findItemByID(1)).toBeNull()
+    const fresh = useFeedListCacheStore()
+    expect(fresh.get('recommendations:all')).toBeNull()
   })
 
   it('条目状态变更回写到包含该条目的所有列表', () => {

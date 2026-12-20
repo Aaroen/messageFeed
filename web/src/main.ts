@@ -2,6 +2,7 @@ import { createPinia } from 'pinia'
 import { createApp } from 'vue'
 
 import AppRoot from './AppRoot.vue'
+import { installAuthSessionGuard } from './composables/useAuthSessionGuard'
 import { useThemeState } from './composables/useThemeState'
 import router from './router'
 import './styles/app.css'
@@ -17,5 +18,6 @@ app.config.errorHandler = (error) => {
 
 app.use(createPinia())
 app.use(router)
+installAuthSessionGuard()
 
 app.mount('#app')

@@ -84,7 +84,6 @@ async function logoutCurrentUser() {
   emit('error', '')
   try {
     await logout()
-    window.location.assign('/auth/login')
   } catch (error) {
     emit('error', formatAPIError(error))
   } finally {

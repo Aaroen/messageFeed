@@ -10,7 +10,7 @@ import {
   type AgentSessionEvent,
   type Skill,
 } from "@earendil-works/pi-coding-agent";
-import { loadMcpConfigSummary } from "./mcp.ts";
+import { loadGeneratedMcpConfig, writeTurnMcpConfig } from "./mcp.ts";
 import { resolveMcpConfigPath } from "./mcp_admin.ts";
 import { ResearchGuardController, type PiResearchGuardConfig, type ResearchMeta } from "./research_guard.ts";
 import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
@@ -47,6 +47,15 @@ export interface PiTurnHistoryItem {
   content: string;
 }
 
+export interface PiTurnCapabilities {
+  skills?: {
+    allow_write?: boolean;
+  };
+  mcp?: {
+    allowed_servers?: string[];
+  };
+}
+
 export interface PiTurnRequest {
   session_key: string;
   session_id: number;
@@ -68,6 +77,7 @@ export interface PiTurnRequest {
   research_guard?: PiResearchGuardConfig;
   request_id?: string;
   trace_id?: string;
+  capabilities?: PiTurnCapabilities;
   llm: PiTurnLLMConfig;
   history?: PiTurnHistoryItem[];
   callback?: {
@@ -267,6 +277,25 @@ export interface PiImageContent {
 }
 
 export const EMPTY_MESSAGE_WITH_IMAGES_PROMPT = "请结合我上传的图片回答。";
+
+export interface ResolvedTurnCapabilities {
+  allowSkillWrite: boolean;
+  allowedMcpServers: string[];
+}
+
+// 未携带 capabilities 时保持旧版行为，便于 Go 与侧车分步发布。
+export function resolveTurnCapabilities(req: Pick<PiTurnRequest, "capabilities">): ResolvedTurnCapabilities {
+  if (req.capabilities === undefined) {
+    return { allowSkillWrite: true, allowedMcpServers: ["*"] };
+  }
+  const allowed = Array.isArray(req.capabilities.mcp?.allowed_servers)
+    ? req.capabilities.mcp.allowed_servers.filter((name): name is string => typeof name === "string")
+    : [];
+  return {
+    allowSkillWrite: Boolean(req.capabilities.skills?.allow_write),
+    allowedMcpServers: allowed.map((name) => name.trim()).filter(Boolean),
+  };
+}
 
 export function toPiImages(images?: PiTurnImageInput[]): PiImageContent[] {
   if (!Array.isArray(images) || images.length === 0) {
@@ -510,14 +539,26 @@ export async function runPiTurn(
       extensionsEnabled: runtimeOpts.extensionsEnabled !== false,
     });
     const isResearchTurn = req.channel === "event_research" || Boolean(req.research_guard);
-    const mcpSummary = loadMcpConfigSummary({
-      configPath: runtimeOpts.mcpConfigPath,
-      agentDir: runtimeOpts.agentDir,
-      enabled: runtimeOpts.mcpEnabled,
-    });
-    // 独立研究会话保持严格只读，屏蔽外部 MCP 扩展以避免副作用工具混入。
-    const useMcpExtension = !isResearchTurn && mcpSummary.enabled && mcpSummary.servers.length > 0;
+    const turnCapabilities = resolveTurnCapabilities(req);
+    let mcpTurnDir: string | undefined;
+    let useMcpExtension = false;
+    if (!isResearchTurn && runtimeOpts.mcpEnabled !== false && turnCapabilities.allowedMcpServers.length > 0) {
+      const candidateDir = join(sessionDir, `.mcp-turn-${sanitizeSessionKey(String(req.turn_id || 0))}`);
+      rmSync(candidateDir, { recursive: true, force: true });
+      const mcpSummary = writeTurnMcpConfig({
+        configPath: runtimeOpts.mcpConfigPath,
+        agentDir: runtimeOpts.agentDir,
+        enabled: runtimeOpts.mcpEnabled,
+        allowedServers: turnCapabilities.allowedMcpServers,
+        targetAgentDir: candidateDir,
+      });
+      if (mcpSummary.servers.length > 0) {
+        mcpTurnDir = candidateDir;
+        useMcpExtension = true;
+      }
+    }
 
+    try {
     let activeSessionRef: { setActiveToolsByName?: (names: string[]) => void; abort: () => Promise<void> } | undefined;
     let wrapUpAbortTimer: ReturnType<typeof setTimeout> | undefined;
     let researchGuard: ResearchGuardController | undefined;
@@ -553,8 +594,8 @@ export async function runPiTurn(
       readOnlyMemory: isResearchTurn ? (req.research_guard?.read_only_memory ?? true) : false,
       toolGuard: researchGuard,
     });
-    const skillTools = runtimeOpts.skillsWriteDir && !req.proactive && !isResearchTurn
-      ? [createSkillManageTool({ skillsDir: runtimeOpts.skillsWriteDir })]
+    const skillTools = runtimeOpts.skillsWriteDir && !req.proactive && !isResearchTurn && turnCapabilities.allowSkillWrite
+      ? [createSkillManageTool({ skillsDir: runtimeOpts.skillsWriteDir, allowWrite: true })]
       : [];
     const customTools = (
       resources.skills.length > 0 || skillTools.length > 0
@@ -565,13 +606,16 @@ export async function runPiTurn(
     const resolvedSystemPrompt = buildSystemPrompt(req, isFreshPiSession, resources.skills);
     const configuredContextWindow = req.llm.context_window && req.llm.context_window > 0 ? req.llm.context_window : 128000;
     const settingsManager = SettingsManager.inMemory();
+    const isolatedMcpConfigPath = mcpTurnDir ? join(mcpTurnDir, "mcp.json") : "";
     const resourceLoader = new DefaultResourceLoader({
       cwd: sessionDir,
-      agentDir: runtimeOpts.agentDir,
+      agentDir: mcpTurnDir ?? runtimeOpts.agentDir,
       settingsManager,
       noExtensions: runtimeOpts.extensionsEnabled === false && !useMcpExtension,
       disabledBuiltinExtensions: useMcpExtension ? [] : ["mcp"],
-      extensionFactories: useMcpExtension ? [createMcpExtension()] : [],
+      extensionFactories: useMcpExtension
+        ? [createMcpExtension({ loadConfig: () => loadGeneratedMcpConfig(isolatedMcpConfigPath) })]
+        : [],
       additionalExtensionPaths: resources.extensionPaths,
       noSkills: false,
       additionalSkillPaths: resources.skillDirs,
@@ -907,6 +951,15 @@ export async function runPiTurn(
       if (req.research_guard?.ephemeral_cleanup) {
         try {
           rmSync(sessionDir, { recursive: true, force: true });
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+    }
+    } finally {
+      if (mcpTurnDir) {
+        try {
+          rmSync(mcpTurnDir, { recursive: true, force: true });
         } catch {
           // ignore cleanup failure
         }

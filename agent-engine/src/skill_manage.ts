@@ -16,6 +16,7 @@ export interface ManagedSkillSummary {
 export interface SkillManageOptions {
   skillsDir: string;
   reload?: () => void | Promise<void>;
+  allowWrite?: boolean;
 }
 
 function assertSlug(rawSlug: unknown): string {
@@ -332,6 +333,13 @@ export function createSkillManageTool(options: SkillManageOptions): ToolDefiniti
     execute: async (_toolCallId, params) => {
       const args = (params ?? {}) as Record<string, unknown>;
       const action = String(args.action ?? "").trim();
+      if (options.allowWrite === false && ["upsert", "delete", "rename", "rollback"].includes(action)) {
+        return {
+          content: [{ type: "text", text: "当前账号没有写入或修改技能的权限。" }],
+          details: { ok: false, error: "skill_write_forbidden" },
+          isError: true,
+        };
+      }
       try {
         if (action === "list") {
           const skills = listManagedSkills(options.skillsDir);

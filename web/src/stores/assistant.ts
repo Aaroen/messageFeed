@@ -336,6 +336,14 @@ export const useAssistantStore = defineStore('assistant', () => {
     sessionID.value = 0
     models.value = []
     sessionsLoaded.value = false
+    modelsLoaded.value = false
+    loading.value = false
+    error.value = ''
+    pending.value = null
+    sending.value = false
+    reconnecting.value = false
+    selectedModelKey.value = ''
+    webSearchMode.value = 'auto'
     prefetching.clear()
   }
 

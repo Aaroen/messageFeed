@@ -1,4 +1,5 @@
 import { apiClient } from '@/api/client'
+import { completeClientLogout, resetClientSessionState } from '@/stores/sessionReset'
 
 interface APIEnvelope<T> {
   data: T
@@ -152,6 +153,7 @@ export async function getCurrentAuth(input: { force?: boolean; silent?: boolean 
 export async function login(input: { username: string; password: string }) {
   const response = await apiClient.post<APIEnvelope<LoginResult>>('/api/v1/auth/login', input)
   invalidateCurrentAuthCache()
+  resetClientSessionState()
   return response.data.data
 }
 
@@ -164,12 +166,14 @@ export async function registerWithInvite(input: {
 }) {
   const response = await apiClient.post<APIEnvelope<LoginResult>>('/api/v1/auth/register', input)
   invalidateCurrentAuthCache()
+  resetClientSessionState()
   return response.data.data
 }
 
 export async function logout() {
   const response = await apiClient.post<APIEnvelope<{ logged_out: boolean }>>('/api/v1/auth/logout')
   invalidateCurrentAuthCache()
+  completeClientLogout()
   return response.data.data
 }
 

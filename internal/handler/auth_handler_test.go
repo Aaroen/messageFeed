@@ -9,6 +9,21 @@ import (
 	"time"
 )
 
+func TestLogoutSetsClearSiteDataCacheHeader(t *testing.T) {
+	router := newTestRouter(t, RouterOptions{AuthService: fakeAuthEndpointService{}})
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status code = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	if got := recorder.Header().Get("Clear-Site-Data"); got != "\"cache\"" {
+		t.Fatalf("Clear-Site-Data = %q, want %q", got, "\"cache\"")
+	}
+}
+
 func TestProtectedRoutesRequireAuthWhenAuthServiceConfigured(t *testing.T) {
 	router := newTestRouter(t, RouterOptions{AuthService: fakeAuthEndpointService{}})
 
