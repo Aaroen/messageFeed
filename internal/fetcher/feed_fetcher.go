@@ -134,7 +134,9 @@ func (c *Client) Fetch(ctx context.Context, source domain.Source) (domain.FeedFe
 		if err != nil {
 			return domain.FeedFetchResult{}, err
 		}
-		c.storeCachedFetch(cacheKey, result)
+		if !result.NotModified {
+			c.storeCachedFetch(cacheKey, result)
+		}
 		return result, nil
 	})
 
@@ -147,7 +149,24 @@ func (c *Client) Fetch(ctx context.Context, source domain.Source) (domain.FeedFe
 			fetchErr = shared.Err
 			return domain.FeedFetchResult{}, fetchErr
 		}
-		result := cloneFeedFetchResultForSource(shared.Val.(domain.FeedFetchResult), source.ID)
+		sharedResult := shared.Val.(domain.FeedFetchResult)
+		if sharedResult.NotModified && !fetchResultMatchesSourceValidators(source, sharedResult) {
+			direct, directErr := c.fetchRemote(ctx, source)
+			if directErr != nil {
+				fetchErr = directErr
+				return domain.FeedFetchResult{}, fetchErr
+			}
+			if !direct.NotModified {
+				c.storeCachedFetch(cacheKey, direct)
+			}
+			result := cloneFeedFetchResultForSource(direct, source.ID)
+			span.SetAttributes(
+				attribute.Bool("feed.not_modified", result.NotModified),
+				attribute.Int("feed.items", len(result.Items)),
+			)
+			return result, nil
+		}
+		result := cloneFeedFetchResultForSource(sharedResult, source.ID)
 		span.SetAttributes(
 			attribute.Bool("feed.not_modified", result.NotModified),
 			attribute.Int("feed.items", len(result.Items)),
@@ -268,7 +287,23 @@ func feedFetchCacheKey(source domain.Source) string {
 		}
 		normalizedURL = parsed.String()
 	}
-	return normalizedURL + "\x00" + strings.TrimSpace(source.ETag) + "\x00" + strings.TrimSpace(source.LastModified)
+	return normalizedURL
+}
+
+// fetchResultMatchesSourceValidators 判断共享抓取结果是否可直接作为当前源的 304 结果。
+func fetchResultMatchesSourceValidators(source domain.Source, result domain.FeedFetchResult) bool {
+	etag := strings.TrimSpace(source.ETag)
+	lastModified := strings.TrimSpace(source.LastModified)
+	if etag == "" && lastModified == "" {
+		return false
+	}
+	if etag != "" && !strings.EqualFold(etag, strings.TrimSpace(result.ETag)) {
+		return false
+	}
+	if lastModified != "" && !strings.EqualFold(lastModified, strings.TrimSpace(result.LastModified)) {
+		return false
+	}
+	return true
 }
 
 func cloneFeedFetchResultForSource(result domain.FeedFetchResult, sourceID int64) domain.FeedFetchResult {

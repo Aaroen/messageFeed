@@ -196,7 +196,7 @@ func (s *AgentConversationService) processClaimedAgentTurnUnlocked(ctx context.C
 			if s.isWeChatTurnSuperseded(turn.ID) {
 				turn.CancelRequested = true
 				turn.CancelReason = "已被后续微信消息引导合并"
-				s.completeWeChatTurnDelivery("", turn.ID)
+				s.completeWeChatTurnDelivery(turn.UserID, "", turn.ID)
 			}
 			return s.failClaimedAgentTurn(ctx, repository, turn, processErr)
 		}

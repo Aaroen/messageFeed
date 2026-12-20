@@ -112,6 +112,7 @@ func (r *NotificationRepository) ClaimDueJobs(ctx context.Context, input domain.
 			Model(&notificationJobModel{}).
 			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Where("status = ? AND scheduled_at <= ?", string(domain.NotificationJobStatusQueued), input.Now).
+			Where("EXISTS (SELECT 1 FROM users u WHERE u.id = notification_jobs.user_id AND u.status = ?)", string(domain.UserStatusActive)).
 			Order("scheduled_at ASC, id ASC").
 			Limit(input.Limit).
 			Pluck("id", &ids).Error; err != nil {

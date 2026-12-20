@@ -85,6 +85,7 @@ func (r *AIAnalysisJobRepository) ClaimDue(ctx context.Context, input domain.AIA
 			Model(&aiAnalysisJobModel{}).
 			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Where("status = ? AND scheduled_at <= ?", string(domain.AIAnalysisJobStatusQueued), input.Now).
+			Where("EXISTS (SELECT 1 FROM users u WHERE u.id = ai_analysis_jobs.user_id AND u.status = ?)", string(domain.UserStatusActive)).
 			Order("scheduled_at ASC, id ASC").
 			Limit(input.Limit).
 			Pluck("id", &ids).Error; err != nil {

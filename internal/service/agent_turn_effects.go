@@ -92,7 +92,7 @@ func (s *AgentConversationService) applyAgentTurnEffect(ctx context.Context, sto
 		kind = "failure"
 	}
 	status, message := "not_required", ""
-	if input.Provider == domain.AgentProviderWeChatILink && s.isWeChatTurnStaleOrSuperseded(input.ExternalUserID, turn.ID) {
+	if input.Provider == domain.AgentProviderWeChatILink && s.isWeChatTurnStaleOrSuperseded(turn.UserID, input.ExternalUserID, turn.ID) {
 		err = nil
 	} else if s.shouldSendWeChatWorkNotification(ctx, turn.UserID, input, kind) {
 		if input.Provider == domain.AgentProviderSlack {
@@ -114,7 +114,7 @@ func (s *AgentConversationService) applyAgentTurnEffect(ctx context.Context, sto
 		}
 	} else if input.Provider == domain.AgentProviderWeChatILink && s.wechatILinkSender != nil && strings.TrimSpace(input.ExternalUserID) != "" {
 		s.wechatILinkSender.SendTyping(ctx, effect.UserID, input.ExternalUserID, false)
-		s.completeWeChatTurnDelivery(input.ExternalUserID, turn.ID)
+		s.completeWeChatTurnDelivery(turn.UserID, input.ExternalUserID, turn.ID)
 	}
 	_, writeErr := store.UpdateAgentTurnDelivery(ctx, effect.UserID, effect.TurnID, status, message, s.now().UTC())
 	return errors.Join(err, writeErr)

@@ -707,6 +707,11 @@ func (s *WeChatSettingsService) completeLogin(ctx context.Context, userID int64,
 	if err != nil {
 		return err
 	}
+	if resolvedExt != "" && s.binder != nil {
+		if _, bindErr := s.binder.BindWeChatILinkAccount(ctx, userID, resolvedExt); bindErr != nil {
+			return bindErr
+		}
+	}
 
 	s.mu.Lock()
 	s.userWarnings[userID] = warning
@@ -716,9 +721,6 @@ func (s *WeChatSettingsService) completeLogin(ctx context.Context, userID int64,
 		delete(s.bindWindows, userID)
 	}
 	s.mu.Unlock()
-	if resolvedExt != "" && s.binder != nil {
-		_, _ = s.binder.BindWeChatILinkAccount(ctx, userID, resolvedExt)
-	}
 	s.notifyReload()
 	return nil
 }
@@ -886,14 +888,16 @@ func (s *WeChatSettingsService) ApproveContact(ctx context.Context, externalUser
 	if contact.Role == domain.WeChatContactRoleOwner {
 		return s.UserStatus(ctx, userID)
 	}
+	if s.binder != nil {
+		if _, bindErr := s.binder.BindWeChatILinkAccount(ctx, userID, extID); bindErr != nil {
+			return WeChatSettingsStatus{}, bindErr
+		}
+	}
 	contact.Role = domain.WeChatContactRoleAllowed
 	contact.UserID = userID
 	contact.UpdatedAt = s.now().UTC()
 	if err := s.store.UpsertWeChatContact(ctx, contact); err != nil {
 		return WeChatSettingsStatus{}, err
-	}
-	if s.binder != nil {
-		_, _ = s.binder.BindWeChatILinkAccount(ctx, userID, extID)
 	}
 	return s.UserStatus(ctx, userID)
 }
@@ -1283,6 +1287,7 @@ func (s *WeChatSettingsService) tryClaimUserBindWindow(ctx context.Context, sett
 	if strings.TrimSpace(event.ContextToken) != "" {
 		ctxCipher, _ = s.codec.Seal(event.ContextToken)
 	}
+	original := *settings
 	settings.ExternalUserID = extID
 	settings.ContextTokenCiphertext = ctxCipher
 	settings.Status = domain.WeChatStatusActive
@@ -1291,7 +1296,13 @@ func (s *WeChatSettingsService) tryClaimUserBindWindow(ctx context.Context, sett
 		return
 	}
 	if s.binder != nil {
-		_, _ = s.binder.BindWeChatILinkAccount(ctx, userID, extID)
+		if _, bindErr := s.binder.BindWeChatILinkAccount(ctx, userID, extID); bindErr != nil {
+			slog.Warn("wechat ilink bind failed", "user_id", userID, "error", bindErr)
+			_, _, _ = s.SendText(ctx, userID, extID, fmt.Sprintf("bind-conflict:%d:%s", userID, extID), "该微信账号已绑定其他用户，绑定失败")
+			original.UpdatedAt = s.now().UTC()
+			_ = s.store.SaveWeChatUserSettings(ctx, original)
+			return
+		}
 	}
 	_, _, _ = s.SendText(ctx, userID, extID, fmt.Sprintf("bind-welcome-1:%d:%s", userID, extID), "已成功绑定 messageFeed 个人微信助理。")
 	_, _, _ = s.SendText(ctx, userID, extID, fmt.Sprintf("bind-welcome-2:%d:%s", userID, extID), "现在可以直接在这里发送消息或图片与主力会话对话，也可以在规则中把早报/晚报目标切换为微信推送。")

@@ -372,7 +372,7 @@ func (r *AgentRepository) ListAgentSessions(ctx context.Context, userID int64) (
 	return sessions, nil
 }
 
-func (r *AgentRepository) ListPrimaryAgentSessions(ctx context.Context, limit int) ([]domain.AgentSession, error) {
+func (r *AgentRepository) ListPrimaryAgentSessions(ctx context.Context, afterID int64, limit int) ([]domain.AgentSession, error) {
 	ctx, finish := traceRepositoryOperation(ctx, "repository.agent.session.list_primary", "select", "agent_sessions")
 	var opErr error
 	defer func() { finish(opErr) }()
@@ -380,10 +380,15 @@ func (r *AgentRepository) ListPrimaryAgentSessions(ctx context.Context, limit in
 	if limit < 1 {
 		limit = 20
 	}
+	if afterID < 0 {
+		afterID = 0
+	}
 	var models []agentSessionModel
 	if err := r.db.WithContext(ctx).
 		Where("channel_session_key LIKE ?", "primary:user:%").
-		Order("last_active_at DESC, id DESC").
+		Where("id > ?", afterID).
+		Where("EXISTS (SELECT 1 FROM users u WHERE u.id = agent_sessions.user_id AND u.status = ?)", string(domain.UserStatusActive)).
+		Order("id ASC").
 		Limit(limit).
 		Find(&models).Error; err != nil {
 		opErr = mapRepositoryError(err)
@@ -632,6 +637,7 @@ func (r *AgentRepository) ClaimQueuedAgentTurns(ctx context.Context, input domai
 			Model(&agentTurnModel{}).
 			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Where("agent_turns.status = ?", domain.AgentTurnStatusQueued).
+			Where("EXISTS (SELECT 1 FROM users u WHERE u.id = agent_turns.user_id AND u.status = ?)", string(domain.UserStatusActive)).
 			Where(`NOT EXISTS (
 				SELECT 1 FROM agent_turns AS earlier
 				WHERE earlier.session_id = agent_turns.session_id

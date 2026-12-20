@@ -23,8 +23,21 @@ type fakeMaintenanceRepo struct {
 	nextBlockID     int64
 }
 
-func (f *fakeMaintenanceRepo) ListPrimaryAgentSessions(_ context.Context, _ int) ([]domain.AgentSession, error) {
-	return append([]domain.AgentSession(nil), f.primarySessions...), nil
+func (f *fakeMaintenanceRepo) ListPrimaryAgentSessions(_ context.Context, afterID int64, limit int) ([]domain.AgentSession, error) {
+	if limit < 1 {
+		limit = 20
+	}
+	out := make([]domain.AgentSession, 0, len(f.primarySessions))
+	for _, session := range f.primarySessions {
+		if session.ID <= afterID {
+			continue
+		}
+		out = append(out, session)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeMaintenanceRepo) ListAgentMemoryBlocks(_ context.Context, opts domain.AgentMemoryBlockQueryOptions) ([]domain.AgentMemoryBlock, error) {

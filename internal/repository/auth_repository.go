@@ -587,9 +587,7 @@ func (r *AuthRepository) BindExternalAccount(ctx context.Context, account domain
 			"last_seen_at":   model.LastSeenAt,
 			"updated_at":     now,
 		}),
-	}
-	if account.Provider == domain.AgentProviderSlack {
-		conflict.Where = clause.Where{Exprs: []clause.Expression{clause.Eq{Column: clause.Column{Table: "external_accounts", Name: "user_id"}, Value: model.UserID}}}
+		Where: clause.Where{Exprs: []clause.Expression{clause.Eq{Column: clause.Column{Table: "external_accounts", Name: "user_id"}, Value: model.UserID}}},
 	}
 	result := r.db.WithContext(ctx).Clauses(conflict).Create(&model)
 	if result.Error != nil {

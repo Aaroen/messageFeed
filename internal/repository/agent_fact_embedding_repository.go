@@ -351,12 +351,13 @@ func (r *AgentRepository) ClaimPendingAgentFactIndexJobs(ctx context.Context, in
 			SELECT id
 			FROM agent_fact_index_jobs
 			WHERE job_type = ? AND status = ? AND (next_run_at IS NULL OR next_run_at <= ?)
+			AND EXISTS (SELECT 1 FROM users u WHERE u.id::text = agent_fact_index_jobs.scope_json->>'user_id' AND u.status = ?)
 			ORDER BY created_at ASC, id ASC
 			LIMIT ?
 			FOR UPDATE SKIP LOCKED
 		)
 		RETURNING *
-		`, string(domain.AgentFactIndexJobRunning), input.Now, input.WorkerID, input.Now, input.Now.Add(input.LeaseDuration), input.Now, string(input.JobType), string(domain.AgentFactIndexJobPending), input.Now, input.Limit).Scan(&models).Error
+		`, string(domain.AgentFactIndexJobRunning), input.Now, input.WorkerID, input.Now, input.Now.Add(input.LeaseDuration), input.Now, string(input.JobType), string(domain.AgentFactIndexJobPending), input.Now, string(domain.UserStatusActive), input.Limit).Scan(&models).Error
 	})
 	if err != nil {
 		opErr = mapRepositoryError(err)

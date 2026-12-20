@@ -212,6 +212,7 @@ func (r *AgentRepository) ClaimDueAgentScheduledTasks(ctx context.Context, input
 			Model(&agentScheduledTaskModel{}).
 			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Where("status = ? AND scheduled_at <= ? AND (next_run_at IS NULL OR next_run_at <= ?)", string(domain.AgentScheduledTaskStatusQueued), input.Now, input.Now).
+			Where("EXISTS (SELECT 1 FROM users u WHERE u.id = agent_scheduled_tasks.user_id AND u.status = ?)", string(domain.UserStatusActive)).
 			Order("scheduled_at ASC, id ASC").
 			Limit(input.Limit).
 			Pluck("id", &ids).Error; err != nil {

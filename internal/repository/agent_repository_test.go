@@ -166,6 +166,19 @@ func TestSlackQueueAndNotificationPostgres(test *testing.T) {
 	if _, err := auth.BindExternalAccount(ctx, accountForAnotherUser); !errors.Is(err, domain.ErrConflict) {
 		test.Fatalf("同一 Slack 身份绑定到其他用户：%v", err)
 	}
+	wechatAccount, err := auth.BindExternalAccount(ctx, domain.ExternalAccount{
+		UserID: 1, Provider: domain.AgentProviderWeChatILink,
+		ExternalUserID: "wechat-" + identity, BindingStatus: domain.ExternalAccountBindingStatusActive,
+	})
+	if err != nil {
+		test.Fatal(err)
+	}
+	wechatAccountForAnotherUser := wechatAccount
+	wechatAccountForAnotherUser.ID = 0
+	wechatAccountForAnotherUser.UserID = 2
+	if _, err := auth.BindExternalAccount(ctx, wechatAccountForAnotherUser); !errors.Is(err, domain.ErrConflict) {
+		test.Fatalf("同一微信身份绑定到其他用户：%v", err)
+	}
 
 	store := NewAgentRepository(transaction)
 	inbound := domain.AgentInboundMessage{UserID: account.UserID, ExternalAccountID: account.ID, Provider: account.Provider,

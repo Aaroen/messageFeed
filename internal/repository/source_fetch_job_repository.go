@@ -122,6 +122,7 @@ func (r *SourceFetchJobRepository) ClaimDueJobs(ctx context.Context, input domai
 			Model(&sourceFetchJobModel{}).
 			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Where("status = ? AND scheduled_at <= ?", string(domain.SourceFetchJobStatusQueued), input.Now).
+			Where("EXISTS (SELECT 1 FROM users u WHERE u.id = source_fetch_jobs.user_id AND u.status = ?)", string(domain.UserStatusActive)).
 			Order("priority DESC, scheduled_at ASC, id ASC").
 			Limit(input.Limit).
 			Pluck("id", &ids).Error; err != nil {

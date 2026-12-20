@@ -34,7 +34,7 @@ type agentMemoryConsolidationStore interface {
 }
 
 type agentPrimarySessionLister interface {
-	ListPrimaryAgentSessions(ctx context.Context, limit int) ([]domain.AgentSession, error)
+	ListPrimaryAgentSessions(ctx context.Context, afterID int64, limit int) ([]domain.AgentSession, error)
 }
 
 type AgentMemoryConsolidationResult struct {
@@ -272,9 +272,28 @@ func (s *AgentConversationService) RunAgentMaintenanceOnce(ctx context.Context, 
 	if limit < 1 {
 		limit = 20
 	}
-	sessions, err := lister.ListPrimaryAgentSessions(ctx, limit)
-	if err != nil {
-		return res, err
+	var sessions []domain.AgentSession
+	var afterID int64
+	for {
+		if ctx.Err() != nil {
+			break
+		}
+		batch, listErr := lister.ListPrimaryAgentSessions(ctx, afterID, limit)
+		if listErr != nil {
+			return res, listErr
+		}
+		if len(batch) == 0 {
+			break
+		}
+		lastID := batch[len(batch)-1].ID
+		if lastID <= afterID {
+			break
+		}
+		sessions = append(sessions, batch...)
+		afterID = lastID
+		if len(batch) < limit {
+			break
+		}
 	}
 	now := s.now().UTC()
 	shanghai, locErr := time.LoadLocation("Asia/Shanghai")

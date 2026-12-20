@@ -294,6 +294,7 @@ func (r *AgentEventWatchRepository) ClaimNextPendingEventCluster(ctx context.Con
 				domain.AgentEventClusterStatusWatch,
 				domain.AgentEventClusterStatusPushed,
 			).
+			Where("EXISTS (SELECT 1 FROM users u WHERE u.id = agent_event_clusters.user_id AND u.status = ?)", string(domain.UserStatusActive)).
 			Order("CASE WHEN status = 'ready' THEN 0 WHEN next_recheck_at IS NOT NULL AND status IN ('watch', 'pushed') THEN 1 ELSE 2 END ASC, hard_score DESC, debounce_until ASC, id ASC").
 			First(&model).Error
 		if qErr != nil {
@@ -330,6 +331,7 @@ func (r *AgentEventWatchRepository) ListDueDeferredQuietClusters(ctx context.Con
 	var models []agentEventClusterModel
 	if err := r.db.WithContext(ctx).
 		Where("status = ? AND deferred_until IS NOT NULL AND deferred_until <= ?", domain.AgentEventClusterStatusDeferredQuiet, now.UTC()).
+		Where("EXISTS (SELECT 1 FROM users u WHERE u.id = agent_event_clusters.user_id AND u.status = ?)", string(domain.UserStatusActive)).
 		Order("user_id ASC, created_at ASC").
 		Limit(limit).
 		Find(&models).Error; err != nil {
@@ -349,6 +351,7 @@ func (r *AgentEventWatchRepository) ListDueDeferredChannelClusters(ctx context.C
 	var models []agentEventClusterModel
 	if err := r.db.WithContext(ctx).
 		Where("status = ? AND (deferred_until IS NULL OR deferred_until <= ?) AND updated_at >= ?", domain.AgentEventClusterStatusDeferredChannel, now.UTC(), oldest.UTC()).
+		Where("EXISTS (SELECT 1 FROM users u WHERE u.id = agent_event_clusters.user_id AND u.status = ?)", string(domain.UserStatusActive)).
 		Order("created_at ASC").
 		Limit(limit).
 		Find(&models).Error; err != nil {

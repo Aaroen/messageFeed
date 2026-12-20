@@ -82,6 +82,7 @@ func (r *ItemEventRepository) ClaimPending(ctx context.Context, input domain.Ite
 			Model(&itemEventModel{}).
 			Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Where("status = ? AND available_at <= ?", string(domain.ItemEventStatusPending), input.Now).
+			Where("EXISTS (SELECT 1 FROM users u WHERE u.id = item_events.user_id AND u.status = ?)", string(domain.UserStatusActive)).
 			Order("available_at ASC, id ASC").
 			Limit(input.Limit).
 			Pluck("id", &ids).Error; err != nil {

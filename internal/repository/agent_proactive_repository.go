@@ -118,6 +118,7 @@ func (r *AgentRepository) ListDueAgentProactiveRules(ctx context.Context, now ti
 	var models []agentProactiveRuleModel
 	if err := r.db.WithContext(ctx).
 		Where("enabled = ? AND trigger_kind = ? AND next_run_at IS NOT NULL AND next_run_at <= ?", true, domain.AgentProactiveTriggerSchedule, now.UTC()).
+		Where("EXISTS (SELECT 1 FROM users u WHERE u.id = agent_proactive_rules.user_id AND u.status = ?)", string(domain.UserStatusActive)).
 		Order("next_run_at ASC, id ASC").
 		Limit(limit).
 		Find(&models).Error; err != nil {
@@ -142,6 +143,7 @@ func (r *AgentRepository) ListEnabledEventProactiveRules(ctx context.Context, li
 	var models []agentProactiveRuleModel
 	if err := r.db.WithContext(ctx).
 		Where("enabled = ? AND trigger_kind = ?", true, domain.AgentProactiveTriggerEvent).
+		Where("EXISTS (SELECT 1 FROM users u WHERE u.id = agent_proactive_rules.user_id AND u.status = ?)", string(domain.UserStatusActive)).
 		Order("id ASC").
 		Limit(limit).
 		Find(&models).Error; err != nil {
@@ -390,48 +392,38 @@ func agentProactiveRunModelToDomain(model agentProactiveRunModel) domain.AgentPr
 // ResolveUserSlackChannel resolves the user's most recent Slack channel ID (DM or channel)
 // from inbound Slack messages or Slack sessions when no explicit target_channel or env default is set.
 func (r *AgentRepository) ResolveUserSlackChannel(ctx context.Context, userID int64) (string, error) {
-	if r == nil || r.db == nil {
+	if r == nil || r.db == nil || userID <= 0 {
 		return "", nil
 	}
 	var chatID string
-	if userID > 0 {
-		err := r.db.WithContext(ctx).
-			Table("agent_inbound_messages").
-			Select("chat_id").
-			Where("user_id = ? AND provider = ? AND COALESCE(chat_id, '') <> ''", userID, domain.AgentProviderSlack).
-			Order("created_at DESC, id DESC").
-			Limit(1).
-			Scan(&chatID).Error
-		if err == nil && strings.TrimSpace(chatID) != "" {
-			return strings.TrimSpace(chatID), nil
-		}
-		var sessionKey string
-		err = r.db.WithContext(ctx).
-			Table("agent_sessions").
-			Select("channel_session_key").
-			Where("user_id = ? AND provider = ? AND COALESCE(channel_session_key, '') <> ''", userID, domain.AgentProviderSlack).
-			Order("last_active_at DESC, id DESC").
-			Limit(1).
-			Scan(&sessionKey).Error
-		if err == nil {
-			if ch := extractSlackChannelFromSessionKey(sessionKey); ch != "" {
-				return ch, nil
-			}
-		}
-	}
-	// Final fallback: most recent Slack inbound channel in the workspace (single-owner deployments).
-	chatID = ""
 	err := r.db.WithContext(ctx).
 		Table("agent_inbound_messages").
 		Select("chat_id").
-		Where("provider = ? AND COALESCE(chat_id, '') <> ''", domain.AgentProviderSlack).
+		Where("user_id = ? AND provider = ? AND COALESCE(chat_id, '') <> ''", userID, domain.AgentProviderSlack).
 		Order("created_at DESC, id DESC").
 		Limit(1).
 		Scan(&chatID).Error
 	if err != nil {
 		return "", mapRepositoryError(err)
 	}
-	return strings.TrimSpace(chatID), nil
+	if strings.TrimSpace(chatID) != "" {
+		return strings.TrimSpace(chatID), nil
+	}
+	var sessionKey string
+	err = r.db.WithContext(ctx).
+		Table("agent_sessions").
+		Select("channel_session_key").
+		Where("user_id = ? AND provider = ? AND COALESCE(channel_session_key, '') <> ''", userID, domain.AgentProviderSlack).
+		Order("last_active_at DESC, id DESC").
+		Limit(1).
+		Scan(&sessionKey).Error
+	if err != nil {
+		return "", mapRepositoryError(err)
+	}
+	if ch := extractSlackChannelFromSessionKey(sessionKey); ch != "" {
+		return ch, nil
+	}
+	return "", nil
 }
 
 func extractSlackChannelFromSessionKey(sessionKey string) string {

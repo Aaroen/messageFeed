@@ -83,7 +83,7 @@ func (s *AgentConversationService) finishTurnWithReply(
 	if turn.Status == domain.AgentTurnStatusFailed {
 		notificationKind = "failure"
 	}
-	supersededWeChat := input.Provider == domain.AgentProviderWeChatILink && s.isWeChatTurnStaleOrSuperseded(input.ExternalUserID, turn.ID)
+	supersededWeChat := input.Provider == domain.AgentProviderWeChatILink && s.isWeChatTurnStaleOrSuperseded(turn.UserID, input.ExternalUserID, turn.ID)
 	shouldNotify := !supersededWeChat && s.shouldSendWeChatWorkNotification(ctx, account.UserID, input, notificationKind)
 	queueEffects := (s.persistentQueue || input.Provider == domain.AgentProviderSlack || (input.Provider == domain.AgentProviderWeChatILink && !supersededWeChat)) && !s.processInline
 	if shouldNotify || queueEffects && input.Provider == domain.AgentProviderWeb && input.ChatType != "assistant" && plan.ID > 0 && s.sender != nil {
@@ -216,7 +216,7 @@ func (s *AgentConversationService) failTurnWithFeedback(
 	if cause == nil {
 		cause = fmt.Errorf("agent turn failed")
 	}
-	if input.Provider == domain.AgentProviderWeChatILink && s.isWeChatTurnStaleOrSuperseded(input.ExternalUserID, turn.ID) {
+	if input.Provider == domain.AgentProviderWeChatILink && s.isWeChatTurnStaleOrSuperseded(turn.UserID, input.ExternalUserID, turn.ID) {
 		turn.CancelRequested = true
 		turn.CancelReason = "已被后续微信消息引导合并"
 	}

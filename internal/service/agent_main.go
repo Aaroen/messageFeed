@@ -14,8 +14,7 @@ import (
 )
 
 const (
-	defaultAgentOwnerUserID = int64(1)
-	agentReplyMaxTokens     = 0
+	agentReplyMaxTokens = 0
 	// defaultAgentProcessTimeout 是单轮后台执行上限。
 	// 真实模型规划、联网搜索和工具收敛可能超过几十秒，因此生产默认给到 10 分钟。
 	defaultAgentProcessTimeout = 10 * time.Minute
@@ -79,7 +78,6 @@ type AgentConversationService struct {
 	capabilityRegistry       *agent.CapabilityRegistry
 	policyEngine             *agent.PolicyEngine
 	now                      func() time.Time
-	ownerID                  int64
 	ownerChecker             func(ctx context.Context, userID int64) (bool, error)
 	publicBaseURL            string
 	processInline            bool
@@ -294,14 +292,6 @@ func WithAgentConversationNow(now func() time.Time) AgentConversationServiceOpti
 	}
 }
 
-func WithAgentConversationOwnerID(ownerID int64) AgentConversationServiceOption {
-	return func(service *AgentConversationService) {
-		if ownerID > 0 {
-			service.ownerID = ownerID
-		}
-	}
-}
-
 // WithAgentConversationOwnerChecker 注入 owner 身份判定，用于 MCP 配置写入等仅 owner 可用的能力。
 func WithAgentConversationOwnerChecker(checker func(ctx context.Context, userID int64) (bool, error)) AgentConversationServiceOption {
 	return func(service *AgentConversationService) {
@@ -321,7 +311,6 @@ func NewAgentConversationService(repository AgentConversationRepository, options
 		capabilityRegistry:     agent.NewP0CapabilityRegistry(),
 		policyEngine:           agent.NewPolicyEngine(),
 		now:                    time.Now,
-		ownerID:                defaultAgentOwnerUserID,
 		processTimeout:         defaultAgentProcessTimeout,
 		notificationTimeout:    defaultAgentNotificationTimeout,
 		progressNotifyInterval: defaultAgentProgressNotifyInterval,

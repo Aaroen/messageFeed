@@ -216,6 +216,7 @@ type fakeWeChatAccountBinder struct {
 	inactive map[int64]bool
 	binds    []fakeBinderBindCall
 	disables []fakeBinderDisableCall
+	bindErr  error
 }
 
 func newFakeWeChatAccountBinder() *fakeWeChatAccountBinder {
@@ -226,6 +227,9 @@ func (f *fakeWeChatAccountBinder) BindWeChatILinkAccount(_ context.Context, user
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.binds = append(f.binds, fakeBinderBindCall{UserID: userID, ExternalUserID: externalUserID})
+	if f.bindErr != nil {
+		return AuthBindingResponse{}, f.bindErr
+	}
 	return AuthBindingResponse{}, nil
 }
 

@@ -36,6 +36,8 @@ func (r *AgentRepository) ClaimAgentTurnEffect(ctx context.Context, operation st
 	var effect domain.AgentTurnEffect
 	err := r.db.WithContext(ctx).Raw(`WITH candidate AS (
 		SELECT e.turn_id, e.operation FROM agent_turn_effects e
+		JOIN agent_turns t ON t.id = e.turn_id
+		JOIN users u ON u.id = t.user_id AND u.status = ?
 		WHERE e.operation = ? AND (e.status = 'queued' AND e.available_at <= NOW()
 			OR e.operation = 'memory' AND e.status = 'running' AND e.lease_until <= NOW())
 		ORDER BY e.available_at, e.turn_id LIMIT 1 FOR UPDATE SKIP LOCKED
@@ -43,7 +45,7 @@ func (r *AgentRepository) ClaimAgentTurnEffect(ctx context.Context, operation st
 	UPDATE agent_turn_effects e SET status = 'running', attempt = e.attempt + 1, lease_until = NOW() + INTERVAL '2 minutes'
 	FROM candidate c, agent_turns t
 	WHERE e.turn_id = c.turn_id AND e.operation = c.operation AND t.id = e.turn_id
-	RETURNING e.turn_id, t.user_id, e.operation, e.plan_id, e.attempt`, operation).Scan(&effect).Error
+	RETURNING e.turn_id, t.user_id, e.operation, e.plan_id, e.attempt`, string(domain.UserStatusActive), operation).Scan(&effect).Error
 	if err != nil {
 		return domain.AgentTurnEffect{}, mapRepositoryError(err)
 	}

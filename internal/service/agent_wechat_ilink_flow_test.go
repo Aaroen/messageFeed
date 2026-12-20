@@ -575,7 +575,7 @@ func TestWeChatPreDeliverySteerSuppressesStaleReply(t *testing.T) {
 	svc := &AgentConversationService{
 		wechatILinkSender: sender,
 		wechatPending: map[string]*wechatPendingConversation{
-			"wx_owner@im.wechat": {
+			wechatPendingKey(1, "wx_owner@im.wechat"): {
 				UserID:       1,
 				ExtID:        "wx_owner@im.wechat",
 				Generation:   2,
@@ -602,7 +602,7 @@ func TestWeChatAtomicClaimPreventsRemergingDuringSendText(t *testing.T) {
 	svc := &AgentConversationService{
 		wechatILinkSender: sender,
 		wechatPending: map[string]*wechatPendingConversation{
-			"wx_owner@im.wechat": {
+			wechatPendingKey(1, "wx_owner@im.wechat"): {
 				UserID:       1,
 				ExtID:        "wx_owner@im.wechat",
 				Generation:   1,
@@ -616,10 +616,10 @@ func TestWeChatAtomicClaimPreventsRemergingDuringSendText(t *testing.T) {
 		wechatSuperseded: map[int64]bool{},
 	}
 
-	if !svc.claimWeChatTurnDelivery("wx_owner@im.wechat", 101) {
+	if !svc.claimWeChatTurnDelivery(1, "wx_owner@im.wechat", 101) {
 		t.Fatal("expected turn 101 to claim delivery atomically")
 	}
-	if svc.hasActiveWeChatPending("wx_owner@im.wechat") {
+	if svc.hasActiveWeChatPending(1, "wx_owner@im.wechat") {
 		t.Fatal("expected wechatPending to be cleared before SendText network call")
 	}
 
@@ -633,7 +633,7 @@ func TestWeChatAtomicClaimPreventsRemergingDuringSendText(t *testing.T) {
 
 	svc.enqueueCoalescedWeChatBurst(1, "wx_owner@im.wechat", "m2", "新的第二轮请求", nil)
 	svc.wechatBurstMu.Lock()
-	cur := svc.wechatPending["wx_owner@im.wechat"]
+	cur := svc.wechatPending[wechatPendingKey(1, "wx_owner@im.wechat")]
 	var gotParts []string
 	if cur != nil {
 		gotParts = append([]string(nil), cur.Parts...)
@@ -681,7 +681,7 @@ func TestWeChatLivePiSteeringWithoutCancelingTurn(t *testing.T) {
 		WithAgentConversationWeChatILinkSender(sender),
 	)
 	svc.wechatPending = map[string]*wechatPendingConversation{
-		"wx_owner@im.wechat": {
+		wechatPendingKey(1, "wx_owner@im.wechat"): {
 			UserID:       1,
 			ExtID:        "wx_owner@im.wechat",
 			Generation:   1,
