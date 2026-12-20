@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"strings"
 	"sync"
 	"time"
@@ -406,17 +405,6 @@ func (s *WeChatSettingsService) StartLogin(ctx context.Context, userID int64) (W
 		QRImageURI: qr.ImageDataURI,
 		ExpiresAt:  deadline.Format(time.RFC3339),
 	}, nil
-}
-
-func isWeChatPollTimeout(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 func isWeChatLoginTerminalStatus(status string) bool {

@@ -2333,7 +2333,6 @@ func TestAgentConversationServiceQueuesTurnAndProcessesAsync(t *testing.T) {
 	repository.mu.Lock()
 	audits := append([]domain.AgentAuditLog(nil), repository.audits...)
 	inboundStatus := repository.inbound.Status
-	turns := append([]domain.AgentTurn(nil), repository.turns...)
 	repository.mu.Unlock()
 	if !fakeAuditContains(audits, "wechat_work.task_accepted_feedback") ||
 		!fakeAuditContains(audits, "agent.plan_started_feedback") {
@@ -2358,7 +2357,7 @@ func TestAgentConversationServiceQueuesTurnAndProcessesAsync(t *testing.T) {
 		repository.mu.Unlock()
 	}
 	repository.mu.Lock()
-	turns = append([]domain.AgentTurn(nil), repository.turns...)
+	turns := append([]domain.AgentTurn(nil), repository.turns...)
 	repository.mu.Unlock()
 	if turns[0].Status != domain.AgentTurnStatusSucceeded {
 		t.Fatalf("final turn status = %q", turns[0].Status)
