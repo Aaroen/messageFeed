@@ -2,6 +2,7 @@ package config
 
 import (
 	"log/slog"
+	"slices"
 	"testing"
 )
 
@@ -289,6 +290,29 @@ func TestLoadAcceptsCustomLLMProvider(t *testing.T) {
 	}
 	if cfg.LLM.Provider != "hyb" {
 		t.Fatalf("LLM.Provider = %q", cfg.LLM.Provider)
+	}
+}
+
+func TestLoadSharedAllowedModels(t *testing.T) {
+	t.Setenv("AGENT_LLM_SHARED_ALLOWED_MODELS", " group/deepseek-flash, group/qwen-plus ,group/deepseek-flash,,")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	want := []string{"group/deepseek-flash", "group/qwen-plus"}
+	if !slices.Equal(cfg.LLM.SharedAllowedModels, want) {
+		t.Fatalf("SharedAllowedModels = %#v, want %#v", cfg.LLM.SharedAllowedModels, want)
+	}
+}
+
+func TestLoadSharedAllowedModelsDefaultsEmpty(t *testing.T) {
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if len(cfg.LLM.SharedAllowedModels) != 0 {
+		t.Fatalf("SharedAllowedModels = %#v, want empty", cfg.LLM.SharedAllowedModels)
 	}
 }
 

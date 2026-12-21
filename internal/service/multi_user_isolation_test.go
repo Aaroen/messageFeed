@@ -301,6 +301,20 @@ func TestResolveDirectConfigForModelRestrictsSharedOwnerModels(t *testing.T) {
 	if cfg, err := runtime.ResolveDirectConfigForModel(ctx, 2, "group/deepseek-flash", "low"); err != nil || cfg.Model != "group/deepseek-flash" {
 		t.Fatalf("expected member shared owner default model to succeed: cfg=%+v err=%v", cfg, err)
 	}
+
+	// 配置共享白名单后，成员可以额外选择白名单内的 owner 模型，未列入的模型仍被拒绝。
+	runtimeWithAllowlist := NewAgentLLMRuntime(store,
+		WithAgentLLMRuntimeSecret(secret),
+		WithAgentLLMRuntimeAllowPrivateBaseURL(true),
+		WithAgentLLMRuntimeModelCatalog(modelsService),
+		WithAgentLLMRuntimeSharedAllowedModels([]string{"other-model"}),
+	)
+	if cfg, err := runtimeWithAllowlist.ResolveDirectConfigForModel(ctx, 2, "other-model", "low"); err != nil || cfg.Model != "other-model" {
+		t.Fatalf("expected member shared owner allowlist model to succeed: cfg=%+v err=%v", cfg, err)
+	}
+	if _, err := runtimeWithAllowlist.ResolveDirectConfigForModel(ctx, 2, "unlisted-model", "low"); err == nil {
+		t.Fatalf("expected member model outside shared allowlist to be rejected")
+	}
 }
 
 func TestSharedOwnerEventWatchLimits(t *testing.T) {

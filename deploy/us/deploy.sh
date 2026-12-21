@@ -71,11 +71,25 @@ if [[ "$DEPLOY_AGENT_ENGINE" == "1" ]]; then
     FROZEN_FLAG="--frozen-lockfile"
   fi
   rsync -az --delete --exclude node_modules --exclude skills/ --exclude mcp.json --exclude sessions/ --exclude .env -e "ssh -o ConnectTimeout=10" agent-engine/ "${US_HOST}:${AGENT_ENGINE_DIR}/"
-  ssh -o ConnectTimeout=10 "$US_HOST" "bash -s" <<EOF
+  ssh -o ConnectTimeout=10 "$US_HOST" "AGENT_ENGINE_DIR='${AGENT_ENGINE_DIR}' AGENT_ENGINE_SERVICE='${AGENT_ENGINE_SERVICE}' AGENT_BUN_BIN='${BUN_BIN:-}' AGENT_FROZEN_FLAG='${FROZEN_FLAG}' bash -s" <<'EOF'
 set -euo pipefail
-cd "${AGENT_ENGINE_DIR}"
-"${BUN_BIN:-bun}" install ${FROZEN_FLAG}
-sudo systemctl restart "${AGENT_ENGINE_SERVICE}"
+cd "$AGENT_ENGINE_DIR"
+BUN_BIN_RESOLVED="$AGENT_BUN_BIN"
+if [[ -z "$BUN_BIN_RESOLVED" ]] && command -v bun >/dev/null 2>&1; then
+  BUN_BIN_RESOLVED="$(command -v bun)"
+fi
+if [[ -z "$BUN_BIN_RESOLVED" && -x "$HOME/.bun/bin/bun" ]]; then
+  BUN_BIN_RESOLVED="$HOME/.bun/bin/bun"
+fi
+if [[ -z "$BUN_BIN_RESOLVED" ]]; then
+  BUN_BIN_RESOLVED="$(ls -1d "$HOME"/.config/magpie/runtimes/bun/*/magpie-bun 2>/dev/null | sort -V | tail -1 || true)"
+fi
+if [[ -z "$BUN_BIN_RESOLVED" ]]; then
+  echo "remote bun runtime not found; set BUN_BIN to a bun executable" >&2
+  exit 1
+fi
+"$BUN_BIN_RESOLVED" install $AGENT_FROZEN_FLAG
+sudo systemctl restart "$AGENT_ENGINE_SERVICE"
 EOF
   echo "Agent engine deployed."
 else

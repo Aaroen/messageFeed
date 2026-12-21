@@ -318,6 +318,8 @@ type LLMConfig struct {
 	ConfigSecret string
 	// AllowPrivateBaseURL 为 true 时允许访问内网模型服务，默认关闭。
 	AllowPrivateBaseURL bool
+	// SharedAllowedModels 为成员共享 owner Provider 时可额外选择的模型名称白名单。
+	SharedAllowedModels []string
 }
 
 // Enabled 表示是否启用模型调用。
@@ -408,6 +410,7 @@ func Load() (Config, error) {
 	cfg.LLM.Model = envString("LLM_MODEL", cfg.LLM.Model)
 	cfg.LLM.ConfigSecret = envString("LLM_CONFIG_SECRET", cfg.LLM.ConfigSecret)
 	cfg.LLM.AllowPrivateBaseURL = envBool("LLM_ALLOW_PRIVATE_BASE_URL", cfg.LLM.AllowPrivateBaseURL)
+	cfg.LLM.SharedAllowedModels = envStringListUnique("AGENT_LLM_SHARED_ALLOWED_MODELS", cfg.LLM.SharedAllowedModels)
 	cfg.FirecrawlAPIKey = envString("FIRECRAWL_API_KEY", "")
 	cfg.SearXNGURL = strings.TrimRight(envString("SEARXNG_BASE_URL", ""), "/")
 	cfg.TavilyAPIKey = envString("TAVILY_API_KEY", "")
@@ -826,6 +829,25 @@ func envStringList(key string, fallback []string) []string {
 		}
 	}
 	return values
+}
+
+// envStringListUnique 读取逗号分隔的字符串列表环境变量，并按要求去重。
+// 空项会被忽略，返回值会复制默认切片，避免调用方修改默认值底层数组。
+func envStringListUnique(key string, fallback []string) []string {
+	values := envStringList(key, fallback)
+	if len(values) < 2 {
+		return values
+	}
+	seen := make(map[string]struct{}, len(values))
+	unique := make([]string, 0, len(values))
+	for _, value := range values {
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		unique = append(unique, value)
+	}
+	return unique
 }
 
 // envInt 读取整数环境变量，并在变量为空或解析失败时返回默认值。
