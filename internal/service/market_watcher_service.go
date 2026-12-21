@@ -405,6 +405,130 @@ func (s *MarketWatcherService) ListRules(ctx context.Context, userID int64, limi
 	return s.store.ListMarketAlertRulesByUser(ctx, userID, limit)
 }
 
+func (s *MarketWatcherService) GetRule(ctx context.Context, userID int64, ruleID int64) (domain.MarketAlertRule, error) {
+	if s == nil || s.store == nil {
+		return domain.MarketAlertRule{}, domain.NewAppError(domain.ErrorKindUnavailable, "market_watcher_unavailable", "market watcher service is unavailable", "service.market_watcher.get", true, nil)
+	}
+	if userID < 1 || ruleID < 1 {
+		return domain.MarketAlertRule{}, fmt.Errorf("%w: user_id and rule_id are required", domain.ErrInvalidInput)
+	}
+	return s.store.GetMarketAlertRule(ctx, userID, ruleID)
+}
+
+type UpdateMarketAlertRuleInput struct {
+	Name            *string  `json:"name"`
+	Symbol          *string  `json:"symbol"`
+	ConditionType   *string  `json:"condition_type"`
+	Threshold       *float64 `json:"threshold"`
+	StepPct         *float64 `json:"step_pct"`
+	Hysteresis      *float64 `json:"hysteresis"`
+	CooldownMinutes *int     `json:"cooldown_minutes"`
+	ActionMode      *string  `json:"action_mode"`
+	PromptTemplate  *string  `json:"prompt_template"`
+	Enabled         *bool    `json:"enabled"`
+}
+
+func (s *MarketWatcherService) UpdateRule(ctx context.Context, userID int64, ruleID int64, input UpdateMarketAlertRuleInput) (domain.MarketAlertRule, error) {
+	if s == nil || s.store == nil {
+		return domain.MarketAlertRule{}, domain.NewAppError(domain.ErrorKindUnavailable, "market_watcher_unavailable", "market watcher service is unavailable", "service.market_watcher.update", true, nil)
+	}
+	if userID < 1 || ruleID < 1 {
+		return domain.MarketAlertRule{}, fmt.Errorf("%w: user_id and rule_id are required", domain.ErrInvalidInput)
+	}
+	rule, err := s.store.GetMarketAlertRule(ctx, userID, ruleID)
+	if err != nil {
+		return domain.MarketAlertRule{}, err
+	}
+	resetState := false
+	if input.Name != nil {
+		name := strings.TrimSpace(*input.Name)
+		if len(name) > 120 {
+			return domain.MarketAlertRule{}, fmt.Errorf("%w: name is too long", domain.ErrInvalidInput)
+		}
+		rule.Name = name
+	}
+	if input.Symbol != nil {
+		symbol := strings.ToUpper(strings.TrimSpace(*input.Symbol))
+		if symbol == "" {
+			return domain.MarketAlertRule{}, fmt.Errorf("%w: symbol is required", domain.ErrInvalidInput)
+		}
+		if symbol != rule.Symbol {
+			resetState = true
+		}
+		rule.Symbol = symbol
+	}
+	if input.ConditionType != nil {
+		condition := domain.MarketAlertConditionType(strings.TrimSpace(*input.ConditionType))
+		if !condition.Valid() {
+			return domain.MarketAlertRule{}, fmt.Errorf("%w: unsupported condition_type %q", domain.ErrInvalidInput, *input.ConditionType)
+		}
+		if condition != rule.ConditionType {
+			resetState = true
+		}
+		rule.ConditionType = condition
+	}
+	if input.Threshold != nil {
+		if math.IsNaN(*input.Threshold) || math.IsInf(*input.Threshold, 0) {
+			return domain.MarketAlertRule{}, fmt.Errorf("%w: threshold must be finite", domain.ErrInvalidInput)
+		}
+		if *input.Threshold != rule.Threshold {
+			resetState = true
+		}
+		rule.Threshold = *input.Threshold
+	}
+	if input.StepPct != nil {
+		if math.IsNaN(*input.StepPct) || math.IsInf(*input.StepPct, 0) || *input.StepPct < 0 {
+			return domain.MarketAlertRule{}, fmt.Errorf("%w: step_pct must be non-negative", domain.ErrInvalidInput)
+		}
+		if *input.StepPct != rule.StepPct {
+			resetState = true
+		}
+		rule.StepPct = *input.StepPct
+	}
+	if input.Hysteresis != nil {
+		if math.IsNaN(*input.Hysteresis) || math.IsInf(*input.Hysteresis, 0) || *input.Hysteresis < 0 {
+			return domain.MarketAlertRule{}, fmt.Errorf("%w: hysteresis must be non-negative", domain.ErrInvalidInput)
+		}
+		if *input.Hysteresis != rule.Hysteresis {
+			resetState = true
+		}
+		rule.Hysteresis = *input.Hysteresis
+	}
+	if input.CooldownMinutes != nil {
+		if *input.CooldownMinutes < 0 {
+			return domain.MarketAlertRule{}, fmt.Errorf("%w: cooldown_minutes must be non-negative", domain.ErrInvalidInput)
+		}
+		rule.CooldownMinutes = *input.CooldownMinutes
+	}
+	if input.ActionMode != nil {
+		actionMode := domain.MarketAlertActionMode(strings.TrimSpace(*input.ActionMode))
+		if !actionMode.Valid() {
+			return domain.MarketAlertRule{}, fmt.Errorf("%w: unsupported action_mode %q", domain.ErrInvalidInput, *input.ActionMode)
+		}
+		rule.ActionMode = actionMode
+	}
+	if input.PromptTemplate != nil {
+		rule.PromptTemplate = strings.TrimSpace(*input.PromptTemplate)
+	}
+	if input.Enabled != nil {
+		if *input.Enabled && !rule.Enabled {
+			count, err := s.store.CountEnabledMarketAlertRulesByUser(ctx, userID)
+			if err != nil {
+				return domain.MarketAlertRule{}, err
+			}
+			if count >= domain.MaxMarketAlertRulesPerUser {
+				return domain.MarketAlertRule{}, domain.NewAppError(domain.ErrorKindConflict, "market_alert_rule_limit", fmt.Sprintf("每个用户最多启用 %d 条行情告警规则", domain.MaxMarketAlertRulesPerUser), "service.market_watcher.update", false, nil)
+			}
+		}
+		rule.Enabled = *input.Enabled
+	}
+	if resetState {
+		rule.LastState = domain.MarketAlertRuleState{}
+	}
+	rule.UpdatedAt = s.now().UTC()
+	return s.store.UpdateMarketAlertRule(ctx, rule)
+}
+
 func (s *MarketWatcherService) UpdateRuleEnabled(ctx context.Context, userID int64, ruleID int64, enabled bool) (domain.MarketAlertRule, error) {
 	if s == nil || s.store == nil {
 		return domain.MarketAlertRule{}, domain.NewAppError(domain.ErrorKindUnavailable, "market_watcher_unavailable", "market watcher service is unavailable", "service.market_watcher.update", true, nil)

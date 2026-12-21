@@ -292,6 +292,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		WeChatSender: wechatSettings,
 		Conversation: agentConversationService,
 	})
+	agentConversationService.SetMarketAlertService(marketWatcherService)
 	if plan.AgentWorker {
 		result.workers.agent = agentConversationService
 		result.workers.agentEventWatch = agentEventWatchService
@@ -400,6 +401,8 @@ func newRouter(cfg config.Config, logger *slog.Logger, database *gorm.DB, adminC
 		AgentEvalService:   services.agentSchedule, AgentLLMConfigService: services.agentLLMConfig,
 		AgentProactiveService:     services.agentProactive,
 		AgentEventWatchService:    services.agentEventWatch,
+		MarketAlertService:        services.marketWatcher,
+		InboundWebhookService:     services.inboundWebhook,
 		AgentInternalToolsService: services.agentConversation,
 		AgentInternalToolToken:    cfg.AgentInternalToolToken,
 		ServiceName:               cfg.Observability.ServiceName,

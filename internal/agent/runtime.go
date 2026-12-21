@@ -689,6 +689,33 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 		},
 	})
 	registry.Register(Capability{
+		Key:         "market.manage_alerts",
+		Name:        "管理行情告警规则",
+		Description: "查看、创建、更新、启停或删除当前用户的确定性行情告警规则（价格或涨跌幅阈值、阶梯档位、冷却与直推或唤醒 Agent 模式）。",
+		Mode:        CapabilityModeCore,
+		Risk:        CapabilityRiskLow,
+		DataDomain:  "market_alerts",
+		Mutates:     true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"action":           map[string]any{"type": "string", "enum": []string{"list", "create", "update", "delete", "toggle"}},
+				"id":               map[string]any{"type": "integer", "minimum": 1},
+				"name":             map[string]any{"type": "string"},
+				"symbol":           map[string]any{"type": "string"},
+				"condition_type":   map[string]any{"type": "string", "enum": []string{"change_pct_abs_gte", "change_pct_gte", "change_pct_lte", "price_gte", "price_lte"}},
+				"threshold":        map[string]any{"type": "number"},
+				"step_pct":         map[string]any{"type": "number", "minimum": 0},
+				"hysteresis":       map[string]any{"type": "number", "minimum": 0},
+				"cooldown_minutes": map[string]any{"type": "integer", "minimum": 0},
+				"action_mode":      map[string]any{"type": "string", "enum": []string{"direct_push", "wake_agent"}},
+				"prompt_template":  map[string]any{"type": "string"},
+				"enabled":          map[string]any{"type": "boolean"},
+			},
+			"required": []string{"action"},
+		},
+	})
+	registry.Register(Capability{
 		Key:            "market.get_history",
 		Name:           "查询金融历史K线",
 		Description:    "查询股票、指数、大宗商品、汇率或加密货币的历史 K 线与区间涨跌幅。",

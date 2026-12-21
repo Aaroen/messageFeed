@@ -38,6 +38,7 @@ export const PHASE_TOOL_ALLOWLIST = [
   "market_history",
   "market_fundamentals",
   "market_macro",
+  "market_alert_manage",
   "event_research_get",
   "event_watch_manage",
 ] as const;
@@ -461,6 +462,46 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
       limit: Type.Optional(Type.Integer({ description: "返回最近观测期数，默认 12。" })),
       base: Type.Optional(Type.String({ description: "fx 基准币种，默认 USD。" })),
       targets: Type.Optional(Type.Array(Type.String(), { description: "fx 目标币种列表，如 [\"CNY\", \"HKD\", \"JPY\"]。" })),
+    }),
+  },
+  market_alert_manage: {
+    name: "market_alert_manage",
+    label: "管理行情告警规则",
+    description:
+      "查看、创建、更新、启停或删除当前用户的确定性行情告警规则。支持价格或涨跌幅阈值、阶梯档位 step_pct、迟滞 hysteresis、冷却 cooldown_minutes，以及 direct_push（0-token 直推）或 wake_agent（唤醒 Agent 分析）两种动作模式。",
+    promptSnippet:
+      "Manage deterministic 30s market alert rules for a user's symbols (price or change percent thresholds, step_pct ladder, hysteresis, cooldown, direct_push or wake_agent). Prefer this over LLM cron polling.",
+    parameters: Type.Object({
+      action: Type.Union(
+        [Type.Literal("list"), Type.Literal("create"), Type.Literal("update"), Type.Literal("delete"), Type.Literal("toggle")],
+        { description: "操作类型：list / create / update / delete / toggle。" },
+      ),
+      id: Type.Optional(Type.Integer({ description: "规则 ID（update/delete/toggle 时必填）。" })),
+      name: Type.Optional(Type.String({ description: "规则名称。" })),
+      symbol: Type.Optional(Type.String({ description: "标的代码，例如 AAPL、000001、BTC、USDCNY。" })),
+      condition_type: Type.Optional(
+        Type.Union(
+          [
+            Type.Literal("change_pct_abs_gte"),
+            Type.Literal("change_pct_gte"),
+            Type.Literal("change_pct_lte"),
+            Type.Literal("price_gte"),
+            Type.Literal("price_lte"),
+          ],
+          { description: "触发条件类型。" },
+        ),
+      ),
+      threshold: Type.Optional(Type.Number({ description: "阈值，涨跌幅条件为百分比，价格条件为价格数值。" })),
+      step_pct: Type.Optional(Type.Number({ description: "阶梯档位步长（百分比），按交易日重置；0 表示不启用阶梯。" })),
+      hysteresis: Type.Optional(Type.Number({ description: "迟滞防抖幅度，默认 0.1。" })),
+      cooldown_minutes: Type.Optional(Type.Integer({ description: "触发冷却分钟数，默认 30。" })),
+      action_mode: Type.Optional(
+        Type.Union([Type.Literal("direct_push"), Type.Literal("wake_agent")], {
+          description: "direct_push 为 0-token 直推；wake_agent 为唤醒 Agent 分析。",
+        }),
+      ),
+      prompt_template: Type.Optional(Type.String({ description: "可选推送或唤醒提示词模板，支持 {{symbol}}、{{price}}、{{change_pct}}、{{threshold}}、{{level}} 等占位符。" })),
+      enabled: Type.Optional(Type.Boolean({ description: "是否启用规则。" })),
     }),
   },
   event_research_get: {

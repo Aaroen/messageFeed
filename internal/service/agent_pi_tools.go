@@ -88,6 +88,7 @@ const (
 	PiToolMarketHistory      = "market_history"
 	PiToolMarketFundamentals = "market_fundamentals"
 	PiToolMarketMacro        = "market_macro"
+	PiToolMarketAlertManage  = "market_alert_manage"
 	PiToolEventResearchGet   = "event_research_get"
 	PiToolEventWatchManage   = "event_watch_manage"
 )
@@ -125,6 +126,7 @@ var phase1PiToolMappings = []piToolMapping{
 	{PiName: PiToolMarketHistory, CapabilityKey: "market.get_history"},
 	{PiName: PiToolMarketFundamentals, CapabilityKey: "market.get_fundamentals"},
 	{PiName: PiToolMarketMacro, CapabilityKey: "market.get_macro"},
+	{PiName: PiToolMarketAlertManage, CapabilityKey: "market.manage_alerts"},
 	{PiName: PiToolEventResearchGet, CapabilityKey: "event.research_get"},
 	{PiName: PiToolEventWatchManage, CapabilityKey: "event.watch_manage"},
 }
@@ -205,7 +207,7 @@ func piInteractiveToolsForWebSearchMode(webSearchMode string, includeProactive b
 	if isOwner {
 		tools = append(tools, PiToolMCPManage)
 	}
-	tools = append(tools, PiToolItemFavorite, PiToolNoteExport, PiToolNotificationSend, PiToolEventResearchGet, PiToolEventWatchManage)
+	tools = append(tools, PiToolItemFavorite, PiToolNoteExport, PiToolNotificationSend, PiToolEventResearchGet, PiToolEventWatchManage, PiToolMarketAlertManage)
 	return tools
 }
 
@@ -420,6 +422,11 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 	case PiToolMarketMacro:
 		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
 			return s.executeMarketMacro(toolCtx, rawArgs)
+		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
+	case PiToolMarketAlertManage:
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeMarketAlertManage(toolCtx, input.UserID, rawArgs)
 		})
 		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	}

@@ -48,6 +48,8 @@ type RouterOptions struct {
 	AgentLLMConfigService     agentLLMConfigService
 	AgentProactiveService     agentProactiveService
 	AgentEventWatchService    agentEventWatchService
+	MarketAlertService        marketAlertService
+	InboundWebhookService     inboundWebhookService
 	AgentInternalToolsService agentInternalToolsService
 	AgentInternalToolToken    string
 	ServiceName               string
@@ -91,6 +93,7 @@ func NewRouter(options RouterOptions) *gin.Engine {
 	registerAuthRoutes(apiV1, options.AuthService)
 	registerPublicSourceRoutes(apiV1, options.SourceService)
 	registerPublicItemRoutes(apiV1, options.TimelineService, options.RecommendationService)
+	registerPublicInboundWebhookRoutes(apiV1, options.InboundWebhookService)
 	protectedAPI := apiV1.Group("")
 	protectedAPI.Use(requireAuth(options.AuthService), requireBrowserFetchOrigin(corsOrigins))
 	registerProtectedSourceRoutes(protectedAPI, options.SourceService)
@@ -112,6 +115,8 @@ func NewRouter(options RouterOptions) *gin.Engine {
 	registerAgentEvalRoutes(protectedAPI, options.AgentEvalService)
 	registerAgentProactiveRoutes(protectedAPI, options.AgentProactiveService)
 	registerAgentEventWatchRoutes(protectedAPI, options.AgentEventWatchService)
+	registerMarketAlertRoutes(protectedAPI, options.MarketAlertService)
+	registerInboundWebhookRoutes(protectedAPI, options.InboundWebhookService)
 	registerAgentLLMConfigRoutes(protectedAPI, options.AgentLLMConfigService)
 	registerAgentModelsRoutes(protectedAPI, apiV1, options.AgentLLMConfigService)
 

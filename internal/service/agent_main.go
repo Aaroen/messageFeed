@@ -70,6 +70,7 @@ type AgentConversationService struct {
 	llmRuntime               *AgentLLMRuntime
 	proactiveService         AgentProactiveRuleManager
 	eventWatchService        AgentEventWatchToolManager
+	marketAlertService       AgentMarketAlertManager
 	xConnector               *XConnector
 	contextBuilder           *agent.DefaultContextBuilder
 	turnRunner               *agent.TurnRunner
@@ -209,6 +210,12 @@ func WithAgentConversationWeChatILinkSender(sender AgentWeChatILinkSender) Agent
 func WithAgentConversationMarketService(svc *market.Service) AgentConversationServiceOption {
 	return func(service *AgentConversationService) {
 		service.marketService = svc
+	}
+}
+
+func WithAgentConversationMarketAlertService(manager AgentMarketAlertManager) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.marketAlertService = manager
 	}
 }
 
@@ -353,6 +360,13 @@ func (s *AgentConversationService) SetEventWatchService(watch AgentEventWatchToo
 		return
 	}
 	s.eventWatchService = watch
+}
+
+func (s *AgentConversationService) SetMarketAlertService(manager AgentMarketAlertManager) {
+	if s == nil {
+		return
+	}
+	s.marketAlertService = manager
 }
 
 func (s *AgentConversationService) rebuildTurnRunner() {

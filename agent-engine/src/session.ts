@@ -326,6 +326,7 @@ export function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolea
     "金融数据规范：凡涉及实时股价、指数点位、涨跌幅、汇率、黄金原油与加密货币价格、公司估值/财报或宏观经济指标（CPI、利率、美债收益率、非农/GDP 等），必须调用 market_quote / market_history / market_fundamentals / market_macro 获取实时或官方权威数据，并在回答中标明准确时间、币种与市场状态（是否盘前/盘后/休市/延迟），禁止直接拿新闻标题或历史记忆猜测最新报价。",
     "长期记忆可用 memory_recall（action=recall 召回，action=list 查看，action=save 新增，action=delete 删除）；用户告知需要长期记住的偏好时应主动保存。",
     "主动推送规则修改请使用 proactive_rules_manage 的 update 动作，而不是删除后重建，以保留运行历史。",
+    "行情监控规则：当用户希望监控股票、指数、外汇或加密货币的价格或涨跌幅阈值（如“涨跌破 2% 提醒我”、“破 10 万提醒”）时，优先使用 market_alert_manage 创建确定性 30 秒边缘触发规则（默认 direct_push 为 0-token 直推，需要分析时选 wake_agent，支持 step_pct 阶梯提醒），不要用定时 LLM cron 轮询行情。",
     `当前入口渠道：${req.channel || "web"}（会话键：${req.session_key}）。`,
     "同渠道去重：当当前入口渠道已经是 wechat_ilink（个人微信对话）时，回复当前用户请直接输出最终内容，不要额外调用 notification_send(channel=\"wechat_ilink\")，否则会导致重复发送；notification_send 仅用于主动定时/事件任务推送或跨渠道推送。",
   ];
