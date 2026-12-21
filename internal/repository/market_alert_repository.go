@@ -245,11 +245,46 @@ func (r *MarketAlertRepository) FindInboundWebhookTriggerByTokenHash(ctx context
 	defer func() { finish(opErr) }()
 
 	var model inboundWebhookTriggerModel
-	if err := r.db.WithContext(ctx).Where("token_hash = ?", tokenHash).First(&model).Error; err != nil {
+	if err := r.db.WithContext(ctx).
+		Where("token_hash = ?", tokenHash).
+		Where("EXISTS (SELECT 1 FROM users u WHERE u.id = inbound_webhook_triggers.user_id AND u.status = ?)", string(domain.UserStatusActive)).
+		First(&model).Error; err != nil {
 		opErr = mapRepositoryError(err)
 		return domain.InboundWebhookTrigger{}, opErr
 	}
 	return inboundWebhookTriggerModelToDomain(model), nil
+}
+
+func (r *MarketAlertRepository) ClaimInboundWebhookTrigger(ctx context.Context, triggerID int64, now time.Time, cooldownSeconds int) (domain.InboundWebhookTrigger, bool, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.inbound_webhook_trigger.claim", "update", "inbound_webhook_triggers")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	now = now.UTC()
+	if cooldownSeconds < 0 {
+		cooldownSeconds = 0
+	}
+	cutoff := now.Add(-time.Duration(cooldownSeconds) * time.Second)
+	var model inboundWebhookTriggerModel
+	result := r.db.WithContext(ctx).
+		Model(&model).
+		Clauses(clause.Returning{}).
+		Where("id = ? AND enabled = ?", triggerID, true).
+		Where("(last_triggered_at IS NULL OR last_triggered_at <= ?)", cutoff).
+		Where("EXISTS (SELECT 1 FROM users u WHERE u.id = inbound_webhook_triggers.user_id AND u.status = ?)", string(domain.UserStatusActive)).
+		Updates(map[string]any{
+			"last_triggered_at": now,
+			"trigger_count":     gorm.Expr("trigger_count + 1"),
+			"updated_at":        now,
+		})
+	if result.Error != nil {
+		opErr = mapRepositoryError(result.Error)
+		return domain.InboundWebhookTrigger{}, false, opErr
+	}
+	if result.RowsAffected == 0 {
+		return domain.InboundWebhookTrigger{}, false, nil
+	}
+	return inboundWebhookTriggerModelToDomain(model), true, nil
 }
 
 func (r *MarketAlertRepository) ListInboundWebhookTriggersByUser(ctx context.Context, userID int64, limit int) ([]domain.InboundWebhookTrigger, error) {

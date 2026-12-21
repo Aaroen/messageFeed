@@ -3,9 +3,11 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"messagefeed/internal/domain"
@@ -17,7 +19,49 @@ const (
 	marketAlertQuoteBatchSize         = 10
 	marketAlertDefaultHysteresis      = 0.1
 	marketAlertDefaultCooldownMinutes = 30
+	proactiveAsyncDispatchTimeout     = 5 * time.Minute
+	proactiveAsyncDispatchConcurrency = 4
 )
+
+type proactiveAsyncDispatcher struct {
+	sem chan struct{}
+	wg  sync.WaitGroup
+}
+
+func newProactiveAsyncDispatcher() *proactiveAsyncDispatcher {
+	return &proactiveAsyncDispatcher{sem: make(chan struct{}, proactiveAsyncDispatchConcurrency)}
+}
+
+func (d *proactiveAsyncDispatcher) Go(ctx context.Context, fn func(context.Context)) {
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		d.sem <- struct{}{}
+		defer func() { <-d.sem }()
+		asyncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), proactiveAsyncDispatchTimeout)
+		defer cancel()
+		fn(asyncCtx)
+	}()
+}
+
+func (d *proactiveAsyncDispatcher) Wait() {
+	if d != nil {
+		d.wg.Wait()
+	}
+}
+
+func sendProactiveFallback(ctx context.Context, sender ProactivePushSender, userID int64, idempotencyKey string, turnRes ProactivePrimaryTurnResult) {
+	if sender == nil || turnRes.Notified || turnRes.SkippedNoPush {
+		return
+	}
+	reply := strings.TrimSpace(turnRes.Reply)
+	if reply == "" {
+		return
+	}
+	if _, _, err := sender.SendProactive(ctx, userID, "", idempotencyKey, reply); err != nil {
+		slog.WarnContext(ctx, "主动轮次兜底微信推送失败", "user_id", userID, "error", err)
+	}
+}
 
 type MarketAlertRuleStore interface {
 	ListEnabledMarketAlertRules(ctx context.Context, limit int) ([]domain.MarketAlertRule, error)
@@ -51,6 +95,7 @@ type MarketWatcherService struct {
 	wechatSender ProactivePushSender
 	conversation ProactivePrimaryTurnRunner
 	now          func() time.Time
+	async        *proactiveAsyncDispatcher
 }
 
 func NewMarketWatcherService(options MarketWatcherServiceOptions) *MarketWatcherService {
@@ -64,6 +109,13 @@ func NewMarketWatcherService(options MarketWatcherServiceOptions) *MarketWatcher
 		wechatSender: options.WeChatSender,
 		conversation: options.Conversation,
 		now:          nowFn,
+		async:        newProactiveAsyncDispatcher(),
+	}
+}
+
+func (s *MarketWatcherService) Wait() {
+	if s != nil && s.async != nil {
+		s.async.Wait()
 	}
 }
 
@@ -90,20 +142,23 @@ type MarketAlertEvaluation struct {
 func EvaluateMarketAlertRule(rule domain.MarketAlertRule, quote market.Quote, now time.Time) MarketAlertEvaluation {
 	now = now.UTC()
 	tradingDay := now.Format("2006-01-02")
-	switch rule.ConditionType {
-	case domain.MarketAlertConditionChangePctAbsGTE, domain.MarketAlertConditionChangePctGTE, domain.MarketAlertConditionChangePctLTE:
-		if quote.Price <= 0 || quote.PrevClose <= 0 {
-			return MarketAlertEvaluation{Reason: "incomplete_quote", TradingDay: tradingDay, State: rule.LastState}
-		}
+	isChangePct := rule.ConditionType == domain.MarketAlertConditionChangePctAbsGTE ||
+		rule.ConditionType == domain.MarketAlertConditionChangePctGTE ||
+		rule.ConditionType == domain.MarketAlertConditionChangePctLTE
+	if quote.Price <= 0 || (isChangePct && quote.PrevClose <= 0) {
+		return MarketAlertEvaluation{Reason: "incomplete_quote", TradingDay: tradingDay, State: rule.LastState}
 	}
 	state := rule.LastState
 	if state.TradingDay != tradingDay {
 		state.TradingDay = tradingDay
-		state.Level = 0
+		if isChangePct {
+			state.Level = 0
+		}
 	}
 
 	var value float64
 	var distance float64
+	isPriceCondition := false
 	switch rule.ConditionType {
 	case domain.MarketAlertConditionChangePctAbsGTE:
 		value = math.Abs(quote.ChangePct)
@@ -115,9 +170,11 @@ func EvaluateMarketAlertRule(rule domain.MarketAlertRule, quote market.Quote, no
 		value = quote.ChangePct
 		distance = rule.Threshold - value
 	case domain.MarketAlertConditionPriceGTE:
+		isPriceCondition = true
 		value = quote.Price
 		distance = value - rule.Threshold
 	case domain.MarketAlertConditionPriceLTE:
+		isPriceCondition = true
 		value = quote.Price
 		distance = rule.Threshold - value
 	default:
@@ -132,6 +189,17 @@ func EvaluateMarketAlertRule(rule domain.MarketAlertRule, quote market.Quote, no
 	if hysteresis < 0 {
 		hysteresis = 0
 	}
+	step := rule.StepPct
+	if isPriceCondition {
+		if hysteresis <= 0 {
+			hysteresis = math.Abs(rule.Threshold) * 0.001
+		}
+		if step > 0 {
+			step = math.Abs(rule.Threshold) * rule.StepPct / 100
+		} else {
+			step = 0
+		}
+	}
 
 	if state.Active && distance < -hysteresis {
 		state.Active = false
@@ -144,8 +212,8 @@ func EvaluateMarketAlertRule(rule domain.MarketAlertRule, quote market.Quote, no
 	reason := "below_threshold"
 	if distance >= 0 {
 		level = 1
-		if rule.StepPct > 0 {
-			level = int(math.Floor(distance/rule.StepPct)) + 1
+		if step > 0 {
+			level = int(math.Floor(distance/step)) + 1
 		}
 		reason = "reached_level"
 		if level > state.Level {
@@ -195,7 +263,7 @@ func (s *MarketWatcherService) PollOnce(ctx context.Context) (MarketWatcherPollR
 	symbols := make([]string, 0, len(rules))
 	seen := map[string]struct{}{}
 	for _, rule := range rules {
-		key := normalizeMarketSymbol(rule.Symbol)
+		key := canonicalMarketAlertSymbol(rule.Symbol)
 		if key == "" {
 			continue
 		}
@@ -203,7 +271,7 @@ func (s *MarketWatcherService) PollOnce(ctx context.Context) (MarketWatcherPollR
 			continue
 		}
 		seen[key] = struct{}{}
-		symbols = append(symbols, strings.TrimSpace(rule.Symbol))
+		symbols = append(symbols, key)
 	}
 	quotesBySymbol := map[string]market.Quote{}
 	for start := 0; start < len(symbols); start += marketAlertQuoteBatchSize {
@@ -213,7 +281,7 @@ func (s *MarketWatcherService) PollOnce(ctx context.Context) (MarketWatcherPollR
 		}
 		quotes, _ := s.quotes.GetQuotes(ctx, symbols[start:end])
 		for _, quote := range quotes {
-			key := normalizeMarketSymbol(quote.Symbol)
+			key := canonicalMarketAlertSymbol(quote.Symbol)
 			if key == "" {
 				continue
 			}
@@ -224,7 +292,7 @@ func (s *MarketWatcherService) PollOnce(ctx context.Context) (MarketWatcherPollR
 
 	now := s.now().UTC()
 	for _, rule := range rules {
-		quote, ok := quotesBySymbol[normalizeMarketSymbol(rule.Symbol)]
+		quote, ok := quotesBySymbol[canonicalMarketAlertSymbol(rule.Symbol)]
 		if !ok {
 			continue
 		}
@@ -246,16 +314,31 @@ func (s *MarketWatcherService) PollOnce(ctx context.Context) (MarketWatcherPollR
 			continue
 		}
 
+		if rule.ActionMode == domain.MarketAlertActionWakeAgent {
+			if s.conversation == nil {
+				result.FailedCount++
+				continue
+			}
+			updated := rule
+			updated.LastState = evaluation.State
+			updated.LastTriggeredAt = &now
+			updated.TriggerCount = rule.TriggerCount + 1
+			updated.UpdatedAt = now
+			if _, err := s.store.UpdateMarketAlertRule(ctx, updated); err != nil {
+				result.FailedCount++
+				continue
+			}
+			result.TriggeredCount++
+			result.WokenCount++
+			s.enqueueMarketAlertWakeAgent(ctx, updated, quote, evaluation, now)
+			continue
+		}
 		if err := s.dispatchMarketAlert(ctx, rule, quote, evaluation, now); err != nil {
 			result.FailedCount++
 			continue
 		}
 		result.TriggeredCount++
-		if rule.ActionMode == domain.MarketAlertActionWakeAgent {
-			result.WokenCount++
-		} else {
-			result.PushedCount++
-		}
+		result.PushedCount++
 		updated := rule
 		updated.LastState = evaluation.State
 		updated.LastTriggeredAt = &now
@@ -273,22 +356,7 @@ func (s *MarketWatcherService) dispatchMarketAlert(ctx context.Context, rule dom
 	vars := marketAlertTemplateVars(rule, quote, evaluation, now)
 	switch rule.ActionMode {
 	case domain.MarketAlertActionWakeAgent:
-		if s.conversation == nil {
-			return domain.NewAppError(domain.ErrorKindUnavailable, "market_alert_conversation_unavailable", "agent conversation service is unavailable", "service.market_watcher.dispatch", true, nil)
-		}
-		prompt := strings.TrimSpace(rule.PromptTemplate)
-		if prompt == "" {
-			prompt = defaultMarketAlertAgentPrompt
-		}
-		_, err := s.conversation.RunProactivePrimaryTurn(ctx, ProactivePrimaryTurnInput{
-			UserID:        rule.UserID,
-			RuleID:        rule.ID,
-			RuleName:      marketAlertDisplayName(rule),
-			TriggerKind:   domain.MarketAlertTriggerKind,
-			TargetChannel: "wechat",
-			Prompt:        renderAlertTemplate(prompt, vars),
-		})
-		return err
+		return s.runMarketAlertWakeAgent(ctx, rule, quote, evaluation, now)
 	case domain.MarketAlertActionDirectPush:
 		if s.wechatSender == nil {
 			return domain.NewAppError(domain.ErrorKindUnavailable, "market_alert_wechat_unavailable", "wechat sender is unavailable", "service.market_watcher.dispatch", true, nil)
@@ -303,6 +371,39 @@ func (s *MarketWatcherService) dispatchMarketAlert(ctx context.Context, rule dom
 	default:
 		return fmt.Errorf("%w: unsupported action_mode %q", domain.ErrInvalidInput, rule.ActionMode)
 	}
+}
+
+func (s *MarketWatcherService) enqueueMarketAlertWakeAgent(ctx context.Context, rule domain.MarketAlertRule, quote market.Quote, evaluation MarketAlertEvaluation, now time.Time) {
+	s.async.Go(ctx, func(asyncCtx context.Context) {
+		if err := s.runMarketAlertWakeAgent(asyncCtx, rule, quote, evaluation, now); err != nil {
+			slog.WarnContext(asyncCtx, "行情告警唤醒 Agent 失败", "rule_id", rule.ID, "user_id", rule.UserID, "error", err)
+		}
+	})
+}
+
+func (s *MarketWatcherService) runMarketAlertWakeAgent(ctx context.Context, rule domain.MarketAlertRule, quote market.Quote, evaluation MarketAlertEvaluation, now time.Time) error {
+	if s.conversation == nil {
+		return domain.NewAppError(domain.ErrorKindUnavailable, "market_alert_conversation_unavailable", "agent conversation service is unavailable", "service.market_watcher.dispatch", true, nil)
+	}
+	vars := marketAlertTemplateVars(rule, quote, evaluation, now)
+	prompt := strings.TrimSpace(rule.PromptTemplate)
+	if prompt == "" {
+		prompt = defaultMarketAlertAgentPrompt
+	}
+	turnRes, err := s.conversation.RunProactivePrimaryTurn(ctx, ProactivePrimaryTurnInput{
+		UserID:        rule.UserID,
+		RuleID:        rule.ID,
+		RuleName:      marketAlertDisplayName(rule),
+		TriggerKind:   domain.MarketAlertTriggerKind,
+		TargetChannel: domain.AgentProviderWeChatILink,
+		Prompt:        renderAlertTemplate(prompt, vars),
+	})
+	if err != nil {
+		return err
+	}
+	idemKey := fmt.Sprintf("market-alert-agent-fallback:%d:%s:L%d:%d", rule.ID, evaluation.TradingDay, evaluation.Level, rule.TriggerCount)
+	sendProactiveFallback(ctx, s.wechatSender, rule.UserID, idemKey, turnRes)
+	return nil
 }
 
 const (
@@ -351,18 +452,19 @@ func renderAlertTemplate(template string, vars map[string]string) string {
 }
 
 func marketAlertStateEqual(a domain.MarketAlertRuleState, b domain.MarketAlertRuleState) bool {
-	if a.Active != b.Active || a.Level != b.Level || a.TradingDay != b.TradingDay ||
-		a.LastPrice != b.LastPrice || a.LastChangePct != b.LastChangePct {
-		return false
-	}
-	if a.LastEvaluatedAt == nil || b.LastEvaluatedAt == nil {
-		return a.LastEvaluatedAt == nil && b.LastEvaluatedAt == nil
-	}
-	return a.LastEvaluatedAt.Equal(*b.LastEvaluatedAt)
+	return a.Active == b.Active && a.Level == b.Level && a.TradingDay == b.TradingDay &&
+		a.LastPrice == b.LastPrice && a.LastChangePct == b.LastChangePct
 }
 
-func normalizeMarketSymbol(symbol string) string {
-	return strings.ToUpper(strings.TrimSpace(symbol))
+func canonicalMarketAlertSymbol(symbol string) string {
+	trimmed := strings.TrimSpace(symbol)
+	if trimmed == "" {
+		return ""
+	}
+	if normalized, _, ok := market.NormalizeSymbol(trimmed); ok {
+		return normalized
+	}
+	return strings.ToUpper(trimmed)
 }
 
 type CreateMarketAlertRuleInput struct {
@@ -455,7 +557,7 @@ func (s *MarketWatcherService) UpdateRule(ctx context.Context, userID int64, rul
 		rule.Name = name
 	}
 	if input.Symbol != nil {
-		symbol := strings.ToUpper(strings.TrimSpace(*input.Symbol))
+		symbol := canonicalMarketAlertSymbol(*input.Symbol)
 		if symbol == "" {
 			return domain.MarketAlertRule{}, fmt.Errorf("%w: symbol is required", domain.ErrInvalidInput)
 		}
@@ -580,7 +682,7 @@ func (s *MarketWatcherService) DeleteRule(ctx context.Context, userID int64, rul
 }
 
 func normalizeNewMarketAlertRule(userID int64, input CreateMarketAlertRuleInput, now time.Time) (domain.MarketAlertRule, error) {
-	symbol := strings.ToUpper(strings.TrimSpace(input.Symbol))
+	symbol := canonicalMarketAlertSymbol(input.Symbol)
 	if symbol == "" {
 		return domain.MarketAlertRule{}, fmt.Errorf("%w: symbol is required", domain.ErrInvalidInput)
 	}
@@ -608,6 +710,8 @@ func normalizeNewMarketAlertRule(userID int64, input CreateMarketAlertRuleInput,
 	hysteresis := marketAlertDefaultHysteresis
 	if input.Hysteresis != nil {
 		hysteresis = *input.Hysteresis
+	} else if condition == domain.MarketAlertConditionPriceGTE || condition == domain.MarketAlertConditionPriceLTE {
+		hysteresis = math.Abs(input.Threshold) * 0.001
 	}
 	if math.IsNaN(hysteresis) || math.IsInf(hysteresis, 0) || hysteresis < 0 {
 		return domain.MarketAlertRule{}, fmt.Errorf("%w: hysteresis must be non-negative", domain.ErrInvalidInput)

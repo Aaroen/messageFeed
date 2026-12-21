@@ -370,6 +370,12 @@ func TestEventWatchFunnelCriticQuietAndRecheck(t *testing.T) {
 		frame, _ := json.Marshal(map[string]any{
 			"type":  "done",
 			"reply": verdictJSON,
+			"usage_summary": map[string]any{
+				"total_input_tokens":  33,
+				"total_output_tokens": 11,
+				"total_tokens":        44,
+				"total_cost":          0.125,
+			},
 			"research_meta": map[string]any{
 				"tool_calls_count":  3,
 				"wrap_up_triggered": false,
@@ -384,6 +390,7 @@ func TestEventWatchFunnelCriticQuietAndRecheck(t *testing.T) {
 	store := newFakeEventWatchStore()
 	wx := &fakeWeChatProactiveSender{}
 	bridge := &fakeEventBridge{}
+	ledger := &fakeLLMUsageLedger{}
 	realRuntime := NewAgentLLMRuntime(
 		nil,
 		WithAgentLLMRuntimeDefaultConfig(config.LLMConfig{
@@ -394,6 +401,7 @@ func TestEventWatchFunnelCriticQuietAndRecheck(t *testing.T) {
 			AllowPrivateBaseURL: true,
 		}),
 		WithAgentLLMRuntimeAllowPrivateBaseURL(true),
+		WithAgentLLMRuntimeUsageLedger(ledger),
 	)
 	piClient := NewAgentPiClient(AgentPiClientOptions{BaseURL: piSrv.URL, InternalToken: "tok", Timeout: 10 * time.Second})
 
@@ -457,6 +465,20 @@ func TestEventWatchFunnelCriticQuietAndRecheck(t *testing.T) {
 	}
 	if len(bridge.briefs) != 1 {
 		t.Fatalf("expected primary session brief synced, got %d", len(bridge.briefs))
+	}
+	var researchEntry *domain.LLMUsageLedgerEntry
+	for i := range ledger.entries {
+		if ledger.entries[i].Source == "event_research" {
+			researchEntry = &ledger.entries[i]
+			break
+		}
+	}
+	if researchEntry == nil {
+		t.Fatalf("event_research usage entry missing: %+v", ledger.entries)
+	}
+	if researchEntry.UserID != 1 || researchEntry.ModelProvider != "openai" || researchEntry.Model != "test-model" ||
+		researchEntry.InputTokens != 33 || researchEntry.OutputTokens != 11 || researchEntry.TotalTokens != 44 || researchEntry.CostTotal != 0.125 {
+		t.Fatalf("event_research usage entry = %+v", *researchEntry)
 	}
 
 	// Check URL hygiene helper explicitly

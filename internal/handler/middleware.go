@@ -209,6 +209,16 @@ func isLoopbackDirectRequest(request *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+const inboundWebhookPathPrefix = "/api/v1/webhooks/triggers/"
+
+// sanitizeAccessLogPath 隐藏入站 Webhook 路径里的明文 token。
+func sanitizeAccessLogPath(path string) string {
+	if strings.HasPrefix(path, inboundWebhookPathPrefix) && len(path) > len(inboundWebhookPathPrefix) {
+		return inboundWebhookPathPrefix + "[REDACTED]"
+	}
+	return path
+}
+
 // AccessLog 记录基础访问日志，并同步更新 HTTP Prometheus 指标。
 func AccessLog(logger *slog.Logger) gin.HandlerFunc {
 	if logger == nil {
@@ -221,7 +231,7 @@ func AccessLog(logger *slog.Logger) gin.HandlerFunc {
 
 		duration := time.Since(start)
 		method := c.Request.Method
-		logPath := c.Request.URL.Path
+		logPath := sanitizeAccessLogPath(c.Request.URL.Path)
 		metricPath := c.FullPath()
 		if metricPath == "" {
 			metricPath = "unmatched"

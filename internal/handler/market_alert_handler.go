@@ -153,6 +153,7 @@ func registerPublicInboundWebhookRoutes(router *gin.RouterGroup, svc inboundWebh
 		return
 	}
 	h := marketAlertHandler{webhooks: svc}
+	router.POST("/webhooks/triggers", h.handlePublicWebhook)
 	router.POST("/webhooks/triggers/:token", h.handlePublicWebhook)
 }
 
@@ -329,6 +330,21 @@ func (h marketAlertHandler) deleteWebhook(c *gin.Context) {
 	Success(c, gin.H{"deleted_trigger_id": triggerID})
 }
 
+func publicWebhookToken(c *gin.Context) string {
+	if token := strings.TrimSpace(c.GetHeader("X-Webhook-Token")); token != "" {
+		return token
+	}
+	if authorization := strings.TrimSpace(c.GetHeader("Authorization")); authorization != "" {
+		parts := strings.SplitN(authorization, " ", 2)
+		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+			if token := strings.TrimSpace(parts[1]); token != "" {
+				return token
+			}
+		}
+	}
+	return strings.TrimSpace(c.Param("token"))
+}
+
 func (h marketAlertHandler) handlePublicWebhook(c *gin.Context) {
 	if h.webhooks == nil {
 		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "inbound webhook service unavailable")
@@ -345,7 +361,7 @@ func (h marketAlertHandler) handlePublicWebhook(c *gin.Context) {
 		Error(c, http.StatusBadRequest, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	result, err := h.webhooks.HandleInbound(c.Request.Context(), c.Param("token"), body, c.GetHeader("Content-Type"))
+	result, err := h.webhooks.HandleInbound(c.Request.Context(), publicWebhookToken(c), body, c.GetHeader("Content-Type"))
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) || domain.ClassifyError(err) == domain.ErrorKindNotFound {
 			Error(c, http.StatusNotFound, http.StatusNotFound, "webhook not found")

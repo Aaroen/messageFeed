@@ -14,10 +14,11 @@ import (
 )
 
 type fakeMarketAlertRuleStore struct {
-	mu         sync.Mutex
-	rules      map[int64]domain.MarketAlertRule
-	nextID     int64
-	enabledCnt int64
+	mu          sync.Mutex
+	rules       map[int64]domain.MarketAlertRule
+	nextID      int64
+	enabledCnt  int64
+	updateCalls int
 }
 
 func newFakeMarketAlertRuleStore() *fakeMarketAlertRuleStore {
@@ -79,6 +80,7 @@ func (f *fakeMarketAlertRuleStore) UpdateMarketAlertRule(_ context.Context, rule
 		return domain.MarketAlertRule{}, domain.ErrNotFound
 	}
 	f.rules[rule.ID] = rule
+	f.updateCalls++
 	return rule, nil
 }
 
@@ -149,18 +151,33 @@ func (f *fakeProactivePushSender) SendProactive(_ context.Context, userID int64,
 }
 
 type fakeWatcherConversation struct {
-	mu     sync.Mutex
-	inputs []ProactivePrimaryTurnInput
-	err    error
+	mu      sync.Mutex
+	inputs  []ProactivePrimaryTurnInput
+	err     error
+	result  *ProactivePrimaryTurnResult
+	started chan struct{}
+	release chan struct{}
 }
 
 func (f *fakeWatcherConversation) RunProactivePrimaryTurn(_ context.Context, input ProactivePrimaryTurnInput) (ProactivePrimaryTurnResult, error) {
+	if f.started != nil {
+		select {
+		case f.started <- struct{}{}:
+		default:
+		}
+	}
+	if f.release != nil {
+		<-f.release
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
 		return ProactivePrimaryTurnResult{}, f.err
 	}
 	f.inputs = append(f.inputs, input)
+	if f.result != nil {
+		return *f.result, nil
+	}
 	return ProactivePrimaryTurnResult{SessionID: 1, TurnID: 2, Reply: "ok"}, nil
 }
 
@@ -307,7 +324,7 @@ func TestMarketWatcherPollOnceDedupSymbolsAndDispatch(t *testing.T) {
 		"AAPL": {Symbol: "AAPL", Price: 120, PrevClose: 115, ChangePct: 5.5},
 	}}
 	sender := &fakeProactivePushSender{}
-	conversation := &fakeWatcherConversation{}
+	conversation := &fakeWatcherConversation{result: &ProactivePrimaryTurnResult{SessionID: 1, TurnID: 2, Reply: "ok", Notified: true}}
 	svc := NewMarketWatcherService(MarketWatcherServiceOptions{
 		Store: store, Quotes: quotes, WeChatSender: sender, Conversation: conversation, Now: func() time.Time { return now },
 	})
@@ -316,6 +333,7 @@ func TestMarketWatcherPollOnceDedupSymbolsAndDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PollOnce() error = %v", err)
 	}
+	svc.Wait()
 	if len(quotes.calls) != 1 || len(quotes.calls[0]) != 2 || quotes.calls[0][0] != "AAPL" || quotes.calls[0][1] != "MSFT" {
 		t.Fatalf("quotes calls = %#v, want deduped AAPL and MSFT query", quotes.calls)
 	}
@@ -329,7 +347,7 @@ func TestMarketWatcherPollOnceDedupSymbolsAndDispatch(t *testing.T) {
 		t.Fatalf("conversation inputs = %#v", conversation.inputs)
 	}
 	input := conversation.inputs[0]
-	if input.TriggerKind != domain.MarketAlertTriggerKind || input.TargetChannel != "wechat" || input.RuleName != "价格提醒" {
+	if input.TriggerKind != domain.MarketAlertTriggerKind || input.TargetChannel != domain.AgentProviderWeChatILink || input.RuleName != "价格提醒" {
 		t.Fatalf("conversation input = %#v", input)
 	}
 	if !strings.Contains(input.Prompt, "AAPL") || !strings.Contains(input.Prompt, "前收 115.0000") {
@@ -452,13 +470,16 @@ func TestEvaluateMarketAlertRuleSkipsIncompleteQuote(t *testing.T) {
 		domain.MarketAlertConditionChangePctAbsGTE,
 		domain.MarketAlertConditionChangePctGTE,
 		domain.MarketAlertConditionChangePctLTE,
+		domain.MarketAlertConditionPriceGTE,
+		domain.MarketAlertConditionPriceLTE,
 	}
 	for _, condition := range conditions {
 		rule := domain.MarketAlertRule{ConditionType: condition, Threshold: 1, Hysteresis: 0.1, LastState: priorState}
-		for _, quote := range []market.Quote{
-			{Price: 0, PrevClose: 100, ChangePct: 5},
-			{Price: 110, PrevClose: 0, ChangePct: 5},
-		} {
+		quotes := []market.Quote{{Price: 0, PrevClose: 100, ChangePct: 5}}
+		if condition == domain.MarketAlertConditionChangePctAbsGTE || condition == domain.MarketAlertConditionChangePctGTE || condition == domain.MarketAlertConditionChangePctLTE {
+			quotes = append(quotes, market.Quote{Price: 110, PrevClose: 0, ChangePct: 5})
+		}
+		for _, quote := range quotes {
 			eval := EvaluateMarketAlertRule(rule, quote, now)
 			if eval.Triggered || eval.Reason != "incomplete_quote" {
 				t.Fatalf("condition=%s quote=%#v eval=%#v, want skipped incomplete_quote", condition, quote, eval)
@@ -467,6 +488,10 @@ func TestEvaluateMarketAlertRuleSkipsIncompleteQuote(t *testing.T) {
 				t.Fatalf("incomplete quote must not mutate state: got %#v want %#v", eval.State, priorState)
 			}
 		}
+	}
+	priceRule := domain.MarketAlertRule{ConditionType: domain.MarketAlertConditionPriceLTE, Threshold: 10, Hysteresis: 1}
+	if eval := EvaluateMarketAlertRule(priceRule, market.Quote{Price: 0}, now); eval.Triggered || eval.Reason != "incomplete_quote" {
+		t.Fatalf("zero price price_lte must not trigger: %#v", eval)
 	}
 }
 
@@ -525,5 +550,237 @@ func TestMarketWatcherUpdateRuleReenableResetsState(t *testing.T) {
 	}
 	if updatedToggle.LastState.Active || updatedToggle.LastState.Level != 0 || updatedToggle.LastState.TradingDay != "" {
 		t.Fatalf("UpdateRuleEnabled must reset LastState: %#v", updatedToggle.LastState)
+	}
+}
+
+func TestEvaluateMarketAlertRulePriceStepPctAndRelativeHysteresis(t *testing.T) {
+	now := time.Date(2026, 6, 23, 15, 0, 0, 0, time.UTC)
+	stepRule := domain.MarketAlertRule{
+		ConditionType: domain.MarketAlertConditionPriceGTE, Threshold: 100, StepPct: 5, Hysteresis: 0, CooldownMinutes: 0,
+	}
+	eval := EvaluateMarketAlertRule(stepRule, market.Quote{Price: 110}, now)
+	if !eval.Triggered || eval.Level != 3 {
+		t.Fatalf("price step_pct 5%% threshold 100 at 110 must trigger level 3: %#v", eval)
+	}
+
+	relative := domain.MarketAlertRule{ConditionType: domain.MarketAlertConditionPriceGTE, Threshold: 10000, CooldownMinutes: 0}
+	eval = EvaluateMarketAlertRule(relative, market.Quote{Price: 10000}, now)
+	if !eval.Triggered || !eval.State.Active {
+		t.Fatalf("price threshold crossing must trigger: %#v", eval)
+	}
+	relative.LastState = eval.State
+	eval = EvaluateMarketAlertRule(relative, market.Quote{Price: 9991}, now)
+	if eval.Triggered || !eval.State.Active {
+		t.Fatalf("default 0.1%% price hysteresis must keep active within 9 points: %#v", eval)
+	}
+	relative.LastState = eval.State
+	eval = EvaluateMarketAlertRule(relative, market.Quote{Price: 9989}, now)
+	if eval.Triggered || eval.State.Active {
+		t.Fatalf("default 0.1%% price hysteresis must rearm beyond 10 points: %#v", eval)
+	}
+
+	explicit := domain.MarketAlertRule{ConditionType: domain.MarketAlertConditionPriceGTE, Threshold: 10000, Hysteresis: 2, CooldownMinutes: 0}
+	eval = EvaluateMarketAlertRule(explicit, market.Quote{Price: 10000}, now)
+	explicit.LastState = eval.State
+	eval = EvaluateMarketAlertRule(explicit, market.Quote{Price: 9997}, now)
+	if eval.State.Active {
+		t.Fatalf("explicit hysteresis 2 must rearm at 3 points below threshold: %#v", eval)
+	}
+}
+
+func TestEvaluateMarketAlertRulePriceStatePersistsAcrossTradingDay(t *testing.T) {
+	dayOne := time.Date(2026, 6, 23, 15, 0, 0, 0, time.UTC)
+	dayTwo := dayOne.Add(24 * time.Hour)
+	rule := domain.MarketAlertRule{
+		ConditionType: domain.MarketAlertConditionPriceGTE, Threshold: 100, StepPct: 10, Hysteresis: 1, CooldownMinutes: 0,
+	}
+	eval := EvaluateMarketAlertRule(rule, market.Quote{Price: 110}, dayOne)
+	if !eval.Triggered || eval.Level != 2 || eval.State.Level != 2 {
+		t.Fatalf("day one price step level must trigger: %#v", eval)
+	}
+	rule.LastState = eval.State
+	eval = EvaluateMarketAlertRule(rule, market.Quote{Price: 110}, dayTwo)
+	if eval.Triggered || !eval.State.Active || eval.State.Level != 2 || eval.Reason != "already_active" {
+		t.Fatalf("price rule must keep level across UTC day: %#v", eval)
+	}
+}
+
+func TestMarketWatcherPollOnceDoesNotWriteUnchangedState(t *testing.T) {
+	now := time.Date(2026, 6, 23, 15, 0, 0, 0, time.UTC)
+	store := newFakeMarketAlertRuleStore()
+	rule, _ := store.CreateMarketAlertRule(context.Background(), domain.MarketAlertRule{
+		UserID: 1, Name: "无变动", Symbol: "AAPL", ConditionType: domain.MarketAlertConditionPriceGTE, Threshold: 100,
+		Hysteresis: 1, CooldownMinutes: 30, ActionMode: domain.MarketAlertActionDirectPush, Enabled: true,
+	})
+	quotes := &fakeMarketQuoteProvider{quotes: map[string]market.Quote{
+		"AAPL": {Symbol: "AAPL", Price: 90, PrevClose: 88, ChangePct: 2.27},
+	}}
+	currentNow := now
+	svc := NewMarketWatcherService(MarketWatcherServiceOptions{Store: store, Quotes: quotes, Now: func() time.Time { return currentNow }})
+	if _, err := svc.PollOnce(context.Background()); err != nil {
+		t.Fatalf("PollOnce() first error = %v", err)
+	}
+	if store.updateCalls != 1 {
+		t.Fatalf("first poll update calls = %d, want 1", store.updateCalls)
+	}
+	currentNow = now.Add(time.Minute)
+	if _, err := svc.PollOnce(context.Background()); err != nil {
+		t.Fatalf("PollOnce() second error = %v", err)
+	}
+	if store.updateCalls != 1 {
+		t.Fatalf("unchanged state must not write: update calls = %d", store.updateCalls)
+	}
+	if stored := store.rules[rule.ID]; stored.TriggerCount != 0 || stored.LastState.Active {
+		t.Fatalf("unchanged rule = %#v", stored)
+	}
+}
+
+func TestMarketWatcherCanonicalSymbolNormalizationAndLegacyMatch(t *testing.T) {
+	now := time.Date(2026, 6, 23, 15, 0, 0, 0, time.UTC)
+	store := newFakeMarketAlertRuleStore()
+	sender := &fakeProactivePushSender{}
+	svc := NewMarketWatcherService(MarketWatcherServiceOptions{Store: store, WeChatSender: sender, Now: func() time.Time { return now }})
+	cases := []struct{ raw, want string }{
+		{"btc", "BTC-USD"},
+		{"000001", "000001.SZ"},
+		{"usdcny", "USDCNY=X"},
+		{"黄金", "GC=F"},
+	}
+	var firstID int64
+	for _, tc := range cases {
+		created, err := svc.CreateRule(context.Background(), 1, CreateMarketAlertRuleInput{
+			Name: tc.raw, Symbol: tc.raw, ConditionType: "price_gte", Threshold: 100,
+		})
+		if err != nil {
+			t.Fatalf("CreateRule(%q) error = %v", tc.raw, err)
+		}
+		if created.Symbol != tc.want {
+			t.Fatalf("CreateRule(%q).Symbol = %q, want %q", tc.raw, created.Symbol, tc.want)
+		}
+		if firstID == 0 {
+			firstID = created.ID
+		}
+	}
+	updatedSymbol := "黄金"
+	updated, err := svc.UpdateRule(context.Background(), 1, firstID, UpdateMarketAlertRuleInput{Symbol: &updatedSymbol})
+	if err != nil || updated.Symbol != "GC=F" {
+		t.Fatalf("UpdateRule symbol = %#v, err=%v", updated, err)
+	}
+
+	legacyStore := newFakeMarketAlertRuleStore()
+	legacyQuotes := map[string]market.Quote{}
+	for _, tc := range cases {
+		if tc.raw == "btc" {
+			legacyQuotes["BTC-USD"] = market.Quote{Symbol: "BTC-USD", Price: 150, PrevClose: 140, ChangePct: 7.14}
+			continue
+		}
+		legacyQuotes[tc.want] = market.Quote{Symbol: tc.want, Price: 150, PrevClose: 140, ChangePct: 7.14}
+	}
+	for _, tc := range cases {
+		if _, err := legacyStore.CreateMarketAlertRule(context.Background(), domain.MarketAlertRule{
+			UserID: 1, Name: tc.raw, Symbol: tc.raw, ConditionType: domain.MarketAlertConditionPriceGTE, Threshold: 100,
+			Hysteresis: 1, CooldownMinutes: 0, ActionMode: domain.MarketAlertActionDirectPush, Enabled: true, CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatalf("seed legacy rule error = %v", err)
+		}
+	}
+	quotes := &fakeMarketQuoteProvider{quotes: legacyQuotes}
+	legacySender := &fakeProactivePushSender{}
+	legacySvc := NewMarketWatcherService(MarketWatcherServiceOptions{Store: legacyStore, Quotes: quotes, WeChatSender: legacySender, Now: func() time.Time { return now }})
+	res, err := legacySvc.PollOnce(context.Background())
+	if err != nil {
+		t.Fatalf("PollOnce() legacy error = %v", err)
+	}
+	if res.TriggeredCount != 4 || len(legacySender.messages) != 4 {
+		t.Fatalf("legacy canonical matching result=%#v messages=%d", res, len(legacySender.messages))
+	}
+}
+
+func TestMarketWatcherWakeAgentPersistsBeforeAsyncDispatchAndFallback(t *testing.T) {
+	now := time.Date(2026, 6, 23, 15, 0, 0, 0, time.UTC)
+	store := newFakeMarketAlertRuleStore()
+	rule, _ := store.CreateMarketAlertRule(context.Background(), domain.MarketAlertRule{
+		UserID: 1, Name: "解读提醒", Symbol: "AAPL", ConditionType: domain.MarketAlertConditionPriceGTE, Threshold: 100,
+		Hysteresis: 1, CooldownMinutes: 30, ActionMode: domain.MarketAlertActionWakeAgent, Enabled: true,
+	})
+	quotes := &fakeMarketQuoteProvider{quotes: map[string]market.Quote{
+		"AAPL": {Symbol: "AAPL", Price: 120, PrevClose: 110, ChangePct: 9.09},
+	}}
+	sender := &fakeProactivePushSender{}
+	release := make(chan struct{})
+	conversation := &fakeWatcherConversation{
+		started: make(chan struct{}, 1),
+		release: release,
+		result:  &ProactivePrimaryTurnResult{SessionID: 1, TurnID: 2, Reply: "触发解读结果"},
+	}
+	svc := NewMarketWatcherService(MarketWatcherServiceOptions{Store: store, Quotes: quotes, WeChatSender: sender, Conversation: conversation, Now: func() time.Time { return now }})
+	res, err := svc.PollOnce(context.Background())
+	if err != nil {
+		t.Fatalf("PollOnce() error = %v", err)
+	}
+	select {
+	case <-conversation.started:
+	case <-time.After(time.Second):
+		t.Fatal("async wake agent did not start")
+	}
+	stored := store.rules[rule.ID]
+	if stored.TriggerCount != 1 || stored.LastTriggeredAt == nil || !stored.LastTriggeredAt.Equal(now) || !stored.LastState.Active {
+		t.Fatalf("rule state must persist before async dispatch: %#v", stored)
+	}
+	if len(conversation.inputs) != 0 {
+		t.Fatalf("dispatch must still be blocked: %#v", conversation.inputs)
+	}
+	close(release)
+	svc.Wait()
+	if res.TriggeredCount != 1 || res.WokenCount != 1 {
+		t.Fatalf("result = %#v", res)
+	}
+	if len(conversation.inputs) != 1 {
+		t.Fatalf("conversation inputs = %#v", conversation.inputs)
+	}
+	input := conversation.inputs[0]
+	if input.TargetChannel != domain.AgentProviderWeChatILink || input.TriggerKind != domain.MarketAlertTriggerKind || !strings.Contains(input.Prompt, "AAPL") || !strings.Contains(input.Prompt, "前收 110.0000") {
+		t.Fatalf("conversation input = %#v", input)
+	}
+	if len(sender.messages) != 1 || sender.messages[0] != "触发解读结果" {
+		t.Fatalf("fallback messages = %#v", sender.messages)
+	}
+	if len(sender.idemKeys) != 1 || !strings.HasPrefix(sender.idemKeys[0], "market-alert-agent-fallback:1:2026-06-23:L1:1") {
+		t.Fatalf("fallback idempotency keys = %#v", sender.idemKeys)
+	}
+}
+
+func TestMarketWatcherWakeAgentFallbackSkipsNotifiedAndNoPush(t *testing.T) {
+	cases := []struct {
+		name     string
+		result   ProactivePrimaryTurnResult
+		wantSend int
+	}{
+		{name: "fallback", result: ProactivePrimaryTurnResult{Reply: "解读内容"}, wantSend: 1},
+		{name: "notified", result: ProactivePrimaryTurnResult{Reply: "解读内容", Notified: true}, wantSend: 0},
+		{name: "no_push", result: ProactivePrimaryTurnResult{Reply: "NO_PUSH: 无变化", SkippedNoPush: true}, wantSend: 0},
+		{name: "empty", result: ProactivePrimaryTurnResult{Reply: "   "}, wantSend: 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(2026, 6, 23, 15, 0, 0, 0, time.UTC)
+			store := newFakeMarketAlertRuleStore()
+			_, _ = store.CreateMarketAlertRule(context.Background(), domain.MarketAlertRule{
+				UserID: 1, Name: "推送判断", Symbol: "AAPL", ConditionType: domain.MarketAlertConditionPriceGTE, Threshold: 100,
+				Hysteresis: 1, CooldownMinutes: 0, ActionMode: domain.MarketAlertActionWakeAgent, Enabled: true,
+			})
+			quotes := &fakeMarketQuoteProvider{quotes: map[string]market.Quote{"AAPL": {Symbol: "AAPL", Price: 120, PrevClose: 110, ChangePct: 9.09}}}
+			sender := &fakeProactivePushSender{}
+			result := tc.result
+			conversation := &fakeWatcherConversation{result: &result}
+			svc := NewMarketWatcherService(MarketWatcherServiceOptions{Store: store, Quotes: quotes, WeChatSender: sender, Conversation: conversation, Now: func() time.Time { return now }})
+			if _, err := svc.PollOnce(context.Background()); err != nil {
+				t.Fatalf("PollOnce() error = %v", err)
+			}
+			svc.Wait()
+			if len(sender.messages) != tc.wantSend {
+				t.Fatalf("fallback sends = %d, want %d (%#v)", len(sender.messages), tc.wantSend, sender.messages)
+			}
+		})
 	}
 }

@@ -383,6 +383,17 @@ func (s *AgentConversationService) RunAgentMaintenanceOnce(ctx context.Context, 
 		}
 		if compactRes.Status == "compacted" {
 			res.CompactedSessions++
+			llmRuntime.recordPiUsageWithSource(
+				sessCtx,
+				"compaction",
+				session.UserID,
+				directLLM.ConfigUserID,
+				session.ID,
+				0,
+				directLLM.Provider,
+				directLLM.Model,
+				nil,
+			)
 			slog.Info("agent background compaction completed",
 				"mode", res.Mode,
 				"user_id", session.UserID,

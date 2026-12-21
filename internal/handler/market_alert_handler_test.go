@@ -150,6 +150,24 @@ func (f *fakeInboundWebhookHandlerStore) FindInboundWebhookTriggerByTokenHash(_ 
 	return domain.InboundWebhookTrigger{}, domain.ErrNotFound
 }
 
+func (f *fakeInboundWebhookHandlerStore) ClaimInboundWebhookTrigger(_ context.Context, triggerID int64, now time.Time, cooldownSeconds int) (domain.InboundWebhookTrigger, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	trigger, ok := f.triggers[triggerID]
+	if !ok || !trigger.Enabled {
+		return domain.InboundWebhookTrigger{}, false, nil
+	}
+	cutoff := now.Add(-time.Duration(cooldownSeconds) * time.Second)
+	if trigger.LastTriggeredAt != nil && trigger.LastTriggeredAt.After(cutoff) {
+		return domain.InboundWebhookTrigger{}, false, nil
+	}
+	trigger.LastTriggeredAt = &now
+	trigger.TriggerCount++
+	trigger.UpdatedAt = now
+	f.triggers[triggerID] = trigger
+	return trigger, true, nil
+}
+
 func (f *fakeInboundWebhookHandlerStore) ListInboundWebhookTriggersByUser(_ context.Context, userID int64, _ int) ([]domain.InboundWebhookTrigger, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -457,5 +475,66 @@ func TestPublicInboundWebhookRoute(t *testing.T) {
 	router.ServeHTTP(disabledRec, httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/triggers/"+disabledToken, bytes.NewBufferString("hello")))
 	if disabledRec.Code != http.StatusNotFound {
 		t.Fatalf("disabled token status = %d, want 404", disabledRec.Code)
+	}
+}
+
+func TestPublicInboundWebhookHeaderAndBearerTokenPriority(t *testing.T) {
+	store := newFakeInboundWebhookHandlerStore()
+	sender := &handlerPushSender{}
+	now := time.Date(2026, 6, 23, 15, 0, 0, 0, time.UTC)
+	webhookSvc := service.NewInboundWebhookService(service.InboundWebhookServiceOptions{
+		Store: store, WeChatSender: sender, Now: func() time.Time { return now },
+	})
+	router := newMarketAlertTestRouter(t, RouterOptions{
+		AuthService:           testAuthForUsers(1),
+		InboundWebhookService: webhookSvc,
+	})
+	zero := 0
+	trigger1, token1, err := webhookSvc.CreateTrigger(context.Background(), 1, service.CreateInboundWebhookTriggerInput{
+		Name: "Header 触发", CooldownSeconds: &zero,
+	})
+	if err != nil {
+		t.Fatalf("CreateTrigger(1) error = %v", err)
+	}
+	trigger2, token2, err := webhookSvc.CreateTrigger(context.Background(), 1, service.CreateInboundWebhookTriggerInput{
+		Name: "Bearer 触发", CooldownSeconds: &zero,
+	})
+	if err != nil {
+		t.Fatalf("CreateTrigger(2) error = %v", err)
+	}
+
+	headerReq := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/triggers/"+token1, bytes.NewBufferString(`{"message":"via header"}`))
+	headerReq.Header.Set("X-Webhook-Token", token2)
+	headerRec := httptest.NewRecorder()
+	router.ServeHTTP(headerRec, headerReq)
+	if headerRec.Code != http.StatusOK || !strings.Contains(headerRec.Body.String(), `"triggered"`) {
+		t.Fatalf("header auth status=%d body=%s", headerRec.Code, headerRec.Body.String())
+	}
+	if store.triggers[trigger2.ID].TriggerCount != 1 || store.triggers[trigger1.ID].TriggerCount != 0 {
+		t.Fatalf("header token must take priority over path token: t1=%+v t2=%+v", store.triggers[trigger1.ID], store.triggers[trigger2.ID])
+	}
+
+	bearerReq := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/triggers", bytes.NewBufferString(`{"message":"via bearer"}`))
+	bearerReq.Header.Set("Authorization", "Bearer "+token1)
+	bearerRec := httptest.NewRecorder()
+	router.ServeHTTP(bearerRec, bearerReq)
+	if bearerRec.Code != http.StatusOK || !strings.Contains(bearerRec.Body.String(), `"triggered"`) {
+		t.Fatalf("bearer auth status=%d body=%s", bearerRec.Code, bearerRec.Body.String())
+	}
+	if store.triggers[trigger1.ID].TriggerCount != 1 {
+		t.Fatalf("bearer token count = %d, want 1", store.triggers[trigger1.ID].TriggerCount)
+	}
+
+	pathReq := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/triggers/"+token1, bytes.NewBufferString(`{"message":"via path"}`))
+	pathRec := httptest.NewRecorder()
+	router.ServeHTTP(pathRec, pathReq)
+	if pathRec.Code != http.StatusOK || !strings.Contains(pathRec.Body.String(), `"triggered"`) {
+		t.Fatalf("path auth status=%d body=%s", pathRec.Code, pathRec.Body.String())
+	}
+	if store.triggers[trigger1.ID].TriggerCount != 2 {
+		t.Fatalf("path token count = %d, want 2", store.triggers[trigger1.ID].TriggerCount)
+	}
+	if len(sender.messages) != 3 {
+		t.Fatalf("sender messages = %d, want 3", len(sender.messages))
 	}
 }

@@ -151,7 +151,8 @@ func TestConsolidateUserMemoryAndMaintenance(t *testing.T) {
 	}
 	store := newAgentLLMConfigMemoryStore()
 	store.configs[1] = proactiveLLMConfig(t, "secret", "sk-key", "https://llm.example.com/v1")
-	runtime := NewAgentLLMRuntime(store, WithAgentLLMRuntimeSecret("secret"), WithAgentLLMRuntimeAllowPrivateBaseURL(true))
+	ledger := &fakeLLMUsageLedger{}
+	runtime := NewAgentLLMRuntime(store, WithAgentLLMRuntimeSecret("secret"), WithAgentLLMRuntimeAllowPrivateBaseURL(true), WithAgentLLMRuntimeUsageLedger(ledger))
 	llmFake := &fakeAgentConversationLLM{response: llm.ChatResponse{Content: `{"revoke_ids":[],"reason":"none"}`}}
 
 	svc := NewAgentConversationService(
@@ -179,5 +180,18 @@ func TestConsolidateUserMemoryAndMaintenance(t *testing.T) {
 	}
 	if len(repo.expiredIDs) != 1 || repo.expiredIDs[0] != 12 {
 		t.Fatalf("expected stale candidate 12 expired, got %v", repo.expiredIDs)
+	}
+	var compactEntry *domain.LLMUsageLedgerEntry
+	for i := range ledger.entries {
+		if ledger.entries[i].Source == "compaction" {
+			compactEntry = &ledger.entries[i]
+			break
+		}
+	}
+	if compactEntry == nil {
+		t.Fatalf("compaction usage entry missing: %+v", ledger.entries)
+	}
+	if compactEntry.UserID != 1 || compactEntry.SessionID != 1 || compactEntry.TotalTokens != 0 || compactEntry.CostTotal != 0 || compactEntry.InputTokens != 0 || compactEntry.OutputTokens != 0 {
+		t.Fatalf("compaction usage entry = %+v", *compactEntry)
 	}
 }

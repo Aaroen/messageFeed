@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -164,7 +165,7 @@ func TestProactivePrimaryTurnPiModeSucceedsWithoutChat(t *testing.T) {
 		atomic.AddInt32(&calls, 1)
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		_, _ = fmt.Fprintln(w, `{"type":"text_delta","delta":"今日要闻"}`)
-		_, _ = fmt.Fprintln(w, `{"type":"done","reply":"今日要闻","model_key":"magpie/group/deepseek-flash"}`)
+		_, _ = fmt.Fprintln(w, `{"type":"done","reply":"今日要闻","model_key":"magpie/group/deepseek-flash","usage_summary":{"total_input_tokens":12,"total_output_tokens":5,"total_tokens":17,"total_cost":0.5}}`)
 	}))
 	defer server.Close()
 
@@ -172,7 +173,8 @@ func TestProactivePrimaryTurnPiModeSucceedsWithoutChat(t *testing.T) {
 	chat := &fakeAgentConversationLLM{}
 	store := newAgentLLMConfigMemoryStore()
 	store.configs[1] = proactiveLLMConfig(t, "secret", "sk-key", "https://llm.example.com/v1")
-	runtime := NewAgentLLMRuntime(store, WithAgentLLMRuntimeSecret("secret"), WithAgentLLMRuntimeAllowPrivateBaseURL(true))
+	ledger := &fakeLLMUsageLedger{}
+	runtime := NewAgentLLMRuntime(store, WithAgentLLMRuntimeSecret("secret"), WithAgentLLMRuntimeAllowPrivateBaseURL(true), WithAgentLLMRuntimeUsageLedger(ledger))
 	svc := NewAgentConversationService(repo, WithAgentConversationLLM(chat),
 		WithAgentConversationPiEngine("pi", NewAgentPiClient(AgentPiClientOptions{BaseURL: server.URL, Timeout: 5 * time.Second}), runtime))
 
@@ -191,6 +193,88 @@ func TestProactivePrimaryTurnPiModeSucceedsWithoutChat(t *testing.T) {
 	}
 	if len(repo.transcripts) == 0 || repo.transcripts[len(repo.transcripts)-1].UserID != 1 {
 		t.Fatalf("主动汇报 transcript 必须写入正确的 UserID=1，实际 %+v", repo.transcripts)
+	}
+	var proactiveEntry *domain.LLMUsageLedgerEntry
+	for i := range ledger.entries {
+		if ledger.entries[i].Source == "proactive" {
+			proactiveEntry = &ledger.entries[i]
+			break
+		}
+	}
+	if proactiveEntry == nil {
+		t.Fatalf("proactive usage entry missing: %+v", ledger.entries)
+	}
+	if proactiveEntry.UserID != 1 || proactiveEntry.ConfigUserID != 1 || proactiveEntry.SessionID != result.SessionID ||
+		proactiveEntry.ModelProvider != "magpie" || proactiveEntry.Model != "group/deepseek-flash" ||
+		proactiveEntry.InputTokens != 12 || proactiveEntry.OutputTokens != 5 || proactiveEntry.TotalTokens != 17 || proactiveEntry.CostTotal != 0.5 {
+		t.Fatalf("proactive usage entry = %+v", *proactiveEntry)
+	}
+}
+
+func TestProactivePrimaryTurnUntrustedExternalRestrictsTools(t *testing.T) {
+	requests := make(chan AgentPiTurnRequest, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req AgentPiTurnRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode pi request error = %v", err)
+			return
+		}
+		requests <- req
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = fmt.Fprintln(w, `{"type":"done","reply":"ok","model_key":"magpie/group/deepseek-flash"}`)
+	}))
+	defer server.Close()
+
+	repo := newFakeAgentConversationRepository()
+	chat := &fakeAgentConversationLLM{}
+	store := newAgentLLMConfigMemoryStore()
+	store.configs[1] = proactiveLLMConfig(t, "secret", "sk-key", "https://llm.example.com/v1")
+	runtime := NewAgentLLMRuntime(store, WithAgentLLMRuntimeSecret("secret"), WithAgentLLMRuntimeAllowPrivateBaseURL(true))
+	svc := NewAgentConversationService(repo, WithAgentConversationLLM(chat),
+		WithAgentConversationPiEngine("pi", NewAgentPiClient(AgentPiClientOptions{BaseURL: server.URL, Timeout: 5 * time.Second}), runtime))
+
+	untrusted := proactiveTurnInput()
+	untrusted.UntrustedExternal = true
+	if _, err := svc.RunProactivePrimaryTurn(context.Background(), untrusted); err != nil {
+		t.Fatalf("untrusted RunProactivePrimaryTurn() error = %v", err)
+	}
+	untrustedReq := <-requests
+	for _, forbidden := range []string{PiToolProactiveRules, PiToolMarketAlertManage, PiToolItemFavorite, PiToolNoteExport} {
+		for _, tool := range untrustedReq.EnabledTools {
+			if tool == forbidden {
+				t.Fatalf("untrusted turn must not enable %s: %#v", forbidden, untrustedReq.EnabledTools)
+			}
+		}
+	}
+	for _, required := range []string{PiToolFeedRecent, PiToolMarketQuote, PiToolWebSearch, PiToolNotificationSend} {
+		found := false
+		for _, tool := range untrustedReq.EnabledTools {
+			if tool == required {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("untrusted turn missing %s: %#v", required, untrustedReq.EnabledTools)
+		}
+	}
+
+	normal := proactiveTurnInput()
+	if _, err := svc.RunProactivePrimaryTurn(context.Background(), normal); err != nil {
+		t.Fatalf("normal RunProactivePrimaryTurn() error = %v", err)
+	}
+	normalReq := <-requests
+	for _, required := range []string{PiToolProactiveRules, PiToolMarketAlertManage, PiToolItemFavorite, PiToolNoteExport} {
+		found := false
+		for _, tool := range normalReq.EnabledTools {
+			if tool == required {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("normal turn missing %s: %#v", required, normalReq.EnabledTools)
+		}
 	}
 }
 

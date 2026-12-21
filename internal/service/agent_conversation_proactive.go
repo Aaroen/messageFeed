@@ -12,13 +12,14 @@ import (
 )
 
 type ProactivePrimaryTurnInput struct {
-	UserID        int64
-	RuleID        int64
-	RuleName      string
-	TriggerKind   string
-	SkillName     string
-	TargetChannel string
-	Prompt        string
+	UserID            int64
+	RuleID            int64
+	RuleName          string
+	TriggerKind       string
+	SkillName         string
+	TargetChannel     string
+	Prompt            string
+	UntrustedExternal bool
 }
 
 type ProactivePrimaryTurnResult struct {
@@ -110,6 +111,32 @@ func (s *AgentConversationService) proactiveChannelFor(sessionID int64) string {
 	return strings.TrimSpace(s.proactiveChannel[sessionID])
 }
 
+func proactivePiEnabledTools(untrustedExternal bool) []string {
+	tools := []string{
+		PiToolFeedRecent,
+		PiToolSourceLatest,
+		PiToolHistoryQuery,
+		PiToolMemoryRecall,
+		PiToolMarketQuote,
+		PiToolMarketHistory,
+		PiToolMarketFundamentals,
+		PiToolMarketMacro,
+		PiToolWebSearch,
+		PiToolWebExtract,
+		PiToolNotificationSend,
+	}
+	if !untrustedExternal {
+		tools = append(tools,
+			PiToolSourceRefresh,
+			PiToolProactiveRules,
+			PiToolMarketAlertManage,
+			PiToolItemFavorite,
+			PiToolNoteExport,
+		)
+	}
+	return tools
+}
+
 func IsProactiveNoPushReply(reply string) (bool, string) {
 	trimmed := strings.TrimSpace(reply)
 	upper := strings.ToUpper(trimmed)
@@ -184,30 +211,14 @@ func (s *AgentConversationService) RunProactivePrimaryTurn(ctx context.Context, 
 			directLLM.BaseURL = "https://api.openai.com/v1"
 		}
 		piRes, piErr := s.piClient.StreamTurn(ctx, AgentPiTurnRequest{
-			SessionKey:  session.ChannelSessionKey,
-			SessionID:   session.ID,
-			TurnID:      0,
-			UserID:      input.UserID,
-			Channel:     "proactive",
-			Message:     input.Prompt,
-			UserContext: userContextText,
-			EnabledTools: []string{
-				PiToolFeedRecent,
-				PiToolSourceLatest,
-				PiToolSourceRefresh,
-				PiToolHistoryQuery,
-				PiToolMemoryRecall,
-				PiToolMarketQuote,
-				PiToolMarketHistory,
-				PiToolMarketFundamentals,
-				PiToolMarketMacro,
-				PiToolWebSearch,
-				PiToolWebExtract,
-				PiToolProactiveRules,
-				PiToolItemFavorite,
-				PiToolNoteExport,
-				PiToolNotificationSend,
-			},
+			SessionKey:   session.ChannelSessionKey,
+			SessionID:    session.ID,
+			TurnID:       0,
+			UserID:       input.UserID,
+			Channel:      "proactive",
+			Message:      input.Prompt,
+			UserContext:  userContextText,
+			EnabledTools: proactivePiEnabledTools(input.UntrustedExternal),
 			ActiveSkill:  strings.TrimSpace(input.SkillName),
 			Capabilities: buildAgentPiCapabilities(s.isOwner(ctx, input.UserID)),
 			Proactive: &AgentPiProactiveContext{
@@ -228,6 +239,17 @@ func (s *AgentConversationService) RunProactivePrimaryTurn(ctx context.Context, 
 		if piErr != nil {
 			return ProactivePrimaryTurnResult{}, piErr
 		}
+		llmRuntime.recordPiUsageWithSource(
+			ctx,
+			"proactive",
+			input.UserID,
+			directLLM.ConfigUserID,
+			session.ID,
+			0,
+			directLLM.Provider,
+			directLLM.Model,
+			piRes.UsageSummary,
+		)
 		reply = strings.TrimSpace(piRes.Reply)
 		modelKey = piRes.ModelKey
 	} else {

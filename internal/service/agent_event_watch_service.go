@@ -967,6 +967,17 @@ func (s *AgentEventWatchService) processClaimedCluster(
 		_, _ = s.store.UpdateEventCluster(ctx, cluster)
 		return finishRun("research_error", piErr.Error())
 	}
+	s.llmRuntime.recordPiUsageWithSource(
+		researchCtx,
+		"event_research",
+		cluster.UserID,
+		researchLLM.ConfigUserID,
+		0,
+		0,
+		researchLLM.Provider,
+		researchLLM.Model,
+		piRes.UsageSummary,
+	)
 
 	if piRes.ResearchMeta != nil {
 		run.ToolCallsCount = piRes.ResearchMeta.ToolCallsCount

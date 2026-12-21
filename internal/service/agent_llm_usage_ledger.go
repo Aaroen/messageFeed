@@ -85,11 +85,25 @@ func (r *AgentLLMRuntime) recordPiTurnUsage(
 	model string,
 	summary *domain.AgentTurnUsageSummary,
 ) {
+	r.recordPiUsageWithSource(ctx, "pi_turn", userID, configUserID, sessionID, turnID, provider, model, summary)
+}
+
+func (r *AgentLLMRuntime) recordPiUsageWithSource(
+	ctx context.Context,
+	source string,
+	userID int64,
+	configUserID int64,
+	sessionID int64,
+	turnID int64,
+	provider string,
+	model string,
+	summary *domain.AgentTurnUsageSummary,
+) {
 	entry := domain.LLMUsageLedgerEntry{
 		UserID:           userID,
 		ConfigUserID:     configUserID,
 		IsSharedOwnerKey: agentLLMUsesSharedOwnerProvider(configUserID, userID),
-		Source:           "pi_turn",
+		Source:           source,
 		ModelProvider:    provider,
 		Model:            model,
 		SessionID:        sessionID,
