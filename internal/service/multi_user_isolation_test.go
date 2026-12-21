@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -412,10 +413,16 @@ func (s *usageLedgerRunStore) CreateAgentArtifact(_ context.Context, artifact do
 
 func newUsageLedgerChatServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_1\",\"role\":\"assistant\",\"phase\":\"final_answer\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}}\n\n"))
-		_, _ = w.Write([]byte("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_usage_1\",\"status\":\"completed\",\"model\":\"group/deepseek-flash\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3,\"total_tokens\":10}}}\n\n"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), `"stream":true`) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_1\",\"role\":\"assistant\",\"phase\":\"final_answer\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}}\n\n"))
+			_, _ = w.Write([]byte("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_usage_1\",\"status\":\"completed\",\"model\":\"group/deepseek-flash\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3,\"total_tokens\":10}}}\n\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"resp_usage_1","object":"response","status":"completed","model":"group/deepseek-flash","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":7,"output_tokens":3,"total_tokens":10}}`))
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -541,5 +548,20 @@ func TestLLMUsageLedgerRecordsSharedOwnerFlag(t *testing.T) {
 	piOwner := ledger.entries[4]
 	if piOwner.Source != "pi_turn" || piOwner.IsSharedOwnerKey || piOwner.TotalTokens != 0 {
 		t.Fatalf("pi owner ledger entry = %+v", piOwner)
+	}
+
+	directCfg, err := runtime.ResolveDirectConfigForModel(context.Background(), 2, "group/deepseek-flash", "low")
+	if err != nil {
+		t.Fatalf("resolve shared direct config: %v", err)
+	}
+	if _, err := runtime.ChatDirect(context.Background(), directCfg, request); err != nil {
+		t.Fatalf("shared ChatDirect error: %v", err)
+	}
+	if len(ledger.entries) != 6 {
+		t.Fatalf("ledger entries after ChatDirect = %d, want 6", len(ledger.entries))
+	}
+	directEntry := ledger.entries[5]
+	if directEntry.UserID != 2 || directEntry.ConfigUserID != 1 || !directEntry.IsSharedOwnerKey || directEntry.Source != "direct_chat" || directEntry.TotalTokens != 10 {
+		t.Fatalf("ChatDirect shared ledger entry = %+v", directEntry)
 	}
 }

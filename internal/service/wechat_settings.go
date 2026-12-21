@@ -50,9 +50,6 @@ type WeChatSettingsStore interface {
 	UpdateWeChatUserPollState(ctx context.Context, userID int64, cursor string, status string, expiresAt *time.Time, pollAt *time.Time, pollErr string, now time.Time) error
 	UpdateWeChatUserContextToken(ctx context.Context, userID int64, externalUserID string, ciphertext string, now time.Time) error
 	ClearWeChatUserSettings(ctx context.Context, userID int64) error
-	GetWeChatContact(ctx context.Context, externalUserID string) (domain.WeChatContact, error)
-	UpsertWeChatContact(ctx context.Context, contact domain.WeChatContact) error
-	DeleteWeChatContact(ctx context.Context, externalUserID string) error
 	MarkWeChatMessageSeen(ctx context.Context, messageID string, now time.Time) (bool, error)
 	PruneWeChatSeenMessages(ctx context.Context, keep int) error
 	ReserveWeChatSendLedger(ctx context.Context, entry domain.WeChatSendLedgerEntry) (domain.WeChatSendLedgerEntry, bool, error)
@@ -800,7 +797,6 @@ func (s *WeChatSettingsService) UnbindUser(ctx context.Context, userID int64) (W
 		if s.binder != nil {
 			_ = s.binder.DisableWeChatILinkBinding(ctx, userID, prevExternal)
 		}
-		_ = s.store.DeleteWeChatContact(ctx, prevExternal)
 	}
 	settings.ExternalUserID = ""
 	settings.ContextTokenCiphertext = ""
@@ -839,7 +835,6 @@ func (s *WeChatSettingsService) ClearLogin(ctx context.Context, userID int64) (W
 			if s.binder != nil {
 				_ = s.binder.DisableWeChatILinkBinding(ctx, userID, prev)
 			}
-			_ = s.store.DeleteWeChatContact(ctx, prev)
 		}
 	}
 	if err := s.store.ClearWeChatUserSettings(ctx, userID); err != nil {
@@ -871,54 +866,6 @@ func (s *WeChatSettingsService) SendTestPush(ctx context.Context, userID int64, 
 	key := "wechat-test:" + randomLedgerNonce()
 	_, _, err := s.SendProactive(ctx, userID, "", key, msg)
 	return err
-}
-
-func (s *WeChatSettingsService) ApproveContact(ctx context.Context, externalUserID string, userID int64) (WeChatSettingsStatus, error) {
-	extID := strings.TrimSpace(externalUserID)
-	if extID == "" || userID < 1 {
-		return WeChatSettingsStatus{}, fmt.Errorf("%w: external_user_id and user_id required", domain.ErrInvalidInput)
-	}
-	if err := s.ensureUserActive(ctx, userID); err != nil {
-		return WeChatSettingsStatus{}, err
-	}
-	contact, err := s.store.GetWeChatContact(ctx, extID)
-	if err != nil {
-		return WeChatSettingsStatus{}, err
-	}
-	if contact.Role == domain.WeChatContactRoleOwner {
-		return s.UserStatus(ctx, userID)
-	}
-	if s.binder != nil {
-		if _, bindErr := s.binder.BindWeChatILinkAccount(ctx, userID, extID); bindErr != nil {
-			return WeChatSettingsStatus{}, bindErr
-		}
-	}
-	contact.Role = domain.WeChatContactRoleAllowed
-	contact.UserID = userID
-	contact.UpdatedAt = s.now().UTC()
-	if err := s.store.UpsertWeChatContact(ctx, contact); err != nil {
-		return WeChatSettingsStatus{}, err
-	}
-	return s.UserStatus(ctx, userID)
-}
-
-func (s *WeChatSettingsService) RevokeContact(ctx context.Context, externalUserID string) (WeChatSettingsStatus, error) {
-	extID := strings.TrimSpace(externalUserID)
-	if extID == "" {
-		return WeChatSettingsStatus{}, fmt.Errorf("%w: external_user_id required", domain.ErrInvalidInput)
-	}
-	contact, err := s.store.GetWeChatContact(ctx, extID)
-	if err == nil && contact.Role == domain.WeChatContactRoleOwner {
-		return WeChatSettingsStatus{}, fmt.Errorf("%w: 请使用解绑微信号操作移除绑定", domain.ErrInvalidInput)
-	}
-	if err := s.store.DeleteWeChatContact(ctx, extID); err != nil {
-		return WeChatSettingsStatus{}, err
-	}
-	if err == nil && contact.UserID > 0 && s.binder != nil {
-		_ = s.binder.DisableWeChatILinkBinding(ctx, contact.UserID, extID)
-		return s.UserStatus(ctx, contact.UserID)
-	}
-	return WeChatSettingsStatus{}, nil
 }
 
 func (s *WeChatSettingsService) RunPoll(ctx context.Context, handler WeChatInboundHandler, logger *slog.Logger) {

@@ -22,7 +22,6 @@ import (
 type memoryWeChatStore struct {
 	mu           sync.Mutex
 	userSettings map[int64]domain.WeChatUserSettings
-	contacts     map[string]domain.WeChatContact
 	seen         map[string]time.Time
 	ledger       map[string]domain.WeChatSendLedgerEntry
 	quotes       map[string]domain.WeChatQuoteEntry
@@ -31,7 +30,6 @@ type memoryWeChatStore struct {
 func newMemoryWeChatStore() *memoryWeChatStore {
 	return &memoryWeChatStore{
 		userSettings: map[int64]domain.WeChatUserSettings{},
-		contacts:     map[string]domain.WeChatContact{},
 		seen:         map[string]time.Time{},
 		ledger:       map[string]domain.WeChatSendLedgerEntry{},
 		quotes:       map[string]domain.WeChatQuoteEntry{},
@@ -113,30 +111,6 @@ func (m *memoryWeChatStore) ClearWeChatUserSettings(_ context.Context, userID in
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.userSettings, userID)
-	return nil
-}
-
-func (m *memoryWeChatStore) GetWeChatContact(_ context.Context, externalUserID string) (domain.WeChatContact, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	c, ok := m.contacts[externalUserID]
-	if !ok {
-		return domain.WeChatContact{}, domain.ErrNotFound
-	}
-	return c, nil
-}
-
-func (m *memoryWeChatStore) UpsertWeChatContact(_ context.Context, contact domain.WeChatContact) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.contacts[contact.ExternalUserID] = contact
-	return nil
-}
-
-func (m *memoryWeChatStore) DeleteWeChatContact(_ context.Context, externalUserID string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	delete(m.contacts, externalUserID)
 	return nil
 }
 

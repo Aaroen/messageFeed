@@ -88,42 +88,6 @@ func registerWeChatSettingsRoutes(router *gin.RouterGroup, settings *service.WeC
 		Success(c, result)
 	})
 
-	admin.POST("/contacts/approve", func(c *gin.Context) {
-		auth := currentAuth(c)
-		var input struct {
-			ExternalUserID string `json:"external_user_id"`
-			UserID         int64  `json:"user_id"`
-		}
-		if !bindWeChatAdminJSON(c, &input) {
-			return
-		}
-		targetUserID := input.UserID
-		if targetUserID < 1 {
-			targetUserID = auth.User.ID
-		}
-		result, err := settings.ApproveContact(c.Request.Context(), input.ExternalUserID, targetUserID)
-		if err != nil {
-			RenderError(c, err, "approve WeChat contact failed")
-			return
-		}
-		Success(c, result)
-	})
-
-	admin.POST("/contacts/revoke", func(c *gin.Context) {
-		var input struct {
-			ExternalUserID string `json:"external_user_id"`
-		}
-		if !bindWeChatAdminJSON(c, &input) {
-			return
-		}
-		result, err := settings.RevokeContact(c.Request.Context(), input.ExternalUserID)
-		if err != nil {
-			RenderError(c, err, "revoke WeChat contact failed")
-			return
-		}
-		Success(c, result)
-	})
-
 	admin.POST("/unbind", func(c *gin.Context) {
 		auth := currentAuth(c)
 		result, err := settings.UnbindUser(c.Request.Context(), auth.User.ID)

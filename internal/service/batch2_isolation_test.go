@@ -64,24 +64,6 @@ func TestWeChatBindConflictIsNotSwallowed(t *testing.T) {
 		}
 	})
 
-	t.Run("ApproveContact returns conflict error without mutating contact", func(t *testing.T) {
-		server := newCaptureWeChatServer(t)
-		store := newMemoryWeChatStore()
-		binder := newFakeWeChatAccountBinder()
-		svc := newTestWeChatService(t, store, server.srv.URL, binder, now)
-		if err := store.UpsertWeChatContact(ctx, domain.WeChatContact{ExternalUserID: "ext9@im.wechat", Role: domain.WeChatContactRolePending}); err != nil {
-			t.Fatalf("seed contact: %v", err)
-		}
-		binder.bindErr = domain.ErrConflict
-		if _, err := svc.ApproveContact(ctx, "ext9@im.wechat", 1); err == nil {
-			t.Fatalf("expected ApproveContact bind conflict error")
-		}
-		contact, err := store.GetWeChatContact(ctx, "ext9@im.wechat")
-		if err != nil || contact.Role != domain.WeChatContactRolePending {
-			t.Fatalf("contact must remain pending on conflict: %+v err=%v", contact, err)
-		}
-	})
-
 	t.Run("bind window conflict replies failure without welcome message", func(t *testing.T) {
 		server := newCaptureWeChatServer(t)
 		store := newMemoryWeChatStore()

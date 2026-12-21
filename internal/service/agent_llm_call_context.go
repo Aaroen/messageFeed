@@ -110,6 +110,7 @@ type agentLLMResolvedClient struct {
 }
 
 type AgentLLMDirectConfig struct {
+	UserID          int64
 	ConfigID        int64
 	ConfigUserID    int64
 	Provider        string
@@ -203,6 +204,7 @@ func (r *AgentLLMRuntime) ResolveDirectConfig(ctx context.Context, userID int64)
 				contextWindow = r.modelCatalog.modelContextWindow(ctx, cfgForCatalog)
 			}
 			return AgentLLMDirectConfig{
+				UserID:          userID,
 				ConfigID:        configuration.ID,
 				ConfigUserID:    configuration.UserID,
 				Provider:        configuration.Provider,
@@ -226,6 +228,7 @@ func (r *AgentLLMRuntime) ResolveDirectConfig(ctx context.Context, userID int64)
 		baseURL = "https://api.openai.com/v1"
 	}
 	return AgentLLMDirectConfig{
+		UserID:          userID,
 		Provider:        r.defaultConfig.Provider,
 		BaseURL:         baseURL,
 		APIKey:          r.defaultConfig.APIKey,
@@ -293,7 +296,7 @@ func (r *AgentLLMRuntime) ResolveDirectConfigForModel(ctx context.Context, userI
 							return AgentLLMDirectConfig{}, fmt.Errorf("%w: 选择的模型尚未启用", domain.ErrInvalidInput)
 						}
 					}
-					return r.buildDirectConfigFromProvider(ctx, configuration, modelName, reasoningEffort)
+					return r.buildDirectConfigFromProvider(ctx, userID, configuration, modelName, reasoningEffort)
 				}
 			}
 		}
@@ -314,7 +317,7 @@ func (r *AgentLLMRuntime) ResolveDirectConfigForModel(ctx context.Context, userI
 					for _, m := range models {
 						if strings.EqualFold(m.Model, selector) && m.Enabled {
 							if cfg.IsDefault {
-								return r.buildDirectConfigFromProvider(ctx, cfg, m.Model, reasoningEffort)
+								return r.buildDirectConfigFromProvider(ctx, userID, cfg, m.Model, reasoningEffort)
 							}
 							if matched == nil {
 								copyCfg := cfg
@@ -324,7 +327,7 @@ func (r *AgentLLMRuntime) ResolveDirectConfigForModel(ctx context.Context, userI
 					}
 				}
 				if matched != nil {
-					return r.buildDirectConfigFromProvider(ctx, *matched, selector, reasoningEffort)
+					return r.buildDirectConfigFromProvider(ctx, userID, *matched, selector, reasoningEffort)
 				}
 			}
 			if fallback, ok := r.store.(ownerAgentLLMFallbackStore); ok {
@@ -345,7 +348,7 @@ func (r *AgentLLMRuntime) ResolveDirectConfigForModel(ctx context.Context, userI
 						if agentLLMUsesSharedOwnerProvider(cfg.UserID, userID) && !r.ownerSharedModelAllowed(ctx, m.Model) {
 							return AgentLLMDirectConfig{}, fmt.Errorf("%w: 共享供应商仅允许使用 owner 默认模型或白名单内模型", domain.ErrInvalidInput)
 						}
-						return r.buildDirectConfigFromProvider(ctx, cfg, m.Model, reasoningEffort)
+						return r.buildDirectConfigFromProvider(ctx, userID, cfg, m.Model, reasoningEffort)
 					}
 				}
 			}
@@ -368,7 +371,7 @@ func (r *AgentLLMRuntime) ResolveDirectConfigForModel(ctx context.Context, userI
 	return baseCfg, nil
 }
 
-func (r *AgentLLMRuntime) buildDirectConfigFromProvider(ctx context.Context, configuration domain.AgentLLMProviderConfig, model string, reasoningEffort string) (AgentLLMDirectConfig, error) {
+func (r *AgentLLMRuntime) buildDirectConfigFromProvider(ctx context.Context, userID int64, configuration domain.AgentLLMProviderConfig, model string, reasoningEffort string) (AgentLLMDirectConfig, error) {
 	apiKey, openErr := r.codec.Open(configuration.APIKeyCiphertext)
 	if openErr != nil {
 		return AgentLLMDirectConfig{}, openErr
@@ -384,6 +387,7 @@ func (r *AgentLLMRuntime) buildDirectConfigFromProvider(ctx context.Context, con
 		contextWindow = r.modelCatalog.modelContextWindow(ctx, cfgForCatalog)
 	}
 	return AgentLLMDirectConfig{
+		UserID:          userID,
 		ConfigID:        configuration.ID,
 		ConfigUserID:    configuration.UserID,
 		Provider:        configuration.Provider,
@@ -413,7 +417,25 @@ func (r *AgentLLMRuntime) ChatDirect(ctx context.Context, directCfg AgentLLMDire
 	if err != nil {
 		return llm.ChatResponse{}, err
 	}
-	return client.Chat(ctx, req)
+	response, chatErr := client.Chat(ctx, req)
+	if chatErr == nil {
+		userID := directCfg.UserID
+		if userID < 1 {
+			userID = agentLLMUserIDFromContext(ctx)
+		}
+		if userID > 0 {
+			provider := response.Provider
+			if provider == "" {
+				provider = directCfg.Provider
+			}
+			model := response.Model
+			if model == "" {
+				model = directCfg.Model
+			}
+			r.recordDirectChatUsage(ctx, userID, directCfg.ConfigUserID, 0, 0, provider, model, response.Usage)
+		}
+	}
+	return response, chatErr
 }
 
 func (r *AgentLLMRuntime) clientForUser(ctx context.Context, userID int64) (agentLLMResolvedClient, error) {

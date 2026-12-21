@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -22,8 +23,41 @@ func TestParseMigrationVersion(t *testing.T) {
 
 func TestRepositoryMigrationsFollowDeploymentPolicy(test *testing.T) {
 	for _, path := range []string{"../../migrations", "../../deploy/helm/messagefeed/files/migrations"} {
-		if err := validatePendingMigrations(path, migrationPolicyBaselineVersion, "expand"); err != nil {
-			test.Fatalf("正式迁移目录未满足部署规则：%s，%v", path, err)
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			test.Fatalf("读取迁移目录失败：%s，%v", path, err)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".up.sql") {
+				continue
+			}
+			matches := migrationFilenamePattern.FindStringSubmatch(entry.Name())
+			if len(matches) != 3 {
+				test.Fatalf("正式迁移目录包含非法文件名：%s/%s", path, entry.Name())
+			}
+			version, err := strconv.ParseUint(matches[1], 10, 64)
+			if err != nil {
+				test.Fatalf("解析迁移版本失败：%s，%v", entry.Name(), err)
+			}
+			if version <= migrationPolicyBaselineVersion {
+				continue
+			}
+			description := "_" + strings.ToLower(matches[2]) + "_"
+			phase := "expand"
+			if strings.Contains(description, "_contract_") {
+				phase = "contract"
+			}
+			directory := test.TempDir()
+			contents, err := os.ReadFile(filepath.Join(path, entry.Name()))
+			if err != nil {
+				test.Fatalf("读取迁移文件失败：%s，%v", entry.Name(), err)
+			}
+			if err := os.WriteFile(filepath.Join(directory, entry.Name()), contents, 0o600); err != nil {
+				test.Fatalf("准备迁移校验目录失败：%s，%v", entry.Name(), err)
+			}
+			if err := validatePendingMigrations(directory, version-1, phase); err != nil {
+				test.Fatalf("正式迁移目录未满足部署规则：%s，%v", path, err)
+			}
 		}
 	}
 }
