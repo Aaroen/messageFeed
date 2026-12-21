@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -73,6 +74,9 @@ const (
 
 	// DefaultDatabaseConnMaxLifetime 是单个数据库连接的最大生命周期（秒）。
 	DefaultDatabaseConnMaxLifetime = 3600
+
+	// DefaultDatabaseRLSRole 是启用行级安全时默认切换的数据库角色。
+	DefaultDatabaseRLSRole = "messagefeed_app"
 
 	DefaultEnvironment          = "development"
 	DefaultObservabilityService = "messagefeed-api"
@@ -235,6 +239,12 @@ type DatabaseConfig struct {
 
 	// ConnMaxLifetime 是单个连接的最大生命周期，对应 DATABASE_CONN_MAX_LIFETIME。
 	ConnMaxLifetime time.Duration
+
+	// RLSRole 是请求事务切换到的最小权限数据库角色，对应 DB_RLS_ROLE。
+	RLSRole string
+
+	// RLSEnforce 表示请求事务是否强制执行行级安全，对应 DB_RLS_ENFORCE。
+	RLSEnforce bool
 }
 
 // ObservabilityConfig 保存日志、指标和链路追踪所需的运行时配置。
@@ -377,6 +387,8 @@ func Load() (Config, error) {
 	cfg.Database.MaxOpenConns = envInt("DATABASE_MAX_OPEN_CONNS", cfg.Database.MaxOpenConns)
 	cfg.Database.MaxIdleConns = envInt("DATABASE_MAX_IDLE_CONNS", cfg.Database.MaxIdleConns)
 	cfg.Database.ConnMaxLifetime = envDuration("DATABASE_CONN_MAX_LIFETIME", cfg.Database.ConnMaxLifetime)
+	cfg.Database.RLSRole = envString("DB_RLS_ROLE", cfg.Database.RLSRole)
+	cfg.Database.RLSEnforce = envBool("DB_RLS_ENFORCE", cfg.Database.RLSEnforce)
 
 	cfg.Observability.Environment = envString("ENVIRONMENT", cfg.Observability.Environment)
 	cfg.Observability.ServiceName = envString("OTEL_SERVICE_NAME", cfg.Observability.ServiceName)
@@ -484,6 +496,8 @@ func Defaults() Config {
 			MaxOpenConns:    DefaultDatabaseMaxOpenConns,
 			MaxIdleConns:    DefaultDatabaseMaxIdleConns,
 			ConnMaxLifetime: DefaultDatabaseConnMaxLifetime * time.Second,
+			RLSRole:         DefaultDatabaseRLSRole,
+			RLSEnforce:      false,
 		},
 		Observability: ObservabilityConfig{
 			Environment:      DefaultEnvironment,
@@ -634,6 +648,12 @@ func (cfg Config) Validate() error {
 		if cfg.Database.ConnMaxLifetime < 0 {
 			return fmt.Errorf("DATABASE_CONN_MAX_LIFETIME must be non-negative")
 		}
+	}
+	if strings.TrimSpace(cfg.Database.RLSRole) == "" {
+		return fmt.Errorf("DB_RLS_ROLE must not be empty")
+	}
+	if !databaseRLSRolePattern.MatchString(cfg.Database.RLSRole) {
+		return fmt.Errorf("invalid DB_RLS_ROLE %q", cfg.Database.RLSRole)
 	}
 
 	if strings.TrimSpace(cfg.Observability.Environment) == "" {
@@ -949,6 +969,9 @@ func validateBindAddr(bindAddr string) error {
 
 	return nil
 }
+
+// databaseRLSRolePattern 限定 DB_RLS_ROLE 必须是合法的 PostgreSQL 标识符。
+var databaseRLSRolePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 // slogLevels 定义配置文本与 slog 日志级别之间的映射。
 // 该映射同时被 Validate 和 SlogLevel 使用，以保证校验与转换规则一致。

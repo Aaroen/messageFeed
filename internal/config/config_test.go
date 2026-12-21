@@ -54,6 +54,36 @@ func TestDefaults(t *testing.T) {
 	if cfg.Auth.SessionCookie != DefaultAuthSessionCookie {
 		t.Fatalf("SessionCookie = %q, want %q", cfg.Auth.SessionCookie, DefaultAuthSessionCookie)
 	}
+	if cfg.Database.RLSRole != DefaultDatabaseRLSRole {
+		t.Fatalf("RLSRole = %q, want %q", cfg.Database.RLSRole, DefaultDatabaseRLSRole)
+	}
+	if cfg.Database.RLSEnforce {
+		t.Fatal("RLSEnforce = true, want false")
+	}
+}
+
+func TestLoadDatabaseRLSSettings(t *testing.T) {
+	t.Setenv("DB_RLS_ROLE", "messagefeed_reader")
+	t.Setenv("DB_RLS_ENFORCE", "true")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Database.RLSRole != "messagefeed_reader" {
+		t.Fatalf("RLSRole = %q, want messagefeed_reader", cfg.Database.RLSRole)
+	}
+	if !cfg.Database.RLSEnforce {
+		t.Fatal("RLSEnforce = false, want true")
+	}
+}
+
+func TestLoadRejectsInvalidDatabaseRLSRole(t *testing.T) {
+	t.Setenv("DB_RLS_ROLE", "messagefeed_app; DROP TABLE users")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() error = nil, want invalid DB_RLS_ROLE error")
+	}
 }
 
 func TestLoadFromEnv(t *testing.T) {
