@@ -784,3 +784,66 @@ func TestMarketWatcherWakeAgentFallbackSkipsNotifiedAndNoPush(t *testing.T) {
 		})
 	}
 }
+
+type fakeMarketWatcherTaskLocker struct {
+	mu    sync.Mutex
+	calls []string
+	ttls  []time.Duration
+	err   error
+}
+
+func (l *fakeMarketWatcherTaskLocker) WithLock(ctx context.Context, name string, ttl time.Duration, run func(context.Context) error) error {
+	l.mu.Lock()
+	l.calls = append(l.calls, name)
+	l.ttls = append(l.ttls, ttl)
+	err := l.err
+	l.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return run(ctx)
+}
+
+func TestMarketWatcherPollOnceTaskLockBusySkipsQuietly(t *testing.T) {
+	store := newFakeMarketAlertRuleStore()
+	quotes := &fakeMarketQuoteProvider{quotes: map[string]market.Quote{}}
+	locker := &fakeMarketWatcherTaskLocker{err: domain.NewAppError(domain.ErrorKindUnavailable, "TASK_LOCK_BUSY", "task lock is busy", "repository.task_lock.acquire", true, nil)}
+	svc := NewMarketWatcherService(MarketWatcherServiceOptions{Store: store, Quotes: quotes, TaskLocker: locker})
+	result, err := svc.PollOnce(context.Background())
+	if err != nil {
+		t.Fatalf("PollOnce() busy error = %v, want nil", err)
+	}
+	if result.CheckedCount != 0 || result.TriggeredCount != 0 {
+		t.Fatalf("busy PollOnce result = %#v, want zero", result)
+	}
+	locker.mu.Lock()
+	defer locker.mu.Unlock()
+	if len(locker.calls) != 1 || locker.calls[0] != "market_watcher_poll" || locker.ttls[0] != 55*time.Second {
+		t.Fatalf("lock calls=%v ttls=%v", locker.calls, locker.ttls)
+	}
+	if len(quotes.calls) != 0 {
+		t.Fatalf("busy lock must skip quote polling: %#v", quotes.calls)
+	}
+}
+
+func TestMarketWatcherPollOnceRunsInsideTaskLock(t *testing.T) {
+	now := time.Date(2026, 6, 23, 15, 0, 0, 0, time.UTC)
+	store := newFakeMarketAlertRuleStore()
+	_, _ = store.CreateMarketAlertRule(context.Background(), domain.MarketAlertRule{
+		UserID: 1, Name: "锁内执行", Symbol: "AAPL", ConditionType: domain.MarketAlertConditionPriceGTE, Threshold: 100,
+		Hysteresis: 1, CooldownMinutes: 0, ActionMode: domain.MarketAlertActionDirectPush, Enabled: true,
+	})
+	quotes := &fakeMarketQuoteProvider{quotes: map[string]market.Quote{"AAPL": {Symbol: "AAPL", Price: 120, PrevClose: 110, ChangePct: 9.09}}}
+	sender := &fakeProactivePushSender{}
+	locker := &fakeMarketWatcherTaskLocker{}
+	svc := NewMarketWatcherService(MarketWatcherServiceOptions{Store: store, Quotes: quotes, WeChatSender: sender, TaskLocker: locker, Now: func() time.Time { return now }})
+	result, err := svc.PollOnce(context.Background())
+	if err != nil || result.TriggeredCount != 1 || len(sender.messages) != 1 {
+		t.Fatalf("PollOnce result=%#v err=%v messages=%d", result, err, len(sender.messages))
+	}
+	locker.mu.Lock()
+	defer locker.mu.Unlock()
+	if len(locker.calls) != 1 || locker.calls[0] != "market_watcher_poll" || locker.ttls[0] != 55*time.Second {
+		t.Fatalf("lock calls=%v ttls=%v", locker.calls, locker.ttls)
+	}
+}

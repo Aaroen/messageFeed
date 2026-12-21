@@ -32,8 +32,9 @@ function startMockLLM(onRequest?: (body: {
 }
 
 describe("sidecar capabilities and MCP isolation", () => {
-  test("omitted capabilities keeps legacy behavior while explicit capabilities enforce strict limits", () => {
-    expect(resolveTurnCapabilities({})).toEqual({ allowSkillWrite: true, allowedMcpServers: ["*"] });
+  test("missing or null capabilities fail closed while explicit capabilities enforce strict limits", () => {
+    expect(resolveTurnCapabilities({})).toEqual({ allowSkillWrite: false, allowedMcpServers: [] });
+    expect(resolveTurnCapabilities({ capabilities: null as unknown as undefined })).toEqual({ allowSkillWrite: false, allowedMcpServers: [] });
     expect(resolveTurnCapabilities({
       capabilities: {
         skills: { allow_write: false },
@@ -223,22 +224,37 @@ describe("sidecar capabilities and MCP isolation", () => {
       expect(existsSync(join(sharedAgentDir, "mcp.json"))).toBe(false);
       expect(existsSync(join(tmp, "sessions", "primary_user_2", ".mcp-turn-2"))).toBe(false);
 
+      const ownerRuntimeOpts = {
+        sessionsDir: join(tmp, "sessions"),
+        agentDir: sharedAgentDir,
+        skillsDirs: [],
+        skillsWriteDir,
+        extensionsDirs: [],
+        extensionsEnabled: false,
+        mcpEnabled: false,
+        defaultToolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
+        defaultInternalToken: "tok",
+      };
       await runPiTurn(
         { ...baseReq, session_key: "primary:user:1", user_id: 1, session_id: 1, turn_id: 3 },
-        {
-          sessionsDir: join(tmp, "sessions"),
-          agentDir: sharedAgentDir,
-          skillsDirs: [],
-          skillsWriteDir,
-          extensionsDirs: [],
-          extensionsEnabled: false,
-          mcpEnabled: false,
-          defaultToolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
-          defaultInternalToken: "tok",
-        },
+        ownerRuntimeOpts,
         () => {},
       );
-      expect(observedTools[2]).toContain("skill_manage");
+      expect(observedTools[2]).not.toContain("skill_manage");
+
+      await runPiTurn(
+        {
+          ...baseReq,
+          session_key: "primary:user:1",
+          user_id: 1,
+          session_id: 1,
+          turn_id: 4,
+          capabilities: { skills: { allow_write: true }, mcp: { allowed_servers: ["*"] } },
+        },
+        ownerRuntimeOpts,
+        () => {},
+      );
+      expect(observedTools[3]).toContain("skill_manage");
     } finally {
       mockLLM.stop();
       rmSync(tmp, { recursive: true, force: true });

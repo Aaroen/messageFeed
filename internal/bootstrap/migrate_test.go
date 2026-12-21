@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,6 +19,42 @@ func TestParseMigrationVersion(t *testing.T) {
 	}
 	if _, err := parseMigrationVersion(""); err == nil {
 		t.Fatal("parseMigrationVersion(empty) error = nil")
+	}
+}
+
+func TestHelmMigrationCopiesMatchSourceFilenameSet(test *testing.T) {
+	readNames := func(path string) map[string]struct{} {
+		test.Helper()
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			test.Fatalf("读取迁移目录失败：%s，%v", path, err)
+		}
+		names := make(map[string]struct{}, len(entries))
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			names[entry.Name()] = struct{}{}
+		}
+		return names
+	}
+	source := readNames("../../migrations")
+	helm := readNames("../../deploy/helm/messagefeed/files/migrations")
+	var missing, extra []string
+	for name := range source {
+		if _, ok := helm[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	for name := range helm {
+		if _, ok := source[name]; !ok {
+			extra = append(extra, name)
+		}
+	}
+	sort.Strings(missing)
+	sort.Strings(extra)
+	if len(missing) > 0 || len(extra) > 0 {
+		test.Fatalf("Helm 迁移副本与源目录不一致：缺少 %v，多出 %v", missing, extra)
 	}
 }
 

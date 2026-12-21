@@ -286,6 +286,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		Quotes:       marketService,
 		WeChatSender: wechatSettings,
 		Conversation: agentConversationService,
+		TaskLocker:   taskLockRepository,
 	})
 	inboundWebhookService := service.NewInboundWebhookService(service.InboundWebhookServiceOptions{
 		Store:        marketAlertRepository,

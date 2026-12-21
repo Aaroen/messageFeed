@@ -236,6 +236,17 @@ func (r *WeChatSettingsRepository) MarkWeChatMessageSeen(ctx context.Context, me
 	return res.RowsAffected > 0, nil
 }
 
+func (r *WeChatSettingsRepository) UnmarkWeChatMessageSeen(ctx context.Context, messageID string) error {
+	id := strings.TrimSpace(messageID)
+	if id == "" {
+		return nil
+	}
+	if err := r.database.WithContext(ctx).Where("message_id = ?", id).Delete(&wechatSeenMessageModel{}).Error; err != nil {
+		return mapRepositoryError(err)
+	}
+	return nil
+}
+
 func (r *WeChatSettingsRepository) PruneWeChatSeenMessages(ctx context.Context, keep int) error {
 	if keep <= 0 {
 		keep = 500

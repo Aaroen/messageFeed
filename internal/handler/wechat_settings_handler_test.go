@@ -112,6 +112,13 @@ func (m *fakeWeChatHandlerStore) MarkWeChatMessageSeen(_ context.Context, messag
 	return true, nil
 }
 
+func (m *fakeWeChatHandlerStore) UnmarkWeChatMessageSeen(_ context.Context, messageID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.seen, messageID)
+	return nil
+}
+
 func (m *fakeWeChatHandlerStore) PruneWeChatSeenMessages(_ context.Context, _ int) error { return nil }
 
 func (m *fakeWeChatHandlerStore) ReserveWeChatSendLedger(_ context.Context, entry domain.WeChatSendLedgerEntry) (domain.WeChatSendLedgerEntry, bool, error) {

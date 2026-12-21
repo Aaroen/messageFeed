@@ -51,6 +51,7 @@ type WeChatSettingsStore interface {
 	UpdateWeChatUserContextToken(ctx context.Context, userID int64, externalUserID string, ciphertext string, now time.Time) error
 	ClearWeChatUserSettings(ctx context.Context, userID int64) error
 	MarkWeChatMessageSeen(ctx context.Context, messageID string, now time.Time) (bool, error)
+	UnmarkWeChatMessageSeen(ctx context.Context, messageID string) error
 	PruneWeChatSeenMessages(ctx context.Context, keep int) error
 	ReserveWeChatSendLedger(ctx context.Context, entry domain.WeChatSendLedgerEntry) (domain.WeChatSendLedgerEntry, bool, error)
 	UpdateWeChatSendLedger(ctx context.Context, key, status, messageID string, now time.Time) error
@@ -622,19 +623,26 @@ func (s *WeChatSettingsService) watchLoginSessionStep(ctx context.Context, userI
 			s.loginMu.Unlock()
 			return true
 		}
+		s.loginMu.Unlock()
 		if err := s.completeLogin(ctx, userID, st); err != nil {
-			session.Status = "error"
-			session.Error = err.Error()
-			if session.cancel != nil {
-				session.cancel()
+			s.loginMu.Lock()
+			if s.loginSessions[userID] == session && !isWeChatLoginTerminalStatus(session.Status) {
+				session.Status = "error"
+				session.Error = err.Error()
+				if session.cancel != nil {
+					session.cancel()
+				}
 			}
 			s.loginMu.Unlock()
 			return true
 		}
-		session.Status = "confirmed"
-		session.Error = ""
-		session.VerifyURL = ""
-		session.NeedCode = false
+		s.loginMu.Lock()
+		if s.loginSessions[userID] == session && !isWeChatLoginTerminalStatus(session.Status) {
+			session.Status = "confirmed"
+			session.Error = ""
+			session.VerifyURL = ""
+			session.NeedCode = false
+		}
 		s.loginMu.Unlock()
 		return true
 	}
@@ -800,6 +808,7 @@ func (s *WeChatSettingsService) UnbindUser(ctx context.Context, userID int64) (W
 	}
 	settings.ExternalUserID = ""
 	settings.ContextTokenCiphertext = ""
+	settings.LoginAt = nil
 	if strings.TrimSpace(settings.BotTokenCiphertext) != "" && settings.Enabled && settings.TokenExpiresAt == nil {
 		settings.Status = domain.WeChatStatusWaitingBind
 	}
@@ -1124,12 +1133,15 @@ func (s *WeChatSettingsService) handlePollBatch(ctx context.Context, userID int6
 		}
 	}
 
+	batchFailed := false
 	for _, event := range batch.Events {
 		if err := s.ensureUserActive(ctx, userID); err != nil {
 			return nil
 		}
+		seenID := ""
 		if event.MessageID != "" {
-			isNew, seenErr := s.store.MarkWeChatMessageSeen(ctx, wechatUserScopedID(userID, event.MessageID), now)
+			seenID = wechatUserScopedID(userID, event.MessageID)
+			isNew, seenErr := s.store.MarkWeChatMessageSeen(ctx, seenID, now)
 			if seenErr != nil {
 				return seenErr
 			}
@@ -1184,16 +1196,24 @@ func (s *WeChatSettingsService) handlePollBatch(ctx context.Context, userID int6
 			}
 		}
 		if handler != nil && userID > 0 {
-			_ = handler(ctx, WeChatInboundDispatch{
+			if handlerErr := handler(ctx, WeChatInboundDispatch{
 				UserID:      userID,
 				Event:       event,
 				QuotedText:  quotedText,
 				HasQuoteRef: hasQuoteRef,
-			})
+			}); handlerErr != nil {
+				batchFailed = true
+				slog.Warn("wechat inbound handler failed", "user_id", userID, "message_id", event.MessageID, "error", handlerErr)
+				if seenID != "" {
+					if unmarkErr := s.store.UnmarkWeChatMessageSeen(ctx, seenID); unmarkErr != nil {
+						slog.Warn("wechat inbound seen rollback failed", "user_id", userID, "message_id", event.MessageID, "error", unmarkErr)
+					}
+				}
+			}
 		}
 	}
 
-	if batch.NewCursor != "" && batch.NewCursor != settings.PollCursor {
+	if !batchFailed && batch.NewCursor != "" && batch.NewCursor != settings.PollCursor {
 		settings.PollCursor = batch.NewCursor
 		if err := s.store.UpdateWeChatUserPollState(ctx, userID, settings.PollCursor, settings.Status, settings.TokenExpiresAt, &now, "", now); err != nil {
 			return err
@@ -1242,17 +1262,22 @@ func (s *WeChatSettingsService) tryClaimUserBindWindow(ctx context.Context, sett
 	if err := s.store.SaveWeChatUserSettings(ctx, *settings); err != nil {
 		return
 	}
+	bindEvent := strings.TrimSpace(event.MessageID)
+	if bindEvent == "" {
+		bindEvent = randomLedgerNonce()
+	}
+	bindNonce := fmt.Sprintf("%d:%s", now.UnixNano(), bindEvent)
 	if s.binder != nil {
 		if _, bindErr := s.binder.BindWeChatILinkAccount(ctx, userID, extID); bindErr != nil {
 			slog.Warn("wechat ilink bind failed", "user_id", userID, "error", bindErr)
-			_, _, _ = s.SendText(ctx, userID, extID, fmt.Sprintf("bind-conflict:%d:%s", userID, extID), "该微信账号已绑定其他用户，绑定失败")
+			_, _, _ = s.SendText(ctx, userID, extID, fmt.Sprintf("bind-conflict:%d:%s:%s", userID, extID, bindNonce), "该微信账号已绑定其他用户，绑定失败")
 			original.UpdatedAt = s.now().UTC()
 			_ = s.store.SaveWeChatUserSettings(ctx, original)
 			return
 		}
 	}
-	_, _, _ = s.SendText(ctx, userID, extID, fmt.Sprintf("bind-welcome-1:%d:%s", userID, extID), "已成功绑定 messageFeed 个人微信助理。")
-	_, _, _ = s.SendText(ctx, userID, extID, fmt.Sprintf("bind-welcome-2:%d:%s", userID, extID), "现在可以直接在这里发送消息或图片与主力会话对话，也可以在规则中把早报/晚报目标切换为微信推送。")
+	_, _, _ = s.SendText(ctx, userID, extID, fmt.Sprintf("bind-welcome-1:%d:%s:%s", userID, extID, bindNonce), "已成功绑定 messageFeed 个人微信助理。")
+	_, _, _ = s.SendText(ctx, userID, extID, fmt.Sprintf("bind-welcome-2:%d:%s:%s", userID, extID, bindNonce), "现在可以直接在这里发送消息或图片与主力会话对话，也可以在规则中把早报/晚报目标切换为微信推送。")
 }
 
 func (s *WeChatSettingsService) activeUserSettingsAndClient(ctx context.Context, userID int64) (domain.WeChatUserSettings, string, *wechatchannel.Client, error) {

@@ -283,10 +283,10 @@ export interface ResolvedTurnCapabilities {
   allowedMcpServers: string[];
 }
 
-// 未携带 capabilities 时保持旧版行为，便于 Go 与侧车分步发布。
+// 未携带或显式 null 的 capabilities 一律按无能力处理，避免侧车或 Go 分步发布期间越权。
 export function resolveTurnCapabilities(req: Pick<PiTurnRequest, "capabilities">): ResolvedTurnCapabilities {
-  if (req.capabilities === undefined) {
-    return { allowSkillWrite: true, allowedMcpServers: ["*"] };
+  if (req.capabilities == null) {
+    return { allowSkillWrite: false, allowedMcpServers: [] };
   }
   const allowed = Array.isArray(req.capabilities.mcp?.allowed_servers)
     ? req.capabilities.mcp.allowed_servers.filter((name): name is string => typeof name === "string")

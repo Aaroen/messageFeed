@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -81,11 +82,16 @@ type ProactivePushSender interface {
 	SendProactive(ctx context.Context, userID int64, toUserID string, idempotencyKey string, text string) (notifier.ChannelSendResult, int, error)
 }
 
+type MarketWatcherTaskLocker interface {
+	WithLock(ctx context.Context, name string, ttl time.Duration, run func(context.Context) error) error
+}
+
 type MarketWatcherServiceOptions struct {
 	Store        MarketAlertRuleStore
 	Quotes       MarketQuoteProvider
 	WeChatSender ProactivePushSender
 	Conversation ProactivePrimaryTurnRunner
+	TaskLocker   MarketWatcherTaskLocker
 	Now          func() time.Time
 }
 
@@ -94,6 +100,7 @@ type MarketWatcherService struct {
 	quotes       MarketQuoteProvider
 	wechatSender ProactivePushSender
 	conversation ProactivePrimaryTurnRunner
+	taskLocker   MarketWatcherTaskLocker
 	now          func() time.Time
 	async        *proactiveAsyncDispatcher
 }
@@ -108,6 +115,7 @@ func NewMarketWatcherService(options MarketWatcherServiceOptions) *MarketWatcher
 		quotes:       options.Quotes,
 		wechatSender: options.WeChatSender,
 		conversation: options.Conversation,
+		taskLocker:   options.TaskLocker,
 		now:          nowFn,
 		async:        newProactiveAsyncDispatcher(),
 	}
@@ -251,6 +259,30 @@ func (s *MarketWatcherService) PollOnce(ctx context.Context) (MarketWatcherPollR
 	if s == nil || s.store == nil || s.quotes == nil {
 		return MarketWatcherPollResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "market_watcher_unavailable", "market watcher service is unavailable", "service.market_watcher.poll", true, nil)
 	}
+	if s.taskLocker == nil {
+		return s.pollOnceUnlocked(ctx)
+	}
+	var result MarketWatcherPollResult
+	err := s.taskLocker.WithLock(ctx, "market_watcher_poll", 55*time.Second, func(lockCtx context.Context) error {
+		var pollErr error
+		result, pollErr = s.pollOnceUnlocked(lockCtx)
+		return pollErr
+	})
+	if err != nil {
+		if isMarketWatcherLockBusy(err) {
+			return MarketWatcherPollResult{}, nil
+		}
+		return MarketWatcherPollResult{}, err
+	}
+	return result, nil
+}
+
+func isMarketWatcherLockBusy(err error) bool {
+	var appErr *domain.AppError
+	return errors.As(err, &appErr) && appErr.Code == "TASK_LOCK_BUSY"
+}
+
+func (s *MarketWatcherService) pollOnceUnlocked(ctx context.Context) (MarketWatcherPollResult, error) {
 	rules, err := s.store.ListEnabledMarketAlertRules(ctx, 500)
 	if err != nil {
 		return MarketWatcherPollResult{}, err
