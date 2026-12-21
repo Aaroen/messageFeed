@@ -280,9 +280,22 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		AccountDirectory:     agentRepository,
 	})
 	agentConversationService.SetProactiveService(agentProactiveService)
+	marketAlertRepository := repository.NewMarketAlertRepository(database)
+	marketWatcherService := service.NewMarketWatcherService(service.MarketWatcherServiceOptions{
+		Store:        marketAlertRepository,
+		Quotes:       marketService,
+		WeChatSender: wechatSettings,
+		Conversation: agentConversationService,
+	})
+	inboundWebhookService := service.NewInboundWebhookService(service.InboundWebhookServiceOptions{
+		Store:        marketAlertRepository,
+		WeChatSender: wechatSettings,
+		Conversation: agentConversationService,
+	})
 	if plan.AgentWorker {
 		result.workers.agent = agentConversationService
 		result.workers.agentEventWatch = agentEventWatchService
+		result.workers.marketWatcher = marketWatcherService
 		result.workers.slackSocket = slackSettings
 		result.workers.wechatPoll = wechatSettings
 	}
@@ -315,6 +328,8 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		agentSchedule:   service.NewAgentScheduleEvalService(agentRepository),
 		agentProactive:  agentProactiveService,
 		agentEventWatch: agentEventWatchService,
+		marketWatcher:   marketWatcherService,
+		inboundWebhook:  inboundWebhookService,
 		agentLLMConfig:  agentLLMConfigService,
 	}
 	adminConfigService := service.NewAdminConfigService(cfg,
@@ -341,6 +356,8 @@ type apiServices struct {
 	agentSchedule     *service.AgentScheduleEvalService
 	agentProactive    *service.AgentProactiveService
 	agentEventWatch   *service.AgentEventWatchService
+	marketWatcher     *service.MarketWatcherService
+	inboundWebhook    *service.InboundWebhookService
 	agentLLMConfig    *service.AgentLLMConfigService
 }
 

@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestDefaults(t *testing.T) {
@@ -464,5 +465,27 @@ func TestLoadRejectsLLMBaseURLWithoutHTTPScheme(t *testing.T) {
 
 	if _, err := Load(); err == nil {
 		t.Fatal("Load() error = nil, want invalid LLM base url error")
+	}
+}
+
+func TestLoadMarketWatcherInterval(t *testing.T) {
+	if got := Defaults().Worker.MarketWatcherInterval; got != 30*time.Second {
+		t.Fatalf("Default MarketWatcherInterval = %s, want 30s", got)
+	}
+
+	t.Setenv("MARKET_WATCHER_INTERVAL", "45s")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Worker.MarketWatcherInterval != 45*time.Second {
+		t.Fatalf("MarketWatcherInterval = %s, want 45s", cfg.Worker.MarketWatcherInterval)
+	}
+}
+
+func TestLoadRejectsNonPositiveMarketWatcherInterval(t *testing.T) {
+	t.Setenv("MARKET_WATCHER_INTERVAL", "0s")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() error = nil, want non-positive interval error")
 	}
 }

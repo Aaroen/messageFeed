@@ -26,6 +26,7 @@ type workerSet struct {
 	agentScheduler       *service.AgentScheduledTaskWorkerService
 	agentProactive       *service.AgentProactiveService
 	agentEventWatch      *service.AgentEventWatchService
+	marketWatcher        *service.MarketWatcherService
 	embedding            *service.AgentEmbeddingWorkerService
 	itemEvent            *service.ItemEventWorkerService
 	agent                *service.AgentConversationService
@@ -52,6 +53,9 @@ func (workers workerSet) validate(role config.AppRole, plan RolePlan) error {
 	if plan.AgentWorker && workers.agent == nil && role != config.AppRoleAll {
 		return fmt.Errorf("agent worker dependencies are not configured")
 	}
+	if plan.AgentWorker && workers.marketWatcher == nil && role != config.AppRoleAll {
+		return fmt.Errorf("market watcher worker dependencies are not configured")
+	}
 	return nil
 }
 
@@ -59,6 +63,7 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 	sourceInterval := positiveDurationOrDefault(pollCfg.SourcePollInterval, 2*time.Second)
 	backgroundInterval := positiveDurationOrDefault(pollCfg.BackgroundPollInterval, 5*time.Second)
 	agentInterval := positiveDurationOrDefault(pollCfg.AgentPollInterval, 2*time.Second)
+	marketWatcherInterval := positiveDurationOrDefault(pollCfg.MarketWatcherInterval, 30*time.Second)
 
 	start := func(role config.AppRole, run func()) {
 		waitGroup.Add(1)
@@ -120,6 +125,11 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 				runAgentEventWatchWorker(ctx, logger, workers.agentEventWatch, 15*time.Second)
 			})
 		}
+		if workers.marketWatcher != nil {
+			start(config.AppRoleAgentWorker, func() {
+				runMarketWatcherWorker(ctx, logger, workers.marketWatcher, marketWatcherInterval)
+			})
+		}
 		if workers.slackSocket != nil {
 			start(config.AppRoleAgentWorker, func() {
 				workers.slackSocket.RunSocket(ctx, workers.agent.ReceiveSlackEvent, logger)
@@ -175,6 +185,33 @@ func runAgentEventWatchWorker(ctx context.Context, logger *slog.Logger, workerSe
 				"action", res.FinalAction,
 				"flushed_quiet", res.FlushedQuiet,
 				"retried_channel", res.RetriedChannel,
+			)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func runMarketWatcherWorker(ctx context.Context, logger *slog.Logger, workerService *service.MarketWatcherService, interval time.Duration) {
+	ticker := time.NewTicker(positiveDurationOrDefault(interval, 30*time.Second))
+	defer ticker.Stop()
+	for {
+		runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		result, err := workerService.PollOnce(runCtx)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("market watcher worker run failed", "error", err)
+		} else if result.TriggeredCount > 0 || result.FailedCount > 0 {
+			logger.Info("market watcher worker run completed",
+				"checked", result.CheckedCount,
+				"quotes", result.QuoteCount,
+				"triggered", result.TriggeredCount,
+				"pushed", result.PushedCount,
+				"woken", result.WokenCount,
+				"failed", result.FailedCount,
 			)
 		}
 		select {

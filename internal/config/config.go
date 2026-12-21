@@ -58,6 +58,7 @@ const (
 	DefaultSourcePollInterval                  = 2 * time.Second
 	DefaultBackgroundPoll                      = 5 * time.Second
 	DefaultAgentPollInterval                   = 2 * time.Second
+	DefaultMarketWatcherInterval               = 30 * time.Second
 	DefaultMigrationsPath                      = "migrations"
 	DefaultMigrationPhase                      = "expand"
 	DefaultMigrationLockTimeout                = 60 * time.Second
@@ -155,6 +156,7 @@ type WorkerConfig struct {
 	SourcePollInterval     time.Duration
 	BackgroundPollInterval time.Duration
 	AgentPollInterval      time.Duration
+	MarketWatcherInterval  time.Duration
 }
 
 // RuntimeConfig 保存运行时身份、部署拓扑和公开访问地址。
@@ -370,6 +372,7 @@ func Load() (Config, error) {
 	cfg.Worker.SourcePollInterval = envDuration("SOURCE_WORKER_POLL_INTERVAL", cfg.Worker.SourcePollInterval)
 	cfg.Worker.BackgroundPollInterval = envDuration("BACKGROUND_WORKER_POLL_INTERVAL", cfg.Worker.BackgroundPollInterval)
 	cfg.Worker.AgentPollInterval = envDuration("AGENT_WORKER_POLL_INTERVAL", cfg.Worker.AgentPollInterval)
+	cfg.Worker.MarketWatcherInterval = envDuration("MARKET_WATCHER_INTERVAL", cfg.Worker.MarketWatcherInterval)
 	cfg.Runtime.PublicBaseURL = envString("PUBLIC_BASE_URL", cfg.Runtime.PublicBaseURL)
 	cfg.Runtime.APIPublicBaseURL = envString("API_PUBLIC_BASE_URL", cfg.Runtime.APIPublicBaseURL)
 	cfg.Runtime.CORSAllowedOrigins = envStringList("CORS_ALLOWED_ORIGINS", cfg.Runtime.CORSAllowedOrigins)
@@ -476,6 +479,7 @@ func Defaults() Config {
 			SourcePollInterval:     DefaultSourcePollInterval,
 			BackgroundPollInterval: DefaultBackgroundPoll,
 			AgentPollInterval:      DefaultAgentPollInterval,
+			MarketWatcherInterval:  DefaultMarketWatcherInterval,
 		},
 		Runtime: RuntimeConfig{
 			PublicBaseURL:  DefaultPublicBaseURL,
@@ -554,7 +558,7 @@ func (cfg Config) Validate() error {
 			return fmt.Errorf("invalid TLS_BIND_ADDR %q: %w", cfg.HTTP.TLSBindAddr, err)
 		}
 	}
-	if cfg.Worker.SourcePollInterval <= 0 || cfg.Worker.BackgroundPollInterval <= 0 || cfg.Worker.AgentPollInterval <= 0 {
+	if cfg.Worker.SourcePollInterval <= 0 || cfg.Worker.BackgroundPollInterval <= 0 || cfg.Worker.AgentPollInterval <= 0 || cfg.Worker.MarketWatcherInterval <= 0 {
 		return fmt.Errorf("worker poll intervals must be positive")
 	}
 	switch cfg.AgentEngine {
