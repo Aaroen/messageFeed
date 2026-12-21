@@ -89,8 +89,14 @@ type MarketAlertEvaluation struct {
 // EvaluateMarketAlertRule 是纯函数，按边缘穿越、迟滞防抖、交易日阶梯档位与冷却规则判断是否触发。
 func EvaluateMarketAlertRule(rule domain.MarketAlertRule, quote market.Quote, now time.Time) MarketAlertEvaluation {
 	now = now.UTC()
-	state := rule.LastState
 	tradingDay := now.Format("2006-01-02")
+	switch rule.ConditionType {
+	case domain.MarketAlertConditionChangePctAbsGTE, domain.MarketAlertConditionChangePctGTE, domain.MarketAlertConditionChangePctLTE:
+		if quote.Price <= 0 || quote.PrevClose <= 0 {
+			return MarketAlertEvaluation{Reason: "incomplete_quote", TradingDay: tradingDay, State: rule.LastState}
+		}
+	}
+	state := rule.LastState
 	if state.TradingDay != tradingDay {
 		state.TradingDay = tradingDay
 		state.Level = 0
@@ -300,8 +306,8 @@ func (s *MarketWatcherService) dispatchMarketAlert(ctx context.Context, rule dom
 }
 
 const (
-	defaultMarketAlertPushText    = "行情告警：{{symbol}} 现价 {{price}}，涨跌幅 {{change_pct}}%，触发规则「{{name}}」（{{condition}} 阈值 {{threshold}}，档位 {{level}}）。"
-	defaultMarketAlertAgentPrompt = "行情告警规则「{{name}}」触发：{{symbol}} 现价 {{price}}，涨跌幅 {{change_pct}}%，条件 {{condition}}，阈值 {{threshold}}，档位 {{level}}。请结合最新行情与相关资讯判断是否需要向用户解读并推送。"
+	defaultMarketAlertPushText    = "行情告警：{{symbol}} 现价 {{price}} / 前收 {{prev_close}} / 当日涨跌幅 {{change_pct}}%，触发规则「{{name}}」（{{condition}} 阈值 {{threshold}}，档位 {{level}}）。"
+	defaultMarketAlertAgentPrompt = "行情告警规则「{{name}}」触发：{{symbol}} 现价 {{price}} / 前收 {{prev_close}} / 当日涨跌幅 {{change_pct}}%，条件 {{condition}}，阈值 {{threshold}}，档位 {{level}}。请结合最新行情与相关资讯判断是否需要向用户解读并推送。"
 )
 
 func marketAlertTemplateVars(rule domain.MarketAlertRule, quote market.Quote, evaluation MarketAlertEvaluation, now time.Time) map[string]string {
@@ -313,6 +319,7 @@ func marketAlertTemplateVars(rule domain.MarketAlertRule, quote market.Quote, ev
 		"symbol":      symbol,
 		"name":        marketAlertDisplayName(rule),
 		"price":       fmt.Sprintf("%.4f", quote.Price),
+		"prev_close":  fmt.Sprintf("%.4f", quote.PrevClose),
 		"change_pct":  fmt.Sprintf("%+.2f", quote.ChangePct),
 		"threshold":   fmt.Sprintf("%g", rule.Threshold),
 		"step_pct":    fmt.Sprintf("%g", rule.StepPct),
@@ -511,6 +518,7 @@ func (s *MarketWatcherService) UpdateRule(ctx context.Context, userID int64, rul
 		rule.PromptTemplate = strings.TrimSpace(*input.PromptTemplate)
 	}
 	if input.Enabled != nil {
+		wasEnabled := rule.Enabled
 		if *input.Enabled && !rule.Enabled {
 			count, err := s.store.CountEnabledMarketAlertRulesByUser(ctx, userID)
 			if err != nil {
@@ -521,6 +529,9 @@ func (s *MarketWatcherService) UpdateRule(ctx context.Context, userID int64, rul
 			}
 		}
 		rule.Enabled = *input.Enabled
+		if !wasEnabled && rule.Enabled {
+			resetState = true
+		}
 	}
 	if resetState {
 		rule.LastState = domain.MarketAlertRuleState{}
@@ -540,6 +551,7 @@ func (s *MarketWatcherService) UpdateRuleEnabled(ctx context.Context, userID int
 	if err != nil {
 		return domain.MarketAlertRule{}, err
 	}
+	wasEnabled := rule.Enabled
 	if enabled && !rule.Enabled {
 		count, err := s.store.CountEnabledMarketAlertRulesByUser(ctx, userID)
 		if err != nil {
@@ -550,6 +562,9 @@ func (s *MarketWatcherService) UpdateRuleEnabled(ctx context.Context, userID int
 		}
 	}
 	rule.Enabled = enabled
+	if !wasEnabled && rule.Enabled {
+		rule.LastState = domain.MarketAlertRuleState{}
+	}
 	rule.UpdatedAt = s.now().UTC()
 	return s.store.UpdateMarketAlertRule(ctx, rule)
 }

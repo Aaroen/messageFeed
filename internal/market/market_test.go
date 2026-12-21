@@ -255,6 +255,104 @@ func TestMarketServiceQuotesHistoryFundamentalsMacroFX(t *testing.T) {
 	}
 }
 
+func float64Ptr(v float64) *float64 {
+	return &v
+}
+
+func TestResolveYahooPrevClose(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	day := func(month time.Month, dayNum, hour int) int64 {
+		return time.Date(2026, month, dayNum, hour, 0, 0, 0, loc).Unix()
+	}
+
+	t.Run("previous close meta priority", func(t *testing.T) {
+		meta := yahooChartMeta{PreviousClose: 123, RegularMarketPreviousClose: 124, ChartPreviousClose: 110}
+		if got := resolveYahooPrevClose(meta, []int64{day(12, 17, 16)}, []*float64{float64Ptr(100)}); got != 123 {
+			t.Fatalf("PreviousClose priority got %v, want 123", got)
+		}
+		meta.PreviousClose = 0
+		if got := resolveYahooPrevClose(meta, []int64{day(12, 17, 16)}, []*float64{float64Ptr(100)}); got != 124 {
+			t.Fatalf("RegularMarketPreviousClose priority got %v, want 124", got)
+		}
+	})
+
+	t.Run("5d index without previousClose uses previous trading day bar", func(t *testing.T) {
+		meta := yahooChartMeta{
+			RegularMarketTime:    day(12, 18, 16),
+			ExchangeTimezoneName: "America/New_York",
+			ChartPreviousClose:   50000,
+		}
+		timestamps := []int64{day(12, 14, 16), day(12, 15, 16), day(12, 16, 16), day(12, 17, 16), day(12, 18, 16)}
+		closes := []*float64{float64Ptr(49000), float64Ptr(49500), float64Ptr(50000), float64Ptr(50500), float64Ptr(51000)}
+		if got := resolveYahooPrevClose(meta, timestamps, closes); got != 50500 {
+			t.Fatalf("got %v, want previous trading day close 50500", got)
+		}
+	})
+
+	t.Run("just opened without today bar returns last bar", func(t *testing.T) {
+		meta := yahooChartMeta{
+			RegularMarketTime:    day(12, 18, 9) + 35*60,
+			ExchangeTimezoneName: "America/New_York",
+			ChartPreviousClose:   50000,
+		}
+		timestamps := []int64{day(12, 14, 16), day(12, 15, 16), day(12, 16, 16), day(12, 17, 16)}
+		closes := []*float64{float64Ptr(49000), float64Ptr(49500), float64Ptr(50000), float64Ptr(50500)}
+		if got := resolveYahooPrevClose(meta, timestamps, closes); got != 50500 {
+			t.Fatalf("got %v, want yesterday close 50500", got)
+		}
+	})
+
+	t.Run("trailing duplicate today bars and nil bars", func(t *testing.T) {
+		meta := yahooChartMeta{
+			RegularMarketTime:    day(12, 18, 15),
+			ExchangeTimezoneName: "America/New_York",
+			ChartPreviousClose:   50000,
+		}
+		timestamps := []int64{day(12, 16, 16), day(12, 17, 16), day(12, 18, 10), day(12, 18, 15), day(12, 18, 15)}
+		closes := []*float64{float64Ptr(500), float64Ptr(505), float64Ptr(510), float64Ptr(511), nil}
+		if got := resolveYahooPrevClose(meta, timestamps, closes); got != 505 {
+			t.Fatalf("got %v, want previous day close 505", got)
+		}
+	})
+
+	t.Run("single bar falls back to chartPreviousClose", func(t *testing.T) {
+		meta := yahooChartMeta{
+			RegularMarketTime:    day(12, 18, 16),
+			ExchangeTimezoneName: "America/New_York",
+			ChartPreviousClose:   480,
+		}
+		if got := resolveYahooPrevClose(meta, []int64{day(12, 18, 16)}, []*float64{float64Ptr(510)}); got != 480 {
+			t.Fatalf("got %v, want chartPreviousClose fallback 480", got)
+		}
+	})
+
+	t.Run("no timestamps returns second last valid close", func(t *testing.T) {
+		meta := yahooChartMeta{ChartPreviousClose: 480}
+		closes := []*float64{float64Ptr(100), float64Ptr(101), nil, float64Ptr(102)}
+		if got := resolveYahooPrevClose(meta, nil, closes); got != 101 {
+			t.Fatalf("got %v, want second last valid close 101", got)
+		}
+	})
+
+	t.Run("timezone fallback uses gmtoffset", func(t *testing.T) {
+		jst := time.FixedZone("JST", 9*3600)
+		marketTime := time.Date(2026, 12, 18, 1, 0, 0, 0, jst).Unix()
+		barTime := time.Date(2026, 12, 17, 20, 0, 0, 0, jst).Unix()
+		meta := yahooChartMeta{
+			RegularMarketTime:    marketTime,
+			ExchangeTimezoneName: "Invalid/Zone",
+			Gmtoffset:            9 * 3600,
+			ChartPreviousClose:   480,
+		}
+		if got := resolveYahooPrevClose(meta, []int64{barTime}, []*float64{float64Ptr(505)}); got != 505 {
+			t.Fatalf("gmtoffset fallback got %v, want bar close 505", got)
+		}
+	})
+}
+
 func TestHyperliquidPerpQuoteCacheAndPAXG(t *testing.T) {
 	var hlCalls atomic.Int32
 	hlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

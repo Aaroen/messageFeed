@@ -367,31 +367,36 @@ func parseTencentTimestamp(raw string) string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
+type yahooChartMeta struct {
+	Currency                   string  `json:"currency"`
+	Symbol                     string  `json:"symbol"`
+	ExchangeName               string  `json:"exchangeName"`
+	FullExchangeName           string  `json:"fullExchangeName"`
+	ShortName                  string  `json:"shortName"`
+	LongName                   string  `json:"longName"`
+	InstrumentType             string  `json:"instrumentType"`
+	RegularMarketPrice         float64 `json:"regularMarketPrice"`
+	ChartPreviousClose         float64 `json:"chartPreviousClose"`
+	PreviousClose              float64 `json:"previousClose"`
+	RegularMarketPreviousClose float64 `json:"regularMarketPreviousClose"`
+	Gmtoffset                  int64   `json:"gmtoffset"`
+	ExchangeTimezoneName       string  `json:"exchangeTimezoneName"`
+	RegularMarketDayHigh       float64 `json:"regularMarketDayHigh"`
+	RegularMarketDayLow        float64 `json:"regularMarketDayLow"`
+	RegularMarketVolume        int64   `json:"regularMarketVolume"`
+	RegularMarketTime          int64   `json:"regularMarketTime"`
+	MarketState                string  `json:"marketState"`
+	PostMarketPrice            float64 `json:"postMarketPrice"`
+	PostMarketChangePct        float64 `json:"postMarketChangePercent"`
+	PreMarketPrice             float64 `json:"preMarketPrice"`
+	PreMarketChangePct         float64 `json:"preMarketChangePercent"`
+}
+
 type yahooChartResp struct {
 	Chart struct {
 		Result []struct {
-			Meta struct {
-				Currency             string  `json:"currency"`
-				Symbol               string  `json:"symbol"`
-				ExchangeName         string  `json:"exchangeName"`
-				FullExchangeName     string  `json:"fullExchangeName"`
-				ShortName            string  `json:"shortName"`
-				LongName             string  `json:"longName"`
-				InstrumentType       string  `json:"instrumentType"`
-				RegularMarketPrice   float64 `json:"regularMarketPrice"`
-				ChartPreviousClose   float64 `json:"chartPreviousClose"`
-				PreviousClose        float64 `json:"previousClose"`
-				RegularMarketDayHigh float64 `json:"regularMarketDayHigh"`
-				RegularMarketDayLow  float64 `json:"regularMarketDayLow"`
-				RegularMarketVolume  int64   `json:"regularMarketVolume"`
-				RegularMarketTime    int64   `json:"regularMarketTime"`
-				MarketState          string  `json:"marketState"`
-				PostMarketPrice      float64 `json:"postMarketPrice"`
-				PostMarketChangePct  float64 `json:"postMarketChangePercent"`
-				PreMarketPrice       float64 `json:"preMarketPrice"`
-				PreMarketChangePct   float64 `json:"preMarketChangePercent"`
-			} `json:"meta"`
-			Timestamp  []int64 `json:"timestamp"`
+			Meta       yahooChartMeta `json:"meta"`
+			Timestamp  []int64        `json:"timestamp"`
 			Indicators struct {
 				Quote []struct {
 					Open   []*float64 `json:"open"`
@@ -428,6 +433,65 @@ func (s *Service) fetchYahooChart(ctx context.Context, symbol, rangeStr, interva
 	return out, nil
 }
 
+func resolveYahooExchangeLocation(m yahooChartMeta) *time.Location {
+	if name := strings.TrimSpace(m.ExchangeTimezoneName); name != "" {
+		if loc, err := time.LoadLocation(name); err == nil {
+			return loc
+		}
+	}
+	if m.Gmtoffset != 0 {
+		return time.FixedZone("", int(m.Gmtoffset))
+	}
+	return time.UTC
+}
+
+// resolveYahooPrevClose 按优先级确定真正的上一个交易日收盘价，避免把 5 日前收或盘前空值当成昨收。
+func resolveYahooPrevClose(m yahooChartMeta, timestamps []int64, closes []*float64) float64 {
+	if m.PreviousClose > 0 {
+		return m.PreviousClose
+	}
+	if m.RegularMarketPreviousClose > 0 {
+		return m.RegularMarketPreviousClose
+	}
+	type validBar struct {
+		ts    int64
+		close float64
+	}
+	valid := make([]validBar, 0, len(closes))
+	hasTimestamps := false
+	for i, closePtr := range closes {
+		if closePtr == nil || *closePtr <= 0 {
+			continue
+		}
+		var ts int64
+		if i < len(timestamps) {
+			ts = timestamps[i]
+		}
+		if ts > 0 {
+			hasTimestamps = true
+		}
+		valid = append(valid, validBar{ts: ts, close: *closePtr})
+	}
+	if m.RegularMarketTime > 0 && hasTimestamps {
+		loc := resolveYahooExchangeLocation(m)
+		marketDate := time.Unix(m.RegularMarketTime, 0).In(loc).Format("2006-01-02")
+		for i := len(valid) - 1; i >= 0; i-- {
+			if valid[i].ts <= 0 {
+				continue
+			}
+			barDate := time.Unix(valid[i].ts, 0).In(loc).Format("2006-01-02")
+			if barDate < marketDate {
+				return valid[i].close
+			}
+		}
+		return m.ChartPreviousClose
+	}
+	if len(valid) >= 2 {
+		return valid[len(valid)-2].close
+	}
+	return m.ChartPreviousClose
+}
+
 func (s *Service) fetchYahooQuote(ctx context.Context, symbol string) (Quote, error) {
 	resp, err := s.fetchYahooChart(ctx, symbol, "5d", "1d")
 	if err != nil {
@@ -438,16 +502,11 @@ func (s *Service) fetchYahooQuote(ctx context.Context, symbol string) (Quote, er
 	if m.RegularMarketPrice <= 0 {
 		return Quote{}, fmt.Errorf("yahoo returned empty price for %s", symbol)
 	}
-	prevClose := m.PreviousClose
-	if prevClose <= 0 {
-		prevClose = m.ChartPreviousClose
+	var closes []*float64
+	if len(r.Indicators.Quote) > 0 {
+		closes = r.Indicators.Quote[0].Close
 	}
-	if prevClose <= 0 && len(r.Indicators.Quote) > 0 && len(r.Indicators.Quote[0].Close) >= 2 {
-		closes := r.Indicators.Quote[0].Close
-		if closes[len(closes)-2] != nil {
-			prevClose = *closes[len(closes)-2]
-		}
-	}
+	prevClose := resolveYahooPrevClose(m, r.Timestamp, closes)
 	var change, changePct float64
 	if prevClose > 0 {
 		change = m.RegularMarketPrice - prevClose

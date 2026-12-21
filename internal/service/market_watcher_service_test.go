@@ -220,24 +220,24 @@ func TestEvaluateMarketAlertRuleStepLevelsResetByTradingDay(t *testing.T) {
 		CooldownMinutes: 0,
 	}
 
-	eval := EvaluateMarketAlertRule(rule, market.Quote{ChangePct: -3.2}, dayOne)
+	eval := EvaluateMarketAlertRule(rule, market.Quote{ChangePct: -3.2, Price: 100, PrevClose: 97}, dayOne)
 	if !eval.Triggered || eval.Level != 1 {
 		t.Fatalf("first step level must trigger: %#v", eval)
 	}
 	rule.LastState = eval.State
 
-	eval = EvaluateMarketAlertRule(rule, market.Quote{ChangePct: 3.5}, dayOne)
+	eval = EvaluateMarketAlertRule(rule, market.Quote{ChangePct: 3.5, Price: 100, PrevClose: 97}, dayOne)
 	if eval.Triggered || eval.Reason != "already_active" {
 		t.Fatalf("same step level must not retrigger: %#v", eval)
 	}
 
-	eval = EvaluateMarketAlertRule(rule, market.Quote{ChangePct: 4.1}, dayOne)
+	eval = EvaluateMarketAlertRule(rule, market.Quote{ChangePct: 4.1, Price: 100, PrevClose: 97}, dayOne)
 	if !eval.Triggered || eval.Level != 2 {
 		t.Fatalf("higher step level must trigger: %#v", eval)
 	}
 	rule.LastState = eval.State
 
-	eval = EvaluateMarketAlertRule(rule, market.Quote{ChangePct: 3.1}, dayTwo)
+	eval = EvaluateMarketAlertRule(rule, market.Quote{ChangePct: 3.1, Price: 100, PrevClose: 97}, dayTwo)
 	if !eval.Triggered || eval.Level != 1 || eval.TradingDay != "2026-06-24" {
 		t.Fatalf("new trading day must reset step level: %#v", eval)
 	}
@@ -271,16 +271,16 @@ func TestEvaluateMarketAlertRuleCooldownSuppressesThenAllows(t *testing.T) {
 func TestEvaluateMarketAlertRuleLTEConditions(t *testing.T) {
 	now := time.Date(2026, 6, 23, 15, 0, 0, 0, time.UTC)
 	rule := domain.MarketAlertRule{ConditionType: domain.MarketAlertConditionChangePctLTE, Threshold: -5, Hysteresis: 0.5}
-	eval := EvaluateMarketAlertRule(rule, market.Quote{ChangePct: -5.2}, now)
+	eval := EvaluateMarketAlertRule(rule, market.Quote{ChangePct: -5.2, Price: 100, PrevClose: 105}, now)
 	if !eval.Triggered {
 		t.Fatalf("change_pct_lte must trigger at -5.2: %#v", eval)
 	}
 	rule.LastState = eval.State
-	eval = EvaluateMarketAlertRule(rule, market.Quote{ChangePct: -4.7}, now)
+	eval = EvaluateMarketAlertRule(rule, market.Quote{ChangePct: -4.7, Price: 100, PrevClose: 105}, now)
 	if eval.Triggered || !eval.State.Active {
 		t.Fatalf("value inside lte hysteresis band must stay active: %#v", eval)
 	}
-	eval = EvaluateMarketAlertRule(rule, market.Quote{ChangePct: -4.4}, now)
+	eval = EvaluateMarketAlertRule(rule, market.Quote{ChangePct: -4.4, Price: 100, PrevClose: 105}, now)
 	if eval.Triggered || eval.State.Active {
 		t.Fatalf("value above lte hysteresis band must rearm: %#v", eval)
 	}
@@ -304,7 +304,7 @@ func TestMarketWatcherPollOnceDedupSymbolsAndDispatch(t *testing.T) {
 		}
 	}
 	quotes := &fakeMarketQuoteProvider{quotes: map[string]market.Quote{
-		"AAPL": {Symbol: "AAPL", Price: 120, ChangePct: 5.5},
+		"AAPL": {Symbol: "AAPL", Price: 120, PrevClose: 115, ChangePct: 5.5},
 	}}
 	sender := &fakeProactivePushSender{}
 	conversation := &fakeWatcherConversation{}
@@ -322,7 +322,7 @@ func TestMarketWatcherPollOnceDedupSymbolsAndDispatch(t *testing.T) {
 	if result.CheckedCount != 3 || result.QuoteCount != 1 || result.TriggeredCount != 2 || result.PushedCount != 1 || result.WokenCount != 1 {
 		t.Fatalf("result = %#v", result)
 	}
-	if len(sender.messages) != 1 || !strings.Contains(sender.messages[0], "AAPL") || !strings.Contains(sender.messages[0], "涨幅提醒") {
+	if len(sender.messages) != 1 || !strings.Contains(sender.messages[0], "AAPL") || !strings.Contains(sender.messages[0], "涨幅提醒") || !strings.Contains(sender.messages[0], "前收 115.0000") {
 		t.Fatalf("direct push messages = %#v", sender.messages)
 	}
 	if len(conversation.inputs) != 1 {
@@ -332,7 +332,7 @@ func TestMarketWatcherPollOnceDedupSymbolsAndDispatch(t *testing.T) {
 	if input.TriggerKind != domain.MarketAlertTriggerKind || input.TargetChannel != "wechat" || input.RuleName != "价格提醒" {
 		t.Fatalf("conversation input = %#v", input)
 	}
-	if !strings.Contains(input.Prompt, "AAPL") {
+	if !strings.Contains(input.Prompt, "AAPL") || !strings.Contains(input.Prompt, "前收 115.0000") {
 		t.Fatalf("conversation prompt = %q", input.Prompt)
 	}
 	for id := int64(1); id <= 2; id++ {
@@ -442,5 +442,88 @@ func TestMarketWatcherServiceUpdateEnabledEnforcesLimit(t *testing.T) {
 	}
 	if err := svc.DeleteRule(context.Background(), 1, rule.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("DeleteRule() second error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestEvaluateMarketAlertRuleSkipsIncompleteQuote(t *testing.T) {
+	now := time.Date(2026, 6, 23, 15, 0, 0, 0, time.UTC)
+	priorState := domain.MarketAlertRuleState{Active: true, Level: 2, TradingDay: "2026-06-23", LastPrice: 101}
+	conditions := []domain.MarketAlertConditionType{
+		domain.MarketAlertConditionChangePctAbsGTE,
+		domain.MarketAlertConditionChangePctGTE,
+		domain.MarketAlertConditionChangePctLTE,
+	}
+	for _, condition := range conditions {
+		rule := domain.MarketAlertRule{ConditionType: condition, Threshold: 1, Hysteresis: 0.1, LastState: priorState}
+		for _, quote := range []market.Quote{
+			{Price: 0, PrevClose: 100, ChangePct: 5},
+			{Price: 110, PrevClose: 0, ChangePct: 5},
+		} {
+			eval := EvaluateMarketAlertRule(rule, quote, now)
+			if eval.Triggered || eval.Reason != "incomplete_quote" {
+				t.Fatalf("condition=%s quote=%#v eval=%#v, want skipped incomplete_quote", condition, quote, eval)
+			}
+			if !marketAlertStateEqual(eval.State, priorState) {
+				t.Fatalf("incomplete quote must not mutate state: got %#v want %#v", eval.State, priorState)
+			}
+		}
+	}
+}
+
+func TestMarketWatcherPollOnceSkipsIncompleteQuote(t *testing.T) {
+	now := time.Date(2026, 6, 23, 15, 0, 0, 0, time.UTC)
+	store := newFakeMarketAlertRuleStore()
+	rule, _ := store.CreateMarketAlertRule(context.Background(), domain.MarketAlertRule{
+		UserID: 1, Name: "残缺行情", Symbol: "AAPL", ConditionType: domain.MarketAlertConditionChangePctAbsGTE, Threshold: 3, Hysteresis: 0.1, CooldownMinutes: 30, ActionMode: domain.MarketAlertActionDirectPush, Enabled: true,
+	})
+	quotes := &fakeMarketQuoteProvider{quotes: map[string]market.Quote{
+		"AAPL": {Symbol: "AAPL", Price: 120, PrevClose: 0, ChangePct: 5.5},
+	}}
+	sender := &fakeProactivePushSender{}
+	svc := NewMarketWatcherService(MarketWatcherServiceOptions{Store: store, Quotes: quotes, WeChatSender: sender, Now: func() time.Time { return now }})
+	result, err := svc.PollOnce(context.Background())
+	if err != nil {
+		t.Fatalf("PollOnce() error = %v", err)
+	}
+	if result.TriggeredCount != 0 || result.PushedCount != 0 || len(sender.messages) != 0 {
+		t.Fatalf("incomplete quote must not trigger: result=%#v messages=%#v", result, sender.messages)
+	}
+	stored := store.rules[rule.ID]
+	if stored.TriggerCount != 0 || stored.LastTriggeredAt != nil || stored.LastState.Active {
+		t.Fatalf("incomplete quote must not update state: %#v", stored)
+	}
+}
+
+func TestMarketWatcherUpdateRuleReenableResetsState(t *testing.T) {
+	store := newFakeMarketAlertRuleStore()
+	rule, _ := store.CreateMarketAlertRule(context.Background(), domain.MarketAlertRule{
+		UserID: 1, Name: "重新启用", Symbol: "AAPL", ConditionType: domain.MarketAlertConditionChangePctAbsGTE, Threshold: 3,
+		Hysteresis: 0.1, CooldownMinutes: 30, ActionMode: domain.MarketAlertActionDirectPush, Enabled: false,
+		LastState: domain.MarketAlertRuleState{Active: true, Level: 3, TradingDay: "2026-06-20", LastPrice: 120, LastChangePct: 4.2},
+	})
+	svc := NewMarketWatcherService(MarketWatcherServiceOptions{Store: store})
+	enabled := true
+	updated, err := svc.UpdateRule(context.Background(), 1, rule.ID, UpdateMarketAlertRuleInput{Enabled: &enabled})
+	if err != nil {
+		t.Fatalf("UpdateRule() error = %v", err)
+	}
+	if !updated.Enabled {
+		t.Fatalf("rule should be enabled: %#v", updated)
+	}
+	if updated.LastState.Active || updated.LastState.Level != 0 || updated.LastState.TradingDay != "" || updated.LastState.LastPrice != 0 || updated.LastState.LastChangePct != 0 || updated.LastState.LastEvaluatedAt != nil {
+		t.Fatalf("re-enabling must reset LastState: %#v", updated.LastState)
+	}
+
+	toggled, _ := store.CreateMarketAlertRule(context.Background(), domain.MarketAlertRule{
+		UserID: 1, Name: "开关启用", Symbol: "MSFT", ConditionType: domain.MarketAlertConditionChangePctAbsGTE, Threshold: 3,
+		Hysteresis: 0.1, CooldownMinutes: 30, ActionMode: domain.MarketAlertActionDirectPush, Enabled: false,
+		LastState: domain.MarketAlertRuleState{Active: true, Level: 1, TradingDay: "2026-06-20"},
+	})
+	updatedToggle, err := svc.UpdateRuleEnabled(context.Background(), 1, toggled.ID, true)
+	if err != nil {
+		t.Fatalf("UpdateRuleEnabled() error = %v", err)
+	}
+	if updatedToggle.LastState.Active || updatedToggle.LastState.Level != 0 || updatedToggle.LastState.TradingDay != "" {
+		t.Fatalf("UpdateRuleEnabled must reset LastState: %#v", updatedToggle.LastState)
 	}
 }
