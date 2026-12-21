@@ -46,15 +46,15 @@ CREATE TABLE IF NOT EXISTS inbound_webhook_triggers (
 CREATE INDEX IF NOT EXISTS idx_inbound_webhook_triggers_user
     ON inbound_webhook_triggers (user_id, id DESC);
 
-DO 112188
+DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'messagefeed_app') THEN
         EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.market_alert_rules, public.inbound_webhook_triggers TO messagefeed_app';
         EXECUTE 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO messagefeed_app';
     END IF;
-END 112188;
+END $$;
 
-DO 112188
+DO $$
 DECLARE
     tenant_tables TEXT[] := ARRAY['market_alert_rules', 'inbound_webhook_triggers'];
     table_name TEXT;
@@ -70,9 +70,9 @@ BEGIN
               AND policyname = 'tenant_isolation'
         ) THEN
             EXECUTE format(
-                 POLICY tenant_isolation ON public.%I USING (user_id = NULLIF(current_setting('app.current_user_id', true), '')::BIGINT) WITH CHECK (user_id = NULLIF(current_setting('app.current_user_id', true), '')::BIGINT)$,
+                $fmt$CREATE POLICY tenant_isolation ON public.%I USING (user_id = NULLIF(current_setting('app.current_user_id', true), '')::BIGINT) WITH CHECK (user_id = NULLIF(current_setting('app.current_user_id', true), '')::BIGINT)$fmt$,
                 table_name
             );
         END IF;
     END LOOP;
-END 112188;
+END $$;
