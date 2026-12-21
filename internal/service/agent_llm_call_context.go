@@ -173,6 +173,11 @@ func (r *AgentLLMRuntime) ResolveDirectConfig(ctx context.Context, userID int64)
 	if r.store != nil {
 		configuration, err := r.resolveProviderConfig(ctx, userID, selection, selected)
 		if err == nil {
+			if agentLLMUsesSharedOwnerProvider(configuration.UserID, userID) {
+				if err := r.checkSharedOwnerQuota(ctx, userID); err != nil {
+					return AgentLLMDirectConfig{}, err
+				}
+			}
 			model := configuration.Model
 			if selected {
 				if !configuration.Enabled {
@@ -264,6 +269,11 @@ func (r *AgentLLMRuntime) ResolveDirectConfigForModel(ctx context.Context, userI
 					if !configuration.Enabled {
 						return AgentLLMDirectConfig{}, fmt.Errorf("%w: 模型供应商已停用", domain.ErrInvalidInput)
 					}
+					if agentLLMUsesSharedOwnerProvider(configuration.UserID, userID) {
+						if err := r.checkSharedOwnerQuota(ctx, userID); err != nil {
+							return AgentLLMDirectConfig{}, err
+						}
+					}
 					if agentLLMUsesSharedOwnerProvider(configuration.UserID, userID) && !r.ownerSharedModelAllowed(ctx, modelName) {
 						return AgentLLMDirectConfig{}, fmt.Errorf("%w: 共享供应商仅允许使用 owner 默认模型或白名单内模型", domain.ErrInvalidInput)
 					}
@@ -326,6 +336,11 @@ func (r *AgentLLMRuntime) ResolveDirectConfigForModel(ctx context.Context, userI
 						cfg, cfgErr := fallback.GetOwnerAgentLLMProviderConfig(ctx, m.ConfigID)
 						if cfgErr != nil {
 							continue
+						}
+						if agentLLMUsesSharedOwnerProvider(cfg.UserID, userID) {
+							if err := r.checkSharedOwnerQuota(ctx, userID); err != nil {
+								return AgentLLMDirectConfig{}, err
+							}
 						}
 						if agentLLMUsesSharedOwnerProvider(cfg.UserID, userID) && !r.ownerSharedModelAllowed(ctx, m.Model) {
 							return AgentLLMDirectConfig{}, fmt.Errorf("%w: 共享供应商仅允许使用 owner 默认模型或白名单内模型", domain.ErrInvalidInput)
@@ -418,6 +433,11 @@ func (r *AgentLLMRuntime) clientForUser(ctx context.Context, userID int64) (agen
 			return agentLLMResolvedClient{}, err
 		}
 		if err == nil {
+			if agentLLMUsesSharedOwnerProvider(configuration.UserID, userID) {
+				if err := r.checkSharedOwnerQuota(ctx, userID); err != nil {
+					return agentLLMResolvedClient{}, err
+				}
+			}
 			if selected {
 				if !configuration.Enabled {
 					return agentLLMResolvedClient{}, fmt.Errorf("%w: 模型供应商已停用", domain.ErrInvalidInput)
@@ -549,6 +569,7 @@ func (r *AgentLLMRuntime) chatWithCallTrace(ctx context.Context, request llm.Cha
 	record, flush := r.streamRecorder(ctx, metadata, run.ID, resolved.modelKey)
 	request.OnEvent = record
 	response, callErr := resolved.client.Chat(ctx, request)
+	providerCallSucceeded := callErr == nil
 	if callErr == nil && (response.IncompleteReason != "" || response.FinishReason == "length") {
 		callErr = domain.NewAppError(domain.ErrorKindUnavailable, "llm_response_incomplete", "agent llm response is incomplete", "service.agent_llm_runtime.chat", true, nil)
 	}
@@ -599,6 +620,21 @@ func (r *AgentLLMRuntime) chatWithCallTrace(ctx context.Context, request llm.Cha
 		if err := r.store.MarkAgentLLMProviderConfigUsed(traceCtx, configUserID, resolved.configID, r.now().UTC()); err != nil {
 			metrics.AgentLLMTraceWriteFailuresTotal.WithLabelValues("configuration_used").Inc()
 		}
+	}
+	if providerCallSucceeded {
+		configUserID := resolved.configUserID
+		if configUserID < 1 {
+			configUserID = metadata.UserID
+		}
+		provider := response.Provider
+		model := response.Model
+		if provider == "" {
+			provider, _ = resolved.configuration["provider"].(string)
+		}
+		if model == "" {
+			model, _ = resolved.configuration["model"].(string)
+		}
+		r.recordDirectChatUsage(ctx, metadata.UserID, configUserID, metadata.SessionID, metadata.TurnID, provider, model, response.Usage)
 	}
 	return response, callErr
 }

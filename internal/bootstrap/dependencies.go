@@ -203,6 +203,8 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithAgentLLMRuntimeSecret(agentLLMConfigSecret),
 		service.WithAgentLLMRuntimeAllowPrivateBaseURL(cfg.LLM.AllowPrivateBaseURL),
 		service.WithAgentLLMRuntimeSharedAllowedModels(cfg.LLM.SharedAllowedModels),
+		service.WithAgentLLMRuntimeUsageLedger(repository.NewLLMUsageLedgerRepository(database)),
+		service.WithAgentLLMRuntimeSharedQuota(cfg.LLM.SharedDailyCallLimit, cfg.LLM.SharedDailyTokenLimit),
 		service.WithAgentLLMRuntimeModelCatalog(agentLLMConfigService),
 		service.WithAgentLLMRuntimeRunManager(agent.NewRunManager(agent.RunManagerOptions{Store: agentRepository})),
 	)

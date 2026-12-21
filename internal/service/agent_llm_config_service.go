@@ -430,18 +430,21 @@ func (s *AgentLLMConfigService) clientForConfig(config domain.AgentLLMProviderCo
 }
 
 type AgentLLMRuntime struct {
-	store               AgentLLMProviderConfigStore
-	defaultClient       AgentConversationLLM
-	defaultConfig       config.LLMConfig
-	defaultModelConfig  domain.AgentJSON
-	runManager          *agent.RunManager
-	modelCatalog        *AgentLLMConfigService
-	codec               agentLLMConfigCodec
-	now                 func() time.Time
-	allowPrivateURL     bool
-	sharedAllowedModels []string
-	mu                  sync.Mutex
-	cache               map[string]AgentConversationLLM
+	store                 AgentLLMProviderConfigStore
+	defaultClient         AgentConversationLLM
+	defaultConfig         config.LLMConfig
+	defaultModelConfig    domain.AgentJSON
+	runManager            *agent.RunManager
+	modelCatalog          *AgentLLMConfigService
+	codec                 agentLLMConfigCodec
+	now                   func() time.Time
+	allowPrivateURL       bool
+	sharedAllowedModels   []string
+	usageLedger           LLMUsageLedgerStore
+	sharedDailyCallLimit  int
+	sharedDailyTokenLimit int64
+	mu                    sync.Mutex
+	cache                 map[string]AgentConversationLLM
 }
 
 type AgentLLMRuntimeOption func(*AgentLLMRuntime)

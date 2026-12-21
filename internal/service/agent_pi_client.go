@@ -1088,6 +1088,7 @@ func (s *AgentConversationService) processPiEngineTurn(
 		}
 		turn.UsageSummary = result.UsageSummary
 	}
+	llmRuntime.recordPiTurnUsage(ctx, account.UserID, directLLM.ConfigUserID, session.ID, turn.ID, directLLM.Provider, directLLM.Model, result.UsageSummary)
 
 	// 当存在关联 plan（且绑定了 controllerRun）时，controllerRun 由 finishTurnWithReply -> CommitAgentTurnResult
 	// 在同一事务中从 running 原子更新为 succeeded；若提前 CompleteRun 会导致 CommitAgentTurnResult 命中 0 行返回 ErrNotFound。

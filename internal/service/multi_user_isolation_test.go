@@ -3,11 +3,16 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"messagefeed/internal/agent"
 	"messagefeed/internal/domain"
+	"messagefeed/internal/llm"
 	"messagefeed/internal/notifier"
 )
 
@@ -346,5 +351,195 @@ func TestSharedOwnerEventWatchLimits(t *testing.T) {
 	delete(store.modelsByConfig, 20)
 	if !svc.usesSharedOwnerLLM(context.Background(), 2) {
 		t.Fatalf("member without own provider must be treated as shared owner key")
+	}
+}
+
+type fakeLLMUsageLedger struct {
+	entries  []domain.LLMUsageLedgerEntry
+	summary  *domain.LLMUsageWindowSummary
+	sumCalls int
+}
+
+func (f *fakeLLMUsageLedger) RecordLLMUsage(_ context.Context, entry domain.LLMUsageLedgerEntry) error {
+	f.entries = append(f.entries, entry)
+	return nil
+}
+
+func (f *fakeLLMUsageLedger) SumUserSharedLLMUsageSince(_ context.Context, userID int64, since time.Time) (domain.LLMUsageWindowSummary, error) {
+	f.sumCalls++
+	if f.summary != nil {
+		return *f.summary, nil
+	}
+	var summary domain.LLMUsageWindowSummary
+	for _, entry := range f.entries {
+		if entry.UserID != userID || !entry.IsSharedOwnerKey || entry.CreatedAt.Before(since) {
+			continue
+		}
+		summary.Calls++
+		summary.TotalTokens += int64(entry.TotalTokens)
+		summary.CostTotal += entry.CostTotal
+	}
+	return summary, nil
+}
+
+type usageLedgerRunStore struct {
+	nextID int64
+}
+
+func (s *usageLedgerRunStore) CreateAgentRun(_ context.Context, run domain.AgentRun) (domain.AgentRun, error) {
+	s.nextID++
+	run.ID = s.nextID
+	return run, nil
+}
+
+func (s *usageLedgerRunStore) UpdateAgentRun(_ context.Context, run domain.AgentRun) (domain.AgentRun, error) {
+	return run, nil
+}
+
+func (s *usageLedgerRunStore) CreateAgentRunContextTrace(_ context.Context, trace domain.AgentRunContextTrace) (domain.AgentRunContextTrace, error) {
+	s.nextID++
+	trace.ID = s.nextID
+	return trace, nil
+}
+
+func (s *usageLedgerRunStore) CreateAgentObservation(_ context.Context, observation domain.AgentObservation) (domain.AgentObservation, error) {
+	return observation, nil
+}
+
+func (s *usageLedgerRunStore) CreateAgentArtifact(_ context.Context, artifact domain.AgentArtifact) (domain.AgentArtifact, error) {
+	return artifact, nil
+}
+
+func newUsageLedgerChatServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_1\",\"role\":\"assistant\",\"phase\":\"final_answer\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}}\n\n"))
+		_, _ = w.Write([]byte("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_usage_1\",\"status\":\"completed\",\"model\":\"group/deepseek-flash\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3,\"total_tokens\":10}}}\n\n"))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestSharedOwnerQuotaBlocksMemberCallsAndTokens(t *testing.T) {
+	srv := newOwnerFallbackModelServer(t)
+	store, secret := seedOwnerAndMemberConfigs(t, srv)
+	delete(store.configs, 20)
+	delete(store.modelsByConfig, 20)
+	ctx := context.Background()
+
+	cases := []struct {
+		name       string
+		callLimit  int
+		tokenLimit int64
+		summary    domain.LLMUsageWindowSummary
+	}{
+		{name: "daily_calls", callLimit: 2, summary: domain.LLMUsageWindowSummary{Calls: 2}},
+		{name: "daily_tokens", tokenLimit: 100, summary: domain.LLMUsageWindowSummary{Calls: 1, TotalTokens: 100}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ledger := &fakeLLMUsageLedger{summary: &tc.summary}
+			runtime := NewAgentLLMRuntime(store,
+				WithAgentLLMRuntimeSecret(secret),
+				WithAgentLLMRuntimeAllowPrivateBaseURL(true),
+				WithAgentLLMRuntimeUsageLedger(ledger),
+				WithAgentLLMRuntimeSharedQuota(tc.callLimit, tc.tokenLimit),
+			)
+			_, err := runtime.ResolveDirectConfig(ctx, 2)
+			var appErr *domain.AppError
+			if !errors.As(err, &appErr) || appErr.Code != "agent_llm_shared_quota_exceeded" {
+				t.Fatalf("expected shared quota error, got %v", err)
+			}
+			if domain.ClassifyError(err) != domain.ErrorKindRateLimited {
+				t.Fatalf("quota error kind = %v, want rate_limited", domain.ClassifyError(err))
+			}
+		})
+	}
+}
+
+func TestSharedOwnerQuotaExemptsBYOKAndOwner(t *testing.T) {
+	srv := newOwnerFallbackModelServer(t)
+	store, secret := seedOwnerAndMemberConfigs(t, srv)
+	ledger := &fakeLLMUsageLedger{summary: &domain.LLMUsageWindowSummary{Calls: 10, TotalTokens: 1000}}
+	runtime := NewAgentLLMRuntime(store,
+		WithAgentLLMRuntimeSecret(secret),
+		WithAgentLLMRuntimeAllowPrivateBaseURL(true),
+		WithAgentLLMRuntimeUsageLedger(ledger),
+		WithAgentLLMRuntimeSharedQuota(1, 1),
+	)
+	ctx := context.Background()
+	if cfg, err := runtime.ResolveDirectConfig(ctx, 2); err != nil || cfg.ConfigUserID != 2 {
+		t.Fatalf("BYOK member should bypass shared quota: cfg=%+v err=%v", cfg, err)
+	}
+	if cfg, err := runtime.ResolveDirectConfig(ctx, 1); err != nil || cfg.ConfigUserID != 1 {
+		t.Fatalf("owner should bypass shared quota: cfg=%+v err=%v", cfg, err)
+	}
+	if ledger.sumCalls != 0 {
+		t.Fatalf("shared quota ledger must not be queried for owner or BYOK, calls=%d", ledger.sumCalls)
+	}
+}
+
+func TestLLMUsageLedgerRecordsSharedOwnerFlag(t *testing.T) {
+	srv := newUsageLedgerChatServer(t)
+	store, secret := seedOwnerAndMemberConfigs(t, srv)
+	ledger := &fakeLLMUsageLedger{}
+	runtime := NewAgentLLMRuntime(store,
+		WithAgentLLMRuntimeSecret(secret),
+		WithAgentLLMRuntimeAllowPrivateBaseURL(true),
+		WithAgentLLMRuntimeUsageLedger(ledger),
+		WithAgentLLMRuntimeRunManager(agent.NewRunManager(agent.RunManagerOptions{Store: &usageLedgerRunStore{}})),
+	)
+	chatCtx := func(userID int64) context.Context {
+		return WithAgentLLMCallContext(context.Background(), AgentLLMCallContext{
+			UserID: userID, SessionID: 11, TurnID: 22, Stage: AgentLLMCallStageGeneration,
+		})
+	}
+	request := llm.ChatRequest{Messages: []llm.ChatMessage{{Role: "user", Content: "ping"}}}
+
+	if _, err := runtime.Chat(chatCtx(1), request); err != nil {
+		t.Fatalf("owner Chat error: %v", err)
+	}
+	if _, err := runtime.Chat(chatCtx(2), request); err != nil {
+		t.Fatalf("BYOK member Chat error: %v", err)
+	}
+	delete(store.configs, 20)
+	delete(store.modelsByConfig, 20)
+	if _, err := runtime.Chat(chatCtx(2), request); err != nil {
+		t.Fatalf("shared owner member Chat error: %v", err)
+	}
+	if len(ledger.entries) != 3 {
+		t.Fatalf("direct chat ledger entries = %d, want 3", len(ledger.entries))
+	}
+	ownerEntry := ledger.entries[0]
+	if ownerEntry.UserID != 1 || ownerEntry.IsSharedOwnerKey || ownerEntry.ConfigUserID != 1 || ownerEntry.Source != "direct_chat" {
+		t.Fatalf("owner ledger entry = %+v", ownerEntry)
+	}
+	byokEntry := ledger.entries[1]
+	if byokEntry.UserID != 2 || byokEntry.IsSharedOwnerKey || byokEntry.ConfigUserID != 2 {
+		t.Fatalf("BYOK ledger entry = %+v", byokEntry)
+	}
+	sharedEntry := ledger.entries[2]
+	if sharedEntry.UserID != 2 || !sharedEntry.IsSharedOwnerKey || sharedEntry.ConfigUserID != 1 {
+		t.Fatalf("shared owner ledger entry = %+v", sharedEntry)
+	}
+	if sharedEntry.InputTokens != 7 || sharedEntry.OutputTokens != 3 || sharedEntry.TotalTokens != 10 || sharedEntry.SessionID != 11 || sharedEntry.TurnID != 22 {
+		t.Fatalf("shared owner token ledger entry = %+v", sharedEntry)
+	}
+
+	runtime.recordPiTurnUsage(context.Background(), 2, 1, 30, 40, "magpie", "group/deepseek-flash", &domain.AgentTurnUsageSummary{
+		TotalInputTokens: 5, TotalOutputTokens: 2, TotalTokens: 7, TotalCost: 0.25,
+	})
+	runtime.recordPiTurnUsage(context.Background(), 1, 1, 31, 41, "magpie", "group/deepseek-flash", nil)
+	if len(ledger.entries) != 5 {
+		t.Fatalf("ledger entries after pi turns = %d, want 5", len(ledger.entries))
+	}
+	piShared := ledger.entries[3]
+	if piShared.Source != "pi_turn" || !piShared.IsSharedOwnerKey || piShared.TotalTokens != 7 || piShared.CostTotal != 0.25 || piShared.SessionID != 30 || piShared.TurnID != 40 {
+		t.Fatalf("pi shared ledger entry = %+v", piShared)
+	}
+	piOwner := ledger.entries[4]
+	if piOwner.Source != "pi_turn" || piOwner.IsSharedOwnerKey || piOwner.TotalTokens != 0 {
+		t.Fatalf("pi owner ledger entry = %+v", piOwner)
 	}
 }

@@ -316,6 +316,36 @@ func TestLoadSharedAllowedModelsDefaultsEmpty(t *testing.T) {
 	}
 }
 
+func TestLoadSharedDailyQuotaDefaults(t *testing.T) {
+	t.Setenv("AGENT_LLM_SHARED_DAILY_CALL_LIMIT", "")
+	t.Setenv("AGENT_LLM_SHARED_DAILY_TOKEN_LIMIT", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.LLM.SharedDailyCallLimit != 200 {
+		t.Fatalf("SharedDailyCallLimit = %d, want 200", cfg.LLM.SharedDailyCallLimit)
+	}
+	if cfg.LLM.SharedDailyTokenLimit != 2000000 {
+		t.Fatalf("SharedDailyTokenLimit = %d, want 2000000", cfg.LLM.SharedDailyTokenLimit)
+	}
+}
+
+func TestLoadSharedDailyQuotaParsesOverrides(t *testing.T) {
+	t.Setenv("AGENT_LLM_SHARED_DAILY_CALL_LIMIT", "75")
+	t.Setenv("AGENT_LLM_SHARED_DAILY_TOKEN_LIMIT", "900000")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.LLM.SharedDailyCallLimit != 75 {
+		t.Fatalf("SharedDailyCallLimit = %d, want 75", cfg.LLM.SharedDailyCallLimit)
+	}
+	if cfg.LLM.SharedDailyTokenLimit != 900000 {
+		t.Fatalf("SharedDailyTokenLimit = %d, want 900000", cfg.LLM.SharedDailyTokenLimit)
+	}
+}
+
 func TestLoadRejectsInvalidLLMProviderName(t *testing.T) {
 	t.Setenv("LLM_PROVIDER", "unknown/provider")
 	t.Setenv("LLM_API_KEY", "llm-key")

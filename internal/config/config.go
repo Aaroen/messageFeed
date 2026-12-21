@@ -49,15 +49,17 @@ const (
 	DefaultAgentEngine       = "legacy"
 	DefaultAgentPiBaseURL    = "http://127.0.0.1:60010"
 	// defaultAgentUploadDir 是上传图片的默认落盘目录，生产环境应用 AGENT_UPLOAD_DIR 指向持久卷。
-	defaultAgentUploadDir       = "./data/agent-uploads"
-	DefaultAgentPiTimeout       = 480 * time.Second
-	DefaultMarketUserAgent      = "messageFeed/0.3 (https://aroen.eu.cc; contact@aroen.eu.cc)"
-	DefaultSourcePollInterval   = 2 * time.Second
-	DefaultBackgroundPoll       = 5 * time.Second
-	DefaultAgentPollInterval    = 2 * time.Second
-	DefaultMigrationsPath       = "migrations"
-	DefaultMigrationPhase       = "expand"
-	DefaultMigrationLockTimeout = 60 * time.Second
+	defaultAgentUploadDir                      = "./data/agent-uploads"
+	DefaultAgentPiTimeout                      = 480 * time.Second
+	DefaultMarketUserAgent                     = "messageFeed/0.3 (https://aroen.eu.cc; contact@aroen.eu.cc)"
+	DefaultAgentLLMSharedDailyCallLimit        = 200
+	DefaultAgentLLMSharedDailyTokenLimit int64 = 2000000
+	DefaultSourcePollInterval                  = 2 * time.Second
+	DefaultBackgroundPoll                      = 5 * time.Second
+	DefaultAgentPollInterval                   = 2 * time.Second
+	DefaultMigrationsPath                      = "migrations"
+	DefaultMigrationPhase                      = "expand"
+	DefaultMigrationLockTimeout                = 60 * time.Second
 
 	// DefaultLogLevel 是默认日志级别。
 	// 第一阶段使用 info 级别，便于在本地运行时观察启动、请求和关闭行为。
@@ -320,6 +322,10 @@ type LLMConfig struct {
 	AllowPrivateBaseURL bool
 	// SharedAllowedModels 为成员共享 owner Provider 时可额外选择的模型名称白名单。
 	SharedAllowedModels []string
+	// SharedDailyCallLimit 为成员共享 owner Key 的每日调用次数上限，<= 0 表示不限制。
+	SharedDailyCallLimit int
+	// SharedDailyTokenLimit 为成员共享 owner Key 的每日 token 上限，<= 0 表示不限制。
+	SharedDailyTokenLimit int64
 }
 
 // Enabled 表示是否启用模型调用。
@@ -411,6 +417,8 @@ func Load() (Config, error) {
 	cfg.LLM.ConfigSecret = envString("LLM_CONFIG_SECRET", cfg.LLM.ConfigSecret)
 	cfg.LLM.AllowPrivateBaseURL = envBool("LLM_ALLOW_PRIVATE_BASE_URL", cfg.LLM.AllowPrivateBaseURL)
 	cfg.LLM.SharedAllowedModels = envStringListUnique("AGENT_LLM_SHARED_ALLOWED_MODELS", cfg.LLM.SharedAllowedModels)
+	cfg.LLM.SharedDailyCallLimit = envInt("AGENT_LLM_SHARED_DAILY_CALL_LIMIT", cfg.LLM.SharedDailyCallLimit)
+	cfg.LLM.SharedDailyTokenLimit = envInt64("AGENT_LLM_SHARED_DAILY_TOKEN_LIMIT", cfg.LLM.SharedDailyTokenLimit)
 	cfg.FirecrawlAPIKey = envString("FIRECRAWL_API_KEY", "")
 	cfg.SearXNGURL = strings.TrimRight(envString("SEARXNG_BASE_URL", ""), "/")
 	cfg.TavilyAPIKey = envString("TAVILY_API_KEY", "")
@@ -504,7 +512,10 @@ func Defaults() Config {
 		Market: MarketConfig{
 			UserAgent: DefaultMarketUserAgent,
 		},
-		LLM:            LLMConfig{},
+		LLM: LLMConfig{
+			SharedDailyCallLimit:  DefaultAgentLLMSharedDailyCallLimit,
+			SharedDailyTokenLimit: DefaultAgentLLMSharedDailyTokenLimit,
+		},
 		Embedding:      EmbeddingConfig{Dimension: 1536},
 		AgentEngine:    DefaultAgentEngine,
 		AgentPiBaseURL: DefaultAgentPiBaseURL,
@@ -858,6 +869,20 @@ func envInt(key string, fallback int) int {
 	}
 
 	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return fallback
+	}
+	return value
+}
+
+// envInt64 读取 64 位整数环境变量，并在变量为空或解析失败时返回默认值。
+func envInt64(key string, fallback int64) int64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+
+	value, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
 		return fallback
 	}
