@@ -277,7 +277,6 @@ async function loadAttachedFeedItem() {
   loadingAttachedItem.value = true
   try {
     attachedItem.value = await getFeedItem(id)
-    composer.value?.focus()
   } catch (cause) {
     store.error = `无法读取附带文章：${formatAPIError(cause)}`
   } finally {
@@ -329,6 +328,12 @@ async function handleDeleteSession(id: number) {
   }
 }
 
+function collapseComposer() {
+  modelPickerOpen.value = false
+  composer.value?.collapse()
+  scheduleKeyboardState()
+}
+
 async function sendText(rawMessage: string, contextItem?: AgentContextItemInput, images?: AgentImagePayload[]) {
   const message = rawMessage.trim()
   if ((!message && !(images && images.length)) || store.sending || store.active) return false
@@ -345,7 +350,6 @@ async function sendText(rawMessage: string, contextItem?: AgentContextItemInput,
   }
   await nextTick()
   scrollBottom()
-  composer.value?.focus()
   return succeeded
 }
 
@@ -364,6 +368,7 @@ async function sendMessage() {
   drafts.delete(store.sessionID)
   attachedItem.value = null
   attachedImages.value = []
+  collapseComposer()
   const succeeded = await sendText(message, contextPayload, imagePayloads)
   if (!succeeded) {
     draft.value = message
@@ -383,6 +388,7 @@ async function sendQuickPrompt(prompt: string) {
 
 async function regenerateTurn(turn: AgentTurn) {
   if (store.sending || store.active || !turn.input_text.trim()) return
+  collapseComposer()
   await sendText(turn.input_text)
 }
 

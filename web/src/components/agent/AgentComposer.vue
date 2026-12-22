@@ -38,6 +38,26 @@ function handleClick(event: MouseEvent) {
   input.value?.focus()
 }
 
+// 提交与外部调用共用的折叠入口：失焦收起软键盘、清空交互态、高度回到最小值
+function collapse() {
+  clearTimeout(drawerTimer)
+  drawerInteractive.value = false
+  interacting.value = false
+  focused.value = false
+  drag = null
+  if (frame) {
+    cancelAnimationFrame(frame)
+    frame = 0
+  }
+  height.value = minHeight
+  input.value?.blur()
+}
+
+function handleSubmit() {
+  collapse()
+  emit('submit')
+}
+
 function resize(value: number) {
   height.value = Math.max(minHeight, Math.min(maxHeight, value))
 }
@@ -87,11 +107,11 @@ onBeforeUnmount(() => {
   clearTimeout(drawerTimer)
   cancelAnimationFrame(frame)
 })
-defineExpose({ focus: () => input.value?.focus() })
+defineExpose({ focus: () => input.value?.focus(), blur: () => input.value?.blur(), collapse })
 </script>
 
 <template>
-  <form ref="form" class="agent-composer" :class="{ 'is-expanded': expanded, 'is-drawer-interactive': drawerInteractive }" @submit.prevent="emit('submit')" @pointerdown="handlePointerDown" @click="handleClick">
+  <form ref="form" class="agent-composer" :class="{ 'is-expanded': expanded, 'is-drawer-interactive': drawerInteractive }" @submit.prevent="handleSubmit" @pointerdown="handlePointerDown" @click="handleClick">
     <div class="agent-composer-handle" role="separator" tabindex="0" aria-orientation="horizontal"
       aria-label="调整输入框高度" :aria-controls="id" :aria-valuenow="height" :aria-valuemin="minHeight" :aria-valuemax="maxHeight"
       @pointerdown="startResize" @pointermove="moveResize" @pointerup="stopResize" @pointercancel="stopResize" @lostpointercapture="stopResize"
