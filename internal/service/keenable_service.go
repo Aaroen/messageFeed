@@ -349,8 +349,12 @@ func (s *KeenableService) UpdateSettings(ctx context.Context, userID int64, inpu
 }
 
 func (s *KeenableService) Search(ctx context.Context, userID int64, request keenable.SearchRequest) (keenable.SearchResponse, error) {
+	return s.SearchForUser(ctx, userID, domain.KeenableCallSourceSearch, request)
+}
+
+func (s *KeenableService) SearchForUser(ctx context.Context, userID int64, source domain.KeenableCallSource, request keenable.SearchRequest) (keenable.SearchResponse, error) {
 	var response keenable.SearchResponse
-	err := s.execute(ctx, userID, domain.KeenableCallKindSearch, func(client *keenable.Client, settings domain.KeenableUserSettings) (*float64, error) {
+	err := s.execute(ctx, userID, domain.KeenableCallKind(source), func(client *keenable.Client, settings domain.KeenableUserSettings) (*float64, error) {
 		result, callErr := client.Search(ctx, request)
 		if callErr != nil {
 			return nil, callErr
@@ -365,8 +369,12 @@ func (s *KeenableService) Search(ctx context.Context, userID int64, request keen
 }
 
 func (s *KeenableService) Fetch(ctx context.Context, userID int64, request keenable.FetchRequest) (keenable.FetchResponse, error) {
+	return s.FetchForUser(ctx, userID, domain.KeenableCallSourceFetch, request)
+}
+
+func (s *KeenableService) FetchForUser(ctx context.Context, userID int64, source domain.KeenableCallSource, request keenable.FetchRequest) (keenable.FetchResponse, error) {
 	var response keenable.FetchResponse
-	err := s.execute(ctx, userID, domain.KeenableCallKindFetch, func(client *keenable.Client, settings domain.KeenableUserSettings) (*float64, error) {
+	err := s.execute(ctx, userID, domain.KeenableCallKind(source), func(client *keenable.Client, settings domain.KeenableUserSettings) (*float64, error) {
 		result, callErr := client.Fetch(ctx, request)
 		if callErr != nil {
 			return nil, callErr

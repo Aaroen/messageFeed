@@ -434,7 +434,8 @@ func (s *SourceService) FetchActiveSources(ctx context.Context, input FetchActiv
 
 	activeSources := make([]domain.Source, 0, len(sources))
 	for _, source := range sources {
-		if source.Status == domain.SourceStatusActive && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(source.URL)), "messagefeed://ai/") {
+		sourceURL := strings.ToLower(strings.TrimSpace(source.URL))
+		if source.Status == domain.SourceStatusActive && !strings.HasPrefix(sourceURL, "messagefeed://ai/") && !strings.HasPrefix(sourceURL, "keenable://") {
 			activeSources = append(activeSources, source)
 		}
 	}

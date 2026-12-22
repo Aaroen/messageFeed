@@ -34,6 +34,7 @@ type Item struct {
 	FavoritedAt         *time.Time
 	IsHidden            bool
 	HiddenAt            *time.Time
+	KeenableEnrichedAt  *time.Time
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
 }

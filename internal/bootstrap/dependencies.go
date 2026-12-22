@@ -68,7 +68,8 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		return result, nil
 	}
 	slackSettings := service.NewSlackSettingsService(repository.NewSlackSettingsRepository(database), cfg)
-	keenableSettings := service.NewKeenableService(repository.NewKeenableRepository(database), cfg)
+	keenableRepository := repository.NewKeenableRepository(database)
+	keenableSettings := service.NewKeenableService(keenableRepository, cfg)
 	authRepository := repository.NewAuthRepository(database)
 	authService := service.NewAuthService(authRepository, cfg)
 	agentRepository := repository.NewAgentRepository(database)
@@ -114,6 +115,19 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 			service.WithSourceSyncTaskLocker(repository.NewTaskLockRepository(database)),
 			service.WithArticlePublicationVerifier(feedFetcher),
 		)
+		result.workers.keenableEnrichment = service.NewKeenableEnrichmentService(
+			keenableRepository,
+			keenableSettings,
+			service.WithKeenableEnrichmentTaskLocker(taskLockRepository),
+		)
+		result.workers.keenableDiscovery = service.NewKeenableDiscoveryService(service.KeenableDiscoveryServiceOptions{
+			Store:      keenableRepository,
+			Sources:    sourceRepo,
+			Items:      itemRepo,
+			Events:     repository.NewItemEventRepository(database),
+			Searcher:   keenableSettings,
+			TaskLocker: taskLockRepository,
+		})
 		if cfg.EdgeSnapshotURL != "" && cfg.EdgeSnapshotToken != "" {
 			recService := service.NewRecommendationService(repository.NewSourceCatalogRepository(database), feedFetcher)
 			recService.SetLocalHistoryRepositories(sourceRepo, itemRepo)

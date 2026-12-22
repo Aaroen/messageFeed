@@ -20,6 +20,8 @@ import (
 
 type workerSet struct {
 	source               *service.SourceSyncService
+	keenableEnrichment   *service.KeenableEnrichmentService
+	keenableDiscovery    *service.KeenableDiscoveryService
 	edgeSnapshot         *service.EdgeSnapshotPublisher
 	edgeSnapshotInterval time.Duration
 	notification         *service.NotificationWorkerService
@@ -77,6 +79,16 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 	if plan.SourceWorker && workers.source != nil {
 		start(config.AppRoleSourceWorker, func() {
 			runSourceSyncWorker(ctx, logger, workerID(nodeID, config.AppRoleSourceWorker), workers.source, sourceInterval)
+		})
+	}
+	if plan.SourceWorker && workers.keenableEnrichment != nil {
+		start(config.AppRoleSourceWorker, func() {
+			runKeenableEnrichmentWorker(ctx, logger, workers.keenableEnrichment, 3*time.Minute)
+		})
+	}
+	if plan.SourceWorker && workers.keenableDiscovery != nil {
+		start(config.AppRoleSourceWorker, func() {
+			runKeenableDiscoveryWorker(ctx, logger, workers.keenableDiscovery, 5*time.Minute)
 		})
 	}
 	if plan.SourceWorker && workers.edgeSnapshot != nil && workers.edgeSnapshot.Enabled() {
@@ -319,6 +331,59 @@ func runSourceSyncWorker(ctx context.Context, logger *slog.Logger, workerID stri
 			}
 		}
 
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func runKeenableEnrichmentWorker(ctx context.Context, logger *slog.Logger, workerService *service.KeenableEnrichmentService, interval time.Duration) {
+	ticker := time.NewTicker(positiveDurationOrDefault(interval, 3*time.Minute))
+	defer ticker.Stop()
+	for {
+		runCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		result, err := workerService.RunOnce(runCtx, service.RunKeenableEnrichmentOnceInput{})
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("keenable enrichment worker run failed", "error", err)
+		} else if result.ItemsEnriched > 0 || result.ItemsFailed > 0 || result.ItemsSkipped > 0 {
+			logger.Info("keenable enrichment worker run completed",
+				"users_checked", result.UsersChecked,
+				"users_stopped", result.UsersStopped,
+				"items_scanned", result.ItemsScanned,
+				"items_enriched", result.ItemsEnriched,
+				"items_failed", result.ItemsFailed,
+				"items_skipped", result.ItemsSkipped,
+			)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func runKeenableDiscoveryWorker(ctx context.Context, logger *slog.Logger, workerService *service.KeenableDiscoveryService, interval time.Duration) {
+	ticker := time.NewTicker(positiveDurationOrDefault(interval, 5*time.Minute))
+	defer ticker.Stop()
+	for {
+		runCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+		result, err := workerService.RunOnce(runCtx, service.RunKeenableDiscoveryOnceInput{})
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("keenable discovery worker run failed", "error", err)
+		} else if result.Searches > 0 || result.ItemsCreated > 0 || result.ItemsUpdated > 0 {
+			logger.Info("keenable discovery worker run completed",
+				"users_checked", result.UsersChecked,
+				"users_stopped", result.UsersStopped,
+				"searches", result.Searches,
+				"items_created", result.ItemsCreated,
+				"items_updated", result.ItemsUpdated,
+			)
+		}
 		select {
 		case <-ctx.Done():
 			return

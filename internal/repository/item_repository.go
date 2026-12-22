@@ -33,35 +33,37 @@ type itemModel struct {
 	PublishedAt         *time.Time
 	SourceUpdatedAt     *time.Time
 	PublicationVerified bool
+	KeenableEnrichedAt  *time.Time
 	FetchedAt           time.Time
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
 }
 
 type itemViewModel struct {
-	ID              int64
-	SourceID        int64
-	CatalogID       int64
-	SourceName      string
-	Title           string
-	URL             string `gorm:"column:url"`
-	NormalizedURL   string
-	RawGUID         string
-	ContentHash     string
-	Summary         string
-	ContentSnippet  string
-	Author          string
-	PublishedAt     *time.Time
-	SourceUpdatedAt *time.Time
-	FetchedAt       time.Time
-	IsRead          bool
-	ReadAt          *time.Time
-	IsFavorite      bool
-	FavoritedAt     *time.Time
-	IsHidden        bool
-	HiddenAt        *time.Time
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	ID                 int64
+	SourceID           int64
+	CatalogID          int64
+	SourceName         string
+	Title              string
+	URL                string `gorm:"column:url"`
+	NormalizedURL      string
+	RawGUID            string
+	ContentHash        string
+	Summary            string
+	ContentSnippet     string
+	Author             string
+	PublishedAt        *time.Time
+	SourceUpdatedAt    *time.Time
+	FetchedAt          time.Time
+	IsRead             bool
+	ReadAt             *time.Time
+	IsFavorite         bool
+	FavoritedAt        *time.Time
+	IsHidden           bool
+	HiddenAt           *time.Time
+	KeenableEnrichedAt *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 const activeSourceStatusFilter = "sources.status = ?"
@@ -301,6 +303,7 @@ func itemViewSelectColumns() string {
 		user_item_states.favorited_at,
 		COALESCE(user_item_states.is_hidden, false) AS is_hidden,
 		user_item_states.hidden_at,
+		items.keenable_enriched_at,
 		items.created_at,
 		items.updated_at`
 }
@@ -328,6 +331,7 @@ func itemPublicViewSelectColumns() string {
 		NULL::timestamp with time zone AS favorited_at,
 		false AS is_hidden,
 		NULL::timestamp with time zone AS hidden_at,
+		items.keenable_enriched_at,
 		items.created_at,
 		items.updated_at`
 }
@@ -572,6 +576,7 @@ func upsertItemWithCache(ctx context.Context, db *gorm.DB, item domain.Item, cac
 	if found {
 		model.ID = existing.ID
 		model.CreatedAt = existing.CreatedAt
+		model.KeenableEnrichedAt = existing.KeenableEnrichedAt
 		if (existing.PublicationVerified && !model.PublicationVerified || model.PublishedAt == nil) &&
 			(existing.PublishedAt == nil || model.FetchedAt.IsZero() || !existing.PublishedAt.After(model.FetchedAt)) {
 			model.PublishedAt = existing.PublishedAt
@@ -641,6 +646,7 @@ func itemModelFromDomain(item domain.Item) itemModel {
 		PublishedAt:         item.PublishedAt,
 		SourceUpdatedAt:     item.SourceUpdatedAt,
 		PublicationVerified: item.PublicationVerified,
+		KeenableEnrichedAt:  item.KeenableEnrichedAt,
 		FetchedAt:           item.FetchedAt,
 		CreatedAt:           item.CreatedAt,
 		UpdatedAt:           item.UpdatedAt,
@@ -674,6 +680,7 @@ func itemModelToDomain(model itemModel) domain.Item {
 		PublishedAt:         model.PublishedAt,
 		SourceUpdatedAt:     model.SourceUpdatedAt,
 		PublicationVerified: model.PublicationVerified,
+		KeenableEnrichedAt:  model.KeenableEnrichedAt,
 		FetchedAt:           model.FetchedAt,
 		CreatedAt:           model.CreatedAt,
 		UpdatedAt:           model.UpdatedAt,
@@ -682,31 +689,32 @@ func itemModelToDomain(model itemModel) domain.Item {
 
 func itemViewModelToDomain(model itemViewModel) domain.Item {
 	return domain.Item{
-		ID:              model.ID,
-		SourceID:        model.SourceID,
-		SourceName:      model.SourceName,
-		CatalogID:       model.CatalogID,
-		SubscriptionID:  model.SourceID,
-		SourceKind:      "subscriptions",
-		Title:           model.Title,
-		URL:             model.URL,
-		NormalizedURL:   model.NormalizedURL,
-		RawGUID:         model.RawGUID,
-		ContentHash:     model.ContentHash,
-		Summary:         model.Summary,
-		ContentSnippet:  model.ContentSnippet,
-		Author:          model.Author,
-		PublishedAt:     model.PublishedAt,
-		SourceUpdatedAt: model.SourceUpdatedAt,
-		FetchedAt:       model.FetchedAt,
-		IsRead:          model.IsRead,
-		ReadAt:          model.ReadAt,
-		IsFavorite:      model.IsFavorite,
-		FavoritedAt:     model.FavoritedAt,
-		IsHidden:        model.IsHidden,
-		HiddenAt:        model.HiddenAt,
-		CreatedAt:       model.CreatedAt,
-		UpdatedAt:       model.UpdatedAt,
+		ID:                 model.ID,
+		SourceID:           model.SourceID,
+		SourceName:         model.SourceName,
+		CatalogID:          model.CatalogID,
+		SubscriptionID:     model.SourceID,
+		SourceKind:         "subscriptions",
+		Title:              model.Title,
+		URL:                model.URL,
+		NormalizedURL:      model.NormalizedURL,
+		RawGUID:            model.RawGUID,
+		ContentHash:        model.ContentHash,
+		Summary:            model.Summary,
+		ContentSnippet:     model.ContentSnippet,
+		Author:             model.Author,
+		PublishedAt:        model.PublishedAt,
+		SourceUpdatedAt:    model.SourceUpdatedAt,
+		FetchedAt:          model.FetchedAt,
+		IsRead:             model.IsRead,
+		ReadAt:             model.ReadAt,
+		IsFavorite:         model.IsFavorite,
+		FavoritedAt:        model.FavoritedAt,
+		IsHidden:           model.IsHidden,
+		HiddenAt:           model.HiddenAt,
+		KeenableEnrichedAt: model.KeenableEnrichedAt,
+		CreatedAt:          model.CreatedAt,
+		UpdatedAt:          model.UpdatedAt,
 	}
 }
 

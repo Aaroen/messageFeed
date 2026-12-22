@@ -361,6 +361,190 @@ func (r *KeenableRepository) RecordKeenableInsufficientCredits(ctx context.Conte
 	return nil
 }
 
+const (
+	defaultKeenableUserBatchLimit = 100
+	maxKeenableUserBatchLimit     = 500
+	defaultKeenableItemBatchLimit = 5
+	maxKeenableItemBatchLimit     = 50
+)
+
+func normalizeKeenableUserBatchLimit(limit int) int {
+	if limit <= 0 {
+		return defaultKeenableUserBatchLimit
+	}
+	if limit > maxKeenableUserBatchLimit {
+		return maxKeenableUserBatchLimit
+	}
+	return limit
+}
+
+func normalizeKeenableItemBatchLimit(limit int) int {
+	if limit <= 0 {
+		return defaultKeenableItemBatchLimit
+	}
+	if limit > maxKeenableItemBatchLimit {
+		return maxKeenableItemBatchLimit
+	}
+	return limit
+}
+
+func (r *KeenableRepository) ListKeenableEnrichmentUsers(ctx context.Context, limit int) ([]domain.KeenableUserSettings, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.keenable.list_enrichment_users", "select", "keenable_user_settings")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	var models []keenableUserSettingsModel
+	err := r.db.WithContext(ctx).
+		Model(&keenableUserSettingsModel{}).
+		Select("keenable_user_settings.*").
+		Joins("JOIN users ON users.id = keenable_user_settings.user_id").
+		Where("keenable_user_settings.enabled = TRUE").
+		Where("keenable_user_settings.enrichment_enabled = TRUE").
+		Where("keenable_user_settings.api_key_ciphertext <> ''").
+		Where("users.status = ?", string(domain.UserStatusActive)).
+		Order("keenable_user_settings.user_id ASC").
+		Limit(normalizeKeenableUserBatchLimit(limit)).
+		Find(&models).Error
+	if err != nil {
+		opErr = mapRepositoryError(err)
+		return nil, opErr
+	}
+	users := make([]domain.KeenableUserSettings, 0, len(models))
+	for _, model := range models {
+		users = append(users, model.toDomain())
+	}
+	return users, nil
+}
+
+func (r *KeenableRepository) ListKeenableDiscoveryUsers(ctx context.Context, now time.Time, limit int) ([]domain.KeenableUserSettings, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.keenable.list_discovery_users", "select", "keenable_user_settings")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	var models []keenableUserSettingsModel
+	err := r.db.WithContext(ctx).
+		Model(&keenableUserSettingsModel{}).
+		Select("keenable_user_settings.*").
+		Joins("JOIN users ON users.id = keenable_user_settings.user_id").
+		Where("keenable_user_settings.enabled = TRUE").
+		Where("keenable_user_settings.discovery_enabled = TRUE").
+		Where("keenable_user_settings.api_key_ciphertext <> ''").
+		Where("users.status = ?", string(domain.UserStatusActive)).
+		Where("(keenable_user_settings.last_discovery_at IS NULL OR keenable_user_settings.last_discovery_at <= CAST(? AS timestamptz) - (keenable_user_settings.discovery_interval_minutes * INTERVAL '1 minute'))", now).
+		Order("keenable_user_settings.user_id ASC").
+		Limit(normalizeKeenableUserBatchLimit(limit)).
+		Find(&models).Error
+	if err != nil {
+		opErr = mapRepositoryError(err)
+		return nil, opErr
+	}
+	users := make([]domain.KeenableUserSettings, 0, len(models))
+	for _, model := range models {
+		users = append(users, model.toDomain())
+	}
+	return users, nil
+}
+
+func (r *KeenableRepository) ListKeenableEnrichmentItems(ctx context.Context, userID int64, since time.Time, limit int) ([]domain.Item, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.keenable.list_enrichment_items", "select", "items")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if userID < 1 {
+		opErr = domain.ErrInvalidInput
+		return nil, opErr
+	}
+	if since.IsZero() {
+		since = time.Now().UTC().Add(-7 * 24 * time.Hour)
+	} else {
+		since = since.UTC()
+	}
+	var models []itemModel
+	err := r.db.WithContext(ctx).
+		Table("items").
+		Select("items.*").
+		Joins("JOIN sources ON sources.id = items.source_id").
+		Where("sources.user_id = ?", userID).
+		Where("items.keenable_enriched_at IS NULL").
+		Where("length(trim(COALESCE(items.content_snippet, ''))) < 200").
+		Where("(LOWER(items.url) LIKE 'http://%' OR LOWER(items.url) LIKE 'https://%')").
+		Where("(items.fetched_at >= ? OR items.published_at >= ?)", since, since).
+		Order("items.fetched_at DESC, items.id DESC").
+		Limit(normalizeKeenableItemBatchLimit(limit)).
+		Find(&models).Error
+	if err != nil {
+		opErr = mapRepositoryError(err)
+		return nil, opErr
+	}
+	items := make([]domain.Item, 0, len(models))
+	for _, model := range models {
+		items = append(items, itemModelToDomain(model))
+	}
+	return items, nil
+}
+
+func (r *KeenableRepository) UpdateKeenableItemEnrichment(ctx context.Context, userID int64, itemID int64, contentSnippet string, enrichedAt time.Time) (bool, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.keenable.update_item_enrichment", "update", "items")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if userID < 1 || itemID < 1 {
+		opErr = domain.ErrInvalidInput
+		return false, opErr
+	}
+	if enrichedAt.IsZero() {
+		enrichedAt = time.Now().UTC()
+	} else {
+		enrichedAt = enrichedAt.UTC()
+	}
+	result := r.db.WithContext(ctx).Exec(
+		`UPDATE items SET content_snippet = CASE WHEN ? <> '' THEN ? ELSE content_snippet END, keenable_enriched_at = ?, updated_at = ?
+		 WHERE id = ? AND EXISTS (SELECT 1 FROM sources WHERE sources.id = items.source_id AND sources.user_id = ?)`,
+		contentSnippet, contentSnippet, enrichedAt, enrichedAt, itemID, userID,
+	)
+	if result.Error != nil {
+		opErr = mapRepositoryError(result.Error)
+		return false, opErr
+	}
+	return result.RowsAffected > 0, nil
+}
+
+func (r *KeenableRepository) UpdateKeenableLastDiscoveryAt(ctx context.Context, userID int64, discoveredAt time.Time) error {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.keenable.update_last_discovery_at", "update", "keenable_user_settings")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if userID < 1 {
+		opErr = domain.ErrInvalidInput
+		return opErr
+	}
+	if discoveredAt.IsZero() {
+		discoveredAt = time.Now().UTC()
+	} else {
+		discoveredAt = discoveredAt.UTC()
+	}
+	result := r.db.WithContext(ctx).Model(&keenableUserSettingsModel{}).
+		Where("user_id = ?", userID).
+		Updates(map[string]any{
+			"last_discovery_at": discoveredAt,
+			"updated_at":        discoveredAt,
+		})
+	if result.Error != nil {
+		opErr = mapRepositoryError(result.Error)
+		return opErr
+	}
+	if result.RowsAffected == 0 {
+		opErr = domain.ErrNotFound
+		return opErr
+	}
+	return nil
+}
+
 func keenableUsageKindColumn(kind domain.KeenableCallKind) string {
 	switch kind {
 	case domain.KeenableCallKindSearch:

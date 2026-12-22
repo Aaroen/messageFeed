@@ -4,12 +4,25 @@ import "time"
 
 type KeenableCallKind string
 
+type KeenableCallSource = KeenableCallKind
+
 const (
 	KeenableCallKindSearch     KeenableCallKind = "search"
 	KeenableCallKindFetch      KeenableCallKind = "fetch"
 	KeenableCallKindEnrichment KeenableCallKind = "enrichment"
 	KeenableCallKindDiscovery  KeenableCallKind = "discovery"
 	KeenableCallKindAgent      KeenableCallKind = "agent"
+
+	KeenableCallSourceSearch     = KeenableCallKindSearch
+	KeenableCallSourceFetch      = KeenableCallKindFetch
+	KeenableCallSourceEnrichment = KeenableCallKindEnrichment
+	KeenableCallSourceDiscovery  = KeenableCallKindDiscovery
+	KeenableCallSourceAgent      = KeenableCallKindAgent
+)
+
+const (
+	KeenableDiscoverySourceName = "Keenable 主动发现"
+	KeenableDiscoverySourceURL  = "keenable://discovery"
 )
 
 func (k KeenableCallKind) Valid() bool {
