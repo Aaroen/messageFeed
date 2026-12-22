@@ -32,7 +32,8 @@ const error = ref('')
 const loading = ref(true)
 const sending = ref(false)
 const scrollArea = ref<HTMLElement | null>(null)
-const { followBottom, handleScroll, scrollBottom, saveScrollPosition, restoreScrollPosition } = useAgentScroll(scrollArea, { isActive: () => props.active })
+const messageContent = ref<HTMLElement | null>(null)
+const { followBottom, handleScroll, scrollBottom, saveScrollPosition, restoreScrollPosition } = useAgentScroll(scrollArea, { isActive: () => props.active, content: messageContent })
 const selectedModel = computed(() => models.value.find((model) => modelSelectionKey(model) === selectedKey.value))
 const conversations = computed(() => {
   const entries = new Map<number, string>()
@@ -133,6 +134,7 @@ async function send() {
   const reply = messages.value[messages.value.length - 1]!
   const items = new Map<string, { kind: string; text: string }>()
   controller = new AbortController()
+  followBottom.value = true
   scrollBottom(true)
   try {
     await streamGuestChat(model, [{ role: 'user', content }], controller.signal, (kind, event) => {
@@ -260,6 +262,7 @@ onBeforeUnmount(() => {
     @select-session="selectConversation"
     @scroll="handleGuestScroll"
     @scroll-area-change="scrollArea = $event"
+    @content-change="messageContent = $event"
     @jump-latest="scrollBottom(true)"
   >
     <template #sessions-footer><router-link :to="{ name: 'login', query: { redirect: '/agent' } }"><User aria-hidden="true" />登录</router-link></template>

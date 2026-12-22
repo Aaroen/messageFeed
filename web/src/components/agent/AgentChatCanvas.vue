@@ -37,6 +37,7 @@ const emit = defineEmits<{
   deleteSession: [id: number]
   scroll: [event: Event]
   scrollAreaChange: [element: HTMLElement | null]
+  contentChange: [element: HTMLElement | null]
   jumpLatest: []
   paste: [event: ClipboardEvent]
   dragenter: [event: DragEvent]
@@ -46,8 +47,10 @@ const emit = defineEmits<{
 }>()
 
 const scrollArea = ref<HTMLElement | null>(null)
+const contentColumn = ref<HTMLElement | null>(null)
 watch(scrollArea, (el) => emit('scrollAreaChange', el), { immediate: true })
-defineExpose({ scrollArea })
+watch(contentColumn, (el) => emit('contentChange', el), { immediate: true })
+defineExpose({ scrollArea, contentColumn })
 </script>
 
 <template>
@@ -81,7 +84,7 @@ defineExpose({ scrollArea })
         </div>
       </div>
       <slot name="before-messages" />
-      <div class="agent-chat-column">
+      <div ref="contentColumn" class="agent-chat-column">
         <slot />
       </div>
     </div>

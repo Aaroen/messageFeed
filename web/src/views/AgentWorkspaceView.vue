@@ -37,10 +37,11 @@ const draft = ref('')
 const reasoningEffort = ref('')
 const drafts = new Map<number, string>()
 const messageList = ref<HTMLElement | null>(null)
+const messageContent = ref<HTMLElement | null>(null)
 const composer = ref<InstanceType<typeof AgentComposer> | null>(null)
 const stopping = ref(false)
 const loadingOlder = ref(false)
-const { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollTop, saveScrollPosition, savedScrollPosition, restoreScrollPosition } = useAgentScroll(messageList, { isActive: () => props.active })
+const { followBottom, handleScroll, scrollBottom, readScrollHeight, shiftScrollTop, saveScrollPosition, savedScrollPosition, restoreScrollPosition } = useAgentScroll(messageList, { isActive: () => props.active, content: messageContent })
 const mobileViewport = window.matchMedia('(max-width: 799px)')
 const keyboardOpen = ref(false)
 let keyboardFrame = 0
@@ -334,12 +335,25 @@ function collapseComposer() {
   scheduleKeyboardState()
 }
 
+let anchorTimer: ReturnType<typeof setTimeout> | null = null
+function anchorToBottom() {
+  followBottom.value = true
+  scrollBottom(true)
+  if (anchorTimer) clearTimeout(anchorTimer)
+  // 输入框折叠与软键盘收起存在过渡，过渡结束后再补齐一次贴底
+  anchorTimer = setTimeout(() => {
+    anchorTimer = null
+    if (!props.active) return
+    scrollBottom()
+  }, 260)
+}
+
 async function sendText(rawMessage: string, contextItem?: AgentContextItemInput, images?: AgentImagePayload[]) {
   const message = rawMessage.trim()
   if ((!message && !(images && images.length)) || store.sending || store.active) return false
   const startSession = store.sessionID
   const startRouteSession = route.query.session
-  followBottom.value = true
+  anchorToBottom()
   const succeeded = await store.send(message, reasoningEffort.value, contextItem, undefined, images)
   if (route.name !== 'agent' || route.query.session !== startRouteSession) {
     if (!succeeded) drafts.set(startSession, message)
@@ -572,6 +586,8 @@ onBeforeUnmount(() => {
   if (copyTimer) clearTimeout(copyTimer)
   if (noticeTimer) clearTimeout(noticeTimer)
   if (imageNoticeTimer) clearTimeout(imageNoticeTimer)
+  if (anchorTimer) clearTimeout(anchorTimer)
+  anchorTimer = null
 })
 defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.sessionID) : store.loadSessions() })
 </script>
@@ -597,6 +613,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
     @delete-session="handleDeleteSession"
     @scroll="handleMessageListScroll"
     @scroll-area-change="(el) => { messageList = el }"
+    @content-change="(el) => { messageContent = el }"
     @jump-latest="scrollBottom(true)"
     @paste="handleComposerPaste"
     @dragenter="handleComposerDragOver"
