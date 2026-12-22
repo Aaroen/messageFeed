@@ -154,6 +154,138 @@ describe('SettingsKeenableSection', () => {
     expect(element.textContent).not.toContain('new-secret-api-key')
   })
 
+  it('auto-enables the toggle when entering a first API key and saves enabled=true', async () => {
+    api.getKeenableSettings.mockResolvedValue(makeStatus({
+      configured: false,
+      has_api_key: false,
+      enabled: false,
+      api_key_hint: '',
+      credits_remaining: null,
+    }))
+    api.updateKeenableSettings.mockResolvedValue(makeStatus({
+      configured: true,
+      has_api_key: true,
+      enabled: true,
+      api_key_hint: 'newk****-key',
+    }))
+    const element = await mountSection()
+
+    const keyInput = element.querySelector('#keenable-api-key') as HTMLInputElement
+    const enabledInput = element.querySelector('#keenable-enabled') as HTMLInputElement
+    expect(enabledInput.checked).toBe(false)
+
+    setInputValue(keyInput, 'new-secret-api-key')
+    await nextTick()
+    expect(enabledInput.checked).toBe(true)
+
+    const form = element.querySelector('form') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(api.updateKeenableSettings).toHaveBeenCalledTimes(1))
+
+    expect(api.updateKeenableSettings).toHaveBeenCalledWith(expect.objectContaining({
+      api_key: 'new-secret-api-key',
+      enabled: true,
+    }))
+    await vi.waitFor(() => expect(element.textContent).toContain('已保存并启用'))
+    expect(element.textContent).not.toContain('new-secret-api-key')
+  })
+
+  it('respects manual toggle-off after auto-enable and saves enabled=false', async () => {
+    api.getKeenableSettings.mockResolvedValue(makeStatus({
+      configured: false,
+      has_api_key: false,
+      enabled: false,
+      api_key_hint: '',
+      credits_remaining: null,
+    }))
+    api.updateKeenableSettings.mockResolvedValue(makeStatus({
+      configured: true,
+      has_api_key: true,
+      enabled: false,
+      api_key_hint: 'newk****-key',
+    }))
+    const element = await mountSection()
+
+    const keyInput = element.querySelector('#keenable-api-key') as HTMLInputElement
+    const enabledInput = element.querySelector('#keenable-enabled') as HTMLInputElement
+    setInputValue(keyInput, 'new-secret-api-key')
+    await nextTick()
+    expect(enabledInput.checked).toBe(true)
+
+    enabledInput.click()
+    await nextTick()
+    expect(enabledInput.checked).toBe(false)
+
+    setInputValue(keyInput, 'rotated-key-456')
+    await nextTick()
+    expect(enabledInput.checked).toBe(false)
+
+    const form = element.querySelector('form') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(api.updateKeenableSettings).toHaveBeenCalledTimes(1))
+
+    expect(api.updateKeenableSettings).toHaveBeenCalledWith(expect.objectContaining({
+      api_key: 'rotated-key-456',
+      enabled: false,
+    }))
+    await vi.waitFor(() => expect(element.textContent).toContain('已保存（当前未启用）'))
+  })
+
+  it('keeps an already configured disabled key disabled until manually enabled', async () => {
+    api.getKeenableSettings.mockResolvedValue(makeStatus({
+      configured: true,
+      has_api_key: true,
+      enabled: false,
+      api_key_hint: 'abcd****wxyz',
+    }))
+    api.updateKeenableSettings.mockResolvedValue(makeStatus({
+      configured: true,
+      has_api_key: true,
+      enabled: false,
+      api_key_hint: 'abcd****wxyz',
+    }))
+    const element = await mountSection()
+
+    const enabledInput = element.querySelector('#keenable-enabled') as HTMLInputElement
+    expect(enabledInput.checked).toBe(false)
+    const form = element.querySelector('form') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(api.updateKeenableSettings).toHaveBeenCalledTimes(1))
+    expect(api.updateKeenableSettings).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }))
+    expect(api.updateKeenableSettings.mock.calls[0][0]).not.toHaveProperty('api_key')
+    await vi.waitFor(() => expect(element.textContent).toContain('已保存（当前未启用）'))
+  })
+
+  it('auto-enables when entering a replacement key for a configured but disabled account', async () => {
+    api.getKeenableSettings.mockResolvedValue(makeStatus({
+      configured: true,
+      has_api_key: true,
+      enabled: false,
+      api_key_hint: 'abcd****wxyz',
+    }))
+    api.updateKeenableSettings.mockResolvedValue(makeStatus({
+      configured: true,
+      has_api_key: true,
+      enabled: true,
+      api_key_hint: 'newk****-key',
+    }))
+    const element = await mountSection()
+
+    const enabledInput = element.querySelector('#keenable-enabled') as HTMLInputElement
+    expect(enabledInput.checked).toBe(false)
+    setInputValue(element.querySelector('#keenable-api-key') as HTMLInputElement, 'replacement-key')
+    await nextTick()
+    expect(enabledInput.checked).toBe(true)
+
+    const form = element.querySelector('form') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(api.updateKeenableSettings).toHaveBeenCalledTimes(1))
+    expect(api.updateKeenableSettings).toHaveBeenCalledWith(expect.objectContaining({
+      api_key: 'replacement-key',
+      enabled: true,
+    }))
+  })
+
   it('clears API key and reflects disabled state', async () => {
     api.getKeenableSettings.mockResolvedValue(makeStatus())
     api.updateKeenableSettings.mockResolvedValue(makeStatus({

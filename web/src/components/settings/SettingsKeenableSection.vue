@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { formatAPIError } from '@/api/client'
 import {
   getKeenableSettings,
@@ -21,6 +21,8 @@ const clearing = ref(false)
 const sectionError = ref('')
 const sectionMessage = ref('')
 const apiKey = ref('')
+// 用户手动操作过总开关后，不再被输入 Key 的自动开启逻辑覆盖。
+const enabledTouched = ref(false)
 
 const form = ref({
   enabled: false,
@@ -84,6 +86,7 @@ const errorSummary = computed(() => {
 
 function applyStatus(next: KeenableSettingsStatus) {
   status.value = next
+  enabledTouched.value = false
   form.value = {
     enabled: next.enabled,
     rpsLimit: next.rps_limit ?? 2,
@@ -96,6 +99,17 @@ function applyStatus(next: KeenableSettingsStatus) {
     discoveryMaxResults: next.discovery_max_results ?? 5,
   }
   apiKey.value = ''
+}
+
+// 首次填写 Key 时默认开启总开关，用户手动关闭后保持用户选择。
+watch(apiKey, (value) => {
+  if (!enabledTouched.value && value.trim()) {
+    form.value.enabled = true
+  }
+})
+
+function onEnabledToggle() {
+  enabledTouched.value = true
 }
 
 function parseKeywords(raw: string) {
@@ -164,8 +178,13 @@ async function saveSettings() {
   if (newAPIKey) payload.api_key = newAPIKey
   saving.value = true
   try {
-    applyStatus(await updateKeenableSettings(payload))
-    sectionMessage.value = newAPIKey ? 'Keenable 设置与 API Key 已保存' : 'Keenable 设置已保存'
+    const saved = await updateKeenableSettings(payload)
+    applyStatus(saved)
+    if (newAPIKey) {
+      sectionMessage.value = saved.enabled ? 'Keenable 设置与 API Key 已保存并启用' : 'Keenable 设置与 API Key 已保存（当前未启用）'
+    } else {
+      sectionMessage.value = saved.enabled ? 'Keenable 设置已保存并启用' : 'Keenable 设置已保存（当前未启用）'
+    }
   } catch (error) {
     sectionError.value = formatAPIError(error)
     emit('error', sectionError.value)
@@ -240,7 +259,7 @@ defineExpose({ refresh })
               <span>关闭后当前用户无法调用 Keenable 搜索、正文抓取、正文补全与主动发现</span>
             </div>
             <label class="settings-switch">
-              <input id="keenable-enabled" v-model="form.enabled" type="checkbox" aria-label="启用 Keenable" />
+              <input id="keenable-enabled" v-model="form.enabled" type="checkbox" aria-label="启用 Keenable" @change="onEnabledToggle" />
               <span />
             </label>
           </div>
