@@ -35,6 +35,22 @@ func TestP0CapabilityRegistryContainsWebCapabilities(t *testing.T) {
 	}
 }
 
+func TestP0CapabilityRegistryContainsKeenableCapabilities(t *testing.T) {
+	registry := NewP0CapabilityRegistry()
+	for _, key := range []string{"keenable.search", "keenable.fetch"} {
+		capability, ok := registry.Get(key)
+		if !ok {
+			t.Fatalf("%s was not registered", key)
+		}
+		if !capability.ExternalAccess {
+			t.Fatalf("%s should be marked as external access", key)
+		}
+		if capability.Mutates {
+			t.Fatalf("%s should be read-only", key)
+		}
+	}
+}
+
 func TestP0CapabilityRegistryContainsMemoryFactRecall(t *testing.T) {
 	registry := NewP0CapabilityRegistry()
 	capability, ok := registry.Get("memory.fact_recall")

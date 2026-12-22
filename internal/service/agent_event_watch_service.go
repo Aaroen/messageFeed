@@ -928,6 +928,8 @@ func (s *AgentEventWatchService) processClaimedCluster(
 			PiToolMemoryRecall,
 			PiToolWebSearch,
 			PiToolWebExtract,
+			PiToolKeenableSearch,
+			PiToolKeenableFetch,
 			PiToolMarketQuote,
 			PiToolMarketHistory,
 			PiToolMarketFundamentals,

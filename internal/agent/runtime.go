@@ -639,6 +639,78 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 		},
 	})
 	registry.Register(Capability{
+		Key:            "keenable.search",
+		Name:           "Keenable 搜索",
+		Description:    "使用 Keenable 搜索实时或深度网页资料，返回标题、原始链接、发布时间与摘要。",
+		Mode:           CapabilityModeDeferred,
+		Risk:           CapabilityRiskLow,
+		DataDomain:     "external_web",
+		ExternalAccess: true,
+		Reusable:       true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"query": map[string]any{
+					"type":        "string",
+					"description": "搜索关键词。",
+				},
+				"mode": map[string]any{
+					"type":        "string",
+					"enum":        []string{"realtime", "pro"},
+					"description": "搜索模式：realtime 实时或 pro 深度，默认 pro。",
+				},
+				"max_results": map[string]any{
+					"type":        "integer",
+					"minimum":     1,
+					"maximum":     50,
+					"description": "返回结果数量，1-50。",
+				},
+				"published_after": map[string]any{
+					"type":        "string",
+					"description": "发布时间过滤，例如 24h 或 ISO 时间。",
+				},
+				"snippet_max_length": map[string]any{
+					"type":        "integer",
+					"minimum":     180,
+					"maximum":     10000,
+					"description": "摘要最大长度，180-10000。",
+				},
+			},
+			"required": []string{"query"},
+		},
+	})
+	registry.Register(Capability{
+		Key:            "keenable.fetch",
+		Name:           "Keenable 正文抓取",
+		Description:    "使用 Keenable 抓取一个或多个网页的干净 Markdown 正文，返回每条结果的原始链接、标题、正文、截断状态与额度信息。",
+		Mode:           CapabilityModeDeferred,
+		Risk:           CapabilityRiskLow,
+		DataDomain:     "external_web",
+		ExternalAccess: true,
+		Reusable:       true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"urls": map[string]any{
+					"type":        "array",
+					"items":       map[string]any{"type": "string"},
+					"minItems":    1,
+					"maxItems":    20,
+					"description": "需要抓取正文的 http/https URL 列表，1-20 个。",
+				},
+				"max_chars": map[string]any{
+					"type":        "integer",
+					"description": "正文最大字符数。",
+				},
+				"prompt": map[string]any{
+					"type":        "string",
+					"description": "可选抓取提示词。",
+				},
+			},
+			"required": []string{"urls"},
+		},
+	})
+	registry.Register(Capability{
 		Key:            "repo.search",
 		Name:           "搜索参考仓库",
 		Description:    "根据查询词返回远端仓库候选，输出仓库 URL、描述、语言、许可和更新时间。",

@@ -41,6 +41,8 @@ func resolveInternalToolTimeout(toolName string) time.Duration {
 		return 42 * time.Second
 	case PiToolWebSearch, PiToolWebExtract, PiToolMarketFundamentals:
 		return 32 * time.Second
+	case PiToolKeenableSearch, PiToolKeenableFetch:
+		return 45 * time.Second
 	default:
 		return 28 * time.Second
 	}
@@ -78,6 +80,8 @@ const (
 	PiToolMemoryRecall       = "memory_recall"
 	PiToolWebSearch          = "web_search"
 	PiToolWebExtract         = "web_extract"
+	PiToolKeenableSearch     = "keenable_search"
+	PiToolKeenableFetch      = "keenable_fetch"
 	PiToolProactiveRules     = "proactive_rules_manage"
 	PiToolSourceManage       = "source_manage"
 	PiToolMCPManage          = "mcp_manage"
@@ -117,6 +121,8 @@ var phase1PiToolMappings = []piToolMapping{
 	{PiName: PiToolMemoryRecall, CapabilityKey: "memory.fact_recall"},
 	{PiName: PiToolWebSearch, CapabilityKey: "web.search"},
 	{PiName: PiToolWebExtract, CapabilityKey: "web.extract_page"},
+	{PiName: PiToolKeenableSearch, CapabilityKey: "keenable.search"},
+	{PiName: PiToolKeenableFetch, CapabilityKey: "keenable.fetch"},
 	{PiName: PiToolProactiveRules, CapabilityKey: "agent.proactive_rules"},
 	{PiName: PiToolSourceManage, CapabilityKey: "source.manage_subscription"},
 	{PiName: PiToolMCPManage, CapabilityKey: "mcp.manage"},
@@ -183,7 +189,7 @@ func piPhase1ToolsForWebSearchMode(webSearchMode string) []string {
 		PiToolMarketMacro,
 	}
 	if !strings.EqualFold(strings.TrimSpace(webSearchMode), "off") {
-		tools = append(tools, PiToolWebSearch, PiToolWebExtract)
+		tools = append(tools, PiToolWebSearch, PiToolWebExtract, PiToolKeenableSearch, PiToolKeenableFetch)
 	}
 	return tools
 }
@@ -404,6 +410,16 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 	case PiToolSlackManage:
 		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
 			return s.executeSlackManage(toolCtx, input, rawArgs)
+		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
+	case PiToolKeenableSearch:
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeKeenableSearch(toolCtx, input, rawArgs)
+		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
+	case PiToolKeenableFetch:
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeKeenableFetch(toolCtx, input, rawArgs)
 		})
 		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolItemGet:

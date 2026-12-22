@@ -28,6 +28,8 @@ export const PHASE_TOOL_ALLOWLIST = [
   "memory_recall",
   "web_search",
   "web_extract",
+  "keenable_search",
+  "keenable_fetch",
   "proactive_rules_manage",
   "source_manage",
   "mcp_manage",
@@ -167,6 +169,34 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
     parameters: Type.Object({
       url: Type.String({ description: "目标网页 URL。" }),
       max_chars: Type.Optional(Type.Integer({ description: "正文截取最大字符数。" })),
+    }),
+  },
+  keenable_search: {
+    name: "keenable_search",
+    label: "Keenable 搜索",
+    description: "使用 Keenable 搜索实时或深度互联网资料，返回标题、原始链接、发布时间与摘要。",
+    promptSnippet: "Search the web with Keenable for realtime or pro results and preserve original URLs.",
+    parameters: Type.Object({
+      query: Type.String({ description: "搜索关键词。" }),
+      mode: Type.Optional(
+        Type.Union([Type.Literal("realtime"), Type.Literal("pro")], {
+          description: "搜索模式：realtime 实时或 pro 深度，默认 pro。",
+        }),
+      ),
+      max_results: Type.Optional(Type.Integer({ description: "返回结果数量，1-50。" })),
+      published_after: Type.Optional(Type.String({ description: "发布时间过滤，例如 24h 或 ISO 时间。" })),
+      snippet_max_length: Type.Optional(Type.Integer({ description: "摘要最大长度，180-10000。" })),
+    }),
+  },
+  keenable_fetch: {
+    name: "keenable_fetch",
+    label: "Keenable 正文抓取",
+    description: "使用 Keenable 抓取一个或多个网页的干净 Markdown 正文，返回每条结果的原始链接、标题、正文与截断状态。",
+    promptSnippet: "Fetch clean Markdown content from one or more public URLs with Keenable, preserving original URLs.",
+    parameters: Type.Object({
+      urls: Type.Array(Type.String(), { description: "需要抓取正文的 http/https URL 列表，1-20 个。" }),
+      max_chars: Type.Optional(Type.Integer({ description: "正文最大字符数。" })),
+      prompt: Type.Optional(Type.String({ description: "可选抓取提示词。" })),
     }),
   },
   proactive_rules_manage: {
@@ -647,7 +677,7 @@ export function resolveToolTimeoutMs(toolName: string, overrideMs?: number): num
     baseMs = Math.min(envDefault, 15_000);
   } else if (normalized === "web_search" || normalized === "web_extract" || normalized === "market_fundamentals") {
     baseMs = Math.max(envDefault, 35_000);
-  } else if (normalized === "source_refresh") {
+  } else if (normalized === "source_refresh" || normalized === "keenable_search" || normalized === "keenable_fetch") {
     baseMs = Math.max(envDefault, 45_000);
   }
   if (overrideMs && overrideMs > 0) {

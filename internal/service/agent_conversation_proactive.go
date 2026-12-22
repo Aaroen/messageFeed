@@ -123,6 +123,8 @@ func proactivePiEnabledTools(untrustedExternal bool) []string {
 		PiToolMarketMacro,
 		PiToolWebSearch,
 		PiToolWebExtract,
+		PiToolKeenableSearch,
+		PiToolKeenableFetch,
 		PiToolNotificationSend,
 		PiToolSlackManage,
 	}

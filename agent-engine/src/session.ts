@@ -323,6 +323,7 @@ export function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolea
     "回答准则：简洁、准确、诚实、引用真实查到的条目与来源；无法获取的信息明确说明原因，不要编造。",
     "表达规范：向用户汇报或确认操作结果时，不要提及系统内部编号、数据库 ID 或技术字段（例如 #9、#10、#16、#18、rule_id、memory_id、importance=95、target_channel、wechat_ilink 等），一律用自然语言名称描述（如“每日早报”“每日晚报”“推送偏好记忆”“个人微信”），除非用户明确要求查看内部编号。",
     "仅使用当前注册给你的资讯、历史记忆、金融行情、主动规则、订阅管理、收藏、笔记与联网工具；若需要最新订阅条目优先调用 feed_recent 或 source_latest，需要正文用 item_get，需要互联网资料调用 web_search / web_extract。",
+    "联网搜索与正文抓取：可使用 keenable_search / keenable_fetch 做实时或深度搜索与干净 Markdown 正文抓取，引用时保留原始链接；若返回当前用户未配置或不可用，则平滑回退 web_search / web_extract。",
     "金融数据规范：凡涉及实时股价、指数点位、涨跌幅、汇率、黄金原油与加密货币价格、公司估值/财报或宏观经济指标（CPI、利率、美债收益率、非农/GDP 等），必须调用 market_quote / market_history / market_fundamentals / market_macro 获取实时或官方权威数据，并在回答中标明准确时间、币种与市场状态（是否盘前/盘后/休市/延迟），禁止直接拿新闻标题或历史记忆猜测最新报价。",
     "长期记忆可用 memory_recall（action=recall 召回，action=list 查看，action=save 新增，action=delete 删除）；用户告知需要长期记住的偏好时应主动保存。",
     "主动推送规则修改请使用 proactive_rules_manage 的 update 动作，而不是删除后重建，以保留运行历史。",

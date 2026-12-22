@@ -60,6 +60,7 @@ type AgentConversationService struct {
 	scheduledTasks           AgentScheduleEvalRepository
 	sessionTaskLocker        AgentSessionTaskLocker
 	webFetcher               agentWebFetcher
+	keenableService          AgentKeenableToolService
 	firecrawl                *firecrawlMCP
 	searXNG                  *searxngSearchProvider
 	tavily                   *tavilySearchProvider

@@ -324,6 +324,47 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
     ]);
   });
 
+  test("createAllowedTools includes keenable read-only tools in research guard sessions", () => {
+    const tools = createAllowedTools(
+      {
+        userId: 1,
+        sessionId: 1,
+        turnId: 1,
+        controllerRunId: 1,
+        channel: "event_research",
+        message: "test",
+        toolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
+        internalToken: "tok",
+      },
+      ["keenable_search", "keenable_fetch", "slack_manage"],
+      { readOnlyMemory: true },
+    );
+    expect(tools.map((t) => t.name)).toEqual(["keenable_search", "keenable_fetch"]);
+  });
+
+  test("buildSystemPrompt includes Keenable search and fetch guidance with fallback", () => {
+    const prompt = buildSystemPrompt(
+      {
+        session_key: "primary:user:1",
+        session_id: 1,
+        turn_id: 1,
+        user_id: 1,
+        controller_run_id: 1,
+        channel: "web",
+        message: "hi",
+        enabled_tools: ["keenable_search", "keenable_fetch"],
+        llm: { provider: "magpie", base_url: "http://127.0.0.1:1/v1", api_key: "k", model: "m" },
+      },
+      false,
+      [],
+    );
+    expect(prompt).toContain("keenable_search");
+    expect(prompt).toContain("keenable_fetch");
+    expect(prompt).toContain("保留原始链接");
+    expect(prompt).toContain("web_search");
+    expect(prompt).toContain("web_extract");
+  });
+
   test("createAllowedTools hides slack_manage in read-only research guard sessions", () => {
     const tools = createAllowedTools(
       {
