@@ -61,6 +61,7 @@ const settingsRoutes = [
   { path: 'notifications/:channel(slack|wechat)?', name: 'settings-notifications', title: '阅读与通知', section: 'notifications' },
   { path: 'preferences', name: 'settings-preferences', title: '阅读与通知', section: 'preferences' },
   { path: 'model', name: 'settings-model', title: '助理配置', section: 'model' },
+  { path: 'keenable', name: 'settings-keenable', title: 'Keenable 搜索', section: 'keenable' },
   { path: 'persona', name: 'settings-persona', title: '助理配置', section: 'persona' },
   { path: 'agent-policy', name: 'settings-agent-policy', title: '助理配置', section: 'agent-policy' },
   { path: 'usage', name: 'settings-usage', title: '助理配置', section: 'usage' },

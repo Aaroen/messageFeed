@@ -96,25 +96,38 @@ func WithKeenableClientFactory(factory func(apiKey string) (*keenable.Client, er
 	}
 }
 
+type KeenableDailyUsageStatus struct {
+	UsageDate       string  `json:"usage_date"`
+	TotalCalls      int     `json:"total_calls"`
+	SearchCalls     int     `json:"search_calls"`
+	FetchCalls      int     `json:"fetch_calls"`
+	EnrichmentCalls int     `json:"enrichment_calls"`
+	DiscoveryCalls  int     `json:"discovery_calls"`
+	AgentCalls      int     `json:"agent_calls"`
+	CreditsSpent    float64 `json:"credits_spent"`
+}
+
 type KeenableSettingsStatus struct {
-	CanSave                  bool       `json:"can_save"`
-	Configured               bool       `json:"configured"`
-	Enabled                  bool       `json:"enabled"`
-	APIKeyHint               string     `json:"api_key_hint"`
-	DailyCallLimit           int        `json:"daily_call_limit"`
-	RPSLimit                 int        `json:"rps_limit"`
-	EnrichmentEnabled        bool       `json:"enrichment_enabled"`
-	EnrichmentDailyLimit     int        `json:"enrichment_daily_limit"`
-	DiscoveryEnabled         bool       `json:"discovery_enabled"`
-	DiscoveryKeywords        []string   `json:"discovery_keywords"`
-	DiscoveryIntervalMinutes int        `json:"discovery_interval_minutes"`
-	DiscoveryMaxResults      int        `json:"discovery_max_results"`
-	LastDiscoveryAt          *time.Time `json:"last_discovery_at"`
-	CreditsRemaining         *float64   `json:"credits_remaining"`
-	CreditsUpdatedAt         *time.Time `json:"credits_updated_at"`
-	BackoffUntil             *time.Time `json:"backoff_until"`
-	ConsecutiveFailures      int        `json:"consecutive_failures"`
-	LastError                string     `json:"last_error"`
+	CanSave                  bool                     `json:"can_save"`
+	Configured               bool                     `json:"configured"`
+	HasAPIKey                bool                     `json:"has_api_key"`
+	Enabled                  bool                     `json:"enabled"`
+	APIKeyHint               string                   `json:"api_key_hint"`
+	DailyCallLimit           int                      `json:"daily_call_limit"`
+	RPSLimit                 int                      `json:"rps_limit"`
+	EnrichmentEnabled        bool                     `json:"enrichment_enabled"`
+	EnrichmentDailyLimit     int                      `json:"enrichment_daily_limit"`
+	DiscoveryEnabled         bool                     `json:"discovery_enabled"`
+	DiscoveryKeywords        []string                 `json:"discovery_keywords"`
+	DiscoveryIntervalMinutes int                      `json:"discovery_interval_minutes"`
+	DiscoveryMaxResults      int                      `json:"discovery_max_results"`
+	LastDiscoveryAt          *time.Time               `json:"last_discovery_at"`
+	CreditsRemaining         *float64                 `json:"credits_remaining"`
+	CreditsUpdatedAt         *time.Time               `json:"credits_updated_at"`
+	BackoffUntil             *time.Time               `json:"backoff_until"`
+	ConsecutiveFailures      int                      `json:"consecutive_failures"`
+	LastError                string                   `json:"last_error"`
+	TodayUsage               KeenableDailyUsageStatus `json:"today_usage"`
 }
 
 type UpdateKeenableSettingsInput struct {
@@ -186,9 +199,11 @@ func (s *KeenableService) statusFromSettings(settings domain.KeenableUserSetting
 	if keywords == nil {
 		keywords = []string{}
 	}
+	configured := strings.TrimSpace(settings.APIKeyCiphertext) != ""
 	return KeenableSettingsStatus{
 		CanSave:                  s != nil && s.canSave,
-		Configured:               strings.TrimSpace(settings.APIKeyCiphertext) != "",
+		Configured:               configured,
+		HasAPIKey:                configured,
 		Enabled:                  settings.Enabled,
 		APIKeyHint:               settings.APIKeyHint,
 		DailyCallLimit:           settings.DailyCallLimit,
@@ -218,12 +233,16 @@ func (s *KeenableService) GetSettings(ctx context.Context, userID int64) (Keenab
 	settings, err := s.store.GetKeenableUserSettings(ctx, userID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return s.statusFromSettings(defaultKeenableUserSettings(userID)), nil
+			status := s.statusFromSettings(defaultKeenableUserSettings(userID))
+			status.TodayUsage = s.loadTodayUsage(ctx, userID, s.currentTime())
+			return status, nil
 		}
 		return KeenableSettingsStatus{}, err
 	}
 	settings = normalizeKeenableSettings(settings)
-	return s.statusFromSettings(settings), nil
+	status := s.statusFromSettings(settings)
+	status.TodayUsage = s.loadTodayUsage(ctx, userID, s.currentTime())
+	return status, nil
 }
 
 func (s *KeenableService) UpdateSettings(ctx context.Context, userID int64, input UpdateKeenableSettingsInput) (KeenableSettingsStatus, error) {
@@ -345,7 +364,37 @@ func (s *KeenableService) UpdateSettings(ctx context.Context, userID int64, inpu
 		return KeenableSettingsStatus{}, err
 	}
 	saved = normalizeKeenableSettings(saved)
-	return s.statusFromSettings(saved), nil
+	status := s.statusFromSettings(saved)
+	status.TodayUsage = s.loadTodayUsage(ctx, userID, s.currentTime())
+	return status, nil
+}
+
+func (s *KeenableService) loadTodayUsage(ctx context.Context, userID int64, now time.Time) KeenableDailyUsageStatus {
+	result := KeenableDailyUsageStatus{UsageDate: now.UTC().Format("2006-01-02")}
+	if s == nil || s.store == nil {
+		return result
+	}
+	reader, ok := s.store.(interface {
+		GetKeenableDailyUsage(ctx context.Context, userID int64, usageDate time.Time) (domain.KeenableDailyUsage, error)
+	})
+	if !ok {
+		return result
+	}
+	usage, err := reader.GetKeenableDailyUsage(ctx, userID, keenableUsageDate(now))
+	if err != nil {
+		if !errors.Is(err, domain.ErrNotFound) {
+			slog.Warn("keenable load today usage failed", "user_id", userID, "error", err)
+		}
+		return result
+	}
+	result.TotalCalls = usage.TotalCalls
+	result.SearchCalls = usage.SearchCalls
+	result.FetchCalls = usage.FetchCalls
+	result.EnrichmentCalls = usage.EnrichmentCalls
+	result.DiscoveryCalls = usage.DiscoveryCalls
+	result.AgentCalls = usage.AgentCalls
+	result.CreditsSpent = usage.CreditsSpent
+	return result
 }
 
 func (s *KeenableService) Search(ctx context.Context, userID int64, request keenable.SearchRequest) (keenable.SearchResponse, error) {

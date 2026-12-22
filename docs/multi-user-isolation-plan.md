@@ -131,6 +131,17 @@
 - `authService == nil` 的静默回退改为显式 fail-closed（Phase 3），需要先确认本地与测试环境是否存在无 auth 的运行方式。
 - 旧表清理列入 Phase 3，前置条件是完成 `wechat_settings` 与 `wechat_contacts` 的读写路径迁移。
 
+### 3.11 Keenable 多用户独立配置与调用隔离
+
+Keenable 集成按用户隔离配置、密钥、限流、配额、后台任务和 Agent 工具，迁移 `000065_expand_keenable_user_settings` 新增 `keenable_user_settings`、`keenable_daily_usage` 与 `items.keenable_enriched_at`，并在两张新表上启用与既有租户表一致的 `tenant_isolation` 行级安全策略。
+
+- **每用户独立加密配置**：`keenable_user_settings` 以 `user_id` 为主键；API Key 复用现有 AES-256-GCM 配置加密实现并采用 `keenable` 命名空间，密钥来源与 LLM 配置一致（`LLM_CONFIG_SECRET`、`AUTH_OWNER_PASSWORD`、`LLM_API_KEY`），不新增强制全局环境变量。缺少加密密钥时 `can_save=false`，服务正常启动且功能自动禁用。接口只返回 `api_key_hint`、`configured` / `has_api_key`，永不返回明文；设置路由只使用当前登录 `user_id`，所有用户均可见并可管理自己的配置。
+- **每用户独立限流与每日配额**：应用层为每个用户维护独立令牌桶（`rps_limit` 限制在 1-5 RPS），`keenable_daily_usage` 以 `(user_id, usage_date)` 为主键在事务中原子检查并递增总调用、搜索、抓取、正文补全、主动发现与 Agent 调用计数；正文补全同时受 `enrichment_daily_limit` 约束。单用户超限、退避或 402/余额为 0 时仅停止该用户，不阻塞其他用户。
+- **退避与失败隔离**：`credits_remaining <= 0` 或 402 立即拒绝该用户后续调用；429 解析 `Retry-After`，5xx、网络、401/403 记录脱敏 `last_error` 并写入指数退避 `backoff_until` 与 `consecutive_failures`；用户更新新 API Key 时重置退避和错误状态；错误信息与工具结果不泄漏 API Key。
+- **后台 Worker 隔离**：`SourceWorker` 下注册正文补全 Worker（每 3 分钟、90 秒超时、任务锁 `keenable_enrichment`）与主动发现 Worker（每 5 分钟、120 秒超时、任务锁 `keenable_discovery`）。用户查询均要求 `users.status = 'active'` 且按 `user_id` 过滤；正文补全仅处理该用户自有 `sources` 下的近期短正文条目并回写 `content_snippet` 与 `keenable_enriched_at`，非法或命中 SSRF 的 URL 直接标记跳过；主动发现默认关闭，按用户懒创建内部虚拟来源 `keenable://discovery`（不进入 RSS 抓取），搜索结果经 `UpsertMany` 去重后写入该用户条目与 `item_events`。
+- **Agent 工具隔离**：`keenable.search` / `keenable.fetch` 能力与 `keenable_search` / `keenable_fetch` Pi 工具严格使用当前会话 `user_id` 和 `KeenableCallSourceAgent` 调用 Keenable 服务，返回内容与结构化数据保留原始 URL、`truncated` 与 `credits_remaining`；在允许联网搜索的交互式、主动规则与只读研究会话中暴露，未配置、超限或不可用时返回友好提示并回退 `web_search` / `web_extract`。
+- **SSRF 与出站约束**：Keenable 客户端的 `/v1/fetch` 在发送前对每个 URL 复用 `fetcher.ValidatePublicURL` 校验 scheme、主机及 DNS 解析出的全部地址，拦截私网、回环、链路本地和保留地址；默认 Transport 使用安全拨号器，响应体读取上限 8MB，外部请求不携带任何用户私有上下文。
+
 ## 4. 远端侧车路径核查结论
 
 只读 SSH 检查 `gcp-us`（仅读取路径变量与目录结构，未读取任何密钥或连接串）：
@@ -220,6 +231,7 @@
 - `ownerGroup` 路由分组重构（前置：移除 handler 层重复 owner 校验）。
 - `authService == nil` 静默回退改为 fail-closed（前置：确认本地与测试环境运行方式）。
 - 普通用户私有技能目录方案评估。
+- Keenable 多用户独立加密配置、独立限流与每日配额、正文补全/主动发现 Worker（已随 `000065_expand_keenable_user_settings` 与 `SourceWorker` 接入交付，后续按需接入 `DB_RLS_ENFORCE` 运行时开关）。
 
 ## 6. 零中断发布顺序
 

@@ -159,7 +159,8 @@ messageFeed/
 | `channel` | 管理企业微信自建应用接收消息、Web、后续智能机器人或移动端等入站消息协议适配、验签解密和消息标准化 |
 | `catalog` | 管理推荐源目录、源分类、源健康状态和源搜索 |
 | `importer` | 处理 OPML、URL 批量导入和目录批量订阅 |
-| `fetcher` | 抓取 RSS、Atom、JSON Feed，并规范化条目 |
+| `fetcher` | 抓取 RSS、Atom、JSON Feed，并规范化条目；提供公网地址 SSRF 校验与安全 Transport |
+| `keenable` | 调用 Keenable 搜索与正文抓取 HTTP API，支持公网 URL 校验、8MB 响应上限和结构化错误分类 |
 | `recommender` | 管理推荐 Feed 候选池、排序、推荐原因、未订阅来源标注和用户反馈 |
 | `scheduler` | 编排周期抓取、日报生成、失败重试和通知任务 |
 | `agent` | 管理项目级 AI Agent，包括能力注册、意图解析、计划生成、风险校验、执行编排和审计 |
@@ -246,6 +247,9 @@ internal/agent/
 | `market_watchlists` | 用户关注列表，记录用户与金融标的的关注关系 |
 | `market_alert_rules` | 金融告警规则，记录规则类型、阈值、冷却时间、启用状态和通知目标 |
 | `market_alert_events` | 金融告警事件，记录触发快照、规则、AI 解读、幂等键和发送状态 |
+| `keenable_user_settings` | 每用户 Keenable 配置，包含 AES-256-GCM 加密 API Key、掩码、开关、RPS/每日配额、正文补全与主动发现配置、额度缓存和退避状态 |
+| `keenable_daily_usage` | 每用户按 UTC 日期统计的总调用、搜索、抓取、正文补全、主动发现、Agent 调用次数与额度消耗 |
+| `items.keenable_enriched_at` | 条目正文补全完成或失败跳过标记，避免重复扫描 |
 
 关键唯一约束：
 
@@ -258,6 +262,8 @@ internal/agent/
 - `feed_recommendations(user_id, item_id, recommendation_batch)`
 - `source_catalog_entries(source_origin, source_key)`
 - `user_interest_tags(user_id, tag, category)`
+- `keenable_user_settings(user_id)`
+- `keenable_daily_usage(user_id, usage_date)`
 - `user_sessions(session_token_hash)`
 - `auth_oauth_states(state_hash)`
 - `external_accounts(provider, corp_id, agent_id, external_user_id)`
@@ -432,6 +438,8 @@ ControlCapabilityRegistry
 | `GET` | `/api/v1/auth/wechat-work/callback` | 接收企业微信 OAuth code，换取 UserID 并建立或绑定 Web 会话 |
 | `GET` | `/api/v1/auth/bindings` | 查询当前用户外部账号绑定 |
 | `PATCH` | `/api/v1/auth/bindings/{id}` | 禁用或恢复外部账号绑定，不执行物理删除 |
+| `GET` | `/api/v1/keenable/settings` | 查询当前用户 Keenable 配置、掩码、余额、退避状态与当日用量 |
+| `PUT` | `/api/v1/keenable/settings` | 更新当前用户 Keenable 配置、API Key、开关、限流配额与主动发现关键词 |
 | `GET` | `/api/v1/channels/wechat-work/app/callback` | 企业微信自建应用接收消息 URL 验证 |
 | `POST` | `/api/v1/channels/wechat-work/app/callback` | 企业微信自建应用接收消息回调 |
 | `POST` | `/api/v1/agent/commands` | 提交项目级 Agent 自然语言命令并生成计划 |
@@ -583,6 +591,8 @@ Agent 相关参考项目只作为架构来源，不作为代码迁移来源。�
 
 后续多节点部署继续沿用该工具，不计划迁移到 Flyway、Liquibase 或 Goose。生产或准生产发布时，迁移应作为独立发布步骤在 API 滚动更新前执行：先备份数据库，再执行 `migrate up`，确认 `schema_migrations` 非 dirty 且版本符合预期，最后启动或更新 API 节点。`down` 文件保留为显式回滚资产，常规故障处理优先采用备份恢复或前向修复。
 
+迁移 `000065_expand_keenable_user_settings` 新增 `keenable_user_settings`、`keenable_daily_usage` 两张按 `user_id` 归属的表与 `items.keenable_enriched_at` 列，并在两张新表上启用 `tenant_isolation` 行级安全策略；Helm 迁移目录保持同名副本。
+
 ### 9.3 后续升级路径
 
 后续分布式部署不改变业务模块，只替换入口层和运行时配置：
@@ -613,7 +623,7 @@ AI Agent 采用“Web 命令、企业微信入站消息或系统事件 -> AgentT
 11. 用户确认后，`RunLoop` 按计划创建一个或多个 executor `AgentRun`。每个 executor 只接收明确任务包、允许能力范围、预算和必要上下文。
 12. `AgentExecutor` 只能调用已注册能力和既有 service 接口，不直接写数据库；`ContextBudgetManager` 在每次模型调用前后管理上下文投影视图。
 13. `ContextTraceStore` 必须保存每个 controller/executor run 的模型可见上下文、工具 schema 投影视图、工具调用、observation、artifact 引用、token 估算和裁剪记录；敏感配置不得进入上下文快照。
-14. 联网信息获取只通过 `web.search`、`web.fetch_page`、`web.extract_page`、`web.browse_page`、`repo.search`、`repo.inspect_remote` 和 `repo.clone_reference` 等能力执行。搜索结果必须经抓取、抽取或远端仓库检查后才能作为证据；`repo.clone_reference` 只能浅克隆到受控 `references/` 目录。
+14. 联网信息获取只通过 `web.search`、`web.fetch_page`、`web.extract_page`、`web.browse_page`、`keenable.search`、`keenable.fetch`、`repo.search`、`repo.inspect_remote` 和 `repo.clone_reference` 等能力执行。搜索结果必须经抓取、抽取或远端仓库检查后才能作为证据；`repo.clone_reference` 只能浅克隆到受控 `references/` 目录。`keenable.search` / `keenable.fetch` 使用当前会话 `user_id` 调用 Keenable 服务，返回结果必须保留原始 URL，并在用户未配置、配额耗尽或服务不可用时提示回退 `web_search` / `web_extract`。
 15. Agent 生成的日报、周报、热点分析、主动网络信息获取报告和执行结果写入 `messageFeed AI` 内部源；企业微信普通聊天只进入 transcript 和 audit。
 16. 企微历史聊天完整保存在 transcript 中；较早记录从热上下文移出后进入冷热归档索引，模型需要回忆时通过历史查询能力取回原文片段。
 17. 企业微信对话回复由当前 turn 的响应链路发送；高优先级 AI 源条目或告警由阶段七通知系统通过企业微信自建应用消息、可选智能机器人主动消息、`ntfy` 等通道推送。
@@ -695,6 +705,17 @@ Web 阅读采用“用户选择模式 -> 查询对应 Feed -> 展示条目 -> �
 7. 执行过程写入 `control_audit_logs`，失败步骤保留错误原因和可重试信息。
 
 该链路只控制系统设置，不提供通用远程命令执行、浏览器自动化或未授权外部工具调用能力。
+
+### 10.7 Keenable 搜索、正文补全与主动发现链路
+
+Keenable 集成采用“每用户加密配置 -> 独立配额与限流 -> 外部检索/抓取 -> 本地条目与事件管线 -> Agent 工具”的链路：
+
+1. 用户在设置页「Keenable 搜索」配置 API Key、总开关、RPS 上限（1-5）、每日调用上限、正文补全开关/上限、主动发现开关/关键词/周期/单次条数；配置按 `user_id` 存储在 `keenable_user_settings`，API Key 复用现有 AES-256-GCM 配置加密并以 `keenable` 命名空间隔离，响应只返回掩码 `api_key_hint` 与 `has_api_key`/`configured`。未配置 Key 时功能自动禁用，`can_save=false` 表示服务端缺少加密密钥。
+2. 每次外部调用先按用户执行本地令牌桶限流（上限 5 RPS），再以 `keenable_daily_usage` 按 UTC 日期原子检查并递增总调用与类型计数；正文补全同时受 `enrichment_daily_limit` 约束。`credits_remaining <= 0` 或 402 时停止当前用户调用；429 解析 `Retry-After`，5xx、网络、401/403 记录脱敏 `last_error` 并写入指数退避 `backoff_until`；用户更新 API Key 时重置退避与错误状态。超限、退避或单用户失败不影响其他用户。
+3. `SourceWorker` 下运行正文补全 Worker（每 3 分钟、90 秒超时、任务锁 `keenable_enrichment`）与主动发现 Worker（每 5 分钟、120 秒超时、任务锁 `keenable_discovery`）。正文补全按用户每批最多 5 条调用 `FetchForUser(..., KeenableCallSourceEnrichment, ...)`，`max_chars=8000`；跳过并标记已补全、长正文（>=200 字符）或非法/SSRF URL，成功内容归一化为干净 Markdown 并更新 `items.content_snippet` 与 `keenable_enriched_at`，单条失败也标记避免死循环。
+4. 主动发现默认关闭，按用户关键词调用 `SearchForUser(..., KeenableCallSourceDiscovery, ...)`，模式为 `realtime`，`published_after` 使用上次发现时间或 `24h`；为用户懒创建内部虚拟来源 `keenable://discovery`（`FetchIntervalSeconds=0`，不进入 RSS 抓取），结果构造为条目经 `UpsertMany` 去重并按现有 `item_events` 模式写入新增事件，随后更新 `last_discovery_at`。
+5. Agent 侧注册只读能力 `keenable.search` 与 `keenable.fetch` 及 Pi 工具 `keenable_search` / `keenable_fetch`，在允许联网搜索的交互式、主动规则与只读研究会话中暴露；工具严格使用当前会话 `user_id`，文本与结构化结果保留原始 URL、`truncated` 与 `credits_remaining`。
+6. Keenable 客户端对 `/v1/fetch` 的每个 URL 复用 `fetcher.ValidatePublicURL` 校验 http/https、主机与 DNS 解析出的全部公网地址，默认 Transport 拒绝私网/回环/保留地址，响应体读取上限 8MB；API Key 仅通过请求头传递且错误信息不泄漏密钥。
 
 ## 11. 前后端架构与多端支持
 

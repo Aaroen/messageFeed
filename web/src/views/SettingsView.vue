@@ -13,6 +13,7 @@ const SettingsSlackSection = defineAsyncComponent(() => import('@/components/set
 const SettingsWeChatSection = defineAsyncComponent(() => import('@/components/settings/SettingsWeChatSection.vue'))
 const SettingsPreferencesSection = defineAsyncComponent(() => import('@/components/settings/SettingsPreferencesSection.vue'))
 const SettingsModelSection = defineAsyncComponent(() => import('@/components/settings/SettingsModelSection.vue'))
+const SettingsKeenableSection = defineAsyncComponent(() => import('@/components/settings/SettingsKeenableSection.vue'))
 const SettingsPersonaSection = defineAsyncComponent(() => import('@/components/settings/SettingsPersonaSection.vue'))
 const SettingsAdminSection = defineAsyncComponent(() => import('@/components/settings/SettingsAdminSection.vue'))
 const SettingsContextSection = defineAsyncComponent(() => import('@/components/settings/SettingsContextSection.vue'))
@@ -43,7 +44,7 @@ type SettingsTabItem = {
 }
 
 const allowedSections = computed(() => {
-  const base = ['account', 'profile', 'security', 'preferences', 'notifications', 'model', 'persona', 'agent-policy', 'usage']
+  const base = ['account', 'profile', 'security', 'preferences', 'notifications', 'model', 'keenable', 'persona', 'agent-policy', 'usage']
   if (!isOwner.value) return base
   return [...base, 'overview', 'invites', 'users', 'runtime', 'tests', 'context']
 })
@@ -64,9 +65,10 @@ const groupTabs = computed<SettingsTabItem[]>(() => {
     ]
     return tabs
   }
-  if (['model', 'persona', 'agent-policy', 'usage', 'context'].includes(section)) {
+  if (['model', 'keenable', 'persona', 'agent-policy', 'usage', 'context'].includes(section)) {
     const tabs: SettingsTabItem[] = [
       { id: 'model', title: '模型配置', path: '/settings/model' },
+      { id: 'keenable', title: 'Keenable 搜索', path: '/settings/keenable' },
       { id: 'persona', title: '人设与记忆', path: '/settings/persona' },
       { id: 'agent-policy', title: 'Agent 策略', path: '/settings/agent-policy' },
       { id: 'usage', title: '用量与上下文', path: '/settings/usage' },
@@ -208,6 +210,11 @@ defineExpose({ refreshPage })
         v-else-if="activeSettingsPanel === 'model'"
         ref="activeSectionRef"
         :is-owner="isOwner"
+      />
+      <SettingsKeenableSection
+        v-else-if="activeSettingsPanel === 'keenable'"
+        ref="activeSectionRef"
+        @error="authError = $event"
       />
       <SettingsPersonaSection
         v-else-if="activeSettingsPanel === 'persona'"

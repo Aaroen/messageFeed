@@ -935,6 +935,49 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/keenable/settings:
+    get:
+      summary: Get current user Keenable settings, limits, credits and today's usage
+      responses:
+        '200':
+          description: Keenable settings status
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/APIResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/KeenableSettingsStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      summary: Update current user Keenable settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeenableSettingsUpdateRequest'
+      responses:
+        '200':
+          description: Updated Keenable settings status
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/APIResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/KeenableSettingsStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /api/v1/agent/approvals/{token}:
     get:
       summary: Get an Agent approval by one-time token
@@ -1667,6 +1710,136 @@ components:
         checked_at:
           type: string
           format: date-time
+    KeenableTodayUsage:
+      type: object
+      properties:
+        usage_date:
+          type: string
+          description: UTC date in YYYY-MM-DD format.
+        total_calls:
+          type: integer
+        search_calls:
+          type: integer
+        fetch_calls:
+          type: integer
+        enrichment_calls:
+          type: integer
+        discovery_calls:
+          type: integer
+        agent_calls:
+          type: integer
+        credits_spent:
+          type: number
+          format: double
+    KeenableSettingsStatus:
+      type: object
+      properties:
+        can_save:
+          type: boolean
+          description: False when the server encryption secret is not configured.
+        configured:
+          type: boolean
+          description: True when the current user has a saved encrypted API key.
+        has_api_key:
+          type: boolean
+          description: Alias of configured for Key presence checks.
+        enabled:
+          type: boolean
+        api_key_hint:
+          type: string
+          description: Masked API key hint (first 4 and last 4 characters, or **** for short keys); plaintext is never returned.
+        daily_call_limit:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+        rps_limit:
+          type: integer
+          minimum: 1
+          maximum: 5
+        enrichment_enabled:
+          type: boolean
+        enrichment_daily_limit:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+        discovery_enabled:
+          type: boolean
+          description: Proactive Keenable discovery is disabled by default.
+        discovery_keywords:
+          type: array
+          items:
+            type: string
+          maxItems: 50
+        discovery_interval_minutes:
+          type: integer
+          minimum: 1
+        discovery_max_results:
+          type: integer
+          minimum: 1
+          maximum: 50
+        last_discovery_at:
+          type: string
+          format: date-time
+          nullable: true
+        credits_remaining:
+          type: number
+          format: double
+          nullable: true
+        credits_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        backoff_until:
+          type: string
+          format: date-time
+          nullable: true
+        consecutive_failures:
+          type: integer
+        last_error:
+          type: string
+        today_usage:
+          $ref: '#/components/schemas/KeenableTodayUsage'
+    KeenableSettingsUpdateRequest:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        api_key:
+          type: string
+          writeOnly: true
+          description: Plaintext API key to encrypt and replace the existing key; never returned by the API.
+        clear_api_key:
+          type: boolean
+          description: Clear the saved key and automatically disable Keenable for the current user.
+        daily_call_limit:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+        rps_limit:
+          type: integer
+          minimum: 1
+          maximum: 5
+        enrichment_enabled:
+          type: boolean
+        enrichment_daily_limit:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+        discovery_enabled:
+          type: boolean
+        discovery_keywords:
+          type: array
+          items:
+            type: string
+          maxItems: 50
+        discovery_interval_minutes:
+          type: integer
+          minimum: 1
+          maximum: 525600
+        discovery_max_results:
+          type: integer
+          minimum: 1
+          maximum: 50
     AgentApprovalDetail:
       type: object
       required:

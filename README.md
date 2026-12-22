@@ -39,6 +39,7 @@ messageFeed 是一个面向个人及小规模用户的信息聚合与可控 AI �
 - 企业微信周期进度反馈、最终结果和按钮控制
 - 完整会话 transcript、短期上下文和历史查询
 - 长期事实记忆、混合召回、向量索引及异步 Embedding 任务
+- Keenable 实时/深度搜索（`keenable_search`）与干净 Markdown 正文抓取（`keenable_fetch`），按用户独立加密配置、独立限流和每日配额
 
 ### 工程与运维
 
@@ -175,6 +176,14 @@ WECHAT_WORK_SECRET=
 WECHAT_WORK_CALLBACK_TOKEN=
 WECHAT_WORK_ENCODING_AES_KEY=
 ```
+
+Keenable 集成在设置页「Keenable 搜索」中按用户独立配置：
+
+- API Key 复用现有 AES-256-GCM 配置加密（密钥来源与 LLM 配置一致，不强制新增全局环境变量），页面仅展示掩码 `api_key_hint`，不返回明文；未配置 Key 时功能自动禁用。
+- 每用户独立令牌桶限流（1-5 RPS）、每日总调用上限与每日正文补全上限；当日用量记录在 `keenable_daily_usage`。
+- 正文补全 Worker 与主动发现 Worker 挂在 `SourceWorker` 角色下，主动发现默认关闭；`keenable_search` / `keenable_fetch` 在允许联网搜索的 Agent 会话中可用，未配置或不可用时回退 `web_search` / `web_extract`。
+- 外部抓取受公网地址 SSRF 校验保护；余额为 0、402、429、5xx、网络或鉴权失败时仅暂停当前用户并写入退避状态，其他用户不受影响。
+- 数据库迁移 `000065_expand_keenable_user_settings` 新增 `keenable_user_settings`、`keenable_daily_usage` 与 `items.keenable_enriched_at`，并为新表启用 `tenant_isolation` 行级安全策略。
 
 完整配置及约束见 [`.env.example`](.env.example)。
 
