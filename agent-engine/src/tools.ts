@@ -26,10 +26,10 @@ export const PHASE_TOOL_ALLOWLIST = [
   "source_refresh",
   "history_query",
   "memory_recall",
-  "web_search",
-  "web_extract",
   "keenable_search",
   "keenable_fetch",
+  "web_search",
+  "web_extract",
   "proactive_rules_manage",
   "source_manage",
   "mcp_manage",
@@ -151,31 +151,11 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
       importance: Type.Optional(Type.Integer({ description: "save 时的重要性 0-100，默认 50。" })),
     }),
   },
-  web_search: {
-    name: "web_search",
-    label: "联网搜索",
-    description: "使用搜索引擎检索互联网上的最新资料、新闻和公开事实。",
-    promptSnippet: "Search the web for latest news, docs, or external facts.",
-    parameters: Type.Object({
-      query: Type.String({ description: "搜索引擎查询词。" }),
-      limit: Type.Optional(Type.Integer({ description: "返回结果数量，默认 5。" })),
-    }),
-  },
-  web_extract: {
-    name: "web_extract",
-    label: "提取网页正文",
-    description: "抓取指定 URL 的网页正文内容以便深入阅读和引用。",
-    promptSnippet: "Extract readable page content from a target HTTP/HTTPS URL.",
-    parameters: Type.Object({
-      url: Type.String({ description: "目标网页 URL。" }),
-      max_chars: Type.Optional(Type.Integer({ description: "正文截取最大字符数。" })),
-    }),
-  },
   keenable_search: {
     name: "keenable_search",
     label: "Keenable 搜索",
-    description: "使用 Keenable 搜索实时或深度互联网资料，返回标题、原始链接、发布时间与摘要。",
-    promptSnippet: "Search the web with Keenable for realtime or pro results and preserve original URLs.",
+    description: "当已注册时作为默认首选互联网搜索工具，使用 Keenable 搜索实时或深度互联网资料，返回标题、原始链接、发布时间与摘要。",
+    promptSnippet: "Default preferred web search tool when registered: search with Keenable for realtime or pro results and preserve original URLs.",
     parameters: Type.Object({
       query: Type.String({ description: "搜索关键词。" }),
       mode: Type.Optional(
@@ -191,12 +171,32 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
   keenable_fetch: {
     name: "keenable_fetch",
     label: "Keenable 正文抓取",
-    description: "使用 Keenable 抓取一个或多个网页的干净 Markdown 正文，返回每条结果的原始链接、标题、正文与截断状态。",
-    promptSnippet: "Fetch clean Markdown content from one or more public URLs with Keenable, preserving original URLs.",
+    description: "当已注册时作为默认首选的网页正文提取工具，使用 Keenable 抓取一个或多个网页的干净 Markdown 正文，返回每条结果的原始链接、标题、正文与截断状态。",
+    promptSnippet: "Default preferred page extraction tool when registered: fetch clean Markdown content from one or more public URLs with Keenable, preserving original URLs.",
     parameters: Type.Object({
       urls: Type.Array(Type.String(), { description: "需要抓取正文的 http/https URL 列表，1-20 个。" }),
       max_chars: Type.Optional(Type.Integer({ description: "正文最大字符数。" })),
       prompt: Type.Optional(Type.String({ description: "可选抓取提示词。" })),
+    }),
+  },
+  web_search: {
+    name: "web_search",
+    label: "联网搜索（回退）",
+    description: "备用联网搜索工具：当 keenable_search 已注册时，仅在 Keenable 未配置、超限、余额不足、退避或失败时作为回退；未注册 Keenable 时作为默认搜索工具。使用搜索引擎检索互联网上的最新资料、新闻和公开事实。",
+    promptSnippet: "Fallback web search tool when keenable_search is registered (use only if keenable is unavailable, limited, or fails); default search tool when Keenable is not configured.",
+    parameters: Type.Object({
+      query: Type.String({ description: "搜索引擎查询词。" }),
+      limit: Type.Optional(Type.Integer({ description: "返回结果数量，默认 5。" })),
+    }),
+  },
+  web_extract: {
+    name: "web_extract",
+    label: "提取网页正文（回退）",
+    description: "备用网页正文提取工具：当 keenable_fetch 已注册时，仅在 Keenable 不可用、超限、退避或失败时作为回退；未注册 Keenable 时作为默认正文提取工具。抓取指定 URL 的网页正文内容以便深入阅读和引用。",
+    promptSnippet: "Fallback page extraction tool when keenable_fetch is registered; default extraction tool when Keenable is not configured.",
+    parameters: Type.Object({
+      url: Type.String({ description: "目标网页 URL。" }),
+      max_chars: Type.Optional(Type.Integer({ description: "正文截取最大字符数。" })),
     }),
   },
   proactive_rules_manage: {

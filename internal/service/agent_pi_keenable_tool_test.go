@@ -18,8 +18,19 @@ type fakeAgentKeenableToolService struct {
 	mu          sync.Mutex
 	searchCalls []fakeKeenableSearchCall
 	fetchCalls  []fakeKeenableFetchCall
+	settingsFn  func(ctx context.Context, userID int64) (KeenableSettingsStatus, error)
 	searchFn    func(ctx context.Context, userID int64, source domain.KeenableCallSource, request keenable.SearchRequest) (keenable.SearchResponse, error)
 	fetchFn     func(ctx context.Context, userID int64, source domain.KeenableCallSource, request keenable.FetchRequest) (keenable.FetchResponse, error)
+}
+
+func (f *fakeAgentKeenableToolService) GetSettings(ctx context.Context, userID int64) (KeenableSettingsStatus, error) {
+	f.mu.Lock()
+	fn := f.settingsFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, userID)
+	}
+	return KeenableSettingsStatus{}, nil
 }
 
 type fakeKeenableSearchCall struct {
@@ -399,22 +410,55 @@ func TestKeenableToolsValidateArgumentsAndRegistration(t *testing.T) {
 			t.Fatalf("timeout for %s = %s, want 45s", tool, timeout)
 		}
 	}
-	interactive := piInteractiveToolsForWebSearchMode("", false, false)
-	if !containsString(interactive, PiToolKeenableSearch) || !containsString(interactive, PiToolKeenableFetch) {
-		t.Fatalf("interactive tools missing keenable tools: %#v", interactive)
+	unconfigured := piInteractiveToolsForWebSearchMode("", false, false)
+	if containsString(unconfigured, PiToolKeenableSearch) || containsString(unconfigured, PiToolKeenableFetch) {
+		t.Fatalf("unconfigured interactive tools must not include keenable tools: %#v", unconfigured)
 	}
-	off := piInteractiveToolsForWebSearchMode("off", false, false)
-	if containsString(off, PiToolKeenableSearch) || containsString(off, PiToolKeenableFetch) {
-		t.Fatalf("web_search_mode=off must not expose keenable tools: %#v", off)
+	if !containsString(unconfigured, PiToolWebSearch) || !containsString(unconfigured, PiToolWebExtract) {
+		t.Fatalf("unconfigured interactive tools must keep web fallback tools: %#v", unconfigured)
+	}
+	registeredStatus := userSearchBackendStatus{KeenableRegistered: true, WebSearchMode: "auto"}
+	interactive := piInteractiveToolsForSearchStatus("", false, false, registeredStatus)
+	if !containsString(interactive, PiToolKeenableSearch) || !containsString(interactive, PiToolKeenableFetch) {
+		t.Fatalf("configured interactive tools missing keenable tools: %#v", interactive)
+	}
+	if stringIndex(interactive, PiToolKeenableSearch) > stringIndex(interactive, PiToolWebSearch) ||
+		stringIndex(interactive, PiToolKeenableFetch) > stringIndex(interactive, PiToolWebExtract) {
+		t.Fatalf("configured keenable tools must precede web tools: %#v", interactive)
+	}
+	off := piInteractiveToolsForSearchStatus("off", false, false, registeredStatus)
+	for _, tool := range []string{PiToolKeenableSearch, PiToolKeenableFetch, PiToolWebSearch, PiToolWebExtract} {
+		if containsString(off, tool) {
+			t.Fatalf("web_search_mode=off must not expose %s: %#v", tool, off)
+		}
 	}
 	for _, untrusted := range []bool{false, true} {
 		proactive := proactivePiEnabledTools(untrusted)
-		if !containsString(proactive, PiToolKeenableSearch) || !containsString(proactive, PiToolKeenableFetch) {
-			t.Fatalf("proactive tools untrusted=%v missing keenable tools: %#v", untrusted, proactive)
+		if containsString(proactive, PiToolKeenableSearch) || containsString(proactive, PiToolKeenableFetch) {
+			t.Fatalf("unconfigured proactive tools untrusted=%v must not include keenable tools: %#v", untrusted, proactive)
+		}
+		if !containsString(proactive, PiToolWebSearch) || !containsString(proactive, PiToolWebExtract) {
+			t.Fatalf("unconfigured proactive tools untrusted=%v must keep web tools: %#v", untrusted, proactive)
+		}
+		proactiveEnabled := proactivePiEnabledToolsForStatus(untrusted, registeredStatus)
+		if !containsString(proactiveEnabled, PiToolKeenableSearch) || !containsString(proactiveEnabled, PiToolKeenableFetch) {
+			t.Fatalf("configured proactive tools untrusted=%v missing keenable tools: %#v", untrusted, proactiveEnabled)
+		}
+		if stringIndex(proactiveEnabled, PiToolKeenableSearch) > stringIndex(proactiveEnabled, PiToolWebSearch) {
+			t.Fatalf("configured proactive keenable tools must precede web tools: %#v", proactiveEnabled)
 		}
 	}
 }
 
 func floatPtr(value float64) *float64 {
 	return &value
+}
+
+func stringIndex(values []string, target string) int {
+	for index, value := range values {
+		if value == target {
+			return index
+		}
+	}
+	return -1
 }

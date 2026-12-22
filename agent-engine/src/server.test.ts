@@ -8,7 +8,7 @@ import { WebDAVNoteAdapter } from "./notes.ts";
 import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
 import { createAgentPiServer } from "./server.ts";
 import { buildSystemPrompt, compactPiSession, DEFAULT_PI_USER_AGENT, EMPTY_MESSAGE_WITH_IMAGES_PROMPT, resolvePromptText, runPiTurn, toPiImages } from "./session.ts";
-import { createAllowedTools, createSkillReadTool, invokeGoInternalTool } from "./tools.ts";
+import { PHASE_TOOL_ALLOWLIST, createAllowedTools, createSkillReadTool, invokeGoInternalTool } from "./tools.ts";
 
 describe("phase1/2 tool allowlist and proxy", () => {
   test("filters enabled tools strictly against allowlist and exposes zero builtin shell/fs tools", () => {
@@ -342,7 +342,7 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
     expect(tools.map((t) => t.name)).toEqual(["keenable_search", "keenable_fetch"]);
   });
 
-  test("buildSystemPrompt includes Keenable search and fetch guidance with fallback", () => {
+  test("buildSystemPrompt includes Keenable priority, search backend status and MCP distinction", () => {
     const prompt = buildSystemPrompt(
       {
         session_key: "primary:user:1",
@@ -352,17 +352,50 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
         controller_run_id: 1,
         channel: "web",
         message: "hi",
-        enabled_tools: ["keenable_search", "keenable_fetch"],
+        web_search_mode: "auto",
+        search_backend_context: "当前联网模式：auto（自动联网）\n当前默认搜索后端：Keenable（已启用，今日已用 2/100，剩余额度 12.50）\n当前默认正文提取后端：Keenable（keenable_fetch）",
+        enabled_tools: ["keenable_search", "keenable_fetch", "web_search", "web_extract"],
         llm: { provider: "magpie", base_url: "http://127.0.0.1:1/v1", api_key: "k", model: "m" },
       },
       false,
       [],
     );
+    expect(prompt).toContain("<search_backend_status>");
+    expect(prompt).toContain("当前默认搜索后端：Keenable");
+    expect(prompt).toContain("</search_backend_status>");
+    expect(prompt).toContain("默认优先调用");
     expect(prompt).toContain("keenable_search");
     expect(prompt).toContain("keenable_fetch");
     expect(prompt).toContain("保留原始链接");
     expect(prompt).toContain("web_search");
     expect(prompt).toContain("web_extract");
+    expect(prompt).toContain("不要把内置搜索工具与 MCP 混为一谈");
+  });
+
+  test("Keenable tools precede web fallback tools in allowlist and descriptions", () => {
+    const allowlist = [...PHASE_TOOL_ALLOWLIST];
+    expect(allowlist.indexOf("keenable_search")).toBeLessThan(allowlist.indexOf("web_search"));
+    expect(allowlist.indexOf("keenable_fetch")).toBeLessThan(allowlist.indexOf("web_extract"));
+
+    const tools = createAllowedTools(
+      {
+        userId: 1,
+        sessionId: 2,
+        turnId: 3,
+        controllerRunId: 4,
+        channel: "web",
+        message: "查资料",
+        toolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
+        internalToken: "tok",
+      },
+      ["keenable_search", "keenable_fetch", "web_search", "web_extract"],
+    );
+    expect(tools.map((tool) => tool.name)).toEqual(["keenable_search", "keenable_fetch", "web_search", "web_extract"]);
+    const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+    expect(byName.keenable_search.description).toContain("默认首选");
+    expect(byName.keenable_fetch.description).toContain("默认首选");
+    expect(byName.web_search.description).toContain("回退");
+    expect(byName.web_extract.description).toContain("回退");
   });
 
   test("createAllowedTools hides slack_manage in read-only research guard sessions", () => {

@@ -67,6 +67,7 @@ export interface PiTurnRequest {
   images?: PiTurnImageInput[];
   user_context?: string;
   web_search_mode?: string;
+  search_backend_context?: string;
   enabled_tools: string[];
   active_skill?: string;
   proactive?: {
@@ -322,8 +323,9 @@ export function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolea
     "你是 messageFeed 个人资讯与知识助手（Pi 引擎运行态）。",
     "回答准则：简洁、准确、诚实、引用真实查到的条目与来源；无法获取的信息明确说明原因，不要编造。",
     "表达规范：向用户汇报或确认操作结果时，不要提及系统内部编号、数据库 ID 或技术字段（例如 #9、#10、#16、#18、rule_id、memory_id、importance=95、target_channel、wechat_ilink 等），一律用自然语言名称描述（如“每日早报”“每日晚报”“推送偏好记忆”“个人微信”），除非用户明确要求查看内部编号。",
-    "仅使用当前注册给你的资讯、历史记忆、金融行情、主动规则、订阅管理、收藏、笔记与联网工具；若需要最新订阅条目优先调用 feed_recent 或 source_latest，需要正文用 item_get，需要互联网资料调用 web_search / web_extract。",
-    "联网搜索与正文抓取：可使用 keenable_search / keenable_fetch 做实时或深度搜索与干净 Markdown 正文抓取，引用时保留原始链接；若返回当前用户未配置或不可用，则平滑回退 web_search / web_extract。",
+    "仅使用当前注册给你的资讯、历史记忆、金融行情、主动规则、订阅管理、收藏、笔记与联网工具；若需要最新订阅条目优先调用 feed_recent 或 source_latest，需要正文用 item_get。",
+    "联网搜索与正文抓取优先级：若工具列表包含 keenable_search / keenable_fetch，联网搜索和网页正文提取默认优先调用它们，引用时保留原始链接；仅在返回未配置、超限、余额不足、退避或失败时再回退 web_search / web_extract；若工具列表未包含 keenable_search / keenable_fetch，则直接使用 web_search / web_extract。",
+    "搜索后端说明：回答用户询问“你现在用什么搜索引擎/搜索后端”时，直接依据 <search_backend_status> 状态块如实回答当前默认后端、回退后端与 Keenable 状态，不要猜测，也不要把内置搜索工具与 MCP 混为一谈；MCP 是独立扩展，MCP 配置为空不代表没有搜索后端。",
     "金融数据规范：凡涉及实时股价、指数点位、涨跌幅、汇率、黄金原油与加密货币价格、公司估值/财报或宏观经济指标（CPI、利率、美债收益率、非农/GDP 等），必须调用 market_quote / market_history / market_fundamentals / market_macro 获取实时或官方权威数据，并在回答中标明准确时间、币种与市场状态（是否盘前/盘后/休市/延迟），禁止直接拿新闻标题或历史记忆猜测最新报价。",
     "长期记忆可用 memory_recall（action=recall 召回，action=list 查看，action=save 新增，action=delete 删除）；用户告知需要长期记住的偏好时应主动保存。",
     "主动推送规则修改请使用 proactive_rules_manage 的 update 动作，而不是删除后重建，以保留运行历史。",
@@ -367,6 +369,9 @@ export function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolea
     lines.push(
       "\n<research_mode>\n本次为完全隔离的后台事件核实会话（只读核实，禁止修改记忆、规则或发送外部通知）。\n你的最终回复必须且只能是一个合法 JSON 对象，字段严格遵循 event-research 技能说明；严禁输出 JSON 之外的多余解释，严禁编造任何未出现在本轮工具或触发事件中的 URL 或数字。\n</research_mode>",
     );
+  }
+  if (req.search_backend_context && req.search_backend_context.trim()) {
+    lines.push("\n<search_backend_status>\n" + req.search_backend_context.trim() + "\n</search_backend_status>");
   }
   if (req.user_context && req.user_context.trim()) {
     lines.push("\n<user_context>\n" + req.user_context.trim() + "\n</user_context>");

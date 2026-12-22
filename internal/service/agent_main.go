@@ -413,6 +413,7 @@ func (s *AgentConversationService) agentCapabilityExecutor() agentRunRecordingEx
 			notificationJobs:  s.notificationJobs,
 			scheduledTasks:    s.scheduledTasks,
 			webFetcher:        s.webFetcher,
+			keenableTool:      s.executeKeenableCapability,
 			firecrawl:         s.firecrawl,
 			searXNG:           s.searXNG,
 			tavily:            s.tavily,
@@ -428,7 +429,7 @@ func (s *AgentConversationService) agentCapabilityExecutor() agentRunRecordingEx
 }
 
 func (s *AgentConversationService) configuredToolKeys() []string {
-	keys := []string{"feed.query_recent_items", "source.query_latest_items", "conversation.query_history", "memory.fact_recall", "agent.schedule_task", "agent.schedule_message", "web.search", "web.fetch_page", "web.extract_page", "repo.search", "repo.inspect_remote", "content.summarize_text"}
+	keys := []string{"feed.query_recent_items", "source.query_latest_items", "conversation.query_history", "memory.fact_recall", "agent.schedule_task", "agent.schedule_message", "keenable.search", "keenable.fetch", "web.search", "web.fetch_page", "web.extract_page", "repo.search", "repo.inspect_remote", "content.summarize_text"}
 	if s != nil && s.xConnector.hasBridge() {
 		keys = append(keys, "x.follow_user", "x.unfollow_user")
 	}

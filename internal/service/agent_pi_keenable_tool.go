@@ -17,6 +17,7 @@ const (
 )
 
 type AgentKeenableToolService interface {
+	GetSettings(ctx context.Context, userID int64) (KeenableSettingsStatus, error)
 	SearchForUser(ctx context.Context, userID int64, source domain.KeenableCallSource, request keenable.SearchRequest) (keenable.SearchResponse, error)
 	FetchForUser(ctx context.Context, userID int64, source domain.KeenableCallSource, request keenable.FetchRequest) (keenable.FetchResponse, error)
 }
@@ -217,6 +218,20 @@ func keenableCreditsRemainingValue(value *float64) any {
 		return nil
 	}
 	return *value
+}
+
+func (s *AgentConversationService) executeKeenableCapability(ctx context.Context, userID int64, capabilityKey string, rawArgs string) ExecuteInternalToolResult {
+	input := ExecuteInternalToolInput{UserID: userID, Tool: capabilityKey, Arguments: json.RawMessage(rawArgs)}
+	switch capabilityKey {
+	case keenableSearchCapabilityKey, PiToolKeenableSearch:
+		result, _ := s.executeKeenableSearch(ctx, input, rawArgs)
+		return result
+	case keenableFetchCapabilityKey, PiToolKeenableFetch:
+		result, _ := s.executeKeenableFetch(ctx, input, rawArgs)
+		return result
+	default:
+		return keenableToolFailure(capabilityKey, capabilityKey, "Keenable 工具能力无效，请改用 web_search / web_extract。", "invalid_capability")
+	}
 }
 
 func keenableToolUnavailableMessage() string {

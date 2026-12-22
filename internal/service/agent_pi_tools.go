@@ -176,6 +176,10 @@ func resolvePhase1PiToolCapability(toolName string) (piToolMapping, bool) {
 }
 
 func piPhase1ToolsForWebSearchMode(webSearchMode string) []string {
+	return piPhase1ToolsForSearchStatus(webSearchMode, userSearchBackendStatus{})
+}
+
+func piPhase1ToolsForSearchStatus(webSearchMode string, status userSearchBackendStatus) []string {
 	tools := []string{
 		PiToolFeedRecent,
 		PiToolSourceLatest,
@@ -189,7 +193,11 @@ func piPhase1ToolsForWebSearchMode(webSearchMode string) []string {
 		PiToolMarketMacro,
 	}
 	if !strings.EqualFold(strings.TrimSpace(webSearchMode), "off") {
-		tools = append(tools, PiToolWebSearch, PiToolWebExtract, PiToolKeenableSearch, PiToolKeenableFetch)
+		if status.KeenableRegistered {
+			tools = append(tools, PiToolKeenableSearch, PiToolKeenableFetch, PiToolWebSearch, PiToolWebExtract)
+		} else {
+			tools = append(tools, PiToolWebSearch, PiToolWebExtract)
+		}
 	}
 	return tools
 }
@@ -207,7 +215,11 @@ func (s *AgentConversationService) isOwner(ctx context.Context, userID int64) bo
 }
 
 func piInteractiveToolsForWebSearchMode(webSearchMode string, includeProactive bool, isOwner bool) []string {
-	tools := piPhase1ToolsForWebSearchMode(webSearchMode)
+	return piInteractiveToolsForSearchStatus(webSearchMode, includeProactive, isOwner, userSearchBackendStatus{})
+}
+
+func piInteractiveToolsForSearchStatus(webSearchMode string, includeProactive bool, isOwner bool, status userSearchBackendStatus) []string {
+	tools := piPhase1ToolsForSearchStatus(webSearchMode, status)
 	if includeProactive {
 		tools = append(tools, PiToolProactiveRules)
 	}

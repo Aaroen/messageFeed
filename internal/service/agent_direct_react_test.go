@@ -3,9 +3,11 @@ package service
 import (
 	"context"
 	"messagefeed/internal/domain"
+	"messagefeed/internal/keenable"
 	"messagefeed/internal/llm"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -192,6 +194,139 @@ func TestDirectReActWebSearchModeOffAndOn(t *testing.T) {
 			t.Fatalf("on mode should include web__search")
 		}
 	})
+}
+
+func directReActToolNameOrder(req llm.ChatRequest) []string {
+	names := make([]string, 0, len(req.Tools))
+	for _, tool := range req.Tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+func TestDirectReActKeenablePriorityAndExecutorPerUser(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	credits := 12.5
+	fakeService := &fakeAgentKeenableToolService{
+		settingsFn: func(_ context.Context, userID int64) (KeenableSettingsStatus, error) {
+			if userID != 1 {
+				return KeenableSettingsStatus{}, nil
+			}
+			return KeenableSettingsStatus{
+				CanSave:          true,
+				Configured:       true,
+				HasAPIKey:        true,
+				Enabled:          true,
+				DailyCallLimit:   100,
+				CreditsRemaining: &credits,
+				TodayUsage:       KeenableDailyUsageStatus{TotalCalls: 2},
+			}, nil
+		},
+		searchFn: func(_ context.Context, _ int64, _ domain.KeenableCallSource, _ keenable.SearchRequest) (keenable.SearchResponse, error) {
+			return keenable.SearchResponse{
+				Results: []keenable.SearchResult{{
+					Title:   "Go release",
+					URL:     "https://93.184.216.34/go",
+					Snippet: "release notes",
+				}},
+				Usage: keenable.Usage{CreditsRemaining: &credits},
+			}, nil
+		},
+	}
+
+	repo := newFakeAgentConversationRepository()
+	llmSpy := &directReActSpyLLM{
+		responses: []llm.ChatResponse{
+			{
+				Provider: "openai_compatible",
+				Model:    "gpt-4o-mini",
+				ToolCalls: []llm.ToolCall{
+					{ID: "call-keenable", Name: "keenable__search", Arguments: `{"query":"golang"}`},
+				},
+			},
+			{Provider: "openai_compatible", Model: "gpt-4o-mini", Content: "已通过 Keenable 查询并找到 Go release。"},
+		},
+	}
+	svc := NewAgentConversationService(
+		repo,
+		WithAgentConversationLLM(llmSpy),
+		WithAgentConversationKeenableService(fakeService),
+		WithAgentConversationNow(func() time.Time { return now }),
+		WithAgentConversationInlineProcessing(true),
+		WithAgentConversationDirectReAct(true),
+	)
+	res, err := svc.ReceiveWebAgentTask(context.Background(), directReActTestAuth(), ReceiveWebAgentTaskInput{
+		Message: "帮我查下",
+		Channel: "web",
+	})
+	if err != nil {
+		t.Fatalf("ReceiveWebAgentTask error: %v", err)
+	}
+	if res.Turn.Status != string(domain.AgentTurnStatusSucceeded) {
+		t.Fatalf("turn status = %q, error=%q", res.Turn.Status, res.Turn.ErrorMessage)
+	}
+	if len(fakeService.searchSnapshot()) != 1 || fakeService.searchSnapshot()[0].UserID != 1 || fakeService.searchSnapshot()[0].Source != domain.KeenableCallSourceAgent {
+		t.Fatalf("unexpected keenable search calls: %#v", fakeService.searchSnapshot())
+	}
+	llmSpy.mu.Lock()
+	requests := append([]llm.ChatRequest(nil), llmSpy.requests...)
+	llmSpy.mu.Unlock()
+	if len(requests) < 2 {
+		t.Fatalf("expected tool call and final response requests, got %d", len(requests))
+	}
+	tools := directReActToolNameOrder(requests[0])
+	if stringIndex(tools, "keenable__search") < 0 || stringIndex(tools, "keenable__fetch") < 0 {
+		t.Fatalf("configured user missing keenable tools: %#v", tools)
+	}
+	if stringIndex(tools, "keenable__search") > stringIndex(tools, "web__search") ||
+		stringIndex(tools, "keenable__fetch") > stringIndex(tools, "web__extract_page") {
+		t.Fatalf("configured keenable tools must precede web fallback tools: %#v", tools)
+	}
+	if len(requests[0].Messages) == 0 || !strings.Contains(requests[0].Messages[0].Content, "当前默认搜索后端：Keenable") {
+		t.Fatalf("system prompt missing keenable status context: %#v", requests[0].Messages)
+	}
+
+	unconfiguredRepo := newFakeAgentConversationRepository()
+	unconfiguredSpy := &directReActSpyLLM{
+		responses: []llm.ChatResponse{
+			{Provider: "openai_compatible", Model: "gpt-4o-mini", Content: "直接回答。"},
+		},
+	}
+	svc2 := NewAgentConversationService(
+		unconfiguredRepo,
+		WithAgentConversationLLM(unconfiguredSpy),
+		WithAgentConversationKeenableService(&fakeAgentKeenableToolService{}),
+		WithAgentConversationNow(func() time.Time { return now }),
+		WithAgentConversationInlineProcessing(true),
+		WithAgentConversationDirectReAct(true),
+	)
+	auth2 := directReActTestAuth()
+	auth2.User.ID = 2
+	auth2.User.Username = "user2"
+	if _, err := svc2.ReceiveWebAgentTask(context.Background(), auth2, ReceiveWebAgentTaskInput{
+		Message: "你好",
+		Channel: "web",
+	}); err != nil {
+		t.Fatalf("user 2 ReceiveWebAgentTask error: %v", err)
+	}
+	unconfiguredSpy.mu.Lock()
+	unconfiguredReqs := append([]llm.ChatRequest(nil), unconfiguredSpy.requests...)
+	unconfiguredSpy.mu.Unlock()
+	if len(unconfiguredReqs) == 0 {
+		t.Fatal("expected user 2 LLM request")
+	}
+	unconfiguredTools := directReActToolNameOrder(unconfiguredReqs[0])
+	for _, tool := range []string{"keenable__search", "keenable__fetch"} {
+		if stringIndex(unconfiguredTools, tool) >= 0 {
+			t.Fatalf("unconfigured user must not receive %s: %#v", tool, unconfiguredTools)
+		}
+	}
+	if stringIndex(unconfiguredTools, "web__search") < 0 || stringIndex(unconfiguredTools, "web__extract_page") < 0 {
+		t.Fatalf("unconfigured user must retain web tools: %#v", unconfiguredTools)
+	}
+	if len(unconfiguredReqs[0].Messages) == 0 || !strings.Contains(unconfiguredReqs[0].Messages[0].Content, "当前默认搜索后端：web_search（DuckDuckGo / Bing HTML）") {
+		t.Fatalf("user 2 system prompt missing web search status context: %#v", unconfiguredReqs[0].Messages)
+	}
 }
 
 func TestShouldClassifyMemoryCandidate(t *testing.T) {

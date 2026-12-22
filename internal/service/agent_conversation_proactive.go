@@ -112,6 +112,10 @@ func (s *AgentConversationService) proactiveChannelFor(sessionID int64) string {
 }
 
 func proactivePiEnabledTools(untrustedExternal bool) []string {
+	return proactivePiEnabledToolsForStatus(untrustedExternal, userSearchBackendStatus{})
+}
+
+func proactivePiEnabledToolsForStatus(untrustedExternal bool, status userSearchBackendStatus) []string {
 	tools := []string{
 		PiToolFeedRecent,
 		PiToolSourceLatest,
@@ -121,13 +125,13 @@ func proactivePiEnabledTools(untrustedExternal bool) []string {
 		PiToolMarketHistory,
 		PiToolMarketFundamentals,
 		PiToolMarketMacro,
-		PiToolWebSearch,
-		PiToolWebExtract,
-		PiToolKeenableSearch,
-		PiToolKeenableFetch,
-		PiToolNotificationSend,
-		PiToolSlackManage,
 	}
+	if status.KeenableRegistered {
+		tools = append(tools, PiToolKeenableSearch, PiToolKeenableFetch, PiToolWebSearch, PiToolWebExtract)
+	} else {
+		tools = append(tools, PiToolWebSearch, PiToolWebExtract)
+	}
+	tools = append(tools, PiToolNotificationSend, PiToolSlackManage)
 	if !untrustedExternal {
 		tools = append(tools,
 			PiToolSourceRefresh,
@@ -213,17 +217,19 @@ func (s *AgentConversationService) RunProactivePrimaryTurn(ctx context.Context, 
 		if strings.TrimSpace(directLLM.BaseURL) == "" && strings.EqualFold(directLLM.Provider, "openai") {
 			directLLM.BaseURL = "https://api.openai.com/v1"
 		}
+		searchBackendStatus := s.resolveUserSearchBackendStatus(ctx, input.UserID, "auto")
 		piRes, piErr := s.piClient.StreamTurn(ctx, AgentPiTurnRequest{
-			SessionKey:   session.ChannelSessionKey,
-			SessionID:    session.ID,
-			TurnID:       0,
-			UserID:       input.UserID,
-			Channel:      "proactive",
-			Message:      input.Prompt,
-			UserContext:  userContextText,
-			EnabledTools: proactivePiEnabledTools(input.UntrustedExternal),
-			ActiveSkill:  strings.TrimSpace(input.SkillName),
-			Capabilities: buildAgentPiCapabilities(s.isOwner(ctx, input.UserID)),
+			SessionKey:           session.ChannelSessionKey,
+			SessionID:            session.ID,
+			TurnID:               0,
+			UserID:               input.UserID,
+			Channel:              "proactive",
+			Message:              input.Prompt,
+			UserContext:          userContextText,
+			EnabledTools:         proactivePiEnabledToolsForStatus(input.UntrustedExternal, searchBackendStatus),
+			SearchBackendContext: searchBackendStatus.Context,
+			ActiveSkill:          strings.TrimSpace(input.SkillName),
+			Capabilities:         buildAgentPiCapabilities(s.isOwner(ctx, input.UserID)),
 			Proactive: &AgentPiProactiveContext{
 				TriggerKind: input.TriggerKind,
 				RuleName:    input.RuleName,

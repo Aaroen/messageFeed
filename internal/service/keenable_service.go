@@ -295,6 +295,9 @@ func (s *KeenableService) UpdateSettings(ctx context.Context, userID int64, inpu
 		settings.CreditsRemaining = nil
 		settings.CreditsUpdatedAt = nil
 	}
+	if keyChanged && input.Enabled == nil {
+		settings.Enabled = true
+	}
 	if keyCleared {
 		settings.Enabled = false
 	}

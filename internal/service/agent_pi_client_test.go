@@ -44,11 +44,12 @@ func TestAgentPiClientStreamTurn(t *testing.T) {
 
 		var events []AgentPiStreamEvent
 		res, err := client.StreamTurn(context.Background(), AgentPiTurnRequest{
-			SessionKey: "primary:user:1",
-			SessionID:  10,
-			TurnID:     20,
-			UserID:     1,
-			Message:    "今天有什么新消息？",
+			SessionKey:           "primary:user:1",
+			SessionID:            10,
+			TurnID:               20,
+			UserID:               1,
+			Message:              "今天有什么新消息？",
+			SearchBackendContext: "当前默认搜索后端：Keenable",
 		}, func(ev AgentPiStreamEvent) error {
 			events = append(events, ev)
 			return nil
@@ -61,6 +62,9 @@ func TestAgentPiClientStreamTurn(t *testing.T) {
 		}
 		if receivedReq.Callback.ToolExecuteURL != "http://127.0.0.1:60001/internal/agent-tools/execute" {
 			t.Fatalf("unexpected callback url: %q", receivedReq.Callback.ToolExecuteURL)
+		}
+		if receivedReq.SearchBackendContext != "当前默认搜索后端：Keenable" {
+			t.Fatalf("unexpected search backend context: %q", receivedReq.SearchBackendContext)
 		}
 		if res.Reply != "最近有 1 条新闻。" || res.ModelKey != "openai/gpt-5" {
 			t.Fatalf("unexpected result: %+v", res)

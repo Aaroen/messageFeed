@@ -15,6 +15,7 @@ import (
 	appRuntime "messagefeed/internal/runtime"
 	"messagefeed/internal/service"
 	"net/http"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -271,16 +272,23 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	agentConversationService := service.NewAgentConversationService(agentRepository, conversationOpts...)
 	agentEventWatchRepo := repository.NewAgentEventWatchRepository(database)
 	agentEventWatchService := service.NewAgentEventWatchService(service.AgentEventWatchServiceOptions{
-		Store:        agentEventWatchRepo,
-		MemoryReader: agentRepository,
-		ItemReader:   itemRepository,
-		UserCtx:      authService,
-		LLMRuntime:   agentLLMRuntime,
-		PiClient:     agentPiClient,
-		Conversation: agentConversationService,
-		WeChatSender: wechatSettings,
-		TaskLocker:   taskLockRepository,
-		OwnerChecker: ownerChecker,
+		Store:           agentEventWatchRepo,
+		MemoryReader:    agentRepository,
+		ItemReader:      itemRepository,
+		UserCtx:         authService,
+		LLMRuntime:      agentLLMRuntime,
+		PiClient:        agentPiClient,
+		Conversation:    agentConversationService,
+		WeChatSender:    wechatSettings,
+		TaskLocker:      taskLockRepository,
+		OwnerChecker:    ownerChecker,
+		KeenableService: keenableSettings,
+		SearchBackend: service.AgentSearchBackendConfiguration{
+			SearXNGConfigured:   strings.TrimSpace(cfg.SearXNGURL) != "",
+			FirecrawlConfigured: strings.TrimSpace(cfg.FirecrawlAPIKey) != "",
+			TavilyConfigured:    strings.TrimSpace(cfg.TavilyAPIKey) != "",
+			JinaReaderEnabled:   cfg.JinaReaderEnabled,
+		},
 	})
 	agentConversationService.SetEventWatchService(agentEventWatchService)
 	agentProactiveService := service.NewAgentProactiveService(service.AgentProactiveServiceOptions{

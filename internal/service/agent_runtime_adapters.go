@@ -318,6 +318,7 @@ type agentP0CapabilityExecutor struct {
 	notificationJobs  AgentNotificationJobStore
 	scheduledTasks    AgentScheduleEvalRepository
 	webFetcher        agentWebFetcher
+	keenableTool      func(ctx context.Context, userID int64, capabilityKey string, rawArgs string) ExecuteInternalToolResult
 	firecrawl         *firecrawlMCP
 	searXNG           *searxngSearchProvider
 	tavily            *tavilySearchProvider
@@ -337,6 +338,8 @@ func (e agentP0CapabilityExecutor) Execute(ctx context.Context, input agent.Capa
 		return e.queryRecentItems(ctx, input)
 	case "source.query_latest_items":
 		return e.querySourceLatestItems(ctx, input)
+	case "keenable.search", "keenable.fetch":
+		return e.keenableCapability(ctx, input)
 	case "web.search":
 		return e.webSearchCapability(ctx, input)
 	case "content.summarize_text":
@@ -385,6 +388,8 @@ func (e agentP0CapabilityExecutor) CallTool(ctx context.Context, input agent.MCP
 		return e.scheduleTask(ctx, input)
 	case "agent.schedule_message":
 		return e.scheduleMessage(ctx, input)
+	case "keenable.search", "keenable.fetch":
+		return e.keenableToolCall(ctx, input)
 	case "web.search":
 		return e.webSearch(ctx, input)
 	case "web.fetch_page":
@@ -521,6 +526,63 @@ func (e agentP0CapabilityExecutor) querySourceLatestItems(ctx context.Context, i
 		Blocks:      agentItemContextBlocks(items, input.Capability.Key, e.currentTime()),
 		Observation: observation,
 	}, nil
+}
+
+func (e agentP0CapabilityExecutor) keenableToolCall(ctx context.Context, input agent.MCPCallToolInput) (agent.MCPCallToolResult, error) {
+	observation := agent.CapabilityObservation{
+		Capability: input.Capability.Key,
+		Decision:   string(agent.PolicyDecisionAllow),
+	}
+	if e.keenableTool == nil {
+		observation.Status = "failed"
+		observation.Summary = "keenable tool executor is unavailable"
+		return agent.NewMCPTextCallToolResult("Keenable 工具尚未初始化或当前用户未配置 Keenable。请到设置页（Keenable 设置）填写并启用 API Key，或改用 web_search / web_extract。", true, observation), nil
+	}
+	result := e.keenableTool(ctx, input.UserID, input.Capability.Key, input.RawArguments)
+	observation.Status = "succeeded"
+	observation.Summary = result.Content
+	if !result.OK {
+		observation.Status = "failed"
+		if strings.TrimSpace(result.Error) != "" {
+			observation.Summary = result.Error
+		}
+	}
+	converted := agent.NewMCPTextCallToolResult(result.Content, !result.OK, observation)
+	converted.Result.StructuredContent = result.StructuredContent
+	return converted, nil
+}
+
+func (e agentP0CapabilityExecutor) keenableCapability(ctx context.Context, input agent.CapabilityExecuteInput) (agent.CapabilityExecuteResult, error) {
+	observation := agent.CapabilityObservation{
+		Capability: input.Capability.Key,
+		Decision:   string(agent.PolicyDecisionAllow),
+	}
+	if e.keenableTool == nil {
+		observation.Status = "failed"
+		observation.Summary = "keenable tool executor is unavailable"
+		return agent.CapabilityExecuteResult{Observation: observation}, nil
+	}
+	result := e.keenableTool(ctx, input.UserID, input.Capability.Key, input.RawArguments)
+	observation.Status = "succeeded"
+	observation.Summary = result.Content
+	if !result.OK {
+		observation.Status = "failed"
+		if strings.TrimSpace(result.Error) != "" {
+			observation.Summary = result.Error
+		}
+	}
+	output := agent.CapabilityExecuteResult{Observation: observation}
+	if strings.TrimSpace(result.Content) != "" {
+		output.Blocks = []agent.ContextBlock{{
+			Name:          "Keenable 结果",
+			CapabilityKey: input.Capability.Key,
+			Content:       result.Content,
+			ItemCount:     1,
+			GeneratedAt:   e.currentTime(),
+			TrustLevel:    "external_web",
+		}}
+	}
+	return output, nil
 }
 
 func (e agentP0CapabilityExecutor) webSearchCapability(ctx context.Context, input agent.CapabilityExecuteInput) (agent.CapabilityExecuteResult, error) {

@@ -222,26 +222,27 @@ type AgentPiImageInput struct {
 }
 
 type AgentPiTurnRequest struct {
-	SessionKey      string                   `json:"session_key"`
-	SessionID       int64                    `json:"session_id"`
-	TurnID          int64                    `json:"turn_id"`
-	UserID          int64                    `json:"user_id"`
-	ControllerRunID int64                    `json:"controller_run_id"`
-	Channel         string                   `json:"channel"`
-	Message         string                   `json:"message"`
-	Images          []AgentPiImageInput      `json:"images,omitempty"`
-	UserContext     string                   `json:"user_context,omitempty"`
-	WebSearchMode   string                   `json:"web_search_mode,omitempty"`
-	EnabledTools    []string                 `json:"enabled_tools"`
-	ActiveSkill     string                   `json:"active_skill,omitempty"`
-	Proactive       *AgentPiProactiveContext `json:"proactive,omitempty"`
-	ResearchGuard   *AgentPiResearchGuard    `json:"research_guard,omitempty"`
-	RequestID       string                   `json:"request_id,omitempty"`
-	TraceID         string                   `json:"trace_id,omitempty"`
-	LLM             AgentPiLLMConfig         `json:"llm"`
-	History         []AgentPiHistoryItem     `json:"history,omitempty"`
-	Callback        AgentPiCallback          `json:"callback"`
-	Capabilities    *AgentPiTurnCapabilities `json:"capabilities,omitempty"`
+	SessionKey           string                   `json:"session_key"`
+	SessionID            int64                    `json:"session_id"`
+	TurnID               int64                    `json:"turn_id"`
+	UserID               int64                    `json:"user_id"`
+	ControllerRunID      int64                    `json:"controller_run_id"`
+	Channel              string                   `json:"channel"`
+	Message              string                   `json:"message"`
+	Images               []AgentPiImageInput      `json:"images,omitempty"`
+	UserContext          string                   `json:"user_context,omitempty"`
+	WebSearchMode        string                   `json:"web_search_mode,omitempty"`
+	EnabledTools         []string                 `json:"enabled_tools"`
+	SearchBackendContext string                   `json:"search_backend_context,omitempty"`
+	ActiveSkill          string                   `json:"active_skill,omitempty"`
+	Proactive            *AgentPiProactiveContext `json:"proactive,omitempty"`
+	ResearchGuard        *AgentPiResearchGuard    `json:"research_guard,omitempty"`
+	RequestID            string                   `json:"request_id,omitempty"`
+	TraceID              string                   `json:"trace_id,omitempty"`
+	LLM                  AgentPiLLMConfig         `json:"llm"`
+	History              []AgentPiHistoryItem     `json:"history,omitempty"`
+	Callback             AgentPiCallback          `json:"callback"`
+	Capabilities         *AgentPiTurnCapabilities `json:"capabilities,omitempty"`
 }
 
 type AgentPiStreamEvent struct {
@@ -746,7 +747,8 @@ func (s *AgentConversationService) processPiEngineTurn(
 
 	webSearchMode := normalizeWebSearchMode(metadataString(inbound.Payload, "web_search_mode"))
 	userIsOwner := s.isOwner(ctx, account.UserID)
-	enabledTools := piInteractiveToolsForWebSearchMode(webSearchMode, s.proactiveService != nil, userIsOwner)
+	searchBackendStatus := s.resolveUserSearchBackendStatus(ctx, account.UserID, webSearchMode)
+	enabledTools := piInteractiveToolsForSearchStatus(webSearchMode, s.proactiveService != nil, userIsOwner, searchBackendStatus)
 	modelKey := directLLM.ModelKey
 
 	var (
@@ -865,20 +867,21 @@ func (s *AgentConversationService) processPiEngineTurn(
 	// 主动轮次与普通对话都可能携带图片，从消息元数据里的轻量引用重新读取文件。
 	piImages := s.loadAgentImagesForPi(ctx, account.UserID, inbound.Payload)
 	result, streamErr := s.piClient.StreamTurn(ctx, AgentPiTurnRequest{
-		SessionKey:      session.ChannelSessionKey,
-		SessionID:       session.ID,
-		TurnID:          turn.ID,
-		UserID:          account.UserID,
-		ControllerRunID: controllerRun.ID,
-		Channel:         inbound.Provider,
-		Message:         input.TextContent,
-		Images:          piImages,
-		UserContext:     userContextText,
-		WebSearchMode:   webSearchMode,
-		EnabledTools:    enabledTools,
-		Capabilities:    buildAgentPiCapabilities(userIsOwner),
-		RequestID:       input.RequestID,
-		TraceID:         input.TraceID,
+		SessionKey:           session.ChannelSessionKey,
+		SessionID:            session.ID,
+		TurnID:               turn.ID,
+		UserID:               account.UserID,
+		ControllerRunID:      controllerRun.ID,
+		Channel:              inbound.Provider,
+		Message:              input.TextContent,
+		Images:               piImages,
+		UserContext:          userContextText,
+		WebSearchMode:        webSearchMode,
+		EnabledTools:         enabledTools,
+		SearchBackendContext: searchBackendStatus.Context,
+		Capabilities:         buildAgentPiCapabilities(userIsOwner),
+		RequestID:            input.RequestID,
+		TraceID:              input.TraceID,
 		LLM: AgentPiLLMConfig{
 			Provider:        directLLM.Provider,
 			BaseURL:         directLLM.BaseURL,

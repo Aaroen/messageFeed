@@ -61,31 +61,35 @@ type AgentEventWatchTaskLocker interface {
 }
 
 type AgentEventWatchServiceOptions struct {
-	Store        AgentEventWatchStore
-	MemoryReader AgentEventMemoryReader
-	ItemReader   AgentEventItemReader
-	UserCtx      AgentUserContextProvider
-	LLMRuntime   *AgentLLMRuntime
-	PiClient     *AgentPiClient
-	Conversation AgentEventWatchConversationBridge
-	WeChatSender AgentWeChatILinkSender
-	TaskLocker   AgentEventWatchTaskLocker
-	OwnerChecker func(ctx context.Context, userID int64) (bool, error)
-	Now          func() time.Time
+	Store           AgentEventWatchStore
+	MemoryReader    AgentEventMemoryReader
+	ItemReader      AgentEventItemReader
+	UserCtx         AgentUserContextProvider
+	LLMRuntime      *AgentLLMRuntime
+	PiClient        *AgentPiClient
+	Conversation    AgentEventWatchConversationBridge
+	WeChatSender    AgentWeChatILinkSender
+	TaskLocker      AgentEventWatchTaskLocker
+	OwnerChecker    func(ctx context.Context, userID int64) (bool, error)
+	KeenableService AgentKeenableToolService
+	SearchBackend   AgentSearchBackendConfiguration
+	Now             func() time.Time
 }
 
 type AgentEventWatchService struct {
-	store        AgentEventWatchStore
-	memoryReader AgentEventMemoryReader
-	itemReader   AgentEventItemReader
-	userCtx      AgentUserContextProvider
-	llmRuntime   *AgentLLMRuntime
-	piClient     *AgentPiClient
-	conversation AgentEventWatchConversationBridge
-	wechatSender AgentWeChatILinkSender
-	taskLocker   AgentEventWatchTaskLocker
-	ownerChecker func(ctx context.Context, userID int64) (bool, error)
-	now          func() time.Time
+	store           AgentEventWatchStore
+	memoryReader    AgentEventMemoryReader
+	itemReader      AgentEventItemReader
+	userCtx         AgentUserContextProvider
+	llmRuntime      *AgentLLMRuntime
+	piClient        *AgentPiClient
+	conversation    AgentEventWatchConversationBridge
+	wechatSender    AgentWeChatILinkSender
+	taskLocker      AgentEventWatchTaskLocker
+	ownerChecker    func(ctx context.Context, userID int64) (bool, error)
+	keenableService AgentKeenableToolService
+	searchBackend   AgentSearchBackendConfiguration
+	now             func() time.Time
 }
 
 func NewAgentEventWatchService(options AgentEventWatchServiceOptions) *AgentEventWatchService {
@@ -94,17 +98,19 @@ func NewAgentEventWatchService(options AgentEventWatchServiceOptions) *AgentEven
 		nowFn = time.Now
 	}
 	return &AgentEventWatchService{
-		store:        options.Store,
-		memoryReader: options.MemoryReader,
-		itemReader:   options.ItemReader,
-		userCtx:      options.UserCtx,
-		llmRuntime:   options.LLMRuntime,
-		piClient:     options.PiClient,
-		conversation: options.Conversation,
-		wechatSender: options.WeChatSender,
-		taskLocker:   options.TaskLocker,
-		ownerChecker: options.OwnerChecker,
-		now:          nowFn,
+		store:           options.Store,
+		memoryReader:    options.MemoryReader,
+		itemReader:      options.ItemReader,
+		userCtx:         options.UserCtx,
+		llmRuntime:      options.LLMRuntime,
+		piClient:        options.PiClient,
+		conversation:    options.Conversation,
+		wechatSender:    options.WeChatSender,
+		taskLocker:      options.TaskLocker,
+		ownerChecker:    options.OwnerChecker,
+		keenableService: options.KeenableService,
+		searchBackend:   options.SearchBackend,
+		now:             nowFn,
 	}
 }
 
@@ -912,29 +918,17 @@ func (s *AgentEventWatchService) processClaimedCluster(
 	contextPack := s.buildResearchContextPack(ctx, cluster, items, recentPushed, runKind)
 	researchCtx, researchCancel := context.WithTimeout(ctx, time.Duration(settings.HardDurationSeconds+60)*time.Second)
 	defer researchCancel()
+	searchBackendStatus := s.resolveUserSearchBackendStatus(ctx, cluster.UserID, "auto")
 
 	piRes, piErr := s.piClient.StreamTurn(researchCtx, AgentPiTurnRequest{
-		SessionKey:   fmt.Sprintf("research:event:%d", cluster.ID),
-		UserID:       cluster.UserID,
-		Channel:      "event_research",
-		Message:      contextPack,
-		ActiveSkill:  "event-research",
-		Capabilities: buildAgentPiCapabilities(s.isOwner(ctx, cluster.UserID)),
-		EnabledTools: []string{
-			PiToolFeedRecent,
-			PiToolSourceLatest,
-			PiToolItemGet,
-			PiToolHistoryQuery,
-			PiToolMemoryRecall,
-			PiToolWebSearch,
-			PiToolWebExtract,
-			PiToolKeenableSearch,
-			PiToolKeenableFetch,
-			PiToolMarketQuote,
-			PiToolMarketHistory,
-			PiToolMarketFundamentals,
-			PiToolMarketMacro,
-		},
+		SessionKey:           fmt.Sprintf("research:event:%d", cluster.ID),
+		UserID:               cluster.UserID,
+		Channel:              "event_research",
+		Message:              contextPack,
+		ActiveSkill:          "event-research",
+		Capabilities:         buildAgentPiCapabilities(s.isOwner(ctx, cluster.UserID)),
+		EnabledTools:         eventWatchPiEnabledTools(searchBackendStatus),
+		SearchBackendContext: searchBackendStatus.Context,
 		ResearchGuard: &AgentPiResearchGuard{
 			SoftToolCalls:        softToolCalls,
 			HardToolCalls:        hardToolCalls,
@@ -1357,6 +1351,23 @@ func (s *AgentEventWatchService) runStage3Critic(
 	default:
 		return domain.AgentEventCriticApprove, parsed.Reason, parsed.PatchedMarkdown, directCfg.ModelKey
 	}
+}
+
+func eventWatchPiEnabledTools(status userSearchBackendStatus) []string {
+	tools := []string{
+		PiToolFeedRecent,
+		PiToolSourceLatest,
+		PiToolItemGet,
+		PiToolHistoryQuery,
+		PiToolMemoryRecall,
+	}
+	if status.KeenableRegistered {
+		tools = append(tools, PiToolKeenableSearch, PiToolKeenableFetch, PiToolWebSearch, PiToolWebExtract)
+	} else {
+		tools = append(tools, PiToolWebSearch, PiToolWebExtract)
+	}
+	tools = append(tools, PiToolMarketQuote, PiToolMarketHistory, PiToolMarketFundamentals, PiToolMarketMacro)
+	return tools
 }
 
 func (s *AgentEventWatchService) buildResearchContextPack(

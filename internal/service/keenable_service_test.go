@@ -712,3 +712,47 @@ func TestKeenableServiceUpdateSettingsValidationAndClear(t *testing.T) {
 		t.Fatalf("clear key must reset state and disable: %#v", cleared)
 	}
 }
+
+func TestKeenableServiceUpdateSettingsAutoEnablesOnFirstKey(t *testing.T) {
+	store := newFakeKeenableStore()
+	svc := NewKeenableService(store, testKeenableConfig("test-keenable-secret"))
+
+	status, err := svc.UpdateSettings(context.Background(), 1, UpdateKeenableSettingsInput{
+		APIKey: keenableStringPtr("first-key-123456"),
+	})
+	if err != nil {
+		t.Fatalf("first key save error: %v", err)
+	}
+	if !status.Configured || !status.Enabled {
+		t.Fatalf("first key save must configure and enable Keenable: %#v", status)
+	}
+
+	disabled, err := svc.UpdateSettings(context.Background(), 2, UpdateKeenableSettingsInput{
+		APIKey:  keenableStringPtr("second-key-123456"),
+		Enabled: keenableBoolPtr(false),
+	})
+	if err != nil {
+		t.Fatalf("explicit disabled key save error: %v", err)
+	}
+	if !disabled.Configured || disabled.Enabled {
+		t.Fatalf("explicit enabled=false must be respected: %#v", disabled)
+	}
+
+	replaced, err := svc.UpdateSettings(context.Background(), 2, UpdateKeenableSettingsInput{
+		APIKey: keenableStringPtr("second-key-replaced"),
+	})
+	if err != nil {
+		t.Fatalf("replaced key save error: %v", err)
+	}
+	if !replaced.Configured || !replaced.Enabled {
+		t.Fatalf("replacing key without enabled must enable when previously disabled: %#v", replaced)
+	}
+
+	cleared, err := svc.UpdateSettings(context.Background(), 1, UpdateKeenableSettingsInput{ClearAPIKey: true})
+	if err != nil {
+		t.Fatalf("clear key error: %v", err)
+	}
+	if cleared.Configured || cleared.Enabled {
+		t.Fatalf("clear key must remain disabled: %#v", cleared)
+	}
+}

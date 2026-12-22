@@ -263,7 +263,7 @@ func normalizeWebSearchMode(raw string) string {
 	}
 }
 
-func directReActAllowedToolKeys(webSearchMode string) []string {
+func directReActAllowedToolKeys(webSearchMode string, status userSearchBackendStatus) []string {
 	keys := []string{
 		"feed.query_recent_items",
 		"source.query_latest_items",
@@ -271,7 +271,11 @@ func directReActAllowedToolKeys(webSearchMode string) []string {
 		"memory.fact_recall",
 	}
 	if normalizeWebSearchMode(webSearchMode) != "off" {
-		keys = append(keys, "web.search", "web.extract_page")
+		if status.KeenableRegistered {
+			keys = append(keys, "keenable.search", "keenable.fetch", "web.search", "web.extract_page")
+		} else {
+			keys = append(keys, "web.search", "web.extract_page")
+		}
 	}
 	keys = append(keys,
 		"repo.search",
@@ -295,9 +299,17 @@ func (s *AgentConversationService) processDirectReActTurn(
 	span interface{ SetAttributes(...attribute.KeyValue) },
 ) (ReceiveChannelMessageResult, error) {
 	webSearchMode := normalizeWebSearchMode(metadataString(inbound.Payload, "web_search_mode"))
-	activeGoal := ""
+	searchBackendStatus := s.resolveUserSearchBackendStatus(ctx, account.UserID, webSearchMode)
+	activeGoal := searchBackendStatus.Context
 	if webSearchMode == "on" {
-		activeGoal = "用户已开启强制联网搜索，请优先调用 web.search / web.extract_page 核实最新外部事实后再作答。"
+		switch {
+		case searchBackendStatus.KeenablePreferred():
+			activeGoal += "\n用户已开启强制联网搜索，请优先调用 keenable.search / keenable.fetch 核实最新外部事实后再作答。"
+		case searchBackendStatus.KeenableRestricted:
+			activeGoal += "\n用户已开启强制联网搜索，但 Keenable 当前受限，请优先调用 web.search / web.extract_page 核实最新外部事实后再作答。"
+		default:
+			activeGoal += "\n用户已开启强制联网搜索，请优先调用 web.search / web.extract_page 核实最新外部事实后再作答。"
+		}
 	}
 	ctx = WithAgentLLMCallContext(ctx, AgentLLMCallContext{
 		UserID:      account.UserID,
@@ -312,7 +324,7 @@ func (s *AgentConversationService) processDirectReActTurn(
 		Turn:              turn,
 		InboundMessage:    inbound,
 		ControllerRunID:   controllerRun.ID,
-		AllowedToolKeys:   directReActAllowedToolKeys(webSearchMode),
+		AllowedToolKeys:   directReActAllowedToolKeys(webSearchMode, searchBackendStatus),
 		MessageType:       input.MsgType,
 		MessageText:       input.TextContent,
 		RequestID:         input.RequestID,
