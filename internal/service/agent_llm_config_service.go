@@ -698,11 +698,16 @@ type agentLLMConfigCodec struct {
 }
 
 func newAgentLLMConfigCodec(secret string) agentLLMConfigCodec {
+	return newAgentLLMConfigCodecWithNamespace(secret, "agent_llm_config:v1")
+}
+
+func newAgentLLMConfigCodecWithNamespace(secret, namespace string) agentLLMConfigCodec {
 	secret = strings.TrimSpace(secret)
-	if secret == "" {
+	namespace = strings.TrimSpace(namespace)
+	if secret == "" || namespace == "" {
 		return agentLLMConfigCodec{}
 	}
-	return agentLLMConfigCodec{key: sha256.Sum256([]byte("agent_llm_config:v1:" + secret)), configured: true}
+	return agentLLMConfigCodec{key: sha256.Sum256([]byte(namespace + ":" + secret)), configured: true}
 }
 
 func (codec agentLLMConfigCodec) Seal(plaintext string) (string, error) {

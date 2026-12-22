@@ -68,6 +68,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		return result, nil
 	}
 	slackSettings := service.NewSlackSettingsService(repository.NewSlackSettingsRepository(database), cfg)
+	keenableSettings := service.NewKeenableService(repository.NewKeenableRepository(database), cfg)
 	authRepository := repository.NewAuthRepository(database)
 	authService := service.NewAuthService(authRepository, cfg)
 	agentRepository := repository.NewAgentRepository(database)
@@ -309,9 +310,10 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 	}
 	itemService := service.NewItemService(repository.NewUserItemStateRepository(database))
 	services := apiServices{
-		slackSettings:  slackSettings,
-		wechatSettings: wechatSettings,
-		auth:           authService, source: sourceService, timeline: timelineService,
+		slackSettings:    slackSettings,
+		wechatSettings:   wechatSettings,
+		keenableSettings: keenableSettings,
+		auth:             authService, source: sourceService, timeline: timelineService,
 		weChatRSS:         weChatRSS,
 		xConnector:        xConnector,
 		recommendation:    recommendationService,
@@ -344,6 +346,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 type apiServices struct {
 	slackSettings     *service.SlackSettingsService
 	wechatSettings    *service.WeChatSettingsService
+	keenableSettings  *service.KeenableService
 	auth              *service.AuthService
 	weChatRSS         *service.WeChatRSS
 	xConnector        *service.XConnector
@@ -395,9 +398,10 @@ func newRouter(cfg config.Config, logger *slog.Logger, database *gorm.DB, adminC
 		XConnector:            services.xConnector,
 		RecommendationService: services.recommendation, ItemService: services.item, FeedViewService: services.feedView,
 		AdminConfigService: adminConfigService, AgentApprovalService: services.agentApproval,
-		SlackSettingsService:  services.slackSettings,
-		WeChatSettingsService: services.wechatSettings,
-		AgentSessionService:   services.agentSession, AgentTaskService: services.agentConversation,
+		SlackSettingsService:    services.slackSettings,
+		WeChatSettingsService:   services.wechatSettings,
+		KeenableSettingsService: services.keenableSettings,
+		AgentSessionService:     services.agentSession, AgentTaskService: services.agentConversation,
 		AgentUploadService: services.agentConversation,
 		AgentEvalService:   services.agentSchedule, AgentLLMConfigService: services.agentLLMConfig,
 		AgentProactiveService:     services.agentProactive,

@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -35,6 +37,55 @@ func publicFeedAddress(address netip.Addr) bool {
 		}
 	}
 	return true
+}
+
+// ValidatePublicURL 校验 URL 使用 http/https、无用户信息，且主机解析后的全部地址均为公网地址。
+func ValidatePublicURL(ctx context.Context, rawURL string) (*url.URL, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return nil, fmt.Errorf("URL 不能为空")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("URL 格式无效: %w", err)
+	}
+	if parsed.User != nil {
+		return nil, fmt.Errorf("URL 不允许包含用户信息")
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return nil, fmt.Errorf("URL 仅支持 http/https")
+	}
+	host := strings.TrimSpace(parsed.Hostname())
+	if host == "" {
+		return nil, fmt.Errorf("URL 缺少主机名")
+	}
+	lowerHost := strings.ToLower(host)
+	if lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".localhost") {
+		return nil, fmt.Errorf("URL 不允许指向本机地址")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if !publicFeedAddress(ip) {
+			return nil, fmt.Errorf("URL 必须使用公网地址")
+		}
+		return parsed, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, fmt.Errorf("URL 主机解析失败: %w", err)
+	}
+	if len(addresses) == 0 {
+		return nil, fmt.Errorf("URL 主机没有可用地址")
+	}
+	for _, address := range addresses {
+		if !publicFeedAddress(address) {
+			return nil, fmt.Errorf("URL 必须使用公网地址")
+		}
+	}
+	return parsed, nil
 }
 
 // NewSafeTransport 返回带公网地址校验的 HTTP transport，供其他出站请求复用。

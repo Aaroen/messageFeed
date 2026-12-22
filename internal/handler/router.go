@@ -40,6 +40,7 @@ type RouterOptions struct {
 	AdminConfigService        adminConfigService
 	SlackSettingsService      *service.SlackSettingsService
 	WeChatSettingsService     *service.WeChatSettingsService
+	KeenableSettingsService   *service.KeenableService
 	AgentApprovalService      agentApprovalService
 	AgentSessionService       agentSessionService
 	AgentTaskService          agentTaskService
@@ -108,6 +109,7 @@ func NewRouter(options RouterOptions) *gin.Engine {
 	registerAdminConfigRoutes(protectedAPI, options.AdminConfigService)
 	registerSlackSettingsRoutes(protectedAPI, options.SlackSettingsService)
 	registerWeChatSettingsRoutes(protectedAPI, options.WeChatSettingsService)
+	registerKeenableSettingsRoutes(protectedAPI, options.KeenableSettingsService)
 	registerAgentApprovalRoutes(protectedAPI, options.AgentApprovalService, corsOrigins...)
 	registerAgentSessionRoutes(protectedAPI, options.AgentSessionService, options.AuthService)
 	registerAgentTaskRoutes(protectedAPI, options.AgentTaskService)
