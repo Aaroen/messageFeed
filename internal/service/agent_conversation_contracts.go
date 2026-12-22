@@ -138,6 +138,17 @@ type AgentNotificationJobStore interface {
 	CreateJob(ctx context.Context, job domain.NotificationJob) (domain.NotificationJob, error)
 }
 
+type AgentSlackOperator interface {
+	PostMessage(ctx context.Context, message notifier.SlackMessage) (notifier.SlackSendResult, error)
+	UpdateMessage(ctx context.Context, message notifier.SlackUpdateMessage) (notifier.SlackSendResult, error)
+	DeleteMessage(ctx context.Context, channel, ts string) error
+	AddReaction(ctx context.Context, channel, ts, name string) error
+	ListChannels(ctx context.Context, types string, limit int) ([]notifier.SlackChannelInfo, error)
+	GetChannelHistory(ctx context.Context, channel string, limit int, oldest, latest string) ([]notifier.SlackHistoryMessage, error)
+	GetThreadReplies(ctx context.Context, channel, ts string, limit int) ([]notifier.SlackHistoryMessage, error)
+	UploadFile(ctx context.Context, upload notifier.SlackFileUpload) (notifier.SlackFileUploadResult, error)
+}
+
 type ReceiveChannelMessageInput struct {
 	Provider          string
 	ProviderMessageID string

@@ -34,6 +34,7 @@ export const PHASE_TOOL_ALLOWLIST = [
   "item_favorite",
   "note_export_markdown",
   "notification_send",
+  "slack_manage",
   "market_quote",
   "market_history",
   "market_fundamentals",
@@ -381,6 +382,63 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
         ], { description: "提醒级别：info / warning / critical，默认 info。" }),
       ),
       thread_ts: Type.Optional(Type.String({ description: "可选：Slack 线程时间戳，用于回复到指定线程。" })),
+      blocks: Type.Optional(
+        Type.Array(Type.Record(Type.String(), Type.Any()), {
+          description:
+            "仅 channel=slack 时生效的自定义 Slack Block Kit 块数组，用于主动定时/事件推送原生图表 data_visualization（单条消息最多 2 张）、原生 table 块（上限 100 行/20 列/10000 字符）或精细富文本；普通文本无需填写，Slack 已自动启用 markdown block。",
+        }),
+      ),
+    }),
+  },
+  slack_manage: {
+    name: "slack_manage",
+    label: "管理 Slack 消息与频道",
+    description:
+      "发送支持标准 Markdown 或自定义 Slack Block Kit（markdown、原生 table、data_visualization 折线/柱状/饼图/面积图，单条最多 2 张图表）的消息，原地更新/删除消息、添加表情回应、列出频道与私信、读取频道历史/线程回复，以及上传最大 2MB 的纯文本文件（报告、CSV、Markdown、代码、JSON）。当前 Slack 对话中回复普通内容（含 Markdown 表格）应直接输出最终回复，不要用 slack_manage(action=\"post\") 重复发送；仅在需要原生图表/自定义 Block Kit、上传文件、回复指定线程、跨频道推送或主动任务时调用。",
+    promptSnippet:
+      "Manage Slack via Web API: post Markdown or custom Block Kit messages (table, data_visualization), update/delete messages, add reactions, list channels/DMs, read channel history and thread replies, or upload text files up to 2MB.",
+    parameters: Type.Object({
+      action: Type.Union(
+        [
+          Type.Literal("post"),
+          Type.Literal("update"),
+          Type.Literal("delete"),
+          Type.Literal("react"),
+          Type.Literal("channels"),
+          Type.Literal("history"),
+          Type.Literal("thread"),
+          Type.Literal("upload_text"),
+        ],
+        { description: "操作类型：post / update / delete / react / channels / history / thread / upload_text。" },
+      ),
+      channel: Type.Optional(
+        Type.String({
+          description: "Slack 频道 ID 或私信 ID；post 留空自动解析当前用户默认或最近绑定频道，其余操作通常必填。",
+        }),
+      ),
+      thread_ts: Type.Optional(Type.String({ description: "可选：Slack 线程时间戳，用于在线程内发送消息或上传文件。" })),
+      text: Type.Optional(
+        Type.String({
+          description: "消息文本；post/update 可直接使用标准 Markdown（**粗体**、# 标题、| 列1 | 列2 | 管道表格、代码块、列表），Slack 已默认启用 markdown block 自动渲染。",
+        }),
+      ),
+      ts: Type.Optional(Type.String({ description: "目标消息时间戳（update/delete/react/thread 时必填）。" })),
+      emoji: Type.Optional(Type.String({ description: "react 时添加的表情名称，例如 white_check_mark 或 :white_check_mark:。" })),
+      name: Type.Optional(Type.String({ description: "react 时表情名称的兼容字段（emoji 为空时使用）。" })),
+      types: Type.Optional(Type.String({ description: "channels 时频道类型列表，默认 public_channel,private_channel,im。" })),
+      limit: Type.Optional(Type.Integer({ description: "channels/history/thread 返回条数上限，history/thread 默认 20、最大 100。" })),
+      oldest: Type.Optional(Type.String({ description: "history 时起始时间戳（可选）。" })),
+      latest: Type.Optional(Type.String({ description: "history 时结束时间戳（可选）。" })),
+      filename: Type.Optional(Type.String({ description: "upload_text 时文件名（必填），例如 report.csv 或 summary.md。" })),
+      title: Type.Optional(Type.String({ description: "upload_text 时文件标题（可选）。" })),
+      content: Type.Optional(Type.String({ description: "upload_text 时纯文本内容（必填，上限 2MB）。" })),
+      initial_comment: Type.Optional(Type.String({ description: "upload_text 时附带的说明文字（可选）。" })),
+      blocks: Type.Optional(
+        Type.Array(Type.Record(Type.String(), Type.Any()), {
+          description:
+            "Slack Block Kit 块数组，用于 post/update 原生图表 data_visualization（单条最多 2 张）或原生 table 块等；示例：[{\"type\":\"markdown\",\"text\":\"**标题**\"}] 或 [{\"type\":\"data_visualization\",...}]。",
+        }),
+      ),
     }),
   },
   market_quote: {
@@ -742,6 +800,9 @@ export function createAllowedTools(
   for (const rawName of requested) {
     const name = rawName.trim() as AllowedToolName;
     if (!Object.prototype.hasOwnProperty.call(TOOL_SPECS, name) || seen.has(name)) {
+      continue;
+    }
+    if (readOnlyMemory && name === "slack_manage") {
       continue;
     }
     seen.add(name);

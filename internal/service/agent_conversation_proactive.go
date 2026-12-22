@@ -124,6 +124,7 @@ func proactivePiEnabledTools(untrustedExternal bool) []string {
 		PiToolWebSearch,
 		PiToolWebExtract,
 		PiToolNotificationSend,
+		PiToolSlackManage,
 	}
 	if !untrustedExternal {
 		tools = append(tools,

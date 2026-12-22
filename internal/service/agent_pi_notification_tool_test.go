@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -217,4 +218,128 @@ type fakeWeChatTextSender func(ctx context.Context, message notifier.ChannelText
 
 func (f fakeWeChatTextSender) SendText(ctx context.Context, message notifier.ChannelTextMessage) (notifier.ChannelSendResult, error) {
 	return f(ctx, message)
+}
+
+func TestExecuteNotificationSendSlackBlocksAndSameChannelGuard(t *testing.T) {
+	t.Run("slack direct push forwards blocks", func(t *testing.T) {
+		sender := &fakeSlackSender{}
+		svc := NewAgentConversationService(nil,
+			WithAgentConversationOwnerChecker(ownerCheckerFor(1)),
+			WithAgentConversationSlackSender(sender),
+			WithAgentConversationSlackDefaultChannel("C_DEFAULT"),
+		)
+		res, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
+			UserID:    1,
+			Tool:      PiToolNotificationSend,
+			Arguments: json.RawMessage(`{"channel":"slack","title":"日报","message":"正文","blocks":[{"type":"table"},{"type":"data_visualization"}]}`),
+		})
+		if err != nil || !res.OK {
+			t.Fatalf("ExecuteInternalTool err=%v res=%+v", err, res)
+		}
+		sent := sender.snapshot()
+		if len(sent) != 1 || sent[0].Channel != "C_DEFAULT" || len(sent[0].Blocks) != 2 || !strings.Contains(sent[0].Text, "正文") {
+			t.Fatalf("unexpected slack blocks delivery: %+v", sent)
+		}
+		if res.StructuredContent["block_kit"] != true || res.StructuredContent["blocks_count"] != 2 {
+			t.Fatalf("unexpected structured content: %#v", res.StructuredContent)
+		}
+	})
+
+	t.Run("slack blocks can be sent without message", func(t *testing.T) {
+		sender := &fakeSlackSender{}
+		svc := NewAgentConversationService(nil,
+			WithAgentConversationOwnerChecker(ownerCheckerFor(1)),
+			WithAgentConversationSlackSender(sender),
+			WithAgentConversationSlackDefaultChannel("C_DEFAULT"),
+		)
+		res, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
+			UserID:    1,
+			Tool:      PiToolNotificationSend,
+			Arguments: json.RawMessage(`{"channel":"slack","blocks":[{"type":"table"}]}`),
+		})
+		if err != nil || !res.OK {
+			t.Fatalf("ExecuteInternalTool err=%v res=%+v", err, res)
+		}
+		sent := sender.snapshot()
+		if len(sent) != 1 || len(sent[0].Blocks) != 1 {
+			t.Fatalf("unexpected slack blocks-only delivery: %+v", sent)
+		}
+	})
+
+	t.Run("interactive slack same channel skips duplicate notification", func(t *testing.T) {
+		sender := &fakeSlackSender{}
+		svc := NewAgentConversationService(nil,
+			WithAgentConversationOwnerChecker(ownerCheckerFor(1)),
+			WithAgentConversationSlackSender(sender),
+			WithAgentConversationSlackDefaultChannel("C_DEFAULT"),
+		)
+		res, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
+			UserID:    1,
+			Provider:  domain.AgentProviderSlack,
+			ChatID:    "D_CURRENT",
+			Tool:      PiToolNotificationSend,
+			Arguments: json.RawMessage(`{"channel":"slack","message":"duplicate"}`),
+		})
+		if err != nil || !res.OK {
+			t.Fatalf("ExecuteInternalTool err=%v res=%+v", err, res)
+		}
+		if len(sender.snapshot()) != 0 {
+			t.Fatalf("same-channel interaction must not send duplicate: %+v", sender.snapshot())
+		}
+		if res.StructuredContent["skipped_same_channel"] != true || !strings.Contains(res.Content, "无需") {
+			t.Fatalf("unexpected same-channel result: %+v", res)
+		}
+	})
+
+	t.Run("same-channel guard allows blocks, thread replies, and other channels", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			args string
+		}{
+			{name: "blocks", args: `{"channel":"slack","blocks":[{"type":"table"}]}`},
+			{name: "thread", args: `{"channel":"slack","message":"thread reply","thread_ts":"170.1"}`},
+			{name: "other channel", args: `{"channel":"slack","message":"cross channel","target":"C_OTHER"}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				sender := &fakeSlackSender{}
+				svc := NewAgentConversationService(nil,
+					WithAgentConversationOwnerChecker(ownerCheckerFor(1)),
+					WithAgentConversationSlackSender(sender),
+					WithAgentConversationSlackDefaultChannel("C_DEFAULT"),
+				)
+				res, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
+					UserID:    1,
+					Provider:  domain.AgentProviderSlack,
+					ChatID:    "D_CURRENT",
+					Tool:      PiToolNotificationSend,
+					Arguments: json.RawMessage(tc.args),
+				})
+				if err != nil || !res.OK || len(sender.snapshot()) != 1 {
+					t.Fatalf("expected delivery bypassing guard, err=%v res=%+v sent=%+v", err, res, sender.snapshot())
+				}
+			})
+		}
+	})
+
+	t.Run("slack missing_scope returns friendly scope hint", func(t *testing.T) {
+		sender := &fakeSlackSender{err: errors.New("slack chat.postMessage failed: missing_scope (needed: chat:write)")}
+		svc := NewAgentConversationService(nil,
+			WithAgentConversationOwnerChecker(ownerCheckerFor(1)),
+			WithAgentConversationSlackSender(sender),
+			WithAgentConversationSlackDefaultChannel("C_DEFAULT"),
+		)
+		res, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
+			UserID:    1,
+			Tool:      PiToolNotificationSend,
+			Arguments: json.RawMessage(`{"channel":"slack","message":"hello"}`),
+		})
+		if err != nil || res.OK {
+			t.Fatalf("expected failure result, err=%v res=%+v", err, res)
+		}
+		for _, want := range []string{"missing_scope", "Slack App", "chat:write", "重新安装应用"} {
+			if !strings.Contains(res.Content, want) {
+				t.Fatalf("missing_scope content missing %q: %s", want, res.Content)
+			}
+		}
+	})
 }

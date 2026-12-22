@@ -84,6 +84,7 @@ const (
 	PiToolItemFavorite       = "item_favorite"
 	PiToolNoteExport         = "note_export_markdown"
 	PiToolNotificationSend   = "notification_send"
+	PiToolSlackManage        = "slack_manage"
 	PiToolMarketQuote        = "market_quote"
 	PiToolMarketHistory      = "market_history"
 	PiToolMarketFundamentals = "market_fundamentals"
@@ -122,6 +123,7 @@ var phase1PiToolMappings = []piToolMapping{
 	{PiName: PiToolItemFavorite, CapabilityKey: "item.set_favorite"},
 	{PiName: PiToolNoteExport, CapabilityKey: "note.export_markdown"},
 	{PiName: PiToolNotificationSend, CapabilityKey: "notification.send_message"},
+	{PiName: PiToolSlackManage, CapabilityKey: "slack.manage"},
 	{PiName: PiToolMarketQuote, CapabilityKey: "market.get_quote"},
 	{PiName: PiToolMarketHistory, CapabilityKey: "market.get_history"},
 	{PiName: PiToolMarketFundamentals, CapabilityKey: "market.get_fundamentals"},
@@ -207,7 +209,7 @@ func piInteractiveToolsForWebSearchMode(webSearchMode string, includeProactive b
 	if isOwner {
 		tools = append(tools, PiToolMCPManage)
 	}
-	tools = append(tools, PiToolItemFavorite, PiToolNoteExport, PiToolNotificationSend, PiToolEventResearchGet, PiToolEventWatchManage, PiToolMarketAlertManage)
+	tools = append(tools, PiToolItemFavorite, PiToolNoteExport, PiToolNotificationSend, PiToolSlackManage, PiToolEventResearchGet, PiToolEventWatchManage, PiToolMarketAlertManage)
 	return tools
 }
 
@@ -397,6 +399,11 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 	case PiToolNotificationSend:
 		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
 			return s.executeNotificationSend(toolCtx, input, rawArgs)
+		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
+	case PiToolSlackManage:
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeSlackManage(toolCtx, input, rawArgs)
 		})
 		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolItemGet:

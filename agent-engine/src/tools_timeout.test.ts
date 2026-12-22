@@ -10,11 +10,13 @@ describe("tool timeout enforcement", () => {
     delete process.env.AGENT_PI_DEFAULT_TOOL_TIMEOUT_MS;
     try {
       expect(resolveToolTimeoutMs("notification_send")).toBe(30_000);
+      expect(resolveToolTimeoutMs("slack_manage")).toBe(30_000);
       expect(resolveToolTimeoutMs("web_search")).toBe(35_000);
       expect(resolveToolTimeoutMs("web_extract")).toBe(35_000);
       expect(resolveToolTimeoutMs("source_refresh")).toBe(45_000);
       expect(resolveToolTimeoutMs("skill_read")).toBe(15_000);
       expect(resolveToolTimeoutMs("notification_send", 20_000)).toBe(20_000);
+      expect(resolveToolTimeoutMs("slack_manage", 20_000)).toBe(20_000);
       expect(resolveToolTimeoutMs("skill_read", 20_000)).toBe(15_000);
     } finally {
       if (prev === undefined) delete process.env.AGENT_PI_DEFAULT_TOOL_TIMEOUT_MS;

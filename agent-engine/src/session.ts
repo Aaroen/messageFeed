@@ -328,11 +328,16 @@ export function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolea
     "主动推送规则修改请使用 proactive_rules_manage 的 update 动作，而不是删除后重建，以保留运行历史。",
     "行情监控规则：当用户希望监控股票、指数、外汇或加密货币的价格或涨跌幅阈值（如“涨跌破 2% 提醒我”、“破 10 万提醒”）时，优先使用 market_alert_manage 创建确定性 30 秒边缘触发规则（默认 direct_push 为 0-token 直推，需要分析时选 wake_agent，支持 step_pct 阶梯提醒），不要用定时 LLM cron 轮询行情。",
     `当前入口渠道：${req.channel || "web"}（会话键：${req.session_key}）。`,
-    "同渠道去重：当当前入口渠道已经是 wechat_ilink（个人微信对话）或 slack（Slack 对话）时，回复当前用户请直接输出最终内容，不要额外调用 notification_send(channel=\"wechat_ilink\") 或 notification_send(channel=\"slack\")，否则会导致重复发送；notification_send 仅用于主动定时/事件任务推送或跨渠道推送。",
+    "同渠道去重：当当前入口渠道已经是 wechat_ilink（个人微信对话）或 slack（Slack 对话）时，回复当前用户请直接输出最终内容，不要额外调用 notification_send(channel=\"wechat_ilink\")、notification_send(channel=\"slack\") 或 slack_manage(action=\"post\")，否则会导致重复发送；notification_send 与 slack_manage 仅用于主动定时/事件任务推送、跨频道推送或需要额外 Slack 能力的场景。",
   ];
-  if (req.channel === "slack") {
+  const slackToolsEnabled = Array.isArray(req.enabled_tools)
+    && (req.enabled_tools.includes("slack_manage") || req.enabled_tools.includes("notification_send"));
+  if (req.channel === "slack" || slackToolsEnabled) {
     lines.push(
-      "Slack 格式规范：使用 Slack mrkdwn（粗体用 *text*，项目符号列表，必要时使用代码块）；避免 Markdown 管道表格（|a|b|），Slack 无法渲染。",
+      "Slack 排版与工具使用规范：Slack 通道已默认启用 Block Kit markdown 块，直接使用标准 Markdown（**粗体**、# 标题、| 列1 | 列2 | 管道表格、语言高亮代码块、列表与分隔线），Slack 会自动渲染原生表格与富文本，不要再为迁就旧版 mrkdwn 把表格拆成纯文本列表或手工改成单星号。",
+      "Slack 原生增强场景：需要发送原生图表 data_visualization（折线/柱状/饼图/面积图，单条消息最多 2 张图）或精细多列原生 table 块（上限 100 行 / 20 列 / 10,000 字符）时，交互场景可用 slack_manage(action=\"post\", blocks=...)，主动定时/事件推送可用 notification_send(channel=\"slack\", blocks=...)。",
+      "Slack 管理工具习惯：需要原地刷新消息或状态看板时用 slack_manage(action=\"update\")；需要发送较长文件、CSV、代码或报告附件时用 slack_manage(action=\"upload_text\")；需要查看频道历史或线程上下文时用 slack_manage(action=\"history\" / \"thread\")；需要轻量确认时用 slack_manage(action=\"react\")。",
+      "Slack 同渠道去重：在 Slack 对话中回复当前用户普通内容（包括带 Markdown 表格的最终答案）直接输出最终回复即可，不要额外调用 notification_send(channel=\"slack\") 或 slack_manage(action=\"post\") 导致重复发送；仅在需要发送原生图表/自定义 Block Kit、上传文件、回复指定线程、跨频道推送或主动任务时调用这些工具。",
     );
   }
   if (skills.length > 0) {

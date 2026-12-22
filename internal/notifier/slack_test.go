@@ -4,15 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
 
 func TestSlackClientPostMessageTopLevel(t *testing.T) {
 	var gotAuth string
-	var gotBody map[string]string
+	var gotBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/chat.postMessage" {
 			t.Fatalf("unexpected path: %s", r.URL.Path)
@@ -49,8 +51,299 @@ func TestSlackClientPostMessageTopLevel(t *testing.T) {
 	if _, hasThread := gotBody["thread_ts"]; hasThread || gotBody["channel"] != "D12345" || gotBody["text"] != "hello" {
 		t.Fatalf("unexpected request body: %+v", gotBody)
 	}
+	blocks, ok := gotBody["blocks"].([]any)
+	if !ok || len(blocks) != 1 {
+		t.Fatalf("expected auto markdown block, got %#v", gotBody["blocks"])
+	}
+	block, _ := blocks[0].(map[string]any)
+	if block["type"] != "markdown" || block["text"] != "hello" {
+		t.Fatalf("unexpected auto markdown block: %#v", block)
+	}
 	if !result.OK || result.TS != "1700000000.000100" {
 		t.Fatalf("unexpected result: %+v", result)
+	}
+}
+
+func TestSlackClientPostMessageMarkdownFallbackAndExplicitBlocks(t *testing.T) {
+	t.Run("auto markdown block falls back to plain text", func(t *testing.T) {
+		var calls []map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode body: %v", err)
+			}
+			calls = append(calls, body)
+			w.Header().Set("Content-Type", "application/json")
+			if len(calls) == 1 {
+				_, _ = w.Write([]byte(`{"ok":false,"error":"invalid_blocks","response_metadata":{"messages":["invalid markdown block"]}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"channel":"C123","ts":"1700000000.000200"}`))
+		}))
+		defer server.Close()
+		client, err := NewSlackClient(SlackConfig{BotToken: "xoxb-test-token", AppToken: "xapp-test-token", APIBaseURL: server.URL, HTTPClient: server.Client()})
+		if err != nil {
+			t.Fatalf("NewSlackClient: %v", err)
+		}
+		result, err := client.PostMessage(context.Background(), SlackMessage{Channel: "C123", Text: "hello **world**"})
+		if err != nil {
+			t.Fatalf("PostMessage fallback: %v", err)
+		}
+		if len(calls) != 2 || !result.OK || result.TS != "1700000000.000200" {
+			t.Fatalf("unexpected fallback result: calls=%d result=%+v", len(calls), result)
+		}
+		firstBlocks, _ := calls[0]["blocks"].([]any)
+		if len(firstBlocks) != 1 {
+			t.Fatalf("first call missing auto markdown block: %#v", calls[0])
+		}
+		firstBlock, _ := firstBlocks[0].(map[string]any)
+		if firstBlock["type"] != "markdown" || firstBlock["text"] != "hello **world**" {
+			t.Fatalf("unexpected auto markdown block: %#v", firstBlock)
+		}
+		if _, exists := calls[1]["blocks"]; exists {
+			t.Fatalf("fallback retry must not include blocks: %#v", calls[1])
+		}
+		if calls[1]["text"] != "hello **world**" {
+			t.Fatalf("fallback text = %#v", calls[1]["text"])
+		}
+	})
+
+	t.Run("explicit blocks error includes response metadata without retry", func(t *testing.T) {
+		var calls int
+		var gotBody map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			gotBody = nil
+			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+				t.Errorf("decode body: %v", err)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":false,"error":"invalid_blocks","response_metadata":{"messages":["blocks[0].type is invalid"]}}`))
+		}))
+		defer server.Close()
+		client, err := NewSlackClient(SlackConfig{BotToken: "xoxb-test-token", APIBaseURL: server.URL, HTTPClient: server.Client()})
+		if err != nil {
+			t.Fatalf("NewSlackClient: %v", err)
+		}
+		blocks := []map[string]any{{"type": "table"}}
+		_, err = client.PostMessage(context.Background(), SlackMessage{Channel: "C123", Blocks: blocks})
+		if err == nil || !strings.Contains(err.Error(), "invalid_blocks") || !strings.Contains(err.Error(), "blocks[0].type is invalid") {
+			t.Fatalf("expected metadata error, got %v", err)
+		}
+		if calls != 1 {
+			t.Fatalf("explicit blocks should not retry, calls=%d", calls)
+		}
+		if gotBody["text"] != "New message" {
+			t.Fatalf("default fallback text = %#v, want New message", gotBody["text"])
+		}
+		if sentBlocks, _ := gotBody["blocks"].([]any); len(sentBlocks) != 1 {
+			t.Fatalf("unexpected explicit blocks body: %#v", gotBody)
+		}
+	})
+
+	t.Run("disable markdown block sends text only", func(t *testing.T) {
+		var gotBody map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"channel":"C123","ts":"1700000000.000300"}`))
+		}))
+		defer server.Close()
+		client, err := NewSlackClient(SlackConfig{BotToken: "xoxb-test-token", APIBaseURL: server.URL, HTTPClient: server.Client()})
+		if err != nil {
+			t.Fatalf("NewSlackClient: %v", err)
+		}
+		if _, err := client.PostMessage(context.Background(), SlackMessage{Channel: "C123", Text: "plain", DisableMarkdownBlock: true}); err != nil {
+			t.Fatalf("PostMessage: %v", err)
+		}
+		if _, exists := gotBody["blocks"]; exists {
+			t.Fatalf("disable markdown block must omit blocks: %#v", gotBody)
+		}
+	})
+}
+
+func TestSlackClientUpdateMessageAndManagementAPIs(t *testing.T) {
+	const token = "xoxb-management-token"
+	var updateCalls int
+	var deleteBody map[string]any
+	var reactionBody map[string]any
+	var listTypes, listLimit, historyLimit, historyOldest, historyLatest, repliesLimit string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			t.Errorf("unexpected Authorization header: %q", r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/chat.update":
+			updateCalls++
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["channel"] != "C_UPDATE" || body["ts"] != "1700000000.000100" || body["text"] != "updated **text**" {
+				t.Errorf("unexpected update body: %#v", body)
+			}
+			if updateCalls == 1 {
+				if _, ok := body["blocks"]; !ok {
+					t.Errorf("first update should include auto markdown block: %#v", body)
+				}
+				_, _ = w.Write([]byte(`{"ok":false,"error":"invalid_blocks_format"}`))
+				return
+			}
+			if _, ok := body["blocks"]; ok {
+				t.Errorf("update fallback retry should omit blocks: %#v", body)
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"channel":"C_UPDATE","ts":"1700000000.000100"}`))
+		case "/chat.delete":
+			_ = json.NewDecoder(r.Body).Decode(&deleteBody)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case "/reactions.add":
+			_ = json.NewDecoder(r.Body).Decode(&reactionBody)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case "/conversations.list":
+			listTypes = r.URL.Query().Get("types")
+			listLimit = r.URL.Query().Get("limit")
+			_, _ = w.Write([]byte(`{"ok":true,"channels":[{"id":"C1","name":"general","is_channel":true,"is_member":true,"is_private":false,"num_members":12},{"id":"D1","is_im":true,"user":"U1"}]}`))
+		case "/conversations.history":
+			historyLimit = r.URL.Query().Get("limit")
+			historyOldest = r.URL.Query().Get("oldest")
+			historyLatest = r.URL.Query().Get("latest")
+			if r.URL.Query().Get("channel") == "C_DENIED" {
+				_, _ = w.Write([]byte(`{"ok":false,"error":"missing_scope","needed":"channels:history"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"messages":[{"type":"message","user":"U1","text":"hello","ts":"1700000001.000100","thread_ts":"1700000000.000100","reply_count":2}]}`))
+		case "/conversations.replies":
+			repliesLimit = r.URL.Query().Get("limit")
+			if r.URL.Query().Get("channel") != "C_HIST" || r.URL.Query().Get("ts") != "1700000001.000100" {
+				t.Errorf("unexpected replies query: %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"messages":[{"type":"message","user":"U2","text":"reply","ts":"1700000002.000100"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	client, err := NewSlackClient(SlackConfig{BotToken: token, AppToken: "xapp-test-token", APIBaseURL: server.URL, HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatalf("NewSlackClient: %v", err)
+	}
+
+	updateRes, err := client.UpdateMessage(context.Background(), SlackUpdateMessage{Channel: "C_UPDATE", TS: "1700000000.000100", Text: "updated **text**"})
+	if err != nil || !updateRes.OK || updateCalls != 2 {
+		t.Fatalf("UpdateMessage result=%+v err=%v calls=%d", updateRes, err, updateCalls)
+	}
+	if err := client.DeleteMessage(context.Background(), "C_DELETE", "1700000000.000200"); err != nil {
+		t.Fatalf("DeleteMessage: %v", err)
+	}
+	if deleteBody["channel"] != "C_DELETE" || deleteBody["ts"] != "1700000000.000200" {
+		t.Fatalf("unexpected delete body: %#v", deleteBody)
+	}
+	if err := client.AddReaction(context.Background(), "C_REACT", "1700000000.000300", ":white_check_mark:"); err != nil {
+		t.Fatalf("AddReaction: %v", err)
+	}
+	if reactionBody["channel"] != "C_REACT" || reactionBody["timestamp"] != "1700000000.000300" || reactionBody["name"] != "white_check_mark" {
+		t.Fatalf("unexpected reaction body: %#v", reactionBody)
+	}
+
+	channels, err := client.ListChannels(context.Background(), "", 0)
+	if err != nil || len(channels) != 2 || channels[0].ID != "C1" || channels[0].Name != "general" || channels[0].NumMembers != 12 || !channels[1].IsIM || channels[1].User != "U1" {
+		t.Fatalf("ListChannels=%+v err=%v", channels, err)
+	}
+	if listTypes != "public_channel,private_channel,im" || listLimit != "50" {
+		t.Fatalf("unexpected list query types=%q limit=%q", listTypes, listLimit)
+	}
+	history, err := client.GetChannelHistory(context.Background(), "C_HIST", 500, "100.1", "200.2")
+	if err != nil || len(history) != 1 || history[0].Text != "hello" || history[0].ReplyCount != 2 || history[0].ThreadTS != "1700000000.000100" {
+		t.Fatalf("GetChannelHistory=%+v err=%v", history, err)
+	}
+	if historyLimit != "100" || historyOldest != "100.1" || historyLatest != "200.2" {
+		t.Fatalf("unexpected history query limit=%q oldest=%q latest=%q", historyLimit, historyOldest, historyLatest)
+	}
+	replies, err := client.GetThreadReplies(context.Background(), "C_HIST", "1700000001.000100", 0)
+	if err != nil || len(replies) != 1 || replies[0].Text != "reply" {
+		t.Fatalf("GetThreadReplies=%+v err=%v", replies, err)
+	}
+	if repliesLimit != "20" {
+		t.Fatalf("unexpected replies limit=%q", repliesLimit)
+	}
+	if _, err := client.GetChannelHistory(context.Background(), "C_DENIED", 10, "", ""); err == nil || !strings.Contains(err.Error(), "missing_scope") || !strings.Contains(err.Error(), "needed: channels:history") {
+		t.Fatalf("expected missing_scope with needed scope, got %v", err)
+	}
+}
+
+func TestSlackClientUploadFileFlowAndHostValidation(t *testing.T) {
+	content := []byte("col1,col2\n1,2\n")
+	var server *httptest.Server
+	var uploaded []byte
+	var completeBody map[string]any
+	var uploadHits, completeHits atomic.Int32
+	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer xoxb-upload-token" {
+			t.Errorf("unexpected Authorization for %s: %q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/files.getUploadURLExternal":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["filename"] == "bad.txt" {
+				_, _ = w.Write([]byte(`{"ok":true,"upload_url":"https://evil.example.com/upload","file_id":"F_BAD"}`))
+				return
+			}
+			if body["filename"] != "report.csv" || body["length"] != float64(len(content)) {
+				t.Errorf("unexpected upload start body: %#v", body)
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"upload_url":"` + server.URL + `/upload/123","file_id":"F123"}`))
+		case "/upload/123":
+			uploadHits.Add(1)
+			if r.Method != http.MethodPost {
+				t.Errorf("upload method = %s", r.Method)
+			}
+			uploaded, _ = io.ReadAll(r.Body)
+			w.WriteHeader(http.StatusOK)
+		case "/files.completeUploadExternal":
+			completeHits.Add(1)
+			_ = json.NewDecoder(r.Body).Decode(&completeBody)
+			_, _ = w.Write([]byte(`{"ok":true,"files":[{"id":"F123","title":"Report","name":"report.csv"}],"channel":"C123","ts":"1700000001.000100"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	client, err := NewSlackClient(SlackConfig{BotToken: "xoxb-upload-token", APIBaseURL: server.URL, HTTPClient: server.Client()})
+	if err != nil {
+		t.Fatalf("NewSlackClient: %v", err)
+	}
+	result, err := client.UploadFile(context.Background(), SlackFileUpload{
+		Filename:       "report.csv",
+		Title:          "Report",
+		Content:        content,
+		Channel:        "C123",
+		ThreadTS:       "1700000000.000100",
+		InitialComment: "请查收",
+	})
+	if err != nil {
+		t.Fatalf("UploadFile: %v", err)
+	}
+	if result.FileID != "F123" || result.Title != "Report" || result.Filename != "report.csv" || result.Channel != "C123" || result.ThreadTS != "1700000000.000100" || result.TS != "1700000001.000100" {
+		t.Fatalf("unexpected upload result: %+v", result)
+	}
+	if uploadHits.Load() != 1 || completeHits.Load() != 1 || !bytes.Equal(uploaded, content) {
+		t.Fatalf("upload hits=%d complete hits=%d uploaded=%q", uploadHits.Load(), completeHits.Load(), uploaded)
+	}
+	files, _ := completeBody["files"].([]any)
+	if len(files) != 1 {
+		t.Fatalf("unexpected complete body: %#v", completeBody)
+	}
+	fileEntry, _ := files[0].(map[string]any)
+	if fileEntry["id"] != "F123" || fileEntry["title"] != "Report" || completeBody["channel_id"] != "C123" || completeBody["thread_ts"] != "1700000000.000100" || completeBody["initial_comment"] != "请查收" {
+		t.Fatalf("unexpected complete body: %#v", completeBody)
+	}
+
+	if _, err := client.UploadFile(context.Background(), SlackFileUpload{Filename: "bad.txt", Content: []byte("bad")}); err == nil {
+		t.Fatal("UploadFile with forbidden upload host error = nil")
+	}
+	if uploadHits.Load() != 1 || completeHits.Load() != 1 {
+		t.Fatalf("forbidden upload host should not hit upload/complete endpoints: upload=%d complete=%d", uploadHits.Load(), completeHits.Load())
 	}
 }
 

@@ -313,9 +313,33 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
         toolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
         internalToken: "tok",
       },
-      ["source_manage", "item_favorite", "note_export_markdown", "notification_send"],
+      ["source_manage", "item_favorite", "note_export_markdown", "notification_send", "slack_manage"],
     );
-    expect(tools.map((t) => t.name)).toEqual(["source_manage", "item_favorite", "note_export_markdown", "notification_send"]);
+    expect(tools.map((t) => t.name)).toEqual([
+      "source_manage",
+      "item_favorite",
+      "note_export_markdown",
+      "notification_send",
+      "slack_manage",
+    ]);
+  });
+
+  test("createAllowedTools hides slack_manage in read-only research guard sessions", () => {
+    const tools = createAllowedTools(
+      {
+        userId: 1,
+        sessionId: 1,
+        turnId: 1,
+        controllerRunId: 1,
+        channel: "event_research",
+        message: "test",
+        toolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
+        internalToken: "tok",
+      },
+      ["notification_send", "slack_manage"],
+      { readOnlyMemory: true },
+    );
+    expect(tools.map((t) => t.name)).toEqual(["notification_send"]);
   });
 
   test("runPiTurn sends MF/1.0 User-Agent header to upstream LLM", async () => {
@@ -399,7 +423,7 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
     expect(prompt).toContain("slack");
   });
 
-  test("buildSystemPrompt adds Slack mrkdwn formatting and same-channel dedup guidance", () => {
+  test("buildSystemPrompt adds Slack Block Kit formatting and tool usage guidance", () => {
     const prompt = buildSystemPrompt(
       {
         session_key: "primary:user:1",
@@ -409,17 +433,43 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
         controller_run_id: 1,
         channel: "slack",
         message: "hi",
+        enabled_tools: ["notification_send", "slack_manage"],
+        llm: { provider: "magpie", base_url: "http://127.0.0.1:1/v1", api_key: "k", model: "m" },
+      },
+      false,
+      [],
+    );
+    expect(prompt).toContain("Slack 排版与工具使用规范");
+    expect(prompt).toContain("标准 Markdown");
+    expect(prompt).toContain("**粗体**");
+    expect(prompt).toContain("| 列1 | 列2 |");
+    expect(prompt).toContain("data_visualization");
+    expect(prompt).toContain('slack_manage(action="post", blocks=...)');
+    expect(prompt).toContain('notification_send(channel="slack", blocks=...)');
+    expect(prompt).toContain('slack_manage(action="update")');
+    expect(prompt).toContain('slack_manage(action="upload_text")');
+    expect(prompt).toContain('slack_manage(action="post")');
+    expect(prompt).not.toContain("避免 Markdown 管道表格");
+  });
+
+  test("buildSystemPrompt shows Slack guidance when Slack tools are enabled outside Slack", () => {
+    const prompt = buildSystemPrompt(
+      {
+        session_key: "primary:user:1",
+        session_id: 1,
+        turn_id: 1,
+        user_id: 1,
+        controller_run_id: 1,
+        channel: "web",
+        message: "hi",
         enabled_tools: ["notification_send"],
         llm: { provider: "magpie", base_url: "http://127.0.0.1:1/v1", api_key: "k", model: "m" },
       },
       false,
       [],
     );
-    expect(prompt).toContain("Slack 格式规范");
-    expect(prompt).toContain("mrkdwn");
-    expect(prompt).toContain("*text*");
-    expect(prompt).toContain("|a|b|");
-    expect(prompt).toContain('notification_send(channel="slack")');
+    expect(prompt).toContain("Slack 排版与工具使用规范");
+    expect(prompt).toContain("| 列1 | 列2 |");
   });
 
   test("createAllowedTools exposes all four financial market tools", () => {

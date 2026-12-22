@@ -38,17 +38,18 @@ var notificationNonPublicNetworks = [...]netip.Prefix{
 }
 
 type notificationSendArgs struct {
-	Action        string `json:"action"`
-	Limit         int    `json:"limit"`
-	Offset        int    `json:"offset"`
-	Channel       string `json:"channel"`
-	Title         string `json:"title"`
-	Message       string `json:"message"`
-	Target        string `json:"target"`
-	WebhookURL    string `json:"webhook_url"`
-	WebhookFormat string `json:"webhook_format"`
-	Severity      string `json:"severity"`
-	ThreadTS      string `json:"thread_ts"`
+	Action        string           `json:"action"`
+	Limit         int              `json:"limit"`
+	Offset        int              `json:"offset"`
+	Channel       string           `json:"channel"`
+	Title         string           `json:"title"`
+	Message       string           `json:"message"`
+	Target        string           `json:"target"`
+	WebhookURL    string           `json:"webhook_url"`
+	WebhookFormat string           `json:"webhook_format"`
+	Severity      string           `json:"severity"`
+	ThreadTS      string           `json:"thread_ts"`
+	Blocks        []map[string]any `json:"blocks"`
 }
 
 func (s *AgentConversationService) executeNotificationSend(ctx context.Context, input ExecuteInternalToolInput, rawArgs string) (ExecuteInternalToolResult, error) {
@@ -67,7 +68,15 @@ func (s *AgentConversationService) executeNotificationSend(ctx context.Context, 
 	if strings.ToLower(strings.TrimSpace(args.Action)) == "history" {
 		return s.executeNotificationHistory(ctx, input, args), nil
 	}
-	if message == "" {
+	channel := strings.ToLower(strings.TrimSpace(args.Channel))
+	if channel == "" {
+		if strings.TrimSpace(args.WebhookURL) != "" || looksLikeHTTPURL(args.Target) {
+			channel = "webhook"
+		} else {
+			channel = "slack"
+		}
+	}
+	if message == "" && !(channel == "slack" && len(args.Blocks) > 0) {
 		return ExecuteInternalToolResult{
 			OK:         false,
 			Tool:       PiToolNotificationSend,
@@ -78,15 +87,6 @@ func (s *AgentConversationService) executeNotificationSend(ctx context.Context, 
 	}
 	if len([]rune(message)) > notificationSendMaxChars {
 		message = string([]rune(message)[:notificationSendMaxChars])
-	}
-
-	channel := strings.ToLower(strings.TrimSpace(args.Channel))
-	if channel == "" {
-		if strings.TrimSpace(args.WebhookURL) != "" || looksLikeHTTPURL(args.Target) {
-			channel = "webhook"
-		} else {
-			channel = "slack"
-		}
 	}
 
 	severity := normalizeNotificationSeverity(args.Severity)
@@ -135,6 +135,18 @@ func (s *AgentConversationService) sendDirectSlackNotification(
 	formatted string,
 	severity string,
 ) ExecuteInternalToolResult {
+	if isInteractiveSlackSameChannel(input, args) {
+		return ExecuteInternalToolResult{
+			OK:         true,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    "当前对话本身就在 Slack 中，系统会自动把你的本轮最终回复发到当前 Slack 对话，无需再调用 notification_send 重复推送；请直接将完整结果作为最终回复输出。如需发送原生图表或自定义 Block Kit，请传入 blocks 或使用 slack_manage。",
+			StructuredContent: map[string]any{
+				"channel":              "slack",
+				"skipped_same_channel": true,
+			},
+		}
+	}
 	if s.slackSender == nil {
 		return ExecuteInternalToolResult{
 			OK:         false,
@@ -195,6 +207,39 @@ func (s *AgentConversationService) sendDirectSlackNotification(
 	}
 
 	threadTS := strings.TrimSpace(args.ThreadTS)
+	if len(args.Blocks) > 0 {
+		sendRes, err := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
+			Channel:  channelID,
+			ThreadTS: threadTS,
+			Text:     formatted,
+			Blocks:   args.Blocks,
+		})
+		if err != nil {
+			return ExecuteInternalToolResult{
+				OK:         false,
+				Tool:       PiToolNotificationSend,
+				Capability: "notification.send_message",
+				Content:    slackToolErrorMessage("post", fmt.Sprintf("Slack 消息推送失败（频道 %s）", channelID), err),
+				Error:      err.Error(),
+			}
+		}
+		return ExecuteInternalToolResult{
+			OK:         true,
+			Tool:       PiToolNotificationSend,
+			Capability: "notification.send_message",
+			Content:    fmt.Sprintf("已成功推送自定义 Block Kit 消息到 Slack 频道 `%s`。", channelID),
+			StructuredContent: map[string]any{
+				"channel":      "slack",
+				"target":       channelID,
+				"thread_ts":    threadTS,
+				"message_ts":   sendRes.TS,
+				"chunks":       1,
+				"severity":     severity,
+				"block_kit":    true,
+				"blocks_count": len(args.Blocks),
+			},
+		}
+	}
 	chunks := splitUTF8Bytes(formatted, notifier.SlackTextByteLimit)
 	var lastTS string
 	for _, chunk := range chunks {
@@ -208,7 +253,7 @@ func (s *AgentConversationService) sendDirectSlackNotification(
 				OK:         false,
 				Tool:       PiToolNotificationSend,
 				Capability: "notification.send_message",
-				Content:    fmt.Sprintf("Slack 消息推送失败（频道 %s）: %s", channelID, err.Error()),
+				Content:    slackToolErrorMessage("post", fmt.Sprintf("Slack 消息推送失败（频道 %s）", channelID), err),
 				Error:      err.Error(),
 			}
 		}
@@ -229,6 +274,17 @@ func (s *AgentConversationService) sendDirectSlackNotification(
 			"severity":   severity,
 		},
 	}
+}
+
+func isInteractiveSlackSameChannel(input ExecuteInternalToolInput, args notificationSendArgs) bool {
+	if !strings.EqualFold(strings.TrimSpace(input.Provider), domain.AgentProviderSlack) || isProactiveProvider(input.Provider) {
+		return false
+	}
+	if len(args.Blocks) > 0 || strings.TrimSpace(args.ThreadTS) != "" {
+		return false
+	}
+	target := strings.TrimSpace(args.Target)
+	return target == "" || strings.EqualFold(target, strings.TrimSpace(input.ChatID))
 }
 
 func (s *AgentConversationService) sendDirectWeChatILinkNotification(

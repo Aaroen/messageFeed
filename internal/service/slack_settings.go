@@ -137,15 +137,19 @@ func (s *SlackSettingsService) clientConfig(ctx context.Context) (notifier.Slack
 	return notifier.SlackConfig{BotToken: botToken, AppToken: appToken}, err
 }
 
-func (s *SlackSettingsService) DownloadFile(ctx context.Context, rawURL string, maxBytes int64) ([]byte, string, error) {
+func (s *SlackSettingsService) resolveClient(ctx context.Context) (*notifier.SlackClient, error) {
 	if s == nil {
-		return nil, "", domain.NewAppError(domain.ErrorKindUnavailable, "slack_settings_unavailable", "slack settings service is unavailable", "service.slack.download_file", true, nil)
+		return nil, domain.NewAppError(domain.ErrorKindUnavailable, "slack_settings_unavailable", "slack settings service is unavailable", "service.slack.resolve_client", true, nil)
 	}
 	settings, err := s.clientConfig(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	client, err := notifier.NewSlackClient(settings)
+	return notifier.NewSlackClient(settings)
+}
+
+func (s *SlackSettingsService) DownloadFile(ctx context.Context, rawURL string, maxBytes int64) ([]byte, string, error) {
+	client, err := s.resolveClient(ctx)
 	if err != nil {
 		return nil, "", err
 	}
@@ -153,15 +157,67 @@ func (s *SlackSettingsService) DownloadFile(ctx context.Context, rawURL string, 
 }
 
 func (s *SlackSettingsService) PostMessage(ctx context.Context, message notifier.SlackMessage) (notifier.SlackSendResult, error) {
-	settings, err := s.clientConfig(ctx)
-	if err != nil {
-		return notifier.SlackSendResult{}, err
-	}
-	client, err := notifier.NewSlackClient(settings)
+	client, err := s.resolveClient(ctx)
 	if err != nil {
 		return notifier.SlackSendResult{}, err
 	}
 	return client.PostMessage(ctx, message)
+}
+
+func (s *SlackSettingsService) UpdateMessage(ctx context.Context, message notifier.SlackUpdateMessage) (notifier.SlackSendResult, error) {
+	client, err := s.resolveClient(ctx)
+	if err != nil {
+		return notifier.SlackSendResult{}, err
+	}
+	return client.UpdateMessage(ctx, message)
+}
+
+func (s *SlackSettingsService) DeleteMessage(ctx context.Context, channel, ts string) error {
+	client, err := s.resolveClient(ctx)
+	if err != nil {
+		return err
+	}
+	return client.DeleteMessage(ctx, channel, ts)
+}
+
+func (s *SlackSettingsService) AddReaction(ctx context.Context, channel, ts, name string) error {
+	client, err := s.resolveClient(ctx)
+	if err != nil {
+		return err
+	}
+	return client.AddReaction(ctx, channel, ts, name)
+}
+
+func (s *SlackSettingsService) ListChannels(ctx context.Context, types string, limit int) ([]notifier.SlackChannelInfo, error) {
+	client, err := s.resolveClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.ListChannels(ctx, types, limit)
+}
+
+func (s *SlackSettingsService) GetChannelHistory(ctx context.Context, channel string, limit int, oldest, latest string) ([]notifier.SlackHistoryMessage, error) {
+	client, err := s.resolveClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.GetChannelHistory(ctx, channel, limit, oldest, latest)
+}
+
+func (s *SlackSettingsService) GetThreadReplies(ctx context.Context, channel, ts string, limit int) ([]notifier.SlackHistoryMessage, error) {
+	client, err := s.resolveClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.GetThreadReplies(ctx, channel, ts, limit)
+}
+
+func (s *SlackSettingsService) UploadFile(ctx context.Context, upload notifier.SlackFileUpload) (notifier.SlackFileUploadResult, error) {
+	client, err := s.resolveClient(ctx)
+	if err != nil {
+		return notifier.SlackFileUploadResult{}, err
+	}
+	return client.UploadFile(ctx, upload)
 }
 
 func (s *SlackSettingsService) RunSocket(ctx context.Context, handler slack.InboundEventHandler, logger *slog.Logger) {
