@@ -175,10 +175,6 @@ func resolvePhase1PiToolCapability(toolName string) (piToolMapping, bool) {
 	return piToolMapping{}, false
 }
 
-func piPhase1ToolsForWebSearchMode(webSearchMode string) []string {
-	return piPhase1ToolsForSearchStatus(webSearchMode, userSearchBackendStatus{})
-}
-
 func piPhase1ToolsForSearchStatus(webSearchMode string, status userSearchBackendStatus) []string {
 	tools := []string{
 		PiToolFeedRecent,
