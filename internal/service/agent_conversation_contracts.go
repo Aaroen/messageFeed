@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	slackchannel "messagefeed/internal/channel/slack"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/llm"
 	"messagefeed/internal/notifier"
@@ -148,6 +149,7 @@ type ReceiveChannelMessageInput struct {
 	ThreadTS          string
 	MsgType           string
 	TextContent       string
+	SlackFiles        []slackchannel.InboundFile
 	EventType         string
 	EventKey          string
 	RawXML            string

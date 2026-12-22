@@ -1,9 +1,11 @@
 package slack
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -171,3 +173,184 @@ func TestSocketModeRunnerReceivesAndAcksEvents(t *testing.T) {
 }
 
 var _ = http.StatusOK
+
+func TestSocketModeRunnerLogsFilteredEventMetadataAtDebugOnly(t *testing.T) {
+	ackCh := make(chan string, 2)
+	wsServer := httptest.NewServer(websocket.Handler(func(ws *websocket.Conn) {
+		defer ws.Close()
+		_ = websocket.JSON.Send(ws, map[string]any{"type": "hello"})
+		_ = websocket.JSON.Send(ws, map[string]any{
+			"envelope_id": "env-filtered",
+			"type":        "events_api",
+			"payload": map[string]any{
+				"team_id":  "T123",
+				"event_id": "EvFiltered",
+				"event": map[string]any{
+					"type":         "message",
+					"subtype":      "message_changed",
+					"channel_type": "im",
+					"user":         "U_HUMAN",
+					"text":         "SECRET-PAYLOAD-CONTENT",
+					"channel":      "D_DIRECT",
+					"ts":           "1700000200.000100",
+				},
+			},
+		})
+		_ = websocket.JSON.Send(ws, map[string]any{
+			"envelope_id": "env-null",
+			"type":        "events_api",
+			"payload":     nil,
+		})
+		for i := 0; i < 2; i++ {
+			var ack socketAck
+			if err := websocket.JSON.Receive(ws, &ack); err != nil {
+				return
+			}
+			ackCh <- ack.EnvelopeID
+		}
+	}))
+	defer wsServer.Close()
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx, cancel := context.WithCancel(context.Background())
+	runner := NewSocketModeRunner(
+		fakeSocketModeAPI{authInfo: notifier.SlackAuthInfo{TeamID: "T123", UserID: "U_BOT"}, wsURL: "ws" + strings.TrimPrefix(wsServer.URL, "http")},
+		func(context.Context, InboundEvent) error { return nil },
+		WithSocketModeLogger(logger),
+	)
+	done := make(chan struct{})
+	go func() {
+		_ = runner.Run(ctx)
+		close(done)
+	}()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-ackCh:
+		case <-time.After(3 * time.Second):
+			cancel()
+			t.Fatal("timed out waiting for filtered event ack")
+		}
+	}
+	cancel()
+	<-done
+
+	logs := logBuf.String()
+	if got := strings.Count(logs, "slack inbound event filtered"); got != 1 {
+		t.Fatalf("filtered log count = %d, want 1; logs=%s", got, logs)
+	}
+	for _, want := range []string{"event_type=message", "subtype=message_changed", "channel_type=im"} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("filtered log missing %q: %s", want, logs)
+		}
+	}
+	if strings.Contains(logs, "SECRET-PAYLOAD-CONTENT") {
+		t.Fatalf("filtered log leaked message content: %s", logs)
+	}
+}
+
+func TestParseEventsAPIPayloadFileShareImages(t *testing.T) {
+	auth := notifier.SlackAuthInfo{TeamID: "T123", UserID: "U_BOT"}
+
+	textImageRaw := json.RawMessage(`{
+		"team_id": "T123",
+		"event_id": "EvFile1",
+		"event": {
+			"type": "message",
+			"subtype": "file_share",
+			"channel_type": "im",
+			"user": "U_HUMAN",
+			"text": "看看这张图",
+			"channel": "D_DIRECT",
+			"ts": "1700000010.000100",
+			"files": [
+				{
+					"id": "F01",
+					"name": "screen.png",
+					"mimetype": "image/png",
+					"url_private_download": "https://files.slack.com/files-pri/T123-F01/download/screen.png",
+					"url_private": "https://files.slack.com/files-pri/T123-F01/screen.png",
+					"size": 2048
+				},
+				{"id": "F02"}
+			]
+		}
+	}`)
+	ev, ok := ParseEventsAPIPayload(textImageRaw, auth)
+	if !ok {
+		t.Fatal("expected file_share with text and image to be parsed")
+	}
+	if ev.ChatType != "direct" || ev.Text != "看看这张图" || len(ev.Files) != 1 {
+		t.Fatalf("unexpected file_share event: %+v", ev)
+	}
+	file := ev.Files[0]
+	if file.ID != "F01" || file.Name != "screen.png" || file.MimeType != "image/png" || file.Size != 2048 ||
+		!strings.HasPrefix(file.URLPrivateDownload, "https://files.slack.com/") || !strings.HasPrefix(file.URLPrivate, "https://files.slack.com/") {
+		t.Fatalf("unexpected inbound file: %+v", file)
+	}
+
+	pureImageRaw := json.RawMessage(`{
+		"team_id": "T123",
+		"event_id": "EvFile2",
+		"event": {
+			"type": "message",
+			"subtype": "file_share",
+			"channel_type": "im",
+			"user": "U_HUMAN",
+			"text": "",
+			"channel": "D_DIRECT",
+			"ts": "1700000011.000100",
+			"files": [
+				{
+					"id": "F03",
+					"name": "photo.jpg",
+					"mimetype": "IMAGE/JPEG",
+					"url_private_download": "https://files.slack.com/files-pri/T123-F03/download/photo.jpg",
+					"size": 4096
+				}
+			]
+		}
+	}`)
+	ev, ok = ParseEventsAPIPayload(pureImageRaw, auth)
+	if !ok {
+		t.Fatal("expected file_share pure image to be parsed")
+	}
+	if ev.Text != "" || len(ev.Files) != 1 || ev.Files[0].MimeType != "image/jpeg" {
+		t.Fatalf("unexpected pure image event: %+v", ev)
+	}
+
+	invalidFilesRaw := json.RawMessage(`{
+		"team_id": "T123",
+		"event": {
+			"type": "message",
+			"subtype": "file_share",
+			"channel_type": "im",
+			"user": "U_HUMAN",
+			"text": "",
+			"channel": "D_DIRECT",
+			"ts": "1700000012.000100",
+			"files": [{"id": "F04", "mimetype": "image/png"}]
+		}
+	}`)
+	if _, ok := ParseEventsAPIPayload(invalidFilesRaw, auth); ok {
+		t.Fatal("expected file_share without valid downloadable file and empty text to be ignored")
+	}
+
+	for _, tc := range []struct {
+		name    string
+		payload string
+	}{
+		{
+			name:    "message_changed",
+			payload: `{"team_id":"T123","event":{"type":"message","subtype":"message_changed","channel_type":"im","user":"U_HUMAN","text":"edited","channel":"D_DIRECT","ts":"1700000013.000100","files":[{"id":"F05","mimetype":"image/png","url_private":"https://files.slack.com/files-pri/T123-F05/a.png"}]}}`,
+		},
+		{
+			name:    "bot_message",
+			payload: `{"team_id":"T123","event":{"type":"message","subtype":"bot_message","channel_type":"im","user":"U_HUMAN","bot_id":"B01","text":"bot","channel":"D_DIRECT","ts":"1700000014.000100","files":[{"id":"F06","mimetype":"image/png","url_private":"https://files.slack.com/files-pri/T123-F06/a.png"}]}}`,
+		},
+	} {
+		if _, ok := ParseEventsAPIPayload(json.RawMessage(tc.payload), auth); ok {
+			t.Fatalf("expected %s to be ignored", tc.name)
+		}
+	}
+}

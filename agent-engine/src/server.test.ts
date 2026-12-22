@@ -396,6 +396,30 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
     expect(prompt).toContain("rule_id");
     expect(prompt).toContain("market_quote");
     expect(prompt).toContain("同渠道去重");
+    expect(prompt).toContain("slack");
+  });
+
+  test("buildSystemPrompt adds Slack mrkdwn formatting and same-channel dedup guidance", () => {
+    const prompt = buildSystemPrompt(
+      {
+        session_key: "primary:user:1",
+        session_id: 1,
+        turn_id: 1,
+        user_id: 1,
+        controller_run_id: 1,
+        channel: "slack",
+        message: "hi",
+        enabled_tools: ["notification_send"],
+        llm: { provider: "magpie", base_url: "http://127.0.0.1:1/v1", api_key: "k", model: "m" },
+      },
+      false,
+      [],
+    );
+    expect(prompt).toContain("Slack 格式规范");
+    expect(prompt).toContain("mrkdwn");
+    expect(prompt).toContain("*text*");
+    expect(prompt).toContain("|a|b|");
+    expect(prompt).toContain('notification_send(channel="slack")');
   });
 
   test("createAllowedTools exposes all four financial market tools", () => {

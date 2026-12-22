@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -19,6 +21,11 @@ import (
 // AgentSlackSender 抽象 Slack 出站消息能力，便于测试和与企业微信通道解耦。
 type AgentSlackSender interface {
 	PostMessage(ctx context.Context, message notifier.SlackMessage) (notifier.SlackSendResult, error)
+}
+
+// AgentSlackFileDownloader 抽象 Slack 私有文件下载能力，由 SlackSettingsService 按需实现。
+type AgentSlackFileDownloader interface {
+	DownloadFile(ctx context.Context, rawURL string, maxBytes int64) ([]byte, string, error)
 }
 
 func WithAgentConversationSlackSender(sender AgentSlackSender) AgentConversationServiceOption {
@@ -75,6 +82,7 @@ func (s *AgentConversationService) ReceiveSlackEvent(ctx context.Context, event 
 		ThreadTS:          event.ThreadTS,
 		MsgType:           "text",
 		TextContent:       event.Text,
+		SlackFiles:        event.Files,
 		EventType:         event.EventType,
 		RequestID:         event.EventID,
 	})
@@ -101,7 +109,12 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 	}
 	input.Provider = domain.AgentProviderSlack
 	input = normalizeReceiveChannelInput(input)
-	if input.MsgType == "" {
+	imageFiles := slackImageFiles(input.SlackFiles)
+	pureImage := strings.TrimSpace(input.TextContent) == "" && len(imageFiles) > 0
+	if pureImage {
+		input.MsgType = "image"
+		input.TextContent = "请查看图片"
+	} else if input.MsgType == "" {
 		input.MsgType = "text"
 	}
 
@@ -152,6 +165,15 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "failed").Inc()
 		return ReceiveChannelMessageResult{}, err
 	}
+	imageRefs := s.downloadSlackImages(ctx, account.UserID, imageFiles)
+	if pureImage && len(imageRefs) == 0 {
+		status = "failed"
+		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "failed").Inc()
+		return ReceiveChannelMessageResult{
+			ExternalAccount: account,
+			Reply:           "未能读取这条 Slack 图片消息，请检查 Slack App 是否已授予 files:read 权限后重试。",
+		}, nil
+	}
 	admission := s.agentTaskAdmissionDecision(ctx, account.UserID, "slack", 0)
 	if !admission.Allowed {
 		status = "throttled"
@@ -176,6 +198,20 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 		opErr = fmt.Errorf("slack inbound queue is unavailable")
 		return ReceiveChannelMessageResult{}, opErr
 	}
+	payload := domain.AgentJSON{
+		"event_type": input.EventType,
+		"event_key":  input.EventKey,
+		"thread_ts":  input.ThreadTS,
+	}
+	transcriptMetadata := domain.AgentJSON{
+		"provider_message_id": input.ProviderMessageID,
+		"slack_channel_id":    input.ChatID,
+		"slack_thread_ts":     input.ThreadTS,
+	}
+	if len(imageRefs) > 0 {
+		payload["images"] = imageRefs
+		transcriptMetadata["images"] = imageRefs
+	}
 	inbound, session, turn, err := store.EnqueueSlackInbound(ctx, domain.AgentInboundMessage{
 		UserID:            account.UserID,
 		ExternalAccountID: account.ID,
@@ -188,14 +224,10 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 		ChatType:          input.ChatType,
 		MsgType:           input.MsgType,
 		TextContent:       input.TextContent,
-		Payload: domain.AgentJSON{
-			"event_type": input.EventType,
-			"event_key":  input.EventKey,
-			"thread_ts":  input.ThreadTS,
-		},
-		RequestID: input.RequestID,
-		TraceID:   input.TraceID,
-		Status:    domain.AgentInboundMessageStatusReceived,
+		Payload:           payload,
+		RequestID:         input.RequestID,
+		TraceID:           input.TraceID,
+		Status:            domain.AgentInboundMessageStatusReceived,
 	}, domain.AgentSession{
 		UserID: account.UserID, ExternalAccountID: account.ID, Provider: domain.AgentProviderWeb,
 		ChannelSessionKey: primaryAgentSessionKey(account.UserID),
@@ -204,7 +236,7 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 		UserID: account.UserID, Status: domain.AgentTurnStatusQueued, InputText: input.TextContent, StartedAt: now,
 	}, domain.AgentTranscriptEntry{
 		UserID: account.UserID, Role: domain.AgentTranscriptRoleUser, Content: input.TextContent, CreatedAt: now,
-		Metadata: domain.AgentJSON{"provider_message_id": input.ProviderMessageID, "slack_channel_id": input.ChatID, "slack_thread_ts": input.ThreadTS},
+		Metadata: transcriptMetadata,
 	})
 	if err != nil {
 		status = "failed"
@@ -252,6 +284,70 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 		Turn:            turn,
 		ProcessingAsync: true,
 	}, nil
+}
+
+func slackImageFiles(files []slackchannel.InboundFile) []slackchannel.InboundFile {
+	out := make([]slackchannel.InboundFile, 0, len(files))
+	for _, file := range files {
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(file.MimeType)), "image/") {
+			continue
+		}
+		if len(out) >= domain.AgentMaxImagesPerMessage {
+			break
+		}
+		out = append(out, file)
+	}
+	return out
+}
+
+func (s *AgentConversationService) downloadSlackImages(ctx context.Context, userID int64, files []slackchannel.InboundFile) []domain.AgentImageRef {
+	if len(files) == 0 {
+		return nil
+	}
+	downloader, ok := s.slackSender.(AgentSlackFileDownloader)
+	if !ok {
+		slog.Warn("slack file downloader unavailable", "user_id", userID, "image_count", len(files))
+		return nil
+	}
+	inputs := make([]domain.AgentImageInput, 0, len(files))
+	for index, file := range files {
+		rawURL := strings.TrimSpace(file.URLPrivateDownload)
+		if rawURL == "" {
+			rawURL = strings.TrimSpace(file.URLPrivate)
+		}
+		if rawURL == "" {
+			slog.Warn("slack image download failed", "user_id", userID, "file_id", strings.TrimSpace(file.ID), "error", "missing file url")
+			continue
+		}
+		data, mimeType, err := downloader.DownloadFile(ctx, rawURL, domain.AgentMaxImageBytes)
+		if err != nil {
+			slog.Warn("slack image download failed", "user_id", userID, "file_id", strings.TrimSpace(file.ID), "error", err)
+			continue
+		}
+		mimeType = strings.ToLower(strings.TrimSpace(mimeType))
+		if !strings.HasPrefix(mimeType, "image/") {
+			slog.Warn("slack image download failed", "user_id", userID, "file_id", strings.TrimSpace(file.ID), "error", "non-image mime type "+mimeType)
+			continue
+		}
+		name := strings.TrimSpace(file.Name)
+		if name == "" {
+			name = fmt.Sprintf("slack-%d", index+1)
+		}
+		inputs = append(inputs, domain.AgentImageInput{
+			Data:     base64.StdEncoding.EncodeToString(data),
+			MimeType: mimeType,
+			Name:     name,
+		})
+	}
+	if len(inputs) == 0 {
+		return nil
+	}
+	stored, err := s.persistAgentImages(ctx, userID, inputs)
+	if err != nil {
+		slog.Warn("slack image persist failed", "user_id", userID, "error", err)
+		return nil
+	}
+	return agentImageRefs(stored)
 }
 
 func (s *AgentConversationService) isSlackUserAllowed(externalUserID string) bool {

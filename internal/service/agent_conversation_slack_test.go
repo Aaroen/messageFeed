@@ -2,19 +2,25 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	slackchannel "messagefeed/internal/channel/slack"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/notifier"
 )
 
 type fakeSlackSender struct {
-	mu       sync.Mutex
-	messages []notifier.SlackMessage
-	err      error
+	mu           sync.Mutex
+	messages     []notifier.SlackMessage
+	err          error
+	downloadData []byte
+	downloadMime string
+	downloadErr  error
+	downloads    []string
 }
 
 func (f *fakeSlackSender) PostMessage(_ context.Context, message notifier.SlackMessage) (notifier.SlackSendResult, error) {
@@ -27,11 +33,32 @@ func (f *fakeSlackSender) PostMessage(_ context.Context, message notifier.SlackM
 	return notifier.SlackSendResult{OK: true, Channel: message.Channel, TS: "1700000999.000100"}, nil
 }
 
+func (f *fakeSlackSender) DownloadFile(_ context.Context, rawURL string, maxBytes int64) ([]byte, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.downloads = append(f.downloads, rawURL)
+	if f.downloadErr != nil {
+		return nil, "", f.downloadErr
+	}
+	if int64(len(f.downloadData)) > maxBytes {
+		return nil, "", errors.New("slack file too large")
+	}
+	return append([]byte(nil), f.downloadData...), f.downloadMime, nil
+}
+
 func (f *fakeSlackSender) snapshot() []notifier.SlackMessage {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := make([]notifier.SlackMessage, len(f.messages))
 	copy(out, f.messages)
+	return out
+}
+
+func (f *fakeSlackSender) snapshotDownloads() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, len(f.downloads))
+	copy(out, f.downloads)
 	return out
 }
 
@@ -219,5 +246,141 @@ func TestSlackAndDefaultWebSharePrimarySession(t *testing.T) {
 	}
 	if webSession.ChannelSessionKey != slackRes.Session.ChannelSessionKey {
 		t.Fatalf("web primary key = %q, slack primary key = %q, want equal", webSession.ChannelSessionKey, slackRes.Session.ChannelSessionKey)
+	}
+}
+
+func newSlackImageTestService(repo *fakeSlackAgentRepo, sender *fakeSlackSender, opts ...AgentConversationServiceOption) *AgentConversationService {
+	options := []AgentConversationServiceOption{
+		WithAgentConversationExternalAccountResolver(&fakeAgentExternalAccountResolver{
+			account: domain.ExternalAccount{
+				ID:            11,
+				UserID:        1,
+				Provider:      domain.AgentProviderSlack,
+				BindingStatus: domain.ExternalAccountBindingStatusActive,
+			},
+		}),
+		WithAgentConversationSlackSender(sender),
+		WithAgentConversationSlackAllowedUsers([]string{"U_OWNER"}),
+	}
+	options = append(options, opts...)
+	return NewAgentConversationService(repo, options...)
+}
+
+func slackImageTestInput(text string) ReceiveChannelMessageInput {
+	return ReceiveChannelMessageInput{
+		Provider:          domain.AgentProviderSlack,
+		ProviderMessageID: "slack:T1:D1:1700000100.000100",
+		CorpID:            "T1",
+		AgentID:           "B1",
+		ExternalUserID:    "U_OWNER",
+		ChatID:            "D1",
+		ChatType:          "im",
+		ThreadTS:          "1700000100.000100",
+		MsgType:           "text",
+		TextContent:       text,
+		SlackFiles: []slackchannel.InboundFile{
+			{
+				ID:                 "F01",
+				Name:               "screen.png",
+				MimeType:           "image/png",
+				URLPrivateDownload: "https://files.slack.com/files-pri/T1-F01/download/screen.png",
+				URLPrivate:         "https://files.slack.com/files-pri/T1-F01/screen.png",
+				Size:               1024,
+			},
+		},
+	}
+}
+
+func TestReceiveSlackMessageStoresImagesInPrimarySession(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	repo := &fakeSlackAgentRepo{fakeAgentConversationRepository: newFakeAgentConversationRepository()}
+	sender := &fakeSlackSender{downloadData: mustBase64(t, tinyPNG), downloadMime: "image/png"}
+	svc := newSlackImageTestService(
+		repo,
+		sender,
+		WithAgentConversationNow(func() time.Time { return now }),
+		WithAgentConversationUploadDir(t.TempDir()),
+	)
+
+	res, err := svc.ReceiveSlackMessage(context.Background(), slackImageTestInput(""))
+	if err != nil {
+		t.Fatalf("ReceiveSlackMessage: %v", err)
+	}
+	if res.Session.ChannelSessionKey != primaryAgentSessionKey(1) || res.Session.Title != "主会话" {
+		t.Fatalf("unexpected primary session: %+v", res.Session)
+	}
+	if res.InboundMessage.MsgType != "image" || res.InboundMessage.TextContent != "请查看图片" || res.Turn.InputText != "请查看图片" {
+		t.Fatalf("unexpected pure image message: inbound=%+v turn=%+v", res.InboundMessage, res.Turn)
+	}
+	refs, ok := res.InboundMessage.Payload["images"].([]domain.AgentImageRef)
+	if !ok || len(refs) != 1 || refs[0].MimeType != "image/png" || refs[0].URL == "" {
+		t.Fatalf("unexpected inbound payload images: %#v", res.InboundMessage.Payload["images"])
+	}
+	if len(repo.transcripts) != 1 {
+		t.Fatalf("transcript entries = %d, want 1", len(repo.transcripts))
+	}
+	transcriptImages, ok := repo.transcripts[0].Metadata["images"].([]domain.AgentImageRef)
+	if !ok || len(transcriptImages) != 1 || transcriptImages[0].URL != refs[0].URL {
+		t.Fatalf("unexpected transcript metadata images: %#v", repo.transcripts[0].Metadata["images"])
+	}
+	downloads := sender.snapshotDownloads()
+	if len(downloads) != 1 || downloads[0] != "https://files.slack.com/files-pri/T1-F01/download/screen.png" {
+		t.Fatalf("unexpected download URLs: %v", downloads)
+	}
+}
+
+func TestReceiveSlackMessageKeepsTextWhenImageDownloadFails(t *testing.T) {
+	repo := &fakeSlackAgentRepo{fakeAgentConversationRepository: newFakeAgentConversationRepository()}
+	sender := &fakeSlackSender{downloadErr: errors.New("slack file download returned http 403")}
+	svc := newSlackImageTestService(repo, sender, WithAgentConversationUploadDir(t.TempDir()))
+
+	res, err := svc.ReceiveSlackMessage(context.Background(), slackImageTestInput("帮我看看这张图"))
+	if err != nil {
+		t.Fatalf("ReceiveSlackMessage: %v", err)
+	}
+	if res.InboundMessage.ID == 0 || res.InboundMessage.MsgType != "text" || res.InboundMessage.TextContent != "帮我看看这张图" {
+		t.Fatalf("unexpected fallback message: %+v", res.InboundMessage)
+	}
+	if _, exists := res.InboundMessage.Payload["images"]; exists {
+		t.Fatalf("failed image should not be stored: %#v", res.InboundMessage.Payload)
+	}
+	if len(sender.snapshotDownloads()) != 1 {
+		t.Fatalf("expected one download attempt, got %v", sender.snapshotDownloads())
+	}
+}
+
+func TestReceiveSlackMessagePureImageDownloadFailureReturnsPermissionHint(t *testing.T) {
+	repo := &fakeSlackAgentRepo{fakeAgentConversationRepository: newFakeAgentConversationRepository()}
+	sender := &fakeSlackSender{downloadErr: errors.New("slack file download returned http 403")}
+	svc := newSlackImageTestService(repo, sender)
+
+	res, err := svc.ReceiveSlackMessage(context.Background(), slackImageTestInput(""))
+	if err != nil {
+		t.Fatalf("ReceiveSlackMessage: %v", err)
+	}
+	if !strings.Contains(res.Reply, "files:read") || repo.inbound.ID != 0 || len(repo.turns) != 0 {
+		t.Fatalf("unexpected pure image failure result: %+v, inbound=%+v", res, repo.inbound)
+	}
+	if len(sender.snapshotDownloads()) != 1 {
+		t.Fatalf("expected one download attempt, got %v", sender.snapshotDownloads())
+	}
+}
+
+func TestReceiveSlackMessageDoesNotDownloadImagesBeforeAuthorization(t *testing.T) {
+	repo := &fakeSlackAgentRepo{fakeAgentConversationRepository: newFakeAgentConversationRepository()}
+	sender := &fakeSlackSender{}
+	svc := NewAgentConversationService(
+		repo,
+		WithAgentConversationSlackSender(sender),
+		WithAgentConversationSlackAllowedUsers([]string{"U_OWNER"}),
+		WithAgentConversationExternalAccountResolver(&fakeAgentExternalAccountResolver{err: domain.ErrNotFound}),
+	)
+
+	res, err := svc.ReceiveSlackMessage(context.Background(), slackImageTestInput(""))
+	if err != nil || !res.BindingRequired {
+		t.Fatalf("expected binding required result, got %+v err=%v", res, err)
+	}
+	if len(sender.snapshotDownloads()) != 0 {
+		t.Fatalf("unauthorized message triggered slack downloads: %v", sender.snapshotDownloads())
 	}
 }

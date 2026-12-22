@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,6 +28,15 @@ const (
 
 var botMentionPrefixPattern = regexp.MustCompile(`^\s*<@([A-Z0-9_]+)(?:\|[^>]+)?>[\s,:：，-]*`)
 
+type InboundFile struct {
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	MimeType           string `json:"mimetype"`
+	URLPrivateDownload string `json:"url_private_download"`
+	URLPrivate         string `json:"url_private"`
+	Size               int64  `json:"size"`
+}
+
 // InboundEvent 表示从 Slack Socket Mode 归一化后的入站消息事件。
 type InboundEvent struct {
 	EventID        string
@@ -39,6 +49,7 @@ type InboundEvent struct {
 	MessageTS      string
 	Text           string
 	EventType      string // "app_mention" 或 "message"
+	Files          []InboundFile
 }
 
 type SocketModeClientAPI interface {
@@ -111,15 +122,16 @@ type eventsAPIPayload struct {
 }
 
 type slackInnerEvent struct {
-	Type        string `json:"type"`
-	Subtype     string `json:"subtype"`
-	User        string `json:"user"`
-	BotID       string `json:"bot_id"`
-	Text        string `json:"text"`
-	Channel     string `json:"channel"`
-	ChannelType string `json:"channel_type"`
-	TS          string `json:"ts"`
-	ThreadTS    string `json:"thread_ts"`
+	Type        string        `json:"type"`
+	Subtype     string        `json:"subtype"`
+	User        string        `json:"user"`
+	BotID       string        `json:"bot_id"`
+	Text        string        `json:"text"`
+	Channel     string        `json:"channel"`
+	ChannelType string        `json:"channel_type"`
+	TS          string        `json:"ts"`
+	ThreadTS    string        `json:"thread_ts"`
+	Files       []InboundFile `json:"files"`
 }
 
 // Run 持续维护 Slack Socket Mode 长连接并在断线时指数退避重连，直到 ctx 取消。
@@ -222,7 +234,15 @@ func (r *SocketModeRunner) runSession(ctx context.Context) error {
 			return nil
 		case "events_api":
 			event, ok := ParseEventsAPIPayload(env.Payload, authInfo)
-			if ok && r.handler != nil {
+			if !ok {
+				trimmed := bytes.TrimSpace(env.Payload)
+				if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+					eventType, subtype, channelType := slackEventFilterDiagnostics(trimmed)
+					r.logger.Debug("slack inbound event filtered", "event_type", eventType, "subtype", subtype, "channel_type", channelType)
+				}
+				break
+			}
+			if r.handler != nil {
 				admissionCtx, cancel := context.WithTimeout(ctx, socketAdmissionTimeout)
 				err := r.handler(admissionCtx, event)
 				cancel()
@@ -243,7 +263,7 @@ func (r *SocketModeRunner) runSession(ctx context.Context) error {
 	}
 }
 
-// ParseEventsAPIPayload 解析并过滤 Slack Events API 载荷，仅保留群聊 @ 提及与私聊用户消息。
+// ParseEventsAPIPayload 解析并过滤 Slack Events API 载荷，仅保留群聊 @ 提及与私聊用户消息（包含 file_share 图片消息）。
 func ParseEventsAPIPayload(payload json.RawMessage, authInfo notifier.SlackAuthInfo) (InboundEvent, bool) {
 	if len(payload) == 0 {
 		return InboundEvent{}, false
@@ -253,8 +273,9 @@ func ParseEventsAPIPayload(payload json.RawMessage, authInfo notifier.SlackAuthI
 		return InboundEvent{}, false
 	}
 	ev := outer.Event
-	// 忽略机器人自身消息、系统子类型消息（编辑/删除/加群等）以及无发送者消息，防止自循环。
-	if strings.TrimSpace(ev.BotID) != "" || strings.TrimSpace(ev.Subtype) != "" {
+	subtype := strings.TrimSpace(ev.Subtype)
+	// 忽略机器人自身消息、除 file_share 外的系统子类型消息以及无发送者消息，防止自循环。
+	if strings.TrimSpace(ev.BotID) != "" || (subtype != "" && subtype != "file_share") {
 		return InboundEvent{}, false
 	}
 	userID := strings.TrimSpace(ev.User)
@@ -280,8 +301,9 @@ func ParseEventsAPIPayload(payload json.RawMessage, authInfo notifier.SlackAuthI
 		return InboundEvent{}, false
 	}
 
+	files := normalizeInboundFiles(ev.Files)
 	text := StripLeadingBotMention(ev.Text, authInfo.UserID)
-	if text == "" {
+	if text == "" && len(files) == 0 {
 		return InboundEvent{}, false
 	}
 
@@ -310,7 +332,38 @@ func ParseEventsAPIPayload(payload json.RawMessage, authInfo notifier.SlackAuthI
 		MessageTS:      messageTS,
 		Text:           text,
 		EventType:      ev.Type,
+		Files:          files,
 	}, true
+}
+
+func normalizeInboundFiles(files []InboundFile) []InboundFile {
+	if len(files) == 0 {
+		return nil
+	}
+	out := make([]InboundFile, 0, len(files))
+	for _, file := range files {
+		file.ID = strings.TrimSpace(file.ID)
+		file.Name = strings.TrimSpace(file.Name)
+		file.MimeType = strings.ToLower(strings.TrimSpace(file.MimeType))
+		file.URLPrivateDownload = strings.TrimSpace(file.URLPrivateDownload)
+		file.URLPrivate = strings.TrimSpace(file.URLPrivate)
+		if file.Size < 0 {
+			file.Size = 0
+		}
+		if file.URLPrivateDownload == "" && file.URLPrivate == "" {
+			continue
+		}
+		out = append(out, file)
+	}
+	return out
+}
+
+func slackEventFilterDiagnostics(payload json.RawMessage) (eventType, subtype, channelType string) {
+	var outer eventsAPIPayload
+	if err := json.Unmarshal(payload, &outer); err != nil {
+		return "", "", ""
+	}
+	return strings.TrimSpace(outer.Event.Type), strings.TrimSpace(outer.Event.Subtype), strings.TrimSpace(outer.Event.ChannelType)
 }
 
 // StripLeadingBotMention 剥离消息开头的 <@BOT_ID> 提及标记。

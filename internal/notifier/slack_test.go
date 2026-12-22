@@ -1,10 +1,12 @@
 package notifier
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
 
@@ -49,6 +51,91 @@ func TestSlackClientPostMessageTopLevel(t *testing.T) {
 	}
 	if !result.OK || result.TS != "1700000000.000100" {
 		t.Fatalf("unexpected result: %+v", result)
+	}
+}
+
+func TestSlackClientDownloadFileValidatesHostAuthAndSize(t *testing.T) {
+	imageBytes := []byte("\x89PNG\r\n\x1a\nslack-image-test")
+	var hits atomic.Int32
+	var gotAuth string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		gotAuth = r.Header.Get("Authorization")
+		if r.URL.Path != "/files/image.png" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png; charset=binary")
+		_, _ = w.Write(imageBytes)
+	}))
+	defer server.Close()
+
+	client, err := NewSlackClient(SlackConfig{
+		BotToken:   "xoxb-download-token",
+		AppToken:   "xapp-test-token",
+		APIBaseURL: server.URL,
+		HTTPClient: server.Client(),
+	})
+	if err != nil {
+		t.Fatalf("NewSlackClient: %v", err)
+	}
+
+	data, contentType, err := client.DownloadFile(context.Background(), server.URL+"/files/image.png", 1024)
+	if err != nil || !bytes.Equal(data, imageBytes) || contentType != "image/png" {
+		t.Fatalf("DownloadFile data=%q contentType=%q err=%v", data, contentType, err)
+	}
+	if gotAuth != "Bearer xoxb-download-token" {
+		t.Fatalf("download Authorization = %q", gotAuth)
+	}
+
+	beforeHits := hits.Load()
+	for _, rawURL := range []string{
+		"http://files.slack.com/files/image.png",
+		"https://evil.example.com/files/image.png",
+	} {
+		if _, _, err := client.DownloadFile(context.Background(), rawURL, 1024); err == nil {
+			t.Fatalf("DownloadFile(%q) error = nil, want forbidden", rawURL)
+		}
+	}
+	if hits.Load() != beforeHits {
+		t.Fatalf("forbidden URLs reached server: hits=%d want=%d", hits.Load(), beforeHits)
+	}
+
+	if _, _, err := client.DownloadFile(context.Background(), server.URL+"/files/image.png", int64(len(imageBytes)-1)); err == nil {
+		t.Fatal("DownloadFile oversize error = nil")
+	}
+}
+
+func TestSlackClientDownloadFileBlocksCrossHostRedirectAuth(t *testing.T) {
+	var targetHits atomic.Int32
+	var targetAuth string
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits.Add(1)
+		targetAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("redirected"))
+	}))
+	defer target.Close()
+
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/files/image.png", http.StatusFound)
+	}))
+	defer origin.Close()
+
+	client, err := NewSlackClient(SlackConfig{
+		BotToken:   "xoxb-redirect-token",
+		AppToken:   "xapp-test-token",
+		APIBaseURL: origin.URL,
+		HTTPClient: origin.Client(),
+	})
+	if err != nil {
+		t.Fatalf("NewSlackClient: %v", err)
+	}
+	if _, _, err := client.DownloadFile(context.Background(), origin.URL+"/files/image.png", 1024); err == nil {
+		t.Fatal("cross-host redirect error = nil")
+	}
+	if targetHits.Load() != 0 || targetAuth != "" {
+		t.Fatalf("cross-host redirect reached target: hits=%d auth=%q", targetHits.Load(), targetAuth)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -212,6 +213,94 @@ func (c *SlackClient) PostMessage(ctx context.Context, message SlackMessage) (Sl
 
 	status = "succeeded"
 	return result, nil
+}
+
+func (c *SlackClient) DownloadFile(ctx context.Context, rawURL string, maxBytes int64) ([]byte, string, error) {
+	if c == nil || c.httpClient == nil {
+		return nil, "", domain.NewAppError(domain.ErrorKindUnavailable, "slack_unavailable", "slack client is unavailable", "notifier.slack.download_file", true, nil)
+	}
+	if maxBytes <= 0 {
+		return nil, "", domain.NewAppError(domain.ErrorKindInvalidInput, "slack_file_invalid_limit", "maxBytes must be positive", "notifier.slack.download_file", false, nil)
+	}
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return nil, "", domain.NewAppError(domain.ErrorKindInvalidInput, "slack_file_url_invalid", "invalid slack file url", "notifier.slack.download_file", false, err)
+	}
+	if err := c.validateDownloadFileURL(parsed); err != nil {
+		return nil, "", err
+	}
+
+	client := *c.httpClient
+	previousRedirect := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("slack file download too many redirects")
+		}
+		if err := c.validateDownloadFileURL(req.URL); err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+c.botToken)
+		if previousRedirect != nil {
+			return previousRedirect(req, via)
+		}
+		return nil
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.botToken)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "", domain.NewAppError(domain.ErrorKindUnavailable, "slack_file_download_failed", "slack file download request failed", "notifier.slack.download_file", true, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		kind, retryable := domain.ErrorKindInvalidInput, false
+		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+			kind, retryable = domain.ErrorKindUnavailable, true
+		}
+		return nil, "", domain.NewAppError(kind, "slack_file_download_failed", fmt.Sprintf("slack file download returned http %d", resp.StatusCode), "notifier.slack.download_file", retryable, nil)
+	}
+
+	readLimit := maxBytes + 1
+	if readLimit <= 0 {
+		readLimit = maxBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, readLimit))
+	if err != nil {
+		return nil, "", domain.NewAppError(domain.ErrorKindUnavailable, "slack_file_read_failed", "failed to read slack file", "notifier.slack.download_file", true, err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, "", domain.NewAppError(domain.ErrorKindInvalidInput, "slack_file_too_large", "slack file exceeds size limit", "notifier.slack.download_file", false, nil)
+	}
+	contentType := strings.TrimSpace(resp.Header.Get("Content-Type"))
+	if contentType != "" {
+		if mediaType, _, parseErr := mime.ParseMediaType(contentType); parseErr == nil && mediaType != "" {
+			contentType = strings.ToLower(mediaType)
+		}
+	} else {
+		contentType = http.DetectContentType(data)
+	}
+	return data, contentType, nil
+}
+
+func (c *SlackClient) validateDownloadFileURL(parsed *url.URL) error {
+	if parsed == nil || !strings.EqualFold(parsed.Scheme, "https") {
+		return domain.NewAppError(domain.ErrorKindInvalidInput, "slack_file_url_forbidden", "slack file url must use https", "notifier.slack.download_file", false, nil)
+	}
+	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+	if host == "files.slack.com" || strings.HasSuffix(host, ".slack.com") {
+		return nil
+	}
+	if apiBase := strings.TrimSpace(c.apiBaseURL); apiBase != "" {
+		if apiParsed, err := url.Parse(apiBase); err == nil && strings.EqualFold(apiParsed.Host, parsed.Host) {
+			return nil
+		}
+	}
+	return domain.NewAppError(domain.ErrorKindInvalidInput, "slack_file_url_forbidden", "slack file download host is not allowed", "notifier.slack.download_file", false, nil)
 }
 
 func (c *SlackClient) AuthTest(ctx context.Context) (SlackAuthInfo, error) {

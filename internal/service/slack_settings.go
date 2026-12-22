@@ -137,6 +137,21 @@ func (s *SlackSettingsService) clientConfig(ctx context.Context) (notifier.Slack
 	return notifier.SlackConfig{BotToken: botToken, AppToken: appToken}, err
 }
 
+func (s *SlackSettingsService) DownloadFile(ctx context.Context, rawURL string, maxBytes int64) ([]byte, string, error) {
+	if s == nil {
+		return nil, "", domain.NewAppError(domain.ErrorKindUnavailable, "slack_settings_unavailable", "slack settings service is unavailable", "service.slack.download_file", true, nil)
+	}
+	settings, err := s.clientConfig(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	client, err := notifier.NewSlackClient(settings)
+	if err != nil {
+		return nil, "", err
+	}
+	return client.DownloadFile(ctx, rawURL, maxBytes)
+}
+
 func (s *SlackSettingsService) PostMessage(ctx context.Context, message notifier.SlackMessage) (notifier.SlackSendResult, error) {
 	settings, err := s.clientConfig(ctx)
 	if err != nil {

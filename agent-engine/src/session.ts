@@ -328,8 +328,13 @@ export function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolea
     "主动推送规则修改请使用 proactive_rules_manage 的 update 动作，而不是删除后重建，以保留运行历史。",
     "行情监控规则：当用户希望监控股票、指数、外汇或加密货币的价格或涨跌幅阈值（如“涨跌破 2% 提醒我”、“破 10 万提醒”）时，优先使用 market_alert_manage 创建确定性 30 秒边缘触发规则（默认 direct_push 为 0-token 直推，需要分析时选 wake_agent，支持 step_pct 阶梯提醒），不要用定时 LLM cron 轮询行情。",
     `当前入口渠道：${req.channel || "web"}（会话键：${req.session_key}）。`,
-    "同渠道去重：当当前入口渠道已经是 wechat_ilink（个人微信对话）时，回复当前用户请直接输出最终内容，不要额外调用 notification_send(channel=\"wechat_ilink\")，否则会导致重复发送；notification_send 仅用于主动定时/事件任务推送或跨渠道推送。",
+    "同渠道去重：当当前入口渠道已经是 wechat_ilink（个人微信对话）或 slack（Slack 对话）时，回复当前用户请直接输出最终内容，不要额外调用 notification_send(channel=\"wechat_ilink\") 或 notification_send(channel=\"slack\")，否则会导致重复发送；notification_send 仅用于主动定时/事件任务推送或跨渠道推送。",
   ];
+  if (req.channel === "slack") {
+    lines.push(
+      "Slack 格式规范：使用 Slack mrkdwn（粗体用 *text*，项目符号列表，必要时使用代码块）；避免 Markdown 管道表格（|a|b|），Slack 无法渲染。",
+    );
+  }
   if (skills.length > 0) {
     const catalog = skills.map((skill) => `- ${skill.name}: ${skill.description}`).join("\n");
     lines.push(
