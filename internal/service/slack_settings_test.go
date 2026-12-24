@@ -348,3 +348,58 @@ func TestSlackSettingsServiceOwnerFallsBackToEnvWithoutDBRecord(t *testing.T) {
 		t.Fatalf("DefaultChannelForUser(1) = %q err=%v", channel, err)
 	}
 }
+
+func TestSlackSettingsServicePartialTokenUpdateKeepsStoredToken(t *testing.T) {
+	server := newSlackAPITestServer(t)
+	store := newFakeSlackSettingsStore(1)
+	svc := NewSlackSettingsService(store, config.Config{Slack: config.SlackConfig{
+		ConfigSecret: "test-slack-secret",
+		APIBaseURL:   server.URL,
+	}})
+	ctx := context.Background()
+	if _, err := svc.SaveForUser(ctx, 2, SlackSettingsInput{
+		BotToken:         "xoxb-initial-bot-token",
+		AppToken:         "xapp-initial-app-token",
+		DefaultChannelID: "C2",
+	}); err != nil {
+		t.Fatalf("SaveForUser initial: %v", err)
+	}
+	initial, err := store.GetSlackUserSettings(ctx, 2)
+	if err != nil {
+		t.Fatalf("GetSlackUserSettings initial: %v", err)
+	}
+
+	if _, err := svc.SaveForUser(ctx, 2, SlackSettingsInput{
+		AppToken:         "xapp-rotated-app-token",
+		DefaultChannelID: "C2",
+	}); err != nil {
+		t.Fatalf("SaveForUser rotate app token: %v", err)
+	}
+	rotatedApp, err := store.GetSlackUserSettings(ctx, 2)
+	if err != nil {
+		t.Fatalf("GetSlackUserSettings rotated app: %v", err)
+	}
+	if rotatedApp.BotTokenCiphertext != initial.BotTokenCiphertext {
+		t.Fatal("rotating app token overwrote stored bot token")
+	}
+	if plain, err := svc.codec.Open(rotatedApp.AppTokenCiphertext); err != nil || plain != "xapp-rotated-app-token" {
+		t.Fatalf("decrypt rotated app token = %q err=%v", plain, err)
+	}
+
+	if _, err := svc.SaveForUser(ctx, 2, SlackSettingsInput{
+		BotToken:         "xoxb-rotated-bot-token",
+		DefaultChannelID: "C2",
+	}); err != nil {
+		t.Fatalf("SaveForUser rotate bot token: %v", err)
+	}
+	rotatedBot, err := store.GetSlackUserSettings(ctx, 2)
+	if err != nil {
+		t.Fatalf("GetSlackUserSettings rotated bot: %v", err)
+	}
+	if rotatedBot.AppTokenCiphertext != rotatedApp.AppTokenCiphertext {
+		t.Fatal("rotating bot token overwrote stored app token")
+	}
+	if plain, err := svc.codec.Open(rotatedBot.BotTokenCiphertext); err != nil || plain != "xoxb-rotated-bot-token" {
+		t.Fatalf("decrypt rotated bot token = %q err=%v", plain, err)
+	}
+}

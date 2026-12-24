@@ -40,15 +40,15 @@ CREATE INDEX IF NOT EXISTS idx_slack_user_settings_active
     ON slack_user_settings (user_id)
     WHERE enabled = TRUE AND bot_token_ciphertext <> '' AND app_token_ciphertext <> '';
 
-DO 102090
+DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'messagefeed_app') THEN
         EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.slack_user_settings TO messagefeed_app';
         EXECUTE 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO messagefeed_app';
     END IF;
-END 102090;
+END $$;
 
-DO 102090
+DO $$
 DECLARE
     tenant_tables TEXT[] := ARRAY['slack_user_settings'];
     table_name TEXT;
@@ -64,9 +64,9 @@ BEGIN
               AND policyname = 'tenant_isolation'
         ) THEN
             EXECUTE format(
-                 POLICY tenant_isolation ON public.%I USING (user_id = NULLIF(current_setting('app.current_user_id', true), '')::BIGINT) WITH CHECK (user_id = NULLIF(current_setting('app.current_user_id', true), '')::BIGINT)$,
+                $fmt$CREATE POLICY tenant_isolation ON public.%I USING (user_id = NULLIF(current_setting('app.current_user_id', true), '')::BIGINT) WITH CHECK (user_id = NULLIF(current_setting('app.current_user_id', true), '')::BIGINT)$fmt$,
                 table_name
             );
         END IF;
     END LOOP;
-END 102090;
+END $$;

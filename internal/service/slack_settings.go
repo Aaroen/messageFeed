@@ -209,11 +209,23 @@ func (s *SlackSettingsService) SaveForUser(ctx context.Context, userID int64, in
 		return s.StatusForUser(ctx, userID)
 	}
 
-	if !strings.HasPrefix(botToken, "xoxb-") || len(botToken) > 512 {
+	effectiveBotToken := botToken
+	botCipher := ""
+	if botToken == "" {
+		if !hasExisting || strings.TrimSpace(existing.BotTokenCiphertext) == "" {
+			return SlackSettingsStatus{}, slackSettingsError(domain.ErrorKindInvalidInput, "请填写有效的 Bot Token 和 App Token")
+		}
+		decoded, openErr := s.codec.Open(existing.BotTokenCiphertext)
+		if openErr != nil {
+			return SlackSettingsStatus{}, openErr
+		}
+		effectiveBotToken = decoded
+		botCipher = existing.BotTokenCiphertext
+	} else if !strings.HasPrefix(botToken, "xoxb-") || len(botToken) > 512 {
 		return SlackSettingsStatus{}, slackSettingsError(domain.ErrorKindInvalidInput, "请填写有效的 Bot Token 和 App Token")
 	}
 	effectiveAppToken := appToken
-	reuseAppCipher := ""
+	appCipher := ""
 	if appToken == "" {
 		if !hasExisting || strings.TrimSpace(existing.AppTokenCiphertext) == "" {
 			return SlackSettingsStatus{}, slackSettingsError(domain.ErrorKindInvalidInput, "请填写有效的 Bot Token 和 App Token")
@@ -223,12 +235,12 @@ func (s *SlackSettingsService) SaveForUser(ctx context.Context, userID int64, in
 			return SlackSettingsStatus{}, openErr
 		}
 		effectiveAppToken = decoded
-		reuseAppCipher = existing.AppTokenCiphertext
+		appCipher = existing.AppTokenCiphertext
 	} else if !strings.HasPrefix(appToken, "xapp-") || len(appToken) > 512 {
 		return SlackSettingsStatus{}, slackSettingsError(domain.ErrorKindInvalidInput, "请填写有效的 Bot Token 和 App Token")
 	}
 
-	client, err := notifier.NewSlackClient(notifier.SlackConfig{BotToken: botToken, AppToken: effectiveAppToken, APIBaseURL: s.initial.APIBaseURL})
+	client, err := notifier.NewSlackClient(notifier.SlackConfig{BotToken: effectiveBotToken, AppToken: effectiveAppToken, APIBaseURL: s.initial.APIBaseURL})
 	if err != nil {
 		return SlackSettingsStatus{}, err
 	}
@@ -240,11 +252,12 @@ func (s *SlackSettingsService) SaveForUser(ctx context.Context, userID int64, in
 	if err != nil || !validSlackSocketURL(socketURL) {
 		return SlackSettingsStatus{}, slackSettingsError(domain.ErrorKindInvalidInput, "无法验证 App Token，请确认已开启 Socket Mode 并授予 connections:write")
 	}
-	botCipher, err := s.codec.Seal(botToken)
-	if err != nil {
-		return SlackSettingsStatus{}, err
+	if botToken != "" {
+		botCipher, err = s.codec.Seal(botToken)
+		if err != nil {
+			return SlackSettingsStatus{}, err
+		}
 	}
-	appCipher := reuseAppCipher
 	if appToken != "" {
 		appCipher, err = s.codec.Seal(appToken)
 		if err != nil {
