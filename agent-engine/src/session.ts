@@ -339,7 +339,7 @@ export function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolea
     lines.push(
       "Slack 排版与工具使用规范：Slack 通道已默认启用 Block Kit markdown 块，直接使用标准 Markdown（**粗体**、# 标题、| 列1 | 列2 | 管道表格、语言高亮代码块、列表与分隔线），Slack 会自动渲染原生表格与富文本，不要再为迁就旧版 mrkdwn 把表格拆成纯文本列表或手工改成单星号。",
       "Slack 原生增强场景：需要发送原生图表 data_visualization（折线/柱状/饼图/面积图，单条消息最多 2 张图）或精细多列原生 table 块（上限 100 行 / 20 列 / 10,000 字符）时，交互场景可用 slack_manage(action=\"post\", blocks=...)，主动定时/事件推送可用 notification_send(channel=\"slack\", blocks=...)。",
-      "Slack 管理工具习惯：需要原地刷新消息或状态看板时用 slack_manage(action=\"update\")；需要发送较长文件、CSV、代码或报告附件时用 slack_manage(action=\"upload_text\")；需要查看频道历史或线程上下文时用 slack_manage(action=\"history\" / \"thread\")；需要轻量确认时用 slack_manage(action=\"react\")。",
+      "Slack 管理工具习惯：需要原地刷新消息或状态看板时用 slack_manage(action=\"update\")；需要发送较长文件、CSV、代码或报告附件时用 slack_manage(action=\"upload_text\")；需要发图时用 slack_manage(action=\"upload_image\")（传 image_id 或 file_path，不要在文本里贴本地路径，且 Slack App 需具备 files:write 权限并 Reinstall to Workspace）；需要查看频道历史或线程上下文时用 slack_manage(action=\"history\" / \"thread\")；需要轻量确认时用 slack_manage(action=\"react\")。",
       "Slack 同渠道去重：在 Slack 对话中回复当前用户普通内容（包括带 Markdown 表格的最终答案）直接输出最终回复即可，不要额外调用 notification_send(channel=\"slack\") 或 slack_manage(action=\"post\") 导致重复发送；仅在需要发送原生图表/自定义 Block Kit、上传文件、回复指定线程、跨频道推送或主动任务时调用这些工具。",
     );
   }

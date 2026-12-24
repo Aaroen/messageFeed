@@ -424,9 +424,9 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
     name: "slack_manage",
     label: "管理 Slack 消息与频道",
     description:
-      "发送支持标准 Markdown 或自定义 Slack Block Kit（markdown、原生 table、data_visualization 折线/柱状/饼图/面积图，单条最多 2 张图表）的消息，原地更新/删除消息、添加表情回应、列出频道与私信、读取频道历史/线程回复，以及上传最大 2MB 的纯文本文件（报告、CSV、Markdown、代码、JSON）。当前 Slack 对话中回复普通内容（含 Markdown 表格）应直接输出最终回复，不要用 slack_manage(action=\"post\") 重复发送；仅在需要原生图表/自定义 Block Kit、上传文件、回复指定线程、跨频道推送或主动任务时调用。",
+      "发送支持标准 Markdown 或自定义 Slack Block Kit（markdown、原生 table、data_visualization 折线/柱状/饼图/面积图，单条最多 2 张图表）的消息，原地更新/删除消息、添加表情回应、列出频道与私信、读取频道历史/线程回复，上传最大 2MB 的纯文本文件（报告、CSV、Markdown、代码、JSON），以及上传最大 10MB 的图片（upload_image，需要 Slack App 具备 files:write 权限）。Slack 中发图必须使用 slack_manage 的 upload_image 动作（传 image_id 或 file_path），不要在文本里贴本地路径；当前 Slack 对话中回复普通内容（含 Markdown 表格）应直接输出最终回复，不要用 slack_manage(action=\"post\") 重复发送；仅在需要原生图表/自定义 Block Kit、上传文件、回复指定线程、跨频道推送或主动任务时调用。",
     promptSnippet:
-      "Manage Slack via Web API: post Markdown or custom Block Kit messages (table, data_visualization), update/delete messages, add reactions, list channels/DMs, read channel history and thread replies, or upload text files up to 2MB.",
+      "Manage Slack via Web API: post Markdown or custom Block Kit messages (table, data_visualization), update/delete messages, add reactions, list channels/DMs, read channel history and thread replies, upload text files up to 2MB, or upload images up to 10MB via upload_image (image_id or file_path, requires files:write).",
     parameters: Type.Object({
       action: Type.Union(
         [
@@ -438,8 +438,9 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
           Type.Literal("history"),
           Type.Literal("thread"),
           Type.Literal("upload_text"),
+          Type.Literal("upload_image"),
         ],
-        { description: "操作类型：post / update / delete / react / channels / history / thread / upload_text。" },
+        { description: "操作类型：post / update / delete / react / channels / history / thread / upload_text / upload_image。" },
       ),
       channel: Type.Optional(
         Type.String({
@@ -459,10 +460,20 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
       limit: Type.Optional(Type.Integer({ description: "channels/history/thread 返回条数上限，history/thread 默认 20、最大 100。" })),
       oldest: Type.Optional(Type.String({ description: "history 时起始时间戳（可选）。" })),
       latest: Type.Optional(Type.String({ description: "history 时结束时间戳（可选）。" })),
-      filename: Type.Optional(Type.String({ description: "upload_text 时文件名（必填），例如 report.csv 或 summary.md。" })),
-      title: Type.Optional(Type.String({ description: "upload_text 时文件标题（可选）。" })),
+      filename: Type.Optional(Type.String({ description: "upload_text / upload_image 时文件名（upload_text 必填），例如 report.csv、summary.md 或 chart.png。" })),
+      image_id: Type.Optional(
+        Type.String({
+          description: "upload_image 时当前用户已上传图片的 image_id（/api/v1/agent/uploads/<文件名> 或文件名），与 file_path 二选一。",
+        }),
+      ),
+      file_path: Type.Optional(
+        Type.String({
+          description: "upload_image 时当前用户上传目录内的相对图片路径，与 image_id 二选一；禁止 .. 路径穿越与远程 URL。",
+        }),
+      ),
+      title: Type.Optional(Type.String({ description: "upload_text / upload_image 时文件标题（可选）。" })),
       content: Type.Optional(Type.String({ description: "upload_text 时纯文本内容（必填，上限 2MB）。" })),
-      initial_comment: Type.Optional(Type.String({ description: "upload_text 时附带的说明文字（可选）。" })),
+      initial_comment: Type.Optional(Type.String({ description: "upload_text / upload_image 时附带的说明文字（可选）。" })),
       blocks: Type.Optional(
         Type.Array(Type.Record(Type.String(), Type.Any()), {
           description:

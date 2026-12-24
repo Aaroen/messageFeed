@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -363,3 +366,137 @@ func TestSlackManageRegistrationAndUnavailableSender(t *testing.T) {
 }
 
 var _ AgentSlackOperator = (*fakeSlackOperator)(nil)
+
+func slackTestPNG() []byte {
+	return []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}
+}
+
+func writeSlackTestUpload(t *testing.T, uploadDir string, userID int64, name string, payload []byte) string {
+	t.Helper()
+	userDir := filepath.Join(uploadDir, "u"+strconv.FormatInt(userID, 10))
+	if err := os.MkdirAll(userDir, 0o750); err != nil {
+		t.Fatalf("create upload dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(userDir, name), payload, 0o640); err != nil {
+		t.Fatalf("write upload file: %v", err)
+	}
+	return userDir
+}
+
+func TestExecuteSlackManageUploadImageSuccess(t *testing.T) {
+	uploadDir := t.TempDir()
+	imageID := "11111111-2222-3333-4444-555555555555.png"
+	writeSlackTestUpload(t, uploadDir, 1, imageID, slackTestPNG())
+	writeSlackTestUpload(t, uploadDir, 1, "chart.png", slackTestPNG())
+
+	operator := &fakeSlackOperator{
+		uploadResult: notifier.SlackFileUploadResult{
+			FileID: "FIMG", Title: "Chart", Filename: "chart.png", Channel: "C1", TS: "170.20",
+		},
+	}
+	svc := newSlackManageTestService(operator, WithAgentConversationUploadDir(uploadDir))
+
+	res := executeSlackManageForTest(t, svc, `{"action":"upload_image","channel":"C1","image_id":"/api/v1/agent/uploads/`+imageID+`","title":"Chart","initial_comment":"看这张图"}`)
+	if !res.OK || !strings.Contains(res.Content, "FIMG") {
+		t.Fatalf("unexpected image upload result: %+v", res)
+	}
+	if res.StructuredContent["file_id"] != "FIMG" {
+		t.Fatalf("unexpected structured content: %#v", res.StructuredContent)
+	}
+
+	res = executeSlackManageForTest(t, svc, `{"action":"upload_image","channel":"C1","file_path":"chart.png","filename":"chart"}`)
+	if !res.OK {
+		t.Fatalf("unexpected file_path upload result: %+v", res)
+	}
+
+	if len(operator.uploads) != 2 {
+		t.Fatalf("expected 2 uploads, got %d", len(operator.uploads))
+	}
+	first := operator.uploads[0]
+	if first.Filename != imageID || first.Title != "Chart" || first.InitialComment != "看这张图" || first.Channel != "C1" {
+		t.Fatalf("unexpected first upload: %+v", first)
+	}
+	if string(first.Content) != string(slackTestPNG()) {
+		t.Fatalf("unexpected first upload payload length: %d", len(first.Content))
+	}
+	second := operator.uploads[1]
+	if second.Filename != "chart.png" {
+		t.Fatalf("expected filename fallback to chart.png, got %q", second.Filename)
+	}
+}
+
+func TestExecuteSlackManageUploadImageRejectsUnsafePaths(t *testing.T) {
+	uploadDir := t.TempDir()
+	otherImage := "99999999-2222-3333-4444-555555555555.png"
+	writeSlackTestUpload(t, uploadDir, 2, otherImage, slackTestPNG())
+	writeSlackTestUpload(t, uploadDir, 2, "secret.png", slackTestPNG())
+
+	operator := &fakeSlackOperator{}
+	svc := newSlackManageTestService(operator, WithAgentConversationUploadDir(uploadDir))
+
+	cases := []struct {
+		name     string
+		args     string
+		contains string
+	}{
+		{name: "parent traversal", args: `{"action":"upload_image","channel":"C1","file_path":"../u2/secret.png"}`, contains: ".."},
+		{name: "absolute path", args: `{"action":"upload_image","channel":"C1","file_path":"/etc/passwd"}`, contains: "相对路径"},
+		{name: "remote url", args: `{"action":"upload_image","channel":"C1","file_path":"https://example.com/a.png"}`, contains: "远程 URL"},
+		{name: "image_id url", args: `{"action":"upload_image","channel":"C1","image_id":"http://127.0.0.1/a.png"}`, contains: "远程 URL"},
+		{name: "image_id traversal", args: `{"action":"upload_image","channel":"C1","image_id":"../u2/` + otherImage + `"}`, contains: "image_id"},
+		{name: "cross user image_id", args: `{"action":"upload_image","channel":"C1","image_id":"` + otherImage + `"}`, contains: "image_id"},
+		{name: "cross user file_path", args: `{"action":"upload_image","channel":"C1","file_path":"u2/secret.png"}`, contains: "file_path"},
+		{name: "missing source", args: `{"action":"upload_image","channel":"C1"}`, contains: "image_id"},
+		{name: "both sources", args: `{"action":"upload_image","channel":"C1","image_id":"` + otherImage + `","file_path":"a.png"}`, contains: "只能提供一个"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := executeSlackManageForTest(t, svc, tc.args)
+			if res.OK || !strings.Contains(res.Content, tc.contains) {
+				t.Fatalf("expected rejection containing %q, got %+v", tc.contains, res)
+			}
+		})
+	}
+	if len(operator.uploads) != 0 {
+		t.Fatalf("unsafe image requests must not reach slack: %+v", operator.uploads)
+	}
+}
+
+func TestExecuteSlackManageUploadImageRejectsNonImageAndOversize(t *testing.T) {
+	uploadDir := t.TempDir()
+	writeSlackTestUpload(t, uploadDir, 1, "note.txt", []byte("hello plain text"))
+	writeSlackTestUpload(t, uploadDir, 1, "huge.png", append(slackTestPNG(), make([]byte, slackUploadImageMaxBytes)...))
+
+	operator := &fakeSlackOperator{}
+	svc := newSlackManageTestService(operator, WithAgentConversationUploadDir(uploadDir))
+
+	res := executeSlackManageForTest(t, svc, `{"action":"upload_image","channel":"C1","file_path":"note.txt"}`)
+	if res.OK || !strings.Contains(res.Content, "不是图片") {
+		t.Fatalf("expected non-image rejection, got %+v", res)
+	}
+	res = executeSlackManageForTest(t, svc, `{"action":"upload_image","channel":"C1","file_path":"huge.png"}`)
+	if res.OK || !strings.Contains(res.Content, "10MB") {
+		t.Fatalf("expected oversize rejection, got %+v", res)
+	}
+	if len(operator.uploads) != 0 {
+		t.Fatalf("invalid images must not reach slack: %+v", operator.uploads)
+	}
+}
+
+func TestExecuteSlackManageUploadImageMissingScopeHint(t *testing.T) {
+	uploadDir := t.TempDir()
+	writeSlackTestUpload(t, uploadDir, 1, "chart.png", slackTestPNG())
+
+	operator := &fakeSlackOperator{err: errors.New("slack files.completeUploadExternal failed: missing_scope (needed: files:write)")}
+	svc := newSlackManageTestService(operator, WithAgentConversationUploadDir(uploadDir))
+
+	res := executeSlackManageForTest(t, svc, `{"action":"upload_image","channel":"C1","file_path":"chart.png"}`)
+	if res.OK || res.Error == "" {
+		t.Fatalf("expected missing_scope failure, got %+v", res)
+	}
+	for _, want := range []string{"missing_scope", "files:write", "Slack App", "Reinstall to Workspace"} {
+		if !strings.Contains(res.Content, want) {
+			t.Fatalf("missing_scope content missing %q: %s", want, res.Content)
+		}
+	}
+}

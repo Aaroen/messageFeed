@@ -535,7 +535,7 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 	registry.Register(Capability{
 		Key:            "slack.manage",
 		Name:           "管理 Slack 消息与频道",
-		Description:    "向 Slack 发送 Block Kit 消息、原地更新、删除、添加表情回应、列出频道与私信、读取频道历史与线程回复，以及上传最大 2MB 的纯文本文件。",
+		Description:    "向 Slack 发送 Block Kit 消息、原地更新、删除、添加表情回应、列出频道与私信、读取频道历史与线程回复，以及上传最大 2MB 的纯文本文件和最大 10MB 的图片（upload_image，需要 files:write 权限）。",
 		Mode:           CapabilityModeCore,
 		Risk:           CapabilityRiskMedium,
 		DataDomain:     "notification",
@@ -544,7 +544,7 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"action":          map[string]any{"type": "string", "enum": []string{"post", "update", "delete", "react", "channels", "history", "thread", "upload_text"}},
+				"action":          map[string]any{"type": "string", "enum": []string{"post", "update", "delete", "react", "channels", "history", "thread", "upload_text", "upload_image"}},
 				"channel":         map[string]any{"type": "string"},
 				"thread_ts":       map[string]any{"type": "string"},
 				"text":            map[string]any{"type": "string"},
@@ -556,6 +556,8 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 				"oldest":          map[string]any{"type": "string"},
 				"latest":          map[string]any{"type": "string"},
 				"filename":        map[string]any{"type": "string"},
+				"image_id":        map[string]any{"type": "string", "description": "upload_image 时当前用户上传图片的 image_id（如 /api/v1/agent/uploads/<文件名> 或文件名），与 file_path 二选一。"},
+				"file_path":       map[string]any{"type": "string", "description": "upload_image 时当前用户上传目录内的相对图片路径，与 image_id 二选一，禁止 .. 与远程 URL。"},
 				"title":           map[string]any{"type": "string"},
 				"content":         map[string]any{"type": "string"},
 				"initial_comment": map[string]any{"type": "string"},

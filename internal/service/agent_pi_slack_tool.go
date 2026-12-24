@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"messagefeed/internal/domain"
@@ -11,8 +15,10 @@ import (
 )
 
 const (
-	slackManageCapabilityKey = "slack.manage"
-	slackUploadTextMaxBytes  = 2 * 1024 * 1024
+	slackManageCapabilityKey    = "slack.manage"
+	slackUploadTextMaxBytes     = 2 * 1024 * 1024
+	slackUploadImageMaxBytes    = 10 * 1024 * 1024
+	slackUploadImageRoutePrefix = "/api/v1/agent/uploads/"
 )
 
 type slackManageArgs struct {
@@ -28,6 +34,8 @@ type slackManageArgs struct {
 	Oldest         string           `json:"oldest"`
 	Latest         string           `json:"latest"`
 	Filename       string           `json:"filename"`
+	ImageID        string           `json:"image_id"`
+	FilePath       string           `json:"file_path"`
 	Title          string           `json:"title"`
 	Content        string           `json:"content"`
 	InitialComment string           `json:"initial_comment"`
@@ -41,7 +49,7 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 	}
 	action := strings.ToLower(strings.TrimSpace(args.Action))
 	if action == "" {
-		return slackManageFailure("", "缺少 action 参数，支持 post/update/delete/react/channels/history/thread/upload_text", "action is required"), nil
+		return slackManageFailure("", "缺少 action 参数，支持 post/update/delete/react/channels/history/thread/upload_text/upload_image", "action is required"), nil
 	}
 	if s == nil || s.slackSender == nil {
 		return slackManageFailure(action, "Slack 推送服务尚未配置，请先在设置中完成 Slack Bot Token / App Token 绑定", "slack sender not configured"), nil
@@ -284,9 +292,154 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 				"ts":        uploadRes.TS,
 			},
 		}, nil
+	case "upload_image":
+		payload, resolvedName, mimeType, err := s.resolveSlackUploadImage(input.UserID, args.ImageID, args.FilePath)
+		if err != nil {
+			return slackManageFailure(action, "Slack 图片校验失败", err.Error()), nil
+		}
+		filename := strings.TrimSpace(args.Filename)
+		if filename == "" {
+			filename = resolvedName
+		}
+		uploadRes, err := operator.UploadFile(ctx, input.UserID, notifier.SlackFileUpload{
+			Filename:       slackImageFilename(filename, mimeType),
+			Title:          strings.TrimSpace(args.Title),
+			Content:        payload,
+			Channel:        channel,
+			ThreadTS:       strings.TrimSpace(args.ThreadTS),
+			InitialComment: strings.TrimSpace(args.InitialComment),
+		})
+		if err != nil {
+			return slackManageFailure(action, fmt.Sprintf("上传 Slack 图片失败（频道 %s）：Slack 发图需要在 Slack App 添加 files:write 权限", channel), err.Error()), nil
+		}
+		return ExecuteInternalToolResult{
+			OK:         true,
+			Tool:       PiToolSlackManage,
+			Capability: slackManageCapabilityKey,
+			Content: fmt.Sprintf("已上传 Slack 图片 `%s`（file_id=%s，频道 `%s`）。",
+				uploadRes.Filename, uploadRes.FileID, uploadRes.Channel),
+			StructuredContent: map[string]any{
+				"file_id":   uploadRes.FileID,
+				"title":     uploadRes.Title,
+				"filename":  uploadRes.Filename,
+				"channel":   uploadRes.Channel,
+				"thread_ts": uploadRes.ThreadTS,
+				"ts":        uploadRes.TS,
+			},
+		}, nil
 	default:
 		return slackManageFailure(action, fmt.Sprintf("不支持的 Slack 操作 action `%s`", action), "unsupported slack action"), nil
 	}
+}
+
+// resolveSlackUploadImage 解析待发送的图片：image_id 复用上传服务的用户归属校验，file_path 限定在当前用户上传目录内。
+func (s *AgentConversationService) resolveSlackUploadImage(userID int64, imageID, filePath string) ([]byte, string, string, error) {
+	imageID = strings.TrimSpace(imageID)
+	filePath = strings.TrimSpace(filePath)
+	if imageID != "" && filePath != "" {
+		return nil, "", "", fmt.Errorf("image_id 与 file_path 只能提供一个")
+	}
+	if imageID == "" && filePath == "" {
+		return nil, "", "", fmt.Errorf("上传图片需要提供 image_id 或 file_path")
+	}
+	if imageID != "" {
+		if strings.Contains(imageID, "://") {
+			return nil, "", "", fmt.Errorf("不支持远程 URL，请使用 image_id 或当前用户上传目录内的 file_path")
+		}
+		name := strings.TrimPrefix(imageID, slackUploadImageRoutePrefix)
+		name = strings.TrimPrefix(name, "/")
+		if strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+			return nil, "", "", fmt.Errorf("image_id 不合法")
+		}
+		payload, mimeType, err := s.openAgentUploadFile(userID, name)
+		if err != nil {
+			return nil, "", "", fmt.Errorf("image_id %s 无法读取: %w", name, err)
+		}
+		return validateSlackUploadImage(payload, name, mimeType)
+	}
+	if strings.Contains(filePath, "://") {
+		return nil, "", "", fmt.Errorf("不支持远程 URL，请使用 image_id 或当前用户上传目录内的 file_path")
+	}
+	if strings.Contains(filePath, "..") {
+		return nil, "", "", fmt.Errorf("file_path 不允许包含 .. 路径穿越")
+	}
+	if filepath.IsAbs(filePath) || strings.HasPrefix(filePath, "/") || strings.HasPrefix(filePath, `\`) {
+		return nil, "", "", fmt.Errorf("file_path 只允许当前用户上传目录内的相对路径")
+	}
+	baseDir := s.agentUploadUserDir(userID)
+	target := filepath.Join(baseDir, filepath.Clean(filePath))
+	if !strings.HasPrefix(target, baseDir+string(os.PathSeparator)) {
+		return nil, "", "", fmt.Errorf("file_path 超出当前用户上传目录")
+	}
+	file, err := os.Open(target)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("file_path %s 无法读取: %w", filePath, err)
+	}
+	defer file.Close()
+	payload, err := io.ReadAll(io.LimitReader(file, slackUploadImageMaxBytes+1))
+	if err != nil {
+		return nil, "", "", fmt.Errorf("读取 file_path %s 失败: %w", filePath, err)
+	}
+	return validateSlackUploadImage(payload, filepath.Base(target), "")
+}
+
+// validateSlackUploadImage 校验图片大小与内容类型，嗅探失败时回退到扩展名判定。
+func validateSlackUploadImage(payload []byte, name, mimeType string) ([]byte, string, string, error) {
+	if len(payload) == 0 {
+		return nil, "", "", fmt.Errorf("图片内容为空")
+	}
+	if len(payload) > slackUploadImageMaxBytes {
+		return nil, "", "", fmt.Errorf("图片超过 10MB 上限，请压缩后再上传")
+	}
+	if mimeType == "" {
+		sniffed := http.DetectContentType(payload)
+		if strings.HasPrefix(sniffed, "image/") {
+			mimeType = sniffed
+		} else if ext := strings.ToLower(filepath.Ext(name)); slackImageExtensionAllowed(ext) {
+			mimeType = slackImageMimeFromExtension(ext)
+		} else {
+			return nil, "", "", fmt.Errorf("文件内容类型 %s 不是图片", sniffed)
+		}
+	}
+	return payload, name, mimeType, nil
+}
+
+func slackImageExtensionAllowed(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif":
+		return true
+	default:
+		return false
+	}
+}
+
+func slackImageMimeFromExtension(ext string) string {
+	switch strings.ToLower(ext) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	case ".gif":
+		return "image/gif"
+	default:
+		return ""
+	}
+}
+
+func slackImageFilename(name, mimeType string) string {
+	base := filepath.Base(strings.TrimSpace(name))
+	if base == "" || base == "." || base == string(os.PathSeparator) {
+		base = "image"
+	}
+	if slackImageExtensionAllowed(filepath.Ext(base)) {
+		return base
+	}
+	if extension, ok := domain.AgentImageExtension(mimeType); ok {
+		return base + "." + extension
+	}
+	return base
 }
 
 func (s *AgentConversationService) resolveSlackManageChannel(ctx context.Context, input ExecuteInternalToolInput, explicit string) (string, error) {
@@ -374,9 +527,9 @@ func slackToolErrorMessage(action, prefix string, err error) string {
 	}
 	if strings.Contains(strings.ToLower(err.Error()), "missing_scope") {
 		if strings.TrimSpace(action) != "" {
-			return fmt.Sprintf("%s（Slack 操作 %s）：Slack API 返回 missing_scope。请到 Slack App 后台的 OAuth & Permissions 为 Bot Token 补全对应 Scope（例如 chat:write、reactions:write、files:write、channels:read、channels:history、im:history），然后重新安装应用到工作区后重试。详情：%s", prefix, action, err.Error())
+			return fmt.Sprintf("%s（Slack 操作 %s）：Slack API 返回 missing_scope。请到 Slack App 后台的 OAuth & Permissions 为 Bot Token 补全对应 Scope（例如 chat:write、reactions:write、files:write、channels:read、channels:history、im:history），然后重新安装应用到工作区（Reinstall to Workspace）后重试。详情：%s", prefix, action, err.Error())
 		}
-		return fmt.Sprintf("%s：Slack API 返回 missing_scope。请到 Slack App 后台的 OAuth & Permissions 为 Bot Token 补全对应 Scope（例如 chat:write、reactions:write、files:write、channels:read、channels:history、im:history），然后重新安装应用到工作区后重试。详情：%s", prefix, err.Error())
+		return fmt.Sprintf("%s：Slack API 返回 missing_scope。请到 Slack App 后台的 OAuth & Permissions 为 Bot Token 补全对应 Scope（例如 chat:write、reactions:write、files:write、channels:read、channels:history、im:history），然后重新安装应用到工作区（Reinstall to Workspace）后重试。详情：%s", prefix, err.Error())
 	}
 	return fmt.Sprintf("%s: %s", prefix, err.Error())
 }
