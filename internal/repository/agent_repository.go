@@ -219,6 +219,45 @@ func (r *AgentRepository) EnsureExternalAccount(ctx context.Context, account dom
 	return externalAccountModelToDomain(persisted), nil
 }
 
+// EnsureSlackOwnerAccount 在 Slack 成员尚未建立绑定时创建归属该用户的绑定；已有记录保持原归属不变。
+func (r *AgentRepository) EnsureSlackOwnerAccount(ctx context.Context, account domain.ExternalAccount) (domain.ExternalAccount, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.agent.external_account.ensure_slack_owner", "upsert", "external_accounts")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	account = normalizeExternalAccount(account)
+	var existing externalAccountModel
+	if err := r.db.WithContext(ctx).
+		Where("provider = ? AND corp_id = ? AND agent_id = ? AND external_user_id = ?", account.Provider, account.CorpID, account.AgentID, account.ExternalUserID).
+		First(&existing).Error; err == nil {
+		return externalAccountModelToDomain(existing), nil
+	} else if mapRepositoryError(err) != domain.ErrNotFound {
+		opErr = mapRepositoryError(err)
+		return domain.ExternalAccount{}, opErr
+	}
+	model := externalAccountModelFromDomain(account)
+	if err := r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{
+			{Name: "provider"},
+			{Name: "corp_id"},
+			{Name: "agent_id"},
+			{Name: "external_user_id"},
+		},
+		DoNothing: true,
+	}).Create(&model).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.ExternalAccount{}, opErr
+	}
+	var persisted externalAccountModel
+	if err := r.db.WithContext(ctx).
+		Where("provider = ? AND corp_id = ? AND agent_id = ? AND external_user_id = ?", account.Provider, account.CorpID, account.AgentID, account.ExternalUserID).
+		First(&persisted).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.ExternalAccount{}, opErr
+	}
+	return externalAccountModelToDomain(persisted), nil
+}
+
 func (r *AgentRepository) CreateInboundMessage(ctx context.Context, message domain.AgentInboundMessage) (domain.AgentInboundMessage, bool, error) {
 	ctx, finish := traceRepositoryOperation(ctx, "repository.agent.inbound_message.create", "insert", "agent_inbound_messages")
 	var opErr error

@@ -77,7 +77,7 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 			return slackManageFailure(action, "发送消息需要提供 text 或 blocks", "text or blocks is required"), nil
 		}
 		threadTS := strings.TrimSpace(args.ThreadTS)
-		sendRes, err := operator.PostMessage(ctx, notifier.SlackMessage{
+		sendRes, err := operator.PostMessage(ctx, input.UserID, notifier.SlackMessage{
 			Channel:  channel,
 			ThreadTS: threadTS,
 			Text:     args.Text,
@@ -110,7 +110,7 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 		if strings.TrimSpace(args.Text) == "" && len(args.Blocks) == 0 {
 			return slackManageFailure(action, "更新消息需要提供 text 或 blocks", "text or blocks is required"), nil
 		}
-		updateRes, err := operator.UpdateMessage(ctx, notifier.SlackUpdateMessage{
+		updateRes, err := operator.UpdateMessage(ctx, input.UserID, notifier.SlackUpdateMessage{
 			Channel: channel,
 			TS:      ts,
 			Text:    args.Text,
@@ -143,7 +143,7 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 		if ts == "" {
 			return slackManageFailure(action, "删除消息缺少 ts 参数", "ts is required"), nil
 		}
-		if err := operator.DeleteMessage(ctx, channel, ts); err != nil {
+		if err := operator.DeleteMessage(ctx, input.UserID, channel, ts); err != nil {
 			return slackManageFailure(action, fmt.Sprintf("删除 Slack 消息失败（频道 %s，ts %s）", channel, ts), err.Error()), nil
 		}
 		return ExecuteInternalToolResult{
@@ -170,7 +170,7 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 		if emoji == "" {
 			return slackManageFailure(action, "添加表情回应需要提供 emoji 或 name 参数", "emoji is required"), nil
 		}
-		if err := operator.AddReaction(ctx, channel, ts, emoji); err != nil {
+		if err := operator.AddReaction(ctx, input.UserID, channel, ts, emoji); err != nil {
 			return slackManageFailure(action, fmt.Sprintf("添加 Slack 表情回应失败（频道 %s，ts %s）", channel, ts), err.Error()), nil
 		}
 		return ExecuteInternalToolResult{
@@ -185,7 +185,7 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 			},
 		}, nil
 	case "channels":
-		channels, err := operator.ListChannels(ctx, strings.TrimSpace(args.Types), args.Limit)
+		channels, err := operator.ListChannels(ctx, input.UserID, strings.TrimSpace(args.Types), args.Limit)
 		if err != nil {
 			return slackManageFailure(action, "读取 Slack 频道列表失败", err.Error()), nil
 		}
@@ -220,7 +220,7 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 			StructuredContent: map[string]any{"channels": channels},
 		}, nil
 	case "history":
-		messages, err := operator.GetChannelHistory(ctx, channel, args.Limit, strings.TrimSpace(args.Oldest), strings.TrimSpace(args.Latest))
+		messages, err := operator.GetChannelHistory(ctx, input.UserID, channel, args.Limit, strings.TrimSpace(args.Oldest), strings.TrimSpace(args.Latest))
 		if err != nil {
 			return slackManageFailure(action, fmt.Sprintf("读取 Slack 频道历史失败（频道 %s）", channel), err.Error()), nil
 		}
@@ -236,7 +236,7 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 		if ts == "" {
 			return slackManageFailure(action, "读取线程回复缺少 ts 参数", "ts is required"), nil
 		}
-		messages, err := operator.GetThreadReplies(ctx, channel, ts, args.Limit)
+		messages, err := operator.GetThreadReplies(ctx, input.UserID, channel, ts, args.Limit)
 		if err != nil {
 			return slackManageFailure(action, fmt.Sprintf("读取 Slack 线程回复失败（频道 %s，ts %s）", channel, ts), err.Error()), nil
 		}
@@ -258,7 +258,7 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 		if len([]byte(args.Content)) > slackUploadTextMaxBytes {
 			return slackManageFailure(action, "上传文本文件超过 2MB 上限，请拆分后再上传", "content exceeds 2MB"), nil
 		}
-		uploadRes, err := operator.UploadFile(ctx, notifier.SlackFileUpload{
+		uploadRes, err := operator.UploadFile(ctx, input.UserID, notifier.SlackFileUpload{
 			Filename:       filename,
 			Title:          strings.TrimSpace(args.Title),
 			Content:        []byte(args.Content),
@@ -298,7 +298,7 @@ func (s *AgentConversationService) resolveSlackManageChannel(ctx context.Context
 			channelID = s.proactiveChannelFor(input.SessionID)
 		}
 		if channelID == "" {
-			channelID = strings.TrimSpace(s.slackDefaultChannel)
+			channelID = slackOwnerDefaultChannel(ctx, s.slackSender, s.slackDefaultChannel, input.UserID)
 		}
 		if channelID == "" && s.slackChannelResolver != nil {
 			if resolved, err := s.slackChannelResolver(ctx, input.UserID); err == nil {

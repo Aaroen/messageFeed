@@ -582,7 +582,7 @@ func (s *AgentProactiveService) executeRule(
 	if userIsOwner {
 		channelID = targetChannel
 		if channelID == "" {
-			channelID = s.slackDefaultChannel
+			channelID = slackOwnerDefaultChannel(ctx, s.slackSender, s.slackDefaultChannel, rule.UserID)
 		}
 		if channelID == "" && s.slackChannelResolver != nil {
 			if resolved, resolveErr := s.slackChannelResolver(ctx, rule.UserID); resolveErr == nil {
@@ -603,7 +603,7 @@ func (s *AgentProactiveService) executeRule(
 	chunks := splitUTF8Bytes(formatted, notifier.SlackTextByteLimit)
 	var lastTS string
 	for _, chunk := range chunks {
-		sendRes, sendErr := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
+		sendRes, sendErr := s.slackSender.PostMessage(ctx, rule.UserID, notifier.SlackMessage{
 			Channel: channelID,
 			Text:    chunk,
 		})
@@ -665,7 +665,7 @@ func (s *AgentProactiveService) sendProactiveFailureAlert(ctx context.Context, r
 	if userIsOwner {
 		channelID = targetChannel
 		if channelID == "" {
-			channelID = s.slackDefaultChannel
+			channelID = slackOwnerDefaultChannel(ctx, s.slackSender, s.slackDefaultChannel, rule.UserID)
 		}
 		if channelID == "" && s.slackChannelResolver != nil {
 			if resolved, resolveErr := s.slackChannelResolver(ctx, rule.UserID); resolveErr == nil {
@@ -682,7 +682,7 @@ func (s *AgentProactiveService) sendProactiveFailureAlert(ctx context.Context, r
 	if channelID == "" {
 		return
 	}
-	_, _ = s.slackSender.PostMessage(ctx, notifier.SlackMessage{
+	_, _ = s.slackSender.PostMessage(ctx, rule.UserID, notifier.SlackMessage{
 		Channel: channelID,
 		Text:    alertText,
 	})

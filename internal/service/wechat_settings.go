@@ -1090,7 +1090,7 @@ func (s *WeChatSettingsService) sendOpsAlert(ctx context.Context, text string) {
 	}
 	alertCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	_, _ = s.slackSender.PostMessage(alertCtx, notifier.SlackMessage{
+	_, _ = s.slackSender.PostMessage(alertCtx, 0, notifier.SlackMessage{
 		Channel: s.slackChannel,
 		Text:    text,
 	})

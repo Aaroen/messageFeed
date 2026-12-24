@@ -180,7 +180,7 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 	policy := s.channelPolicy()
 	userIsOwner := policy.isOwner(ctx, job.UserID)
 	if userIsOwner && slackChannel == "" {
-		slackChannel = s.slackDefaultChannel
+		slackChannel = slackOwnerDefaultChannel(ctx, s.slackSender, s.slackDefaultChannel, job.UserID)
 	}
 	unsupported := content == ""
 	failureReason := "unsupported or incomplete notification job"
@@ -237,7 +237,7 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 	var err error
 	deliveredChannel := job.Channel
 	if job.Channel == domain.NotificationChannelSlack {
-		res, sendErr := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
+		res, sendErr := s.slackSender.PostMessage(ctx, job.UserID, notifier.SlackMessage{
 			Channel: slackChannel,
 			Text:    content,
 		})
@@ -250,7 +250,7 @@ func (s *NotificationWorkerService) processJob(ctx context.Context, job domain.N
 			err = ErrWeChatUnavailable
 		}
 		if err != nil && userIsOwner && shouldFallbackWeChatToSlack(err) && s.slackSender != nil && slackChannel != "" {
-			res, fbErr := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
+			res, fbErr := s.slackSender.PostMessage(ctx, job.UserID, notifier.SlackMessage{
 				Channel: slackChannel,
 				Text:    content,
 			})

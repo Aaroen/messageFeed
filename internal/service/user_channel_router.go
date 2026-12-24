@@ -78,14 +78,33 @@ func userHasActiveChannelBinding(
 
 // userChannelPolicy 收口外发通知渠道的租户归属判定。
 type userChannelPolicy struct {
-	ownerChecker         channelOwnerChecker
-	accounts             externalAccountDirectory
-	slackChannelResolver func(ctx context.Context, userID int64) (string, error)
-	slackDefaultChannel  string
+	ownerChecker            channelOwnerChecker
+	accounts                externalAccountDirectory
+	slackChannelResolver    func(ctx context.Context, userID int64) (string, error)
+	slackUserDefaultChannel func(ctx context.Context, userID int64) (string, error)
+	slackDefaultChannel     string
 }
 
 func (p userChannelPolicy) isOwner(ctx context.Context, userID int64) bool {
 	return isChannelOwner(ctx, p.ownerChecker, userID)
+}
+
+// slackUserDefaultChannelResolver 从按用户存储的 Slack 设置中解析默认频道。
+func slackUserDefaultChannelResolver(sender AgentSlackSender) func(ctx context.Context, userID int64) (string, error) {
+	if defaults, ok := sender.(AgentSlackChannelDefaults); ok {
+		return defaults.DefaultChannelForUser
+	}
+	return nil
+}
+
+// slackOwnerDefaultChannel 优先返回用户自己的默认频道，缺失时回退环境变量默认频道。
+func slackOwnerDefaultChannel(ctx context.Context, sender AgentSlackSender, fallback string, userID int64) string {
+	if defaults, ok := sender.(AgentSlackChannelDefaults); ok {
+		if channel, err := defaults.DefaultChannelForUser(ctx, userID); err == nil && strings.TrimSpace(channel) != "" {
+			return strings.TrimSpace(channel)
+		}
+	}
+	return strings.TrimSpace(fallback)
 }
 
 // resolveMemberSlackChannel 解析普通用户自己的 Slack 频道。
@@ -98,14 +117,22 @@ func (p userChannelPolicy) resolveMemberSlackChannel(ctx context.Context, userID
 	if !bound {
 		return "", errChannelBindingRequired
 	}
-	if p.slackChannelResolver == nil {
+	if p.slackChannelResolver == nil && p.slackUserDefaultChannel == nil {
 		return "", errChannelBindingRequired
 	}
-	resolved, err := p.slackChannelResolver(ctx, userID)
-	if err != nil {
-		return "", err
+	resolved := ""
+	if p.slackUserDefaultChannel != nil {
+		if channel, defaultErr := p.slackUserDefaultChannel(ctx, userID); defaultErr == nil {
+			resolved = strings.TrimSpace(channel)
+		}
 	}
-	resolved = strings.TrimSpace(resolved)
+	if resolved == "" && p.slackChannelResolver != nil {
+		channel, resolveErr := p.slackChannelResolver(ctx, userID)
+		if resolveErr != nil {
+			return "", resolveErr
+		}
+		resolved = strings.TrimSpace(channel)
+	}
 	if resolved == "" {
 		return "", errChannelBindingRequired
 	}

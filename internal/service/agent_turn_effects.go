@@ -96,10 +96,11 @@ func (s *AgentConversationService) applyAgentTurnEffect(ctx context.Context, sto
 		err = nil
 	} else if s.shouldSendWeChatWorkNotification(ctx, turn.UserID, input, kind) {
 		if input.Provider == domain.AgentProviderSlack {
+			deliveryUserID := slackDeliveryUserID(input.SlackOwnerUserID, turn.UserID)
 			if plan.TurnID == turn.ID {
-				_, err = s.sendSlackFinalReportDelivery(ctx, input, turn.OutputText)
+				_, err = s.sendSlackFinalReportDelivery(ctx, deliveryUserID, input, turn.OutputText)
 			} else {
-				_, _, err = s.sendSlackReply(ctx, input.ChatID, turn.OutputText)
+				_, _, err = s.sendSlackReply(ctx, deliveryUserID, input.ChatID, turn.OutputText)
 			}
 		} else if input.Provider == domain.AgentProviderWeChatILink {
 			_, _, err = s.sendWeChatILinkReply(ctx, effect.UserID, input.ExternalUserID, turn.ID, turn.OutputText)

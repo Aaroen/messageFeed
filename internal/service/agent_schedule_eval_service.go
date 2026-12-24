@@ -325,14 +325,14 @@ func (s *AgentScheduledTaskWorkerService) reportScheduledTask(ctx context.Contex
 		if !policy.isOwner(ctx, task.UserID) {
 			channelID, resolveErr = policy.resolveMemberSlackChannel(ctx, task.UserID, channelID)
 		} else if channelID == "" {
-			channelID = s.slackDefaultChannel
+			channelID = slackOwnerDefaultChannel(ctx, s.slackSender, s.slackDefaultChannel, task.UserID)
 		}
 		if resolveErr != nil {
 			status = "failed"
 			message = resolveErr.Error()
 			metadata["send_error"] = truncateError(resolveErr.Error(), 500)
 		} else if channelID != "" {
-			sendResult, err := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
+			sendResult, err := s.slackSender.PostMessage(ctx, task.UserID, notifier.SlackMessage{
 				Channel: channelID,
 				Text:    reportText,
 			})

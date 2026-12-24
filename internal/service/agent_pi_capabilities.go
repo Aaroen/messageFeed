@@ -138,39 +138,43 @@ func (s *AgentConversationService) memberChannelPolicy() userChannelPolicy {
 		accounts, _ = s.repository.(externalAccountDirectory)
 	}
 	return userChannelPolicy{
-		ownerChecker:         s.ownerChecker,
-		accounts:             accounts,
-		slackChannelResolver: s.slackChannelResolver,
-		slackDefaultChannel:  s.slackDefaultChannel,
+		ownerChecker:            s.ownerChecker,
+		accounts:                accounts,
+		slackChannelResolver:    s.slackChannelResolver,
+		slackUserDefaultChannel: slackUserDefaultChannelResolver(s.slackSender),
+		slackDefaultChannel:     s.slackDefaultChannel,
 	}
 }
 
 // channelPolicy 为 AgentProactiveService 构造渠道路由策略。
 func (s *AgentProactiveService) channelPolicy() userChannelPolicy {
 	return userChannelPolicy{
-		ownerChecker:         s.ownerChecker,
-		accounts:             s.accountDirectory,
-		slackChannelResolver: s.slackChannelResolver,
-		slackDefaultChannel:  s.slackDefaultChannel,
+		ownerChecker:            s.ownerChecker,
+		accounts:                s.accountDirectory,
+		slackChannelResolver:    s.slackChannelResolver,
+		slackUserDefaultChannel: slackUserDefaultChannelResolver(s.slackSender),
+		slackDefaultChannel:     s.slackDefaultChannel,
 	}
 }
 
 // channelPolicy 为 NotificationWorkerService 构造渠道路由策略。
 func (s *NotificationWorkerService) channelPolicy() userChannelPolicy {
 	return userChannelPolicy{
-		ownerChecker:         s.ownerChecker,
-		accounts:             s.accountDirectory,
-		slackChannelResolver: s.slackChannelResolver,
-		slackDefaultChannel:  s.slackDefaultChannel,
+		ownerChecker:            s.ownerChecker,
+		accounts:                s.accountDirectory,
+		slackChannelResolver:    s.slackChannelResolver,
+		slackUserDefaultChannel: slackUserDefaultChannelResolver(s.slackSender),
+		slackDefaultChannel:     s.slackDefaultChannel,
 	}
 }
 
 // channelPolicy 为 AgentScheduledTaskWorkerService 构造渠道路由策略。
 func (s *AgentScheduledTaskWorkerService) channelPolicy() userChannelPolicy {
 	return userChannelPolicy{
-		ownerChecker:         s.ownerChecker,
-		accounts:             s.accountDirectory,
-		slackChannelResolver: s.slackChannelResolver,
-		slackDefaultChannel:  s.slackDefaultChannel,
+		ownerChecker:            s.ownerChecker,
+		accounts:                s.accountDirectory,
+		slackChannelResolver:    s.slackChannelResolver,
+		slackUserDefaultChannel: slackUserDefaultChannelResolver(s.slackSender),
+		slackDefaultChannel:     s.slackDefaultChannel,
 	}
 }

@@ -23,7 +23,7 @@ type fakeSlackSender struct {
 	downloads    []string
 }
 
-func (f *fakeSlackSender) PostMessage(_ context.Context, message notifier.SlackMessage) (notifier.SlackSendResult, error) {
+func (f *fakeSlackSender) PostMessage(_ context.Context, _ int64, message notifier.SlackMessage) (notifier.SlackSendResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.messages = append(f.messages, message)
@@ -33,7 +33,7 @@ func (f *fakeSlackSender) PostMessage(_ context.Context, message notifier.SlackM
 	return notifier.SlackSendResult{OK: true, Channel: message.Channel, TS: "1700000999.000100"}, nil
 }
 
-func (f *fakeSlackSender) DownloadFile(_ context.Context, rawURL string, maxBytes int64) ([]byte, string, error) {
+func (f *fakeSlackSender) DownloadFile(_ context.Context, _ int64, rawURL string, maxBytes int64) ([]byte, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.downloads = append(f.downloads, rawURL)
@@ -65,7 +65,7 @@ func (f *fakeSlackSender) snapshotDownloads() []string {
 func TestSlackSkipsTaskAcceptanceAndPlanProgress(t *testing.T) {
 	ctx := context.Background()
 	service := &AgentConversationService{
-		slackSender:            &notifier.SlackClient{},
+		slackSender:            &fakeSlackSender{},
 		progressNotifyInterval: time.Minute,
 	}
 	input := ReceiveChannelMessageInput{Provider: domain.AgentProviderSlack, ChatID: "D123"}

@@ -111,7 +111,7 @@ func (s *AgentConversationService) finishTurnWithReply(
 			var delivery agentFinalReportDeliveryResult
 			var sendErr error
 			if input.Provider == domain.AgentProviderSlack {
-				delivery, sendErr = s.sendSlackFinalReportDelivery(ctx, input, reply)
+				delivery, sendErr = s.sendSlackFinalReportDelivery(ctx, slackDeliveryUserID(input.SlackOwnerUserID, account.UserID), input, reply)
 			} else {
 				delivery, sendErr = s.sendWeChatWorkFinalReportDelivery(ctx, input.ExternalUserID, plan, reply, string(plan.Status))
 			}
@@ -123,7 +123,7 @@ func (s *AgentConversationService) finishTurnWithReply(
 			}
 			s.recordAgentNotificationTraceEvent(ctx, input, account, session, turn, plan, "final_report_delivery", traceStatus, sendCount, sendErr, agentFinalReportMetadata(delivery))
 		} else if input.Provider == domain.AgentProviderSlack {
-			sendResult, sendCount, err = s.sendSlackReply(ctx, input.ChatID, reply)
+			sendResult, sendCount, err = s.sendSlackReply(ctx, slackDeliveryUserID(input.SlackOwnerUserID, account.UserID), input.ChatID, reply)
 		} else if input.Provider == domain.AgentProviderWeChatILink {
 			sendResult, sendCount, err = s.sendWeChatILinkReply(ctx, account.UserID, input.ExternalUserID, turn.ID, reply)
 		} else {

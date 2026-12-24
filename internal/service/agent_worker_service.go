@@ -278,6 +278,14 @@ func agentInputFromInbound(inbound domain.AgentInboundMessage) ReceiveChannelMes
 		input.EventKey, _ = inbound.Payload["event_key"].(string)
 		input.RawXML, _ = inbound.Payload["raw_xml"].(string)
 		input.ThreadTS, _ = inbound.Payload["thread_ts"].(string)
+		switch owner := inbound.Payload["slack_owner_user_id"].(type) {
+		case float64:
+			input.SlackOwnerUserID = int64(owner)
+		case int64:
+			input.SlackOwnerUserID = owner
+		case int:
+			input.SlackOwnerUserID = int64(owner)
+		}
 	}
 	return input
 }

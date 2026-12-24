@@ -15,6 +15,7 @@ type fakeSlackOperator struct {
 	mu sync.Mutex
 
 	posts     []notifier.SlackMessage
+	postUsers []int64
 	updates   []notifier.SlackUpdateMessage
 	deletes   [][2]string
 	reactions []string
@@ -37,10 +38,11 @@ type fakeSlackOperator struct {
 	listLimit     int
 }
 
-func (f *fakeSlackOperator) PostMessage(_ context.Context, message notifier.SlackMessage) (notifier.SlackSendResult, error) {
+func (f *fakeSlackOperator) PostMessage(_ context.Context, userID int64, message notifier.SlackMessage) (notifier.SlackSendResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.posts = append(f.posts, message)
+	f.postUsers = append(f.postUsers, userID)
 	if f.err != nil {
 		return notifier.SlackSendResult{}, f.err
 	}
@@ -54,7 +56,7 @@ func (f *fakeSlackOperator) PostMessage(_ context.Context, message notifier.Slac
 	return result, nil
 }
 
-func (f *fakeSlackOperator) UpdateMessage(_ context.Context, message notifier.SlackUpdateMessage) (notifier.SlackSendResult, error) {
+func (f *fakeSlackOperator) UpdateMessage(_ context.Context, userID int64, message notifier.SlackUpdateMessage) (notifier.SlackSendResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.updates = append(f.updates, message)
@@ -71,21 +73,21 @@ func (f *fakeSlackOperator) UpdateMessage(_ context.Context, message notifier.Sl
 	return result, nil
 }
 
-func (f *fakeSlackOperator) DeleteMessage(_ context.Context, channel, ts string) error {
+func (f *fakeSlackOperator) DeleteMessage(_ context.Context, userID int64, channel, ts string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deletes = append(f.deletes, [2]string{channel, ts})
 	return f.err
 }
 
-func (f *fakeSlackOperator) AddReaction(_ context.Context, channel, ts, name string) error {
+func (f *fakeSlackOperator) AddReaction(_ context.Context, userID int64, channel, ts, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reactions = append(f.reactions, channel+"|"+ts+"|"+name)
 	return f.err
 }
 
-func (f *fakeSlackOperator) ListChannels(_ context.Context, types string, limit int) ([]notifier.SlackChannelInfo, error) {
+func (f *fakeSlackOperator) ListChannels(_ context.Context, userID int64, types string, limit int) ([]notifier.SlackChannelInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.listTypes = types
@@ -96,7 +98,7 @@ func (f *fakeSlackOperator) ListChannels(_ context.Context, types string, limit 
 	return f.channels, nil
 }
 
-func (f *fakeSlackOperator) GetChannelHistory(_ context.Context, channel string, limit int, oldest, latest string) ([]notifier.SlackHistoryMessage, error) {
+func (f *fakeSlackOperator) GetChannelHistory(_ context.Context, userID int64, channel string, limit int, oldest, latest string) ([]notifier.SlackHistoryMessage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.historyLimit = limit
@@ -108,7 +110,7 @@ func (f *fakeSlackOperator) GetChannelHistory(_ context.Context, channel string,
 	return f.history, nil
 }
 
-func (f *fakeSlackOperator) GetThreadReplies(_ context.Context, channel, ts string, limit int) ([]notifier.SlackHistoryMessage, error) {
+func (f *fakeSlackOperator) GetThreadReplies(_ context.Context, userID int64, channel, ts string, limit int) ([]notifier.SlackHistoryMessage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.repliesLimit = limit
@@ -118,7 +120,7 @@ func (f *fakeSlackOperator) GetThreadReplies(_ context.Context, channel, ts stri
 	return f.replies, nil
 }
 
-func (f *fakeSlackOperator) UploadFile(_ context.Context, upload notifier.SlackFileUpload) (notifier.SlackFileUploadResult, error) {
+func (f *fakeSlackOperator) UploadFile(_ context.Context, userID int64, upload notifier.SlackFileUpload) (notifier.SlackFileUploadResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.uploads = append(f.uploads, upload)

@@ -166,7 +166,7 @@ func (s *AgentConversationService) sendDirectSlackNotification(
 			channelID = s.proactiveChannelFor(input.SessionID)
 		}
 		if channelID == "" {
-			channelID = strings.TrimSpace(s.slackDefaultChannel)
+			channelID = slackOwnerDefaultChannel(ctx, s.slackSender, s.slackDefaultChannel, input.UserID)
 		}
 		if channelID == "" && s.slackChannelResolver != nil {
 			if resolved, err := s.slackChannelResolver(ctx, input.UserID); err == nil {
@@ -208,7 +208,7 @@ func (s *AgentConversationService) sendDirectSlackNotification(
 
 	threadTS := strings.TrimSpace(args.ThreadTS)
 	if len(args.Blocks) > 0 {
-		sendRes, err := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
+		sendRes, err := s.slackSender.PostMessage(ctx, input.UserID, notifier.SlackMessage{
 			Channel:  channelID,
 			ThreadTS: threadTS,
 			Text:     formatted,
@@ -243,7 +243,7 @@ func (s *AgentConversationService) sendDirectSlackNotification(
 	chunks := splitUTF8Bytes(formatted, notifier.SlackTextByteLimit)
 	var lastTS string
 	for _, chunk := range chunks {
-		sendRes, err := s.slackSender.PostMessage(ctx, notifier.SlackMessage{
+		sendRes, err := s.slackSender.PostMessage(ctx, input.UserID, notifier.SlackMessage{
 			Channel:  channelID,
 			ThreadTS: threadTS,
 			Text:     chunk,

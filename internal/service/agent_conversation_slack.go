@@ -18,14 +18,32 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 )
 
-// AgentSlackSender 抽象 Slack 出站消息能力，便于测试和与企业微信通道解耦。
+// AgentSlackSender 抽象 Slack 出站消息能力，按用户解析各自的 Bot 凭据。
 type AgentSlackSender interface {
-	PostMessage(ctx context.Context, message notifier.SlackMessage) (notifier.SlackSendResult, error)
+	PostMessage(ctx context.Context, userID int64, message notifier.SlackMessage) (notifier.SlackSendResult, error)
 }
 
-// AgentSlackFileDownloader 抽象 Slack 私有文件下载能力，由 SlackSettingsService 按需实现。
+// AgentSlackFileDownloader 抽象 Slack 私有文件下载能力，按用户解析各自的 Bot 凭据。
 type AgentSlackFileDownloader interface {
-	DownloadFile(ctx context.Context, rawURL string, maxBytes int64) ([]byte, string, error)
+	DownloadFile(ctx context.Context, userID int64, rawURL string, maxBytes int64) ([]byte, string, error)
+}
+
+// AgentSlackChannelDefaults 抽象按用户解析默认 Slack 推送频道的能力。
+type AgentSlackChannelDefaults interface {
+	DefaultChannelForUser(ctx context.Context, userID int64) (string, error)
+}
+
+// slackExternalAccountEnsurer 在 Slack 成员尚未绑定时创建归属连接用户的绑定记录。
+type slackExternalAccountEnsurer interface {
+	EnsureSlackOwnerAccount(ctx context.Context, account domain.ExternalAccount) (domain.ExternalAccount, error)
+}
+
+// slackDeliveryUserID 决定回复使用哪个用户的 Bot 凭据：优先接收消息的连接归属用户。
+func slackDeliveryUserID(ownerUserID int64, fallback int64) int64 {
+	if ownerUserID > 0 {
+		return ownerUserID
+	}
+	return fallback
 }
 
 func WithAgentConversationSlackSender(sender AgentSlackSender) AgentConversationServiceOption {
@@ -66,7 +84,8 @@ func WithAgentConversationSlackAllowedUsers(userIDs []string) AgentConversationS
 }
 
 // ReceiveSlackEvent 是 Slack Socket Mode 监听器的直接回调入口。
-func (s *AgentConversationService) ReceiveSlackEvent(ctx context.Context, event slackchannel.InboundEvent) error {
+// ownerUserID 是该 Socket Mode 连接所属用户，用于入站归属与出站回复凭据解析。
+func (s *AgentConversationService) ReceiveSlackEvent(ctx context.Context, ownerUserID int64, event slackchannel.InboundEvent) error {
 	providerMsgID := strings.TrimSpace(event.EventID)
 	if event.ChannelID != "" && event.MessageTS != "" {
 		providerMsgID = fmt.Sprintf("slack:%s:%s:%s", event.TeamID, event.ChannelID, event.MessageTS)
@@ -83,11 +102,12 @@ func (s *AgentConversationService) ReceiveSlackEvent(ctx context.Context, event 
 		MsgType:           "text",
 		TextContent:       event.Text,
 		SlackFiles:        event.Files,
+		SlackOwnerUserID:  ownerUserID,
 		EventType:         event.EventType,
 		RequestID:         event.EventID,
 	})
 	if err == nil && result.Reply != "" && s.slackSender != nil {
-		_, _, _ = s.sendSlackReply(ctx, event.ChannelID, result.Reply)
+		_, _, _ = s.sendSlackReply(ctx, slackDeliveryUserID(ownerUserID, result.ExternalAccount.UserID), event.ChannelID, result.Reply)
 	}
 	return err
 }
@@ -155,9 +175,16 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 	}
 	account, err := s.resolver.ResolveExternalAccount(ctx, domain.AgentProviderSlack, input.CorpID, input.AgentID, input.ExternalUserID)
 	if domain.ClassifyError(err) == domain.ErrorKindNotFound || (err == nil && account.BindingStatus != domain.ExternalAccountBindingStatusActive) {
-		status = "unauthorized"
-		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "unauthorized").Inc()
-		return ReceiveChannelMessageResult{Reply: "当前 Slack 账号需要完成 messageFeed 账号绑定。", BindingRequired: true}, nil
+		account, err = domain.ExternalAccount{}, nil
+		if input.SlackOwnerUserID > 0 {
+			// 连接所属用户自己配置了 Slack App：未建立成员绑定时消息直接归属该用户。
+			account, err = s.ensureSlackOwnerAccount(ctx, input, input.SlackOwnerUserID)
+		}
+		if err == nil && account.UserID < 1 {
+			status = "unauthorized"
+			metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "unauthorized").Inc()
+			return ReceiveChannelMessageResult{Reply: "当前 Slack 账号需要完成 messageFeed 账号绑定。", BindingRequired: true}, nil
+		}
 	}
 	if err != nil {
 		status = "failed"
@@ -165,7 +192,8 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "failed").Inc()
 		return ReceiveChannelMessageResult{}, err
 	}
-	imageRefs := s.downloadSlackImages(ctx, account.UserID, imageFiles)
+	downloadUserID := slackDeliveryUserID(input.SlackOwnerUserID, account.UserID)
+	imageRefs := s.downloadSlackImages(ctx, downloadUserID, imageFiles)
 	if pureImage && len(imageRefs) == 0 {
 		status = "failed"
 		metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "failed").Inc()
@@ -202,6 +230,9 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 		"event_type": input.EventType,
 		"event_key":  input.EventKey,
 		"thread_ts":  input.ThreadTS,
+	}
+	if input.SlackOwnerUserID > 0 {
+		payload["slack_owner_user_id"] = input.SlackOwnerUserID
 	}
 	transcriptMetadata := domain.AgentJSON{
 		"provider_message_id": input.ProviderMessageID,
@@ -300,6 +331,20 @@ func slackImageFiles(files []slackchannel.InboundFile) []slackchannel.InboundFil
 	return out
 }
 
+func (s *AgentConversationService) ensureSlackOwnerAccount(ctx context.Context, input ReceiveChannelMessageInput, ownerUserID int64) (domain.ExternalAccount, error) {
+	now := s.now().UTC()
+	account := domain.ExternalAccount{
+		UserID: ownerUserID, Provider: domain.AgentProviderSlack,
+		CorpID: input.CorpID, AgentID: input.AgentID, ExternalUserID: input.ExternalUserID,
+		DisplayName: "Slack:" + input.ExternalUserID,
+		BindingStatus: domain.ExternalAccountBindingStatusActive, VerifiedAt: &now,
+	}
+	if ensurer, ok := s.repository.(slackExternalAccountEnsurer); ok {
+		return ensurer.EnsureSlackOwnerAccount(ctx, account)
+	}
+	return account, nil
+}
+
 func (s *AgentConversationService) downloadSlackImages(ctx context.Context, userID int64, files []slackchannel.InboundFile) []domain.AgentImageRef {
 	if len(files) == 0 {
 		return nil
@@ -319,7 +364,7 @@ func (s *AgentConversationService) downloadSlackImages(ctx context.Context, user
 			slog.Warn("slack image download failed", "user_id", userID, "file_id", strings.TrimSpace(file.ID), "error", "missing file url")
 			continue
 		}
-		data, mimeType, err := downloader.DownloadFile(ctx, rawURL, domain.AgentMaxImageBytes)
+		data, mimeType, err := downloader.DownloadFile(ctx, userID, rawURL, domain.AgentMaxImageBytes)
 		if err != nil {
 			slog.Warn("slack image download failed", "user_id", userID, "file_id", strings.TrimSpace(file.ID), "error", err)
 			continue
@@ -358,7 +403,7 @@ func (s *AgentConversationService) isSlackUserAllowed(externalUserID string) boo
 	return ok
 }
 
-func (s *AgentConversationService) sendSlackReply(ctx context.Context, channelID string, reply string) (notifier.ChannelSendResult, int, error) {
+func (s *AgentConversationService) sendSlackReply(ctx context.Context, userID int64, channelID string, reply string) (notifier.ChannelSendResult, int, error) {
 	chunks := splitUTF8Bytes(reply, notifier.SlackTextByteLimit)
 	ctx, span := observability.StartSpan(ctx, "service.agent.send_slack_reply",
 		attribute.Int("agent.reply_chunks", len(chunks)),
@@ -378,7 +423,7 @@ func (s *AgentConversationService) sendSlackReply(ctx context.Context, channelID
 
 	var lastResult notifier.ChannelSendResult
 	for i, chunk := range chunks {
-		res, err := s.slackSender.PostMessage(sendCtx, notifier.SlackMessage{
+		res, err := s.slackSender.PostMessage(sendCtx, userID, notifier.SlackMessage{
 			Channel: strings.TrimSpace(channelID),
 			Text:    chunk,
 		})
@@ -394,7 +439,7 @@ func (s *AgentConversationService) sendSlackReply(ctx context.Context, channelID
 	return lastResult, len(chunks), nil
 }
 
-func (s *AgentConversationService) sendSlackFinalReportDelivery(ctx context.Context, input ReceiveChannelMessageInput, reply string) (agentFinalReportDeliveryResult, error) {
+func (s *AgentConversationService) sendSlackFinalReportDelivery(ctx context.Context, userID int64, input ReceiveChannelMessageInput, reply string) (agentFinalReportDeliveryResult, error) {
 	text := strings.TrimSpace(reply)
 	chunks := splitUTF8Bytes(text, notifier.SlackTextByteLimit)
 	result := agentFinalReportDeliveryResult{
@@ -405,7 +450,7 @@ func (s *AgentConversationService) sendSlackFinalReportDelivery(ctx context.Cont
 		TextChunkCount: len(chunks),
 		TextChunkBytes: utf8ByteLengths(chunks),
 	}
-	sendResult, sendCount, err := s.sendSlackReply(ctx, input.ChatID, text)
+	sendResult, sendCount, err := s.sendSlackReply(ctx, userID, input.ChatID, text)
 	result.SendResult = sendResult
 	result.SendCount = sendCount
 	if err != nil {

@@ -139,14 +139,14 @@ type AgentNotificationJobStore interface {
 }
 
 type AgentSlackOperator interface {
-	PostMessage(ctx context.Context, message notifier.SlackMessage) (notifier.SlackSendResult, error)
-	UpdateMessage(ctx context.Context, message notifier.SlackUpdateMessage) (notifier.SlackSendResult, error)
-	DeleteMessage(ctx context.Context, channel, ts string) error
-	AddReaction(ctx context.Context, channel, ts, name string) error
-	ListChannels(ctx context.Context, types string, limit int) ([]notifier.SlackChannelInfo, error)
-	GetChannelHistory(ctx context.Context, channel string, limit int, oldest, latest string) ([]notifier.SlackHistoryMessage, error)
-	GetThreadReplies(ctx context.Context, channel, ts string, limit int) ([]notifier.SlackHistoryMessage, error)
-	UploadFile(ctx context.Context, upload notifier.SlackFileUpload) (notifier.SlackFileUploadResult, error)
+	PostMessage(ctx context.Context, userID int64, message notifier.SlackMessage) (notifier.SlackSendResult, error)
+	UpdateMessage(ctx context.Context, userID int64, message notifier.SlackUpdateMessage) (notifier.SlackSendResult, error)
+	DeleteMessage(ctx context.Context, userID int64, channel, ts string) error
+	AddReaction(ctx context.Context, userID int64, channel, ts, name string) error
+	ListChannels(ctx context.Context, userID int64, types string, limit int) ([]notifier.SlackChannelInfo, error)
+	GetChannelHistory(ctx context.Context, userID int64, channel string, limit int, oldest, latest string) ([]notifier.SlackHistoryMessage, error)
+	GetThreadReplies(ctx context.Context, userID int64, channel, ts string, limit int) ([]notifier.SlackHistoryMessage, error)
+	UploadFile(ctx context.Context, userID int64, upload notifier.SlackFileUpload) (notifier.SlackFileUploadResult, error)
 }
 
 type ReceiveChannelMessageInput struct {
@@ -161,6 +161,7 @@ type ReceiveChannelMessageInput struct {
 	MsgType           string
 	TextContent       string
 	SlackFiles        []slackchannel.InboundFile
+	SlackOwnerUserID  int64
 	EventType         string
 	EventKey          string
 	RawXML            string
