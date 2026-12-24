@@ -225,17 +225,39 @@ export async function listAuthBindings() {
 export interface SlackSettingsStatus {
   can_save: boolean
   configured: boolean
+  enabled: boolean
   team_id?: string
   bot_user_id?: string
+  default_channel_id?: string
+  bot_token_masked?: string
+  app_token_masked?: string
+  source?: string
+}
+
+export interface SlackSettingsInput {
+  bot_token?: string
+  app_token?: string
+  default_channel_id?: string
+  enabled?: boolean
 }
 
 export async function getSlackSettings() {
-  const response = await apiClient.get<APIEnvelope<SlackSettingsStatus>>('/api/v1/admin/config/slack')
+  const response = await apiClient.get<APIEnvelope<SlackSettingsStatus>>('/api/v1/settings/slack')
   return response.data.data
 }
 
-export async function saveSlackSettings(input: { bot_token: string; app_token: string }) {
-  const response = await apiClient.post<APIEnvelope<SlackSettingsStatus>>('/api/v1/admin/config/slack', input, { timeout: 25000 })
+export async function saveSlackSettings(input: SlackSettingsInput) {
+  const response = await apiClient.put<APIEnvelope<SlackSettingsStatus>>('/api/v1/settings/slack', input, { timeout: 25000 })
+  return response.data.data
+}
+
+export async function deleteSlackSettings() {
+  const response = await apiClient.delete<APIEnvelope<SlackSettingsStatus>>('/api/v1/settings/slack')
+  return response.data.data
+}
+
+export async function testSlackSettings() {
+  const response = await apiClient.post<APIEnvelope<SlackSettingsStatus>>('/api/v1/settings/slack/test', undefined, { timeout: 25000 })
   return response.data.data
 }
 

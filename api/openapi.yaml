@@ -886,6 +886,98 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/settings/slack:
+    get:
+      summary: Get current user's Slack settings status
+      description: >-
+        Returns the current logged-in user's Slack configuration status. Tokens are returned as masked values only;
+        plaintext tokens are never returned.
+      responses:
+        '200':
+          description: Slack settings status
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/APIResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SlackSettingsStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      summary: Save current user's Slack settings
+      description: >-
+        Validates and encrypts the current user's Bot Token and App Token, and updates the default channel and enabled switch.
+        Leaving both tokens empty keeps the stored credentials. Available to every logged-in user.
+        Slack App OAuth scopes: Bot Token Scopes files:read, files:write, chat:write, im:history, app_mentions:read,
+        channels:read, channels:history, reactions:write; App-Level Token Scope connections:write.
+        After changing scopes in the Slack App dashboard, click Reinstall to Workspace for the new permissions to take effect.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SlackSettingsInput'
+      responses:
+        '200':
+          description: Saved Slack settings status with masked tokens
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/APIResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SlackSettingsStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    delete:
+      summary: Delete current user's Slack settings
+      description: >-
+        Deletes the current user's stored Slack configuration. The owner falls back to environment configuration when available.
+      responses:
+        '200':
+          description: Slack settings status after deletion
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/APIResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SlackSettingsStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/settings/slack/test:
+    post:
+      summary: Test current user's Slack connection
+      description: >-
+        Calls Slack auth.test with the current user's stored credentials and returns the refreshed settings status.
+        Requires Slack App OAuth scopes: Bot Token Scopes files:read, files:write, chat:write, im:history, app_mentions:read,
+        channels:read, channels:history, reactions:write; App-Level Token Scope connections:write.
+        After changing scopes in the Slack App dashboard, click Reinstall to Workspace for the new permissions to take effect.
+      responses:
+        '200':
+          description: Slack connection test result
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/APIResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SlackSettingsStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/v1/admin/config:
     get:
       summary: Get runtime admin configuration status
@@ -1636,6 +1728,49 @@ components:
         code:
           type: string
           description: Plain invite code. It is only returned once when created.
+    SlackSettingsStatus:
+      type: object
+      properties:
+        can_save:
+          type: boolean
+          description: False when the server encryption secret is not configured.
+        configured:
+          type: boolean
+        enabled:
+          type: boolean
+        team_id:
+          type: string
+        bot_user_id:
+          type: string
+        default_channel_id:
+          type: string
+        bot_token_masked:
+          type: string
+          description: Masked Bot Token; plaintext is never returned.
+        app_token_masked:
+          type: string
+          description: Masked App Token; plaintext is never returned.
+        source:
+          type: string
+          enum: [user, environment]
+          description: Source of the effective Slack configuration.
+    SlackSettingsInput:
+      type: object
+      properties:
+        bot_token:
+          type: string
+          writeOnly: true
+          description: Bot User OAuth Token starting with xoxb-.
+        app_token:
+          type: string
+          writeOnly: true
+          description: App-Level Token starting with xapp-; requires connections:write.
+        default_channel_id:
+          type: string
+          description: Default Slack channel ID used when no target channel is specified.
+        enabled:
+          type: boolean
+          description: Whether the current user's Slack channel is enabled. Defaults to true.
     AdminConfigStatus:
       type: object
       properties:

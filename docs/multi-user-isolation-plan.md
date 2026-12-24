@@ -56,6 +56,12 @@
 - 投递失败复用现有 `notification_jobs` 与 `notification_deliveries` 表（migration `000011_add_notification_jobs_deliveries.up.sql`）记录状态与错误，不新增表。站内告警复用现有审计与通知历史路径。
 - 核实补充：`agent_conversation_wechat_final_report_delivery.go` 与 `agent_conversation_wechat_progress_delivery.go` 的 `toUser` 均来自入站回调校验后的 `ExternalUserID`，在 #7 复合键改造完成后闭环，本轮无需额外改动。
 
+Slack 配置交付说明：
+
+- 所有登录用户通过 `/api/v1/settings/slack`（GET/PUT/DELETE）与 `/api/v1/settings/slack/test`（POST）自助管理各自的 Bot Token、App Token、默认频道、启用开关、连接测试与删除/重置；凭据使用 `SLACK_CONFIG_SECRET` 加密保存，接口与前端页面只返回掩码，永不返回明文。owner 在未保存个人配置时可回退环境变量配置。
+- 设置页 `/settings/notifications/slack` 对所有登录用户展示连接配置与 OAuth Scope 清单；Slack 成员绑定面板（`external_accounts` 与管理员绑定接口）仅对 owner 可见并可操作。
+- Slack App OAuth Scope 清单：Bot Token Scopes 为 `files:read`、`files:write`、`chat:write`、`im:history`、`app_mentions:read`、`channels:read`、`channels:history`、`reactions:write`；App-Level Token Scope 为 `connections:write`。修改权限后必须在 Slack App 管理后台点击 Reinstall to Workspace 重新安装到工作区才能生效。
+
 ### 3.4 #4 共享 Owner Key 白名单与配额收紧（P1）
 
 现状核实：`internal/service/agent_llm_call_context.go` 的 `ResolveDirectConfigForModel`（255-320 行）存在两个越权分支。中段分支（约 296-308 行）在用户自有配置未命中时遍历 owner 模型目录并返回任意已启用模型；尾部分支（约 311-320 行）在 `ResolveDirectConfig` 之后直接覆盖 `baseCfg.Model = selector`，不做白名单校验。`internal/service/agent_event_watch_service.go:346-348` 将 `daily_research_limit` 限制在 0 至 200，`364-366` 将 `hard_tool_calls` 上限设为 80，默认值见 `internal/domain/agent_event_watch.go:86-92`（25 与 20），JSON schema 上限见 `internal/agent/runtime.go:783`。研究上限的判定点在 `agent_event_watch_service.go:880` 与 `928`。
