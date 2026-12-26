@@ -152,13 +152,15 @@ func (s *KeenableEnrichmentService) runOnceUnlocked(ctx context.Context, input R
 			result.UsersStopped++
 			continue
 		}
-		if settings.CreditsRemaining != nil && *settings.CreditsRemaining <= 0 {
+		if keenableInsufficientCreditsActive(settings, now) {
 			result.UsersStopped++
 			continue
 		}
 		items, err := s.store.ListKeenableEnrichmentItems(ctx, settings.UserID, since, batchSize)
 		if err != nil {
-			return result, err
+			result.UsersStopped++
+			slog.Warn("keenable enrichment list items failed", "user_id", settings.UserID, "error", sanitizeKeenableError(err, ""))
+			continue
 		}
 		if len(items) == 0 {
 			continue
@@ -166,6 +168,8 @@ func (s *KeenableEnrichmentService) runOnceUnlocked(ctx context.Context, input R
 		result.ItemsScanned += len(items)
 		validItems := make([]domain.Item, 0, len(items))
 		validURLs := make([]string, 0, len(items))
+		seenFetchURLs := make(map[string]struct{}, len(items))
+		userDBFailed := false
 		for _, item := range items {
 			if item.ID < 1 {
 				result.ItemsSkipped++
@@ -177,20 +181,35 @@ func (s *KeenableEnrichmentService) runOnceUnlocked(ctx context.Context, input R
 			}
 			if len([]rune(strings.TrimSpace(item.ContentSnippet))) >= keenableEnrichmentShortSnippetRunes {
 				if _, err := s.store.UpdateKeenableItemEnrichment(ctx, settings.UserID, item.ID, "", now); err != nil {
-					return result, err
+					userDBFailed = true
+					slog.Warn("keenable enrichment mark skipped item failed", "user_id", settings.UserID, "item_id", item.ID, "error", sanitizeKeenableError(err, ""))
+					break
 				}
 				result.ItemsSkipped++
 				continue
 			}
 			if _, err := fetcher.ValidatePublicURL(ctx, item.URL); err != nil {
 				if _, err := s.store.UpdateKeenableItemEnrichment(ctx, settings.UserID, item.ID, "", now); err != nil {
-					return result, err
+					userDBFailed = true
+					slog.Warn("keenable enrichment mark unsafe item failed", "user_id", settings.UserID, "item_id", item.ID, "error", sanitizeKeenableError(err, ""))
+					break
 				}
 				result.ItemsSkipped++
 				continue
 			}
 			validItems = append(validItems, item)
-			validURLs = append(validURLs, item.URL)
+			dedupeKey := normalizeKeenableArticleURL(item.URL)
+			if dedupeKey == "" {
+				dedupeKey = strings.TrimSpace(item.URL)
+			}
+			if _, exists := seenFetchURLs[dedupeKey]; !exists {
+				seenFetchURLs[dedupeKey] = struct{}{}
+				validURLs = append(validURLs, item.URL)
+			}
+		}
+		if userDBFailed {
+			result.UsersStopped++
+			continue
 		}
 		if len(validItems) == 0 {
 			continue
@@ -204,11 +223,14 @@ func (s *KeenableEnrichmentService) runOnceUnlocked(ctx context.Context, input R
 			slog.Warn("keenable enrichment stopped for user", "user_id", settings.UserID, "error", sanitizeKeenableError(err, ""))
 			continue
 		}
-		for index, item := range validItems {
-			fetchResult, found := findKeenableFetchResult(response.Results, item.URL, index)
+		singleURLBatch := len(validURLs) == 1
+		for _, item := range validItems {
+			fetchResult, found := findKeenableFetchResult(response.Results, item.URL, singleURLBatch)
 			if !found || !keenableFetchResultSucceeded(fetchResult) {
 				if _, err := s.store.UpdateKeenableItemEnrichment(ctx, settings.UserID, item.ID, "", now); err != nil {
-					return result, err
+					result.UsersStopped++
+					slog.Warn("keenable enrichment mark failed item failed", "user_id", settings.UserID, "item_id", item.ID, "error", sanitizeKeenableError(err, ""))
+					break
 				}
 				result.ItemsFailed++
 				continue
@@ -216,13 +238,17 @@ func (s *KeenableEnrichmentService) runOnceUnlocked(ctx context.Context, input R
 			snippet := truncateRunes(normalizeKeenableMarkdown(fetchResult.Content), keenableEnrichmentSnippetMaxRunes)
 			if snippet == "" {
 				if _, err := s.store.UpdateKeenableItemEnrichment(ctx, settings.UserID, item.ID, "", now); err != nil {
-					return result, err
+					result.UsersStopped++
+					slog.Warn("keenable enrichment mark empty item failed", "user_id", settings.UserID, "item_id", item.ID, "error", sanitizeKeenableError(err, ""))
+					break
 				}
 				result.ItemsFailed++
 				continue
 			}
 			if _, err := s.store.UpdateKeenableItemEnrichment(ctx, settings.UserID, item.ID, snippet, now); err != nil {
-				return result, err
+				result.UsersStopped++
+				slog.Warn("keenable enrichment update item failed", "user_id", settings.UserID, "item_id", item.ID, "error", sanitizeKeenableError(err, ""))
+				break
 			}
 			result.ItemsEnriched++
 		}
@@ -235,7 +261,7 @@ func isKeenableTaskLockBusy(err error) bool {
 	return errors.As(err, &appErr) && appErr.Code == "TASK_LOCK_BUSY"
 }
 
-func findKeenableFetchResult(results []keenable.FetchResult, itemURL string, index int) (keenable.FetchResult, bool) {
+func findKeenableFetchResult(results []keenable.FetchResult, itemURL string, singleURLBatch bool) (keenable.FetchResult, bool) {
 	trimmed := strings.TrimSpace(itemURL)
 	for _, result := range results {
 		if strings.TrimSpace(result.URL) == trimmed {
@@ -250,8 +276,8 @@ func findKeenableFetchResult(results []keenable.FetchResult, itemURL string, ind
 			}
 		}
 	}
-	if index >= 0 && index < len(results) {
-		return results[index], true
+	if singleURLBatch && len(results) == 1 && strings.TrimSpace(results[0].URL) == "" {
+		return results[0], true
 	}
 	return keenable.FetchResult{}, false
 }

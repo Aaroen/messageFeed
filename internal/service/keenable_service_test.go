@@ -112,35 +112,48 @@ func (m *fakeKeenableStore) ConsumeKeenableDailyCall(
 	return row, true, nil
 }
 
-func (m *fakeKeenableStore) AddKeenableDailyCredits(_ context.Context, userID int64, usageDate time.Time, creditsSpent float64) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	key := fakeKeenableUsageKey(userID, usageDate)
-	row := m.usage[key]
-	row.UserID = userID
-	row.UsageDate = usageDate
-	row.CreditsSpent += creditsSpent
-	m.usage[key] = row
-	return nil
-}
-
-func (m *fakeKeenableStore) RecordKeenableSuccess(_ context.Context, userID int64, creditsRemaining *float64, now time.Time) error {
+func (m *fakeKeenableStore) RecordKeenableSuccess(_ context.Context, userID int64, usageDate time.Time, creditsRemaining *float64, startedAt time.Time, completedAt time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	settings, ok := m.settings[userID]
 	if !ok {
 		return domain.ErrNotFound
 	}
+	if completedAt.IsZero() {
+		completedAt = time.Now().UTC()
+	}
+	if startedAt.IsZero() {
+		startedAt = completedAt
+	}
 	settings.ConsecutiveFailures = 0
 	settings.BackoffUntil = nil
 	settings.LastError = ""
-	settings.UpdatedAt = now
+	settings.UpdatedAt = completedAt
+	spent := 0.0
 	if creditsRemaining != nil {
-		value := *creditsRemaining
-		settings.CreditsRemaining = &value
-		settings.CreditsUpdatedAt = &now
+		staleConcurrent := settings.CreditsRemaining != nil &&
+			settings.CreditsUpdatedAt != nil &&
+			startedAt.Before(*settings.CreditsUpdatedAt) &&
+			*creditsRemaining > *settings.CreditsRemaining
+		if !staleConcurrent {
+			if settings.CreditsRemaining != nil && *creditsRemaining < *settings.CreditsRemaining {
+				spent = *settings.CreditsRemaining - *creditsRemaining
+			}
+			value := *creditsRemaining
+			ts := completedAt
+			settings.CreditsRemaining = &value
+			settings.CreditsUpdatedAt = &ts
+		}
 	}
 	m.settings[userID] = settings
+	if spent > 0 {
+		key := fakeKeenableUsageKey(userID, usageDate)
+		row := m.usage[key]
+		row.UserID = userID
+		row.UsageDate = usageDate
+		row.CreditsSpent += spent
+		m.usage[key] = row
+	}
 	return nil
 }
 
@@ -754,5 +767,121 @@ func TestKeenableServiceUpdateSettingsAutoEnablesOnFirstKey(t *testing.T) {
 	}
 	if cleared.Configured || cleared.Enabled {
 		t.Fatalf("clear key must remain disabled: %#v", cleared)
+	}
+}
+
+func TestKeenableServiceInsufficientCreditsRecoversOnReenableAndAfterCooldown(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	toppedUp := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		ok := toppedUp
+		mu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, _ = w.Write([]byte(`{"error":"insufficient_credits"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[],"usage":{"credits_remaining":50}}`))
+	}))
+	defer server.Close()
+
+	store := newFakeKeenableStore()
+	svc := NewKeenableService(store, testKeenableConfig("test-keenable-secret"),
+		WithKeenableBaseURL(server.URL), WithKeenableHTTPClient(server.Client()),
+		WithKeenableNow(func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		}))
+	store.settings[1] = keenableSealedSettings(t, 1, "user-one-key")
+	store.settings[2] = keenableSealedSettings(t, 2, "user-two-key")
+
+	// 用户 1 与用户 2 均触发 402
+	if _, err := svc.Search(context.Background(), 1, keenable.SearchRequest{Query: "q"}); !keenable.IsInsufficientCredits(err) {
+		t.Fatalf("user 1 expected 402, got %v", err)
+	}
+	if _, err := svc.Search(context.Background(), 2, keenable.SearchRequest{Query: "q"}); !keenable.IsInsufficientCredits(err) {
+		t.Fatalf("user 2 expected 402, got %v", err)
+	}
+
+	// 冷却期内仍拦截
+	mu.Lock()
+	now = now.Add(30 * time.Minute)
+	toppedUp = true
+	mu.Unlock()
+	assertKeenableErrorCode(t, func() error {
+		_, err := svc.Search(context.Background(), 1, keenable.SearchRequest{Query: "q"})
+		return err
+	}(), "keenable_insufficient_credits")
+
+	// 用户 1 在设置中重新保存启用（不更换 API Key）→ 立即恢复
+	updated, err := svc.UpdateSettings(context.Background(), 1, UpdateKeenableSettingsInput{Enabled: keenableBoolPtr(true)})
+	if err != nil {
+		t.Fatalf("UpdateSettings re-enable: %v", err)
+	}
+	if updated.CreditsRemaining != nil || updated.LastError != "" {
+		t.Fatalf("re-enable must clear 402 lock: %#v", updated)
+	}
+	if _, err := svc.Search(context.Background(), 1, keenable.SearchRequest{Query: "q"}); err != nil {
+		t.Fatalf("user 1 should recover immediately after re-enable: %v", err)
+	}
+	if store.settings[1].CreditsRemaining == nil || *store.settings[1].CreditsRemaining != 50 {
+		t.Fatalf("user 1 credits should refresh to 50: %#v", store.settings[1].CreditsRemaining)
+	}
+
+	// 用户 2 未改设置，满 1 小时冷却后自动放行探活并恢复
+	mu.Lock()
+	now = now.Add(31 * time.Minute)
+	mu.Unlock()
+	if _, err := svc.Search(context.Background(), 2, keenable.SearchRequest{Query: "q"}); err != nil {
+		t.Fatalf("user 2 should recover automatically after 1h cooldown: %v", err)
+	}
+	if store.settings[2].CreditsRemaining == nil || *store.settings[2].CreditsRemaining != 50 {
+		t.Fatalf("user 2 credits should refresh to 50: %#v", store.settings[2].CreditsRemaining)
+	}
+}
+
+func TestKeenableServiceConcurrentCreditsSpentNotDoubleCounted(t *testing.T) {
+	store := newFakeKeenableStore()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	usageDate := keenableUsageDate(now)
+	settings := keenableSealedSettings(t, 1, "user-one-key")
+	initialCredits := 10.0
+	settings.CreditsRemaining = &initialCredits
+	settings.CreditsUpdatedAt = &now
+	store.settings[1] = settings
+
+	// 模拟两路并发请求：请求 A (t0+10ms) 返回余额 9.0，请求 B (t0+20ms) 先完成返回余额 8.0，A 后完成。
+	startA := now.Add(10 * time.Millisecond)
+	startB := now.Add(20 * time.Millisecond)
+	doneB := now.Add(100 * time.Millisecond)
+	doneA := now.Add(150 * time.Millisecond)
+	remB := 8.0
+	remA := 9.0
+
+	if err := store.RecordKeenableSuccess(context.Background(), 1, usageDate, &remB, startB, doneB); err != nil {
+		t.Fatalf("record B: %v", err)
+	}
+	if err := store.RecordKeenableSuccess(context.Background(), 1, usageDate, &remA, startA, doneA); err != nil {
+		t.Fatalf("record A: %v", err)
+	}
+	if store.settings[1].CreditsRemaining == nil || *store.settings[1].CreditsRemaining != 8.0 {
+		t.Fatalf("stale concurrent response overwrote credits_remaining: %#v", store.settings[1].CreditsRemaining)
+	}
+	if got := store.usage[fakeKeenableUsageKey(1, usageDate)].CreditsSpent; got != 2.0 {
+		t.Fatalf("concurrent out-of-order credits_spent = %v, want 2.0", got)
+	}
+
+	// 后续顺序请求 C (t0+200ms) 返回 7.0：只应增量扣除 1.0，总计 3.0。
+	startC := now.Add(200 * time.Millisecond)
+	doneC := now.Add(250 * time.Millisecond)
+	remC := 7.0
+	if err := store.RecordKeenableSuccess(context.Background(), 1, usageDate, &remC, startC, doneC); err != nil {
+		t.Fatalf("record C: %v", err)
+	}
+	if got := store.usage[fakeKeenableUsageKey(1, usageDate)].CreditsSpent; got != 3.0 {
+		t.Fatalf("total credits_spent after C = %v, want 3.0", got)
 	}
 }

@@ -186,11 +186,15 @@ func (s *AgentConversationService) sendDirectSlackNotification(
 		}
 		resolved, err := policy.resolveMemberSlackChannel(ctx, input.UserID, explicit)
 		if err != nil {
+			content := "未找到当前用户的 Slack 绑定，无法推送消息。请先在设置中绑定 Slack 账号。"
+			if policy.hasOwnSlackApp(ctx, input.UserID) {
+				content = "未找到可用的 Slack 目标频道：请传入 target（频道 ID），或在 Slack 设置中配置默认频道。"
+			}
 			return ExecuteInternalToolResult{
 				OK:         false,
 				Tool:       PiToolNotificationSend,
 				Capability: "notification.send_message",
-				Content:    "未找到当前用户的 Slack 绑定，无法推送消息。请先在设置中绑定 Slack 账号。",
+				Content:    content,
 				Error:      err.Error(),
 			}
 		}

@@ -16,7 +16,7 @@ import (
 	"messagefeed/internal/notifier"
 )
 
-const slackSocketSyncInterval = 5 * time.Second
+const slackSocketSyncInterval = 30 * time.Second
 
 // SlackInboundHandler 是带连接归属用户的 Slack 入站回调。
 type SlackInboundHandler func(ctx context.Context, ownerUserID int64, event slack.InboundEvent) error
@@ -44,10 +44,10 @@ type SlackSettingsService struct {
 }
 
 type SlackSettingsInput struct {
-	BotToken         string `json:"bot_token"`
-	AppToken         string `json:"app_token"`
-	DefaultChannelID string `json:"default_channel_id"`
-	Enabled          *bool  `json:"enabled"`
+	BotToken         string  `json:"bot_token"`
+	AppToken         string  `json:"app_token"`
+	DefaultChannelID *string `json:"default_channel_id"`
+	Enabled          *bool   `json:"enabled"`
 }
 
 type SlackSettingsStatus struct {
@@ -187,8 +187,17 @@ func (s *SlackSettingsService) SaveForUser(ctx context.Context, userID int64, in
 	}
 	hasExisting := existingErr == nil
 	botToken, appToken := strings.TrimSpace(input.BotToken), strings.TrimSpace(input.AppToken)
-	defaultChannel := strings.TrimSpace(input.DefaultChannelID)
+	defaultChannel := ""
+	if hasExisting {
+		defaultChannel = strings.TrimSpace(existing.DefaultChannelID)
+	}
+	if input.DefaultChannelID != nil {
+		defaultChannel = strings.TrimSpace(*input.DefaultChannelID)
+	}
 	enabled := true
+	if hasExisting {
+		enabled = existing.Enabled
+	}
 	if input.Enabled != nil {
 		enabled = *input.Enabled
 	}
@@ -366,6 +375,21 @@ func (s *SlackSettingsService) ClientForUser(ctx context.Context, userID int64) 
 	return notifier.NewSlackClient(cfg)
 }
 
+// HasEnabledUserSlackConfig 返回用户是否在 slack_user_settings 中启用了个人独立 Slack App 凭据。
+func (s *SlackSettingsService) HasEnabledUserSlackConfig(ctx context.Context, userID int64) (bool, error) {
+	if s == nil || s.store == nil || userID < 1 {
+		return false, nil
+	}
+	settings, err := s.store.GetSlackUserSettings(ctx, userID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return settings.Enabled && strings.TrimSpace(settings.BotTokenCiphertext) != "", nil
+}
+
 // DefaultChannelForUser 返回用户自己的默认 Slack 频道；owner 可回退环境变量默认频道。
 func (s *SlackSettingsService) DefaultChannelForUser(ctx context.Context, userID int64) (string, error) {
 	if s == nil || s.store == nil {
@@ -504,20 +528,33 @@ func (s *SlackSettingsService) RunSocket(ctx context.Context, handler SlackInbou
 
 type slackSocketEntry struct {
 	cancel      context.CancelFunc
+	done        chan struct{}
 	fingerprint string
+}
+
+func (e slackSocketEntry) exited() bool {
+	if e.done == nil {
+		return false
+	}
+	select {
+	case <-e.done:
+		return true
+	default:
+		return false
+	}
 }
 
 type slackSocketTarget struct {
-	cfg         notifier.SlackConfig
 	fingerprint string
+	loadConfig  func() (notifier.SlackConfig, error)
 }
 
-func slackSocketFingerprint(botToken, appToken string) string {
-	sum := sha256.Sum256([]byte(strings.TrimSpace(botToken) + "|" + strings.TrimSpace(appToken)))
+func slackSocketFingerprint(prefix, partA, partB string) string {
+	sum := sha256.Sum256([]byte(prefix + "|" + strings.TrimSpace(partA) + "|" + strings.TrimSpace(partB)))
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *SlackSettingsService) desiredSocketTargets(ctx context.Context, logger *slog.Logger) (map[int64]slackSocketTarget, error) {
+func (s *SlackSettingsService) desiredSocketTargets(ctx context.Context) (map[int64]slackSocketTarget, error) {
 	rows, err := s.store.ListActiveSlackUserSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -530,23 +567,22 @@ func (s *SlackSettingsService) desiredSocketTargets(ctx context.Context, logger 
 		if !s.canSave {
 			continue
 		}
-		botToken, openErr := s.codec.Open(row.BotTokenCiphertext)
-		if openErr != nil {
-			if logger != nil {
-				logger.Warn("slack user bot token decrypt failed", "user_id", row.UserID, "error", openErr)
-			}
-			continue
-		}
-		appToken, openErr := s.codec.Open(row.AppTokenCiphertext)
-		if openErr != nil {
-			if logger != nil {
-				logger.Warn("slack user app token decrypt failed", "user_id", row.UserID, "error", openErr)
-			}
-			continue
-		}
+		botCipher := strings.TrimSpace(row.BotTokenCiphertext)
+		appCipher := strings.TrimSpace(row.AppTokenCiphertext)
 		targets[row.UserID] = slackSocketTarget{
-			cfg:         notifier.SlackConfig{BotToken: botToken, AppToken: appToken, APIBaseURL: s.initial.APIBaseURL},
-			fingerprint: slackSocketFingerprint(botToken, appToken),
+			// 仅用密文计算指纹，配置未变更的巡检周期零解密开销；轮换 Token 时 AES-GCM 随机 nonce 会改变密文指纹。
+			fingerprint: slackSocketFingerprint("cipher", botCipher, appCipher),
+			loadConfig: func() (notifier.SlackConfig, error) {
+				botToken, openErr := s.codec.Open(botCipher)
+				if openErr != nil {
+					return notifier.SlackConfig{}, openErr
+				}
+				appToken, openErr := s.codec.Open(appCipher)
+				if openErr != nil {
+					return notifier.SlackConfig{}, openErr
+				}
+				return notifier.SlackConfig{BotToken: botToken, AppToken: appToken, APIBaseURL: s.initial.APIBaseURL}, nil
+			},
 		}
 	}
 	// owner 在数据库中没有记录时保留环境变量配置的 Socket Mode 连接。
@@ -555,9 +591,12 @@ func (s *SlackSettingsService) desiredSocketTargets(ctx context.Context, logger 
 		if ownerErr == nil && ownerID > 0 {
 			if _, exists := targets[ownerID]; !exists {
 				if _, getErr := s.store.GetSlackUserSettings(ctx, ownerID); errors.Is(getErr, domain.ErrNotFound) {
+					envCfg := notifier.SlackConfig{BotToken: s.initial.BotToken, AppToken: s.initial.AppToken, APIBaseURL: s.initial.APIBaseURL}
 					targets[ownerID] = slackSocketTarget{
-						cfg:         notifier.SlackConfig{BotToken: s.initial.BotToken, AppToken: s.initial.AppToken, APIBaseURL: s.initial.APIBaseURL},
-						fingerprint: slackSocketFingerprint(s.initial.BotToken, s.initial.AppToken),
+						fingerprint: slackSocketFingerprint("env", envCfg.BotToken, envCfg.AppToken),
+						loadConfig: func() (notifier.SlackConfig, error) {
+							return envCfg, nil
+						},
 					}
 				}
 			}
@@ -570,7 +609,7 @@ func (s *SlackSettingsService) syncSocketRunners(ctx context.Context, runners ma
 	if ctx.Err() != nil {
 		return
 	}
-	desired, err := s.desiredSocketTargets(ctx, logger)
+	desired, err := s.desiredSocketTargets(ctx)
 	if err != nil {
 		if logger != nil && ctx.Err() == nil {
 			logger.Warn("slack socket list active settings failed", "error", err)
@@ -579,7 +618,7 @@ func (s *SlackSettingsService) syncSocketRunners(ctx context.Context, runners ma
 	}
 	for userID, entry := range runners {
 		target, ok := desired[userID]
-		if !ok || entry.fingerprint != target.fingerprint {
+		if !ok || entry.fingerprint != target.fingerprint || entry.exited() {
 			entry.cancel()
 			delete(runners, userID)
 		}
@@ -588,14 +627,25 @@ func (s *SlackSettingsService) syncSocketRunners(ctx context.Context, runners ma
 		if _, exists := runners[userID]; exists {
 			continue
 		}
+		cfg, loadErr := target.loadConfig()
+		if loadErr != nil {
+			if logger != nil {
+				logger.Warn("slack user token decrypt failed", "user_id", userID, "error", loadErr)
+			}
+			continue
+		}
 		socketCtx, cancel := context.WithCancel(ctx)
-		runners[userID] = slackSocketEntry{cancel: cancel, fingerprint: target.fingerprint}
-		uid, cfg := userID, target.cfg
+		done := make(chan struct{})
+		runners[userID] = slackSocketEntry{cancel: cancel, done: done, fingerprint: target.fingerprint}
+		uid := userID
 		runner := s.socketRunner
 		if runner == nil {
 			runner = s.runUserSocket
 		}
-		go runner(socketCtx, uid, cfg, handler, logger)
+		go func() {
+			defer close(done)
+			runner(socketCtx, uid, cfg, handler, logger)
+		}()
 	}
 }
 

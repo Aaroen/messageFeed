@@ -419,3 +419,56 @@ func TestKeenableEnrichmentServiceSkipsWhenTaskLockBusy(t *testing.T) {
 		t.Fatalf("unexpected lock calls: %#v", locker.calls)
 	}
 }
+
+func TestKeenableEnrichmentServiceDeduplicatesURLsAndRejectsMismatchedResults(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	store := newFakeKeenableEnrichmentStore()
+	store.users = []domain.KeenableUserSettings{testKeenableEnrichmentUser(1), testKeenableEnrichmentUser(2)}
+	// 用户 1 两条条目共享同一 URL，批次应去重为 1 个 URL 且两条条目都获得富化正文。
+	store.items[1] = []domain.Item{
+		{ID: 70, SourceID: 100, URL: "https://93.184.216.34/shared", ContentSnippet: "short", FetchedAt: now},
+		{ID: 71, SourceID: 101, URL: "https://93.184.216.34/shared", ContentSnippet: "short", FetchedAt: now},
+	}
+	// 用户 2 两条不同 URL，但上游只返回第二条的结果：第一条绝不能按位置错写成第二条的正文。
+	store.items[2] = []domain.Item{
+		{ID: 80, SourceID: 200, URL: "https://93.184.216.34/article-a", ContentSnippet: "orig-a", FetchedAt: now},
+		{ID: 81, SourceID: 200, URL: "https://93.184.216.34/article-b", ContentSnippet: "orig-b", FetchedAt: now},
+	}
+	fetcher := &fakeKeenableEnrichmentFetcher{
+		handler: func(userID int64, request keenable.FetchRequest) (keenable.FetchResponse, error) {
+			if userID == 1 {
+				if len(request.URLs) != 1 {
+					t.Errorf("expected deduplicated 1 URL for user 1, got %#v", request.URLs)
+				}
+				return keenable.FetchResponse{Results: []keenable.FetchResult{
+					{URL: "https://93.184.216.34/shared", Status: "ok", Content: "Shared enriched body"},
+				}}, nil
+			}
+			return keenable.FetchResponse{Results: []keenable.FetchResult{
+				{URL: "https://93.184.216.34/article-b", Status: "ok", Content: "Body strictly for B"},
+			}}, nil
+		},
+	}
+	svc := NewKeenableEnrichmentService(store, fetcher, WithKeenableEnrichmentNow(func() time.Time { return now }))
+	result, err := svc.RunOnce(context.Background(), RunKeenableEnrichmentOnceInput{})
+	if err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if result.ItemsEnriched != 3 || result.ItemsFailed != 1 {
+		t.Fatalf("unexpected result: %#v", result)
+	}
+	for _, id := range []int64{70, 71} {
+		item, _ := store.item(1, id)
+		if item.ContentSnippet != "Shared enriched body" {
+			t.Fatalf("user 1 item %d snippet = %q", id, item.ContentSnippet)
+		}
+	}
+	itemA, _ := store.item(2, 80)
+	if itemA.ContentSnippet != "orig-a" || itemA.KeenableEnrichedAt == nil {
+		t.Fatalf("unmatched item A must keep original snippet and not be overwritten with B: %#v", itemA)
+	}
+	itemB, _ := store.item(2, 81)
+	if itemB.ContentSnippet != "Body strictly for B" {
+		t.Fatalf("item B snippet = %q", itemB.ContentSnippet)
+	}
+}

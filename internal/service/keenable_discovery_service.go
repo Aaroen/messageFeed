@@ -142,7 +142,7 @@ func (s *KeenableDiscoveryService) runOnceUnlocked(ctx context.Context, input Ru
 			result.UsersStopped++
 			continue
 		}
-		if settings.CreditsRemaining != nil && *settings.CreditsRemaining <= 0 {
+		if keenableInsufficientCreditsActive(settings, now) {
 			result.UsersStopped++
 			continue
 		}
@@ -158,6 +158,7 @@ func (s *KeenableDiscoveryService) runOnceUnlocked(ctx context.Context, input Ru
 		}
 		isInitialSync := settings.LastDiscoveryAt == nil
 		seenURLs := map[string]struct{}{}
+		userStopped := false
 		for _, keyword := range keywords {
 			result.Searches++
 			response, searchErr := s.searcher.SearchForUser(ctx, settings.UserID, domain.KeenableCallSourceDiscovery, keenable.SearchRequest{
@@ -167,6 +168,7 @@ func (s *KeenableDiscoveryService) runOnceUnlocked(ctx context.Context, input Ru
 				PublishedAfter: publishedAfter,
 			})
 			if searchErr != nil {
+				userStopped = true
 				result.UsersStopped++
 				slog.Warn("keenable discovery stopped for user", "user_id", settings.UserID, "error", sanitizeKeenableError(searchErr, ""))
 				break
@@ -204,7 +206,10 @@ func (s *KeenableDiscoveryService) runOnceUnlocked(ctx context.Context, input Ru
 			}
 			upsertResult, upsertErr := s.items.UpsertMany(ctx, items)
 			if upsertErr != nil {
-				return result, upsertErr
+				userStopped = true
+				result.UsersStopped++
+				slog.Warn("keenable discovery upsert items failed", "user_id", settings.UserID, "error", sanitizeKeenableError(upsertErr, ""))
+				break
 			}
 			result.ItemsCreated += upsertResult.CreatedCount
 			result.ItemsUpdated += upsertResult.UpdatedCount
@@ -223,13 +228,21 @@ func (s *KeenableDiscoveryService) runOnceUnlocked(ctx context.Context, input Ru
 						DedupeKey:   itemCreatedEventDedupeKey(item.ID),
 						AvailableAt: now,
 					}); eventErr != nil {
-						return result, eventErr
+						userStopped = true
+						result.UsersStopped++
+						slog.Warn("keenable discovery create event failed", "user_id", settings.UserID, "error", sanitizeKeenableError(eventErr, ""))
+						break
 					}
+				}
+				if userStopped {
+					break
 				}
 			}
 		}
-		if err := s.store.UpdateKeenableLastDiscoveryAt(ctx, settings.UserID, now); err != nil {
-			return result, err
+		if !userStopped {
+			if err := s.store.UpdateKeenableLastDiscoveryAt(ctx, settings.UserID, now); err != nil {
+				slog.Warn("keenable discovery update cursor failed", "user_id", settings.UserID, "error", sanitizeKeenableError(err, ""))
+			}
 		}
 	}
 	return result, nil

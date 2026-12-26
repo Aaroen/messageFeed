@@ -384,3 +384,133 @@ func TestReceiveSlackMessageDoesNotDownloadImagesBeforeAuthorization(t *testing.
 		t.Fatalf("unauthorized message triggered slack downloads: %v", sender.snapshotDownloads())
 	}
 }
+
+func TestReceiveSlackMessageEnforcesOwnerBindingAndRejectsStrangers(t *testing.T) {
+	t.Run("rejects cross-user active binding on another user's slack app", func(t *testing.T) {
+		repo := &fakeSlackAgentRepo{fakeAgentConversationRepository: newFakeAgentConversationRepository()}
+		svc := NewAgentConversationService(
+			repo,
+			WithAgentConversationExternalAccountResolver(&fakeAgentExternalAccountResolver{
+				account: domain.ExternalAccount{
+					ID:             22,
+					UserID:         2,
+					Provider:       domain.AgentProviderSlack,
+					ExternalUserID: "U_OTHER",
+					BindingStatus:  domain.ExternalAccountBindingStatusActive,
+				},
+			}),
+		)
+		res, err := svc.ReceiveSlackMessage(context.Background(), ReceiveChannelMessageInput{
+			ProviderMessageID: "slack:T1:D1:1700000100.000100",
+			CorpID:            "T1",
+			AgentID:           "B1",
+			ExternalUserID:    "U_OTHER",
+			ChatID:            "D1",
+			ChatType:          "im",
+			ThreadTS:          "1700000100.000100",
+			TextContent:       "hello",
+			SlackOwnerUserID:  1,
+		})
+		if err != nil || !res.BindingRequired || len(repo.turns) != 0 {
+			t.Fatalf("cross-user binding must be rejected: res=%+v err=%v turns=%d", res, err, len(repo.turns))
+		}
+	})
+
+	t.Run("rejects disabled binding even with SlackOwnerUserID", func(t *testing.T) {
+		repo := &fakeSlackAgentRepo{fakeAgentConversationRepository: newFakeAgentConversationRepository()}
+		svc := NewAgentConversationService(
+			repo,
+			WithAgentConversationExternalAccountResolver(&fakeAgentExternalAccountResolver{
+				account: domain.ExternalAccount{
+					ID:             11,
+					UserID:         1,
+					Provider:       domain.AgentProviderSlack,
+					ExternalUserID: "U_DISABLED",
+					BindingStatus:  domain.ExternalAccountBindingStatusDisabled,
+				},
+			}),
+		)
+		res, err := svc.ReceiveSlackMessage(context.Background(), ReceiveChannelMessageInput{
+			ProviderMessageID: "slack:T1:D1:1700000100.000101",
+			CorpID:            "T1",
+			AgentID:           "B1",
+			ExternalUserID:    "U_DISABLED",
+			ChatID:            "D1",
+			ChatType:          "im",
+			ThreadTS:          "1700000100.000101",
+			TextContent:       "hello",
+			SlackOwnerUserID:  1,
+		})
+		if err != nil || !res.BindingRequired || len(repo.turns) != 0 {
+			t.Fatalf("disabled binding must be rejected: res=%+v err=%v turns=%d", res, err, len(repo.turns))
+		}
+	})
+
+	t.Run("rejects workspace stranger when app owner already has a slack binding", func(t *testing.T) {
+		repo := &fakeSlackAgentRepo{fakeAgentConversationRepository: newFakeAgentConversationRepository()}
+		repo.externalAccounts = append(repo.externalAccounts, domain.ExternalAccount{
+			ID:             11,
+			UserID:         1,
+			Provider:       domain.AgentProviderSlack,
+			CorpID:         "T1",
+			AgentID:        "B1",
+			ExternalUserID: "U_OWNER",
+			BindingStatus:  domain.ExternalAccountBindingStatusActive,
+		})
+		svc := NewAgentConversationService(
+			repo,
+			WithAgentConversationExternalAccountResolver(&fakeAgentExternalAccountResolver{err: domain.ErrNotFound}),
+		)
+		res, err := svc.ReceiveSlackMessage(context.Background(), ReceiveChannelMessageInput{
+			ProviderMessageID: "slack:T1:D2:1700000100.000102",
+			CorpID:            "T1",
+			AgentID:           "B1",
+			ExternalUserID:    "U_STRANGER",
+			ChatID:            "D2",
+			ChatType:          "im",
+			ThreadTS:          "1700000100.000102",
+			TextContent:       "hijack",
+			SlackOwnerUserID:  1,
+		})
+		if err != nil || !res.BindingRequired || len(repo.turns) != 0 {
+			t.Fatalf("stranger must not auto-bind when owner already bound: res=%+v err=%v turns=%d", res, err, len(repo.turns))
+		}
+	})
+
+	t.Run("rejects group channel auto-bind and allows first IM bootstrap once", func(t *testing.T) {
+		repo := &fakeSlackAgentRepo{fakeAgentConversationRepository: newFakeAgentConversationRepository()}
+		svc := NewAgentConversationService(
+			repo,
+			WithAgentConversationExternalAccountResolver(&fakeAgentExternalAccountResolver{err: domain.ErrNotFound}),
+		)
+		groupRes, err := svc.ReceiveSlackMessage(context.Background(), ReceiveChannelMessageInput{
+			ProviderMessageID: "slack:T2:C2:1700000100.000103",
+			CorpID:            "T2",
+			AgentID:           "B2",
+			ExternalUserID:    "U_GROUP_USER",
+			ChatID:            "C2",
+			ChatType:          "group",
+			ThreadTS:          "1700000100.000103",
+			TextContent:       "hello group",
+			SlackOwnerUserID:  2,
+		})
+		if err != nil || !groupRes.BindingRequired || len(repo.turns) != 0 {
+			t.Fatalf("group message must not auto-bind: res=%+v err=%v", groupRes, err)
+		}
+
+		dmRes, err := svc.ReceiveSlackMessage(context.Background(), ReceiveChannelMessageInput{
+			ProviderMessageID: "slack:T2:D2:1700000100.000104",
+			CorpID:            "T2",
+			AgentID:           "B2",
+			ExternalUserID:    "U_USER_TWO",
+			ChatID:            "D2",
+			ChatType:          "im",
+			ThreadTS:          "1700000100.000104",
+			TextContent:       "hello dm",
+			SlackOwnerUserID:  2,
+		})
+		if err != nil || dmRes.BindingRequired || dmRes.ExternalAccount.UserID != 2 || len(repo.turns) != 1 {
+			t.Fatalf("first IM bootstrap for unbound personal app should succeed: res=%+v err=%v turns=%d", dmRes, err, len(repo.turns))
+		}
+	})
+}

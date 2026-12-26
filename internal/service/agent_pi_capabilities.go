@@ -142,6 +142,7 @@ func (s *AgentConversationService) memberChannelPolicy() userChannelPolicy {
 		accounts:                accounts,
 		slackChannelResolver:    s.slackChannelResolver,
 		slackUserDefaultChannel: slackUserDefaultChannelResolver(s.slackSender),
+		slackUserOwnApp:         slackUserOwnAppChecker(s.slackSender),
 		slackDefaultChannel:     s.slackDefaultChannel,
 	}
 }
@@ -153,6 +154,7 @@ func (s *AgentProactiveService) channelPolicy() userChannelPolicy {
 		accounts:                s.accountDirectory,
 		slackChannelResolver:    s.slackChannelResolver,
 		slackUserDefaultChannel: slackUserDefaultChannelResolver(s.slackSender),
+		slackUserOwnApp:         slackUserOwnAppChecker(s.slackSender),
 		slackDefaultChannel:     s.slackDefaultChannel,
 	}
 }
@@ -164,6 +166,7 @@ func (s *NotificationWorkerService) channelPolicy() userChannelPolicy {
 		accounts:                s.accountDirectory,
 		slackChannelResolver:    s.slackChannelResolver,
 		slackUserDefaultChannel: slackUserDefaultChannelResolver(s.slackSender),
+		slackUserOwnApp:         slackUserOwnAppChecker(s.slackSender),
 		slackDefaultChannel:     s.slackDefaultChannel,
 	}
 }
@@ -175,6 +178,7 @@ func (s *AgentScheduledTaskWorkerService) channelPolicy() userChannelPolicy {
 		accounts:                s.accountDirectory,
 		slackChannelResolver:    s.slackChannelResolver,
 		slackUserDefaultChannel: slackUserDefaultChannelResolver(s.slackSender),
+		slackUserOwnApp:         slackUserOwnAppChecker(s.slackSender),
 		slackDefaultChannel:     s.slackDefaultChannel,
 	}
 }

@@ -500,3 +500,79 @@ func TestExecuteSlackManageUploadImageMissingScopeHint(t *testing.T) {
 		}
 	}
 }
+
+type fakePerUserSlackOperator struct {
+	*fakeSlackOperator
+	enabledUsers   map[int64]bool
+	defaultChannel map[int64]string
+}
+
+func (f *fakePerUserSlackOperator) HasEnabledUserSlackConfig(_ context.Context, userID int64) (bool, error) {
+	return f.enabledUsers[userID], nil
+}
+
+func (f *fakePerUserSlackOperator) DefaultChannelForUser(_ context.Context, userID int64) (string, error) {
+	return f.defaultChannel[userID], nil
+}
+
+func TestExecuteSlackManageAndNotificationAllowMemberWithOwnSlackApp(t *testing.T) {
+	op := &fakePerUserSlackOperator{
+		fakeSlackOperator: &fakeSlackOperator{},
+		enabledUsers:      map[int64]bool{2: true},
+		defaultChannel:    map[int64]string{2: "C_USER2_DEFAULT"},
+	}
+	repo := newFakeAgentConversationRepository()
+	svc := NewAgentConversationService(
+		repo,
+		WithAgentConversationOwnerChecker(ownerCheckerFor(1)),
+		WithAgentConversationSlackSender(op),
+		WithAgentConversationSlackDefaultChannel("C_GLOBAL_OWNER"),
+	)
+
+	// 普通用户 2 拥有个人独立 Slack App（无外部账号绑定）：允许操作其工作区任意显式频道及个人默认频道。
+	resExplicit, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
+		UserID:    2,
+		Tool:      PiToolSlackManage,
+		Arguments: json.RawMessage(`{"action":"post","channel":"C_USER2_ANY","text":"hello any channel"}`),
+	})
+	if err != nil || !resExplicit.OK {
+		t.Fatalf("member with own slack app explicit channel failed: res=%+v err=%v", resExplicit, err)
+	}
+	resDefault, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
+		UserID:    2,
+		Tool:      PiToolSlackManage,
+		Arguments: json.RawMessage(`{"action":"post","text":"hello default channel"}`),
+	})
+	if err != nil || !resDefault.OK {
+		t.Fatalf("member with own slack app default channel failed: res=%+v err=%v", resDefault, err)
+	}
+	resNotify, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
+		UserID:    2,
+		Tool:      PiToolNotificationSend,
+		Arguments: json.RawMessage(`{"channel":"slack","target":"C_USER2_ALERT","message":"alert"}`),
+	})
+	if err != nil || !resNotify.OK {
+		t.Fatalf("member with own slack app notification_send failed: res=%+v err=%v", resNotify, err)
+	}
+	if len(op.posts) != 3 || op.posts[0].Channel != "C_USER2_ANY" || op.posts[1].Channel != "C_USER2_DEFAULT" || op.posts[2].Channel != "C_USER2_ALERT" {
+		t.Fatalf("unexpected member posts: %+v", op.posts)
+	}
+	for i, uid := range op.postUsers {
+		if uid != 2 {
+			t.Fatalf("post %d used userID=%d, want 2", i, uid)
+		}
+	}
+
+	// 普通用户 3 未配置个人独立 Slack App 且无绑定：仍被严格拒绝，绝不回退全局频道。
+	resBlocked, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
+		UserID:    3,
+		Tool:      PiToolSlackManage,
+		Arguments: json.RawMessage(`{"action":"post","channel":"C_GLOBAL_OWNER","text":"blocked"}`),
+	})
+	if err != nil || resBlocked.OK {
+		t.Fatalf("member without own slack app must remain blocked: res=%+v err=%v", resBlocked, err)
+	}
+	if len(op.posts) != 3 {
+		t.Fatalf("blocked user must not send posts, count=%d", len(op.posts))
+	}
+}

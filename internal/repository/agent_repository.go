@@ -219,43 +219,62 @@ func (r *AgentRepository) EnsureExternalAccount(ctx context.Context, account dom
 	return externalAccountModelToDomain(persisted), nil
 }
 
-// EnsureSlackOwnerAccount 在 Slack 成员尚未建立绑定时创建归属该用户的绑定；已有记录保持原归属不变。
+// EnsureSlackOwnerAccount 仅在用户尚未绑定任何 Slack 账号时创建首个归属绑定；
+// 若外部账号已存在则原样返回（由调用方校验归属与启用状态），若该用户已存在其他 Slack 绑定则拒绝自动绑定。
 func (r *AgentRepository) EnsureSlackOwnerAccount(ctx context.Context, account domain.ExternalAccount) (domain.ExternalAccount, error) {
 	ctx, finish := traceRepositoryOperation(ctx, "repository.agent.external_account.ensure_slack_owner", "upsert", "external_accounts")
 	var opErr error
 	defer func() { finish(opErr) }()
 
 	account = normalizeExternalAccount(account)
-	var existing externalAccountModel
-	if err := r.db.WithContext(ctx).
-		Where("provider = ? AND corp_id = ? AND agent_id = ? AND external_user_id = ?", account.Provider, account.CorpID, account.AgentID, account.ExternalUserID).
-		First(&existing).Error; err == nil {
-		return externalAccountModelToDomain(existing), nil
-	} else if mapRepositoryError(err) != domain.ErrNotFound {
-		opErr = mapRepositoryError(err)
-		return domain.ExternalAccount{}, opErr
+	var persisted domain.ExternalAccount
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var existing externalAccountModel
+		if err := tx.
+			Where("provider = ? AND corp_id = ? AND agent_id = ? AND external_user_id = ?", account.Provider, account.CorpID, account.AgentID, account.ExternalUserID).
+			First(&existing).Error; err == nil {
+			persisted = externalAccountModelToDomain(existing)
+			return nil
+		} else if mapRepositoryError(err) != domain.ErrNotFound {
+			return mapRepositoryError(err)
+		}
+
+		var existingUserSlackCount int64
+		if err := tx.Model(&externalAccountModel{}).
+			Where("user_id = ? AND provider = ?", account.UserID, domain.AgentProviderSlack).
+			Count(&existingUserSlackCount).Error; err != nil {
+			return mapRepositoryError(err)
+		}
+		if existingUserSlackCount > 0 {
+			return domain.NewAppError(domain.ErrorKindForbidden, "slack_owner_already_bound", "user already has a slack external account binding", "repository.agent.external_account.ensure_slack_owner", false, nil)
+		}
+
+		model := externalAccountModelFromDomain(account)
+		if err := tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{
+				{Name: "provider"},
+				{Name: "corp_id"},
+				{Name: "agent_id"},
+				{Name: "external_user_id"},
+			},
+			DoNothing: true,
+		}).Create(&model).Error; err != nil {
+			return mapRepositoryError(err)
+		}
+		var created externalAccountModel
+		if err := tx.
+			Where("provider = ? AND corp_id = ? AND agent_id = ? AND external_user_id = ?", account.Provider, account.CorpID, account.AgentID, account.ExternalUserID).
+			First(&created).Error; err != nil {
+			return mapRepositoryError(err)
+		}
+		persisted = externalAccountModelToDomain(created)
+		return nil
+	})
+	if err != nil {
+		opErr = err
+		return domain.ExternalAccount{}, err
 	}
-	model := externalAccountModelFromDomain(account)
-	if err := r.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{
-			{Name: "provider"},
-			{Name: "corp_id"},
-			{Name: "agent_id"},
-			{Name: "external_user_id"},
-		},
-		DoNothing: true,
-	}).Create(&model).Error; err != nil {
-		opErr = mapRepositoryError(err)
-		return domain.ExternalAccount{}, opErr
-	}
-	var persisted externalAccountModel
-	if err := r.db.WithContext(ctx).
-		Where("provider = ? AND corp_id = ? AND agent_id = ? AND external_user_id = ?", account.Provider, account.CorpID, account.AgentID, account.ExternalUserID).
-		First(&persisted).Error; err != nil {
-		opErr = mapRepositoryError(err)
-		return domain.ExternalAccount{}, opErr
-	}
-	return externalAccountModelToDomain(persisted), nil
+	return persisted, nil
 }
 
 func (r *AgentRepository) CreateInboundMessage(ctx context.Context, message domain.AgentInboundMessage) (domain.AgentInboundMessage, bool, error) {

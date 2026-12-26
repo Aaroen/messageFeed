@@ -85,8 +85,11 @@ func (r *SlackSettingsRepository) GetSlackUserSettings(ctx context.Context, user
 func (r *SlackSettingsRepository) ListActiveSlackUserSettings(ctx context.Context) ([]domain.SlackUserSettings, error) {
 	var rows []slackUserSettingsModel
 	if err := r.database.WithContext(ctx).
-		Where("enabled = ? AND bot_token_ciphertext <> ? AND app_token_ciphertext <> ?", true, "", "").
-		Order("user_id ASC").
+		Model(&slackUserSettingsModel{}).
+		Select("slack_user_settings.*").
+		Joins("JOIN users ON users.id = slack_user_settings.user_id").
+		Where("slack_user_settings.enabled = ? AND slack_user_settings.bot_token_ciphertext <> ? AND slack_user_settings.app_token_ciphertext <> ? AND users.status = ?", true, "", "", string(domain.UserStatusActive)).
+		Order("slack_user_settings.user_id ASC").
 		Find(&rows).Error; err != nil {
 		return nil, mapRepositoryError(err)
 	}
@@ -136,13 +139,13 @@ func (r *SlackSettingsRepository) DeleteSlackUserSettings(ctx context.Context, u
 	return nil
 }
 
-// SlackOwnerUserID 返回系统中首个 owner 用户 ID，用于旧全局配置兜底。
+// SlackOwnerUserID 返回系统中首个处于 active 状态的 owner 用户 ID，用于旧全局配置兜底。
 func (r *SlackSettingsRepository) SlackOwnerUserID(ctx context.Context) (int64, error) {
 	var ownerID int64
 	result := r.database.WithContext(ctx).
 		Table("users").
 		Select("id").
-		Where("role = ?", domain.UserRoleOwner).
+		Where("role = ? AND status = ?", domain.UserRoleOwner, string(domain.UserStatusActive)).
 		Order("id ASC").
 		Limit(1).
 		Scan(&ownerID)

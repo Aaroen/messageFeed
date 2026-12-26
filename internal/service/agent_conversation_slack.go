@@ -33,6 +33,11 @@ type AgentSlackChannelDefaults interface {
 	DefaultChannelForUser(ctx context.Context, userID int64) (string, error)
 }
 
+// AgentSlackUserConfigChecker 抽象判断用户是否启用了个人独立 Slack App 配置的能力。
+type AgentSlackUserConfigChecker interface {
+	HasEnabledUserSlackConfig(ctx context.Context, userID int64) (bool, error)
+}
+
 // slackExternalAccountEnsurer 在 Slack 成员尚未绑定时创建归属连接用户的绑定记录。
 type slackExternalAccountEnsurer interface {
 	EnsureSlackOwnerAccount(ctx context.Context, account domain.ExternalAccount) (domain.ExternalAccount, error)
@@ -174,13 +179,56 @@ func (s *AgentConversationService) ReceiveSlackMessage(ctx context.Context, inpu
 		return ReceiveChannelMessageResult{}, opErr
 	}
 	account, err := s.resolver.ResolveExternalAccount(ctx, domain.AgentProviderSlack, input.CorpID, input.AgentID, input.ExternalUserID)
-	if domain.ClassifyError(err) == domain.ErrorKindNotFound || (err == nil && account.BindingStatus != domain.ExternalAccountBindingStatusActive) {
-		account, err = domain.ExternalAccount{}, nil
-		if input.SlackOwnerUserID > 0 {
-			// 连接所属用户自己配置了 Slack App：未建立成员绑定时消息直接归属该用户。
-			account, err = s.ensureSlackOwnerAccount(ctx, input, input.SlackOwnerUserID)
+	if err == nil {
+		if account.BindingStatus != domain.ExternalAccountBindingStatusActive {
+			status = "unauthorized"
+			metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "unauthorized").Inc()
+			return ReceiveChannelMessageResult{Reply: "当前 Slack 账号绑定已禁用，无法触发 Agent。", BindingRequired: true}, nil
 		}
-		if err == nil && account.UserID < 1 {
+		if input.SlackOwnerUserID > 0 && account.UserID != input.SlackOwnerUserID {
+			status = "unauthorized"
+			metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "unauthorized").Inc()
+			return ReceiveChannelMessageResult{Reply: "当前 Slack 账号未绑定到此 Slack 应用所属的 messageFeed 用户，无法触发 Agent。", BindingRequired: true}, nil
+		}
+	} else if domain.ClassifyError(err) == domain.ErrorKindNotFound {
+		account, err = domain.ExternalAccount{}, nil
+		if input.SlackOwnerUserID > 0 && strings.EqualFold(strings.TrimSpace(input.ChatType), "im") {
+			// 仅当该用户从未建立过任何 Slack 绑定且为私聊首条消息时，允许首次自助绑定其个人 Slack App；
+			// 已有绑定或群聊消息一律拒绝，避免工作区其他成员接管会话。
+			hasExistingSlackBinding, listErr := s.userHasAnySlackExternalAccount(ctx, input.SlackOwnerUserID)
+			if listErr != nil {
+				status = "failed"
+				opErr = listErr
+				metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "failed").Inc()
+				return ReceiveChannelMessageResult{}, listErr
+			}
+			if !hasExistingSlackBinding {
+				boundAccount, ensureErr := s.ensureSlackOwnerAccount(ctx, input, input.SlackOwnerUserID)
+				if ensureErr != nil {
+					if domain.ClassifyError(ensureErr) != domain.ErrorKindForbidden {
+						err = ensureErr
+					}
+				} else if boundAccount.UserID == input.SlackOwnerUserID && boundAccount.BindingStatus == domain.ExternalAccountBindingStatusActive {
+					account = boundAccount
+					_, _ = s.repository.CreateAuditLog(ctx, domain.AgentAuditLog{
+						UserID:    account.UserID,
+						EventType: "slack.owner_auto_bound",
+						Status:    "succeeded",
+						Message:   "first slack direct message bound to personal slack app owner",
+						Metadata: domain.AgentJSON{
+							"external_user_id": input.ExternalUserID,
+							"corp_id":          input.CorpID,
+							"agent_id":         input.AgentID,
+							"channel_id":       input.ChatID,
+						},
+						RequestID: input.RequestID,
+						TraceID:   input.TraceID,
+						CreatedAt: now,
+					})
+				}
+			}
+		}
+		if err == nil && (account.UserID < 1 || account.BindingStatus != domain.ExternalAccountBindingStatusActive || (input.SlackOwnerUserID > 0 && account.UserID != input.SlackOwnerUserID)) {
 			status = "unauthorized"
 			metrics.AgentInboundMessagesTotal.WithLabelValues(input.Provider, input.MsgType, "unauthorized").Inc()
 			return ReceiveChannelMessageResult{Reply: "当前 Slack 账号需要完成 messageFeed 账号绑定。", BindingRequired: true}, nil
@@ -329,6 +377,22 @@ func slackImageFiles(files []slackchannel.InboundFile) []slackchannel.InboundFil
 		out = append(out, file)
 	}
 	return out
+}
+
+func (s *AgentConversationService) userHasAnySlackExternalAccount(ctx context.Context, userID int64) (bool, error) {
+	if s == nil || s.repository == nil || userID < 1 {
+		return true, nil
+	}
+	accounts, err := s.repository.ListExternalAccounts(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	for _, account := range accounts {
+		if strings.EqualFold(strings.TrimSpace(account.Provider), domain.AgentProviderSlack) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (s *AgentConversationService) ensureSlackOwnerAccount(ctx context.Context, input ReceiveChannelMessageInput, ownerUserID int64) (domain.ExternalAccount, error) {

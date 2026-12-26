@@ -42,7 +42,7 @@ func resolveInternalToolTimeout(toolName string) time.Duration {
 	case PiToolWebSearch, PiToolWebExtract, PiToolMarketFundamentals:
 		return 32 * time.Second
 	case PiToolKeenableSearch, PiToolKeenableFetch:
-		return 45 * time.Second
+		return 42 * time.Second
 	default:
 		return 28 * time.Second
 	}

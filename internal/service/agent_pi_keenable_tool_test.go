@@ -406,8 +406,8 @@ func TestKeenableToolsValidateArgumentsAndRegistration(t *testing.T) {
 		if !ok || mapping.CapabilityKey != capability {
 			t.Fatalf("mapping for %s = %#v ok=%v", tool, mapping, ok)
 		}
-		if timeout := resolveInternalToolTimeout(tool); timeout != 45*time.Second {
-			t.Fatalf("timeout for %s = %s, want 45s", tool, timeout)
+		if timeout := resolveInternalToolTimeout(tool); timeout != 42*time.Second {
+			t.Fatalf("timeout for %s = %s, want 42s", tool, timeout)
 		}
 	}
 	unconfigured := piInteractiveToolsForWebSearchMode("", false, false)

@@ -290,27 +290,77 @@ func (r *KeenableRepository) AddKeenableDailyCredits(ctx context.Context, userID
 	return nil
 }
 
-func (r *KeenableRepository) RecordKeenableSuccess(ctx context.Context, userID int64, creditsRemaining *float64, now time.Time) error {
+func (r *KeenableRepository) RecordKeenableSuccess(
+	ctx context.Context,
+	userID int64,
+	usageDate time.Time,
+	creditsRemaining *float64,
+	startedAt time.Time,
+	completedAt time.Time,
+) error {
 	ctx, finish := traceRepositoryOperation(ctx, "repository.keenable.record_success", "update", "keenable_user_settings")
 	var opErr error
 	defer func() { finish(opErr) }()
 
-	if now.IsZero() {
-		now = time.Now().UTC()
+	if completedAt.IsZero() {
+		completedAt = time.Now().UTC()
+	} else {
+		completedAt = completedAt.UTC()
 	}
-	updates := map[string]any{
-		"consecutive_failures": 0,
-		"backoff_until":        nil,
-		"last_error":           "",
-		"updated_at":           now,
+	if startedAt.IsZero() {
+		startedAt = completedAt
+	} else {
+		startedAt = startedAt.UTC()
 	}
-	if creditsRemaining != nil {
-		updates["credits_remaining"] = *creditsRemaining
-		updates["credits_updated_at"] = now
-	}
-	if err := r.db.WithContext(ctx).Model(&keenableUserSettingsModel{}).
-		Where("user_id = ?", userID).
-		Updates(updates).Error; err != nil {
+
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var model keenableUserSettingsModel
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("user_id = ?", userID).
+			First(&model).Error; err != nil {
+			return err
+		}
+
+		updates := map[string]any{
+			"consecutive_failures": 0,
+			"backoff_until":        nil,
+			"last_error":           "",
+			"updated_at":           completedAt,
+		}
+		spent := 0.0
+		if creditsRemaining != nil {
+			// 并发请求乱序回写时，早发起但晚返回的更高余额不应覆盖更新后的更低余额，避免后续请求重复计费。
+			staleConcurrent := model.CreditsRemaining != nil &&
+				model.CreditsUpdatedAt != nil &&
+				startedAt.Before(*model.CreditsUpdatedAt) &&
+				*creditsRemaining > *model.CreditsRemaining
+			if !staleConcurrent {
+				if model.CreditsRemaining != nil && *creditsRemaining < *model.CreditsRemaining {
+					spent = *model.CreditsRemaining - *creditsRemaining
+				}
+				updates["credits_remaining"] = *creditsRemaining
+				updates["credits_updated_at"] = completedAt
+			}
+		}
+
+		if err := tx.Model(&keenableUserSettingsModel{}).
+			Where("user_id = ?", userID).
+			Updates(updates).Error; err != nil {
+			return err
+		}
+		if spent > 0 {
+			if err := tx.Model(&keenableDailyUsageModel{}).
+				Where("user_id = ? AND usage_date = ?", userID, keenableUsageDateParam(usageDate)).
+				Updates(map[string]any{
+					"credits_spent": gorm.Expr("credits_spent + ?", spent),
+					"updated_at":    completedAt,
+				}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		opErr = mapRepositoryError(err)
 		return opErr
 	}

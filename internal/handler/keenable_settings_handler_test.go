@@ -62,11 +62,7 @@ func (m *fakeKeenableHandlerStore) ConsumeKeenableDailyCall(_ context.Context, u
 	return row, true, nil
 }
 
-func (m *fakeKeenableHandlerStore) AddKeenableDailyCredits(_ context.Context, userID int64, usageDate time.Time, creditsSpent float64) error {
-	return nil
-}
-
-func (m *fakeKeenableHandlerStore) RecordKeenableSuccess(_ context.Context, userID int64, creditsRemaining *float64, now time.Time) error {
+func (m *fakeKeenableHandlerStore) RecordKeenableSuccess(_ context.Context, userID int64, usageDate time.Time, creditsRemaining *float64, startedAt time.Time, completedAt time.Time) error {
 	return nil
 }
 

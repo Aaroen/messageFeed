@@ -2,16 +2,22 @@ package service
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"messagefeed/internal/config"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/notifier"
 )
+
+func slackStringPtr(v string) *string { return &v }
+func slackBoolPtr(v bool) *bool       { return &v }
 
 type fakeSlackSettingsStore struct {
 	mu      sync.Mutex
@@ -216,14 +222,14 @@ func TestSlackSettingsServicePerUserIsolationAndMasking(t *testing.T) {
 	if _, err := svc.SaveForUser(ctx, 2, SlackSettingsInput{
 		BotToken:         "xoxb-member-two-token",
 		AppToken:         "xapp-member-two-token",
-		DefaultChannelID: "C2",
+		DefaultChannelID: slackStringPtr("C2"),
 	}); err != nil {
 		t.Fatalf("SaveForUser(2): %v", err)
 	}
 	if _, err := svc.SaveForUser(ctx, 3, SlackSettingsInput{
 		BotToken:         "xoxb-member-three-token",
 		AppToken:         "xapp-member-three-token",
-		DefaultChannelID: "C3",
+		DefaultChannelID: slackStringPtr("C3"),
 	}); err != nil {
 		t.Fatalf("SaveForUser(3): %v", err)
 	}
@@ -360,7 +366,7 @@ func TestSlackSettingsServicePartialTokenUpdateKeepsStoredToken(t *testing.T) {
 	if _, err := svc.SaveForUser(ctx, 2, SlackSettingsInput{
 		BotToken:         "xoxb-initial-bot-token",
 		AppToken:         "xapp-initial-app-token",
-		DefaultChannelID: "C2",
+		DefaultChannelID: slackStringPtr("C2"),
 	}); err != nil {
 		t.Fatalf("SaveForUser initial: %v", err)
 	}
@@ -369,15 +375,18 @@ func TestSlackSettingsServicePartialTokenUpdateKeepsStoredToken(t *testing.T) {
 		t.Fatalf("GetSlackUserSettings initial: %v", err)
 	}
 
+	// 不传 DefaultChannelID 时保留已有默认频道
 	if _, err := svc.SaveForUser(ctx, 2, SlackSettingsInput{
-		AppToken:         "xapp-rotated-app-token",
-		DefaultChannelID: "C2",
+		AppToken: "xapp-rotated-app-token",
 	}); err != nil {
 		t.Fatalf("SaveForUser rotate app token: %v", err)
 	}
 	rotatedApp, err := store.GetSlackUserSettings(ctx, 2)
 	if err != nil {
 		t.Fatalf("GetSlackUserSettings rotated app: %v", err)
+	}
+	if rotatedApp.DefaultChannelID != "C2" {
+		t.Fatalf("omitting DefaultChannelID cleared stored channel: got %q", rotatedApp.DefaultChannelID)
 	}
 	if rotatedApp.BotTokenCiphertext != initial.BotTokenCiphertext {
 		t.Fatal("rotating app token overwrote stored bot token")
@@ -386,9 +395,10 @@ func TestSlackSettingsServicePartialTokenUpdateKeepsStoredToken(t *testing.T) {
 		t.Fatalf("decrypt rotated app token = %q err=%v", plain, err)
 	}
 
+	// 显式传空字符串时允许清空默认频道，仅改 enabled 时保留其他字段
 	if _, err := svc.SaveForUser(ctx, 2, SlackSettingsInput{
 		BotToken:         "xoxb-rotated-bot-token",
-		DefaultChannelID: "C2",
+		DefaultChannelID: slackStringPtr(""),
 	}); err != nil {
 		t.Fatalf("SaveForUser rotate bot token: %v", err)
 	}
@@ -396,10 +406,76 @@ func TestSlackSettingsServicePartialTokenUpdateKeepsStoredToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSlackUserSettings rotated bot: %v", err)
 	}
+	if rotatedBot.DefaultChannelID != "" {
+		t.Fatalf("explicit empty DefaultChannelID must clear channel, got %q", rotatedBot.DefaultChannelID)
+	}
 	if rotatedBot.AppTokenCiphertext != rotatedApp.AppTokenCiphertext {
 		t.Fatal("rotating bot token overwrote stored app token")
 	}
 	if plain, err := svc.codec.Open(rotatedBot.BotTokenCiphertext); err != nil || plain != "xoxb-rotated-bot-token" {
 		t.Fatalf("decrypt rotated bot token = %q err=%v", plain, err)
+	}
+}
+
+func TestSlackSettingsServiceSocketSyncRecoversExitedRunner(t *testing.T) {
+	store := newFakeSlackSettingsStore(0)
+	svc := NewSlackSettingsService(store, config.Config{Slack: config.SlackConfig{
+		ConfigSecret: "test-slack-secret",
+	}})
+	botCipher, _ := svc.codec.Seal("xoxb-user-token")
+	appCipher, _ := svc.codec.Seal("xapp-user-token")
+	store.users[2] = domain.SlackUserSettings{
+		UserID:             2,
+		Enabled:            true,
+		BotTokenCiphertext: botCipher,
+		AppTokenCiphertext: appCipher,
+	}
+
+	var launches atomic.Int32
+	firstExit := make(chan struct{})
+	secondStarted := make(chan struct{})
+	svc.socketRunner = func(ctx context.Context, userID int64, cfg notifier.SlackConfig, _ SlackInboundHandler, _ *slog.Logger) {
+		n := launches.Add(1)
+		if n == 1 {
+			// 第一次 runner 异常提前退出
+			close(firstExit)
+			return
+		}
+		if n == 2 {
+			close(secondStarted)
+		}
+		<-ctx.Done()
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runners := map[int64]slackSocketEntry{}
+	svc.syncSocketRunners(ctx, runners, nil, nil)
+	select {
+	case <-firstExit:
+	case <-time.After(time.Second):
+		t.Fatal("first runner did not start/exit")
+	}
+	// 等待 done 通道关闭
+	select {
+	case <-runners[2].done:
+	case <-time.After(time.Second):
+		t.Fatal("runner done channel not closed on exit")
+	}
+
+	// 下一次 sync 应自动拉起新的 runner
+	svc.syncSocketRunners(ctx, runners, nil, nil)
+	select {
+	case <-secondStarted:
+	case <-time.After(time.Second):
+		t.Fatal("exited runner was not respawned on next sync")
+	}
+	// 稳态下再次 sync 不应重复拉起
+	svc.syncSocketRunners(ctx, runners, nil, nil)
+	if got := launches.Load(); got != 2 {
+		t.Fatalf("steady-state sync launched unexpected runner count=%d, want 2", got)
+	}
+	for _, entry := range runners {
+		entry.cancel()
 	}
 }

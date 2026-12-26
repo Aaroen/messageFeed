@@ -401,8 +401,46 @@ func TestKeenableDiscoveryServiceStopsOnlyAffectedUser(t *testing.T) {
 	if len(events.events) != 1 || events.events[0].UserID != 2 {
 		t.Fatalf("only user 2 event should exist: %#v", events.events)
 	}
-	if store.updateCount() != 2 {
-		t.Fatalf("expected last_discovery_at updates for both users, got %d", store.updateCount())
+	if store.updateCount() != 1 || store.updates[0].UserID != 2 {
+		t.Fatalf("only succeeded user 2 should advance last_discovery_at, got %#v", store.updates)
+	}
+}
+
+func TestKeenableDiscoveryServiceDoesNotAdvanceCursorOnPartialKeywordFailure(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	store := &fakeKeenableDiscoveryStore{users: []domain.KeenableUserSettings{
+		testKeenableDiscoveryUser(1, "ok-keyword", "fail-keyword"),
+	}}
+	sourceRepo := newFakeSourceRepository()
+	itemRepo := &fakeKeenableDiscoveryItemRepository{}
+	events := &fakeItemEventStore{}
+	searcher := &fakeKeenableDiscoverySearcher{
+		handler: func(_ int64, request keenable.SearchRequest) (keenable.SearchResponse, error) {
+			if request.Query == "fail-keyword" {
+				return keenable.SearchResponse{}, &keenable.APIError{
+					Kind:       keenable.ErrorKindRateLimited,
+					StatusCode: 429,
+					Message:    "rate limited",
+				}
+			}
+			return keenable.SearchResponse{Results: []keenable.SearchResult{{
+				Title: "First Keyword Article", URL: "https://93.184.216.34/first", Snippet: "ok",
+			}}}, nil
+		},
+	}
+	svc := NewKeenableDiscoveryService(KeenableDiscoveryServiceOptions{
+		Store: store, Sources: sourceRepo, Items: itemRepo, Events: events, Searcher: searcher,
+		Now: func() time.Time { return now },
+	})
+	result, err := svc.RunOnce(context.Background(), RunKeenableDiscoveryOnceInput{})
+	if err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if result.ItemsCreated != 1 || result.UsersStopped != 1 {
+		t.Fatalf("unexpected result: %#v", result)
+	}
+	if store.updateCount() != 0 {
+		t.Fatalf("partial keyword failure must not advance last_discovery_at, updates=%#v", store.updates)
 	}
 }
 

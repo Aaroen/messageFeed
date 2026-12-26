@@ -22,14 +22,25 @@ const (
 	keenableDefaultDiscoveryMaxResults      = 5
 	keenableBackoffBase                     = 30 * time.Second
 	keenableBackoffMax                      = 30 * time.Minute
+	keenableInsufficientCreditsCooldown     = time.Hour
 )
+
+func keenableInsufficientCreditsActive(settings domain.KeenableUserSettings, now time.Time) bool {
+	if settings.CreditsRemaining == nil || *settings.CreditsRemaining > 0 {
+		return false
+	}
+	// 额度归零后静默冷却 1 小时再放行探活，避免用户充值后永久锁死或被迫轮换 API Key。
+	if settings.CreditsUpdatedAt != nil && !now.Before(settings.CreditsUpdatedAt.Add(keenableInsufficientCreditsCooldown)) {
+		return false
+	}
+	return true
+}
 
 type KeenableStore interface {
 	GetKeenableUserSettings(ctx context.Context, userID int64) (domain.KeenableUserSettings, error)
 	SaveKeenableUserSettings(ctx context.Context, settings domain.KeenableUserSettings) (domain.KeenableUserSettings, error)
 	ConsumeKeenableDailyCall(ctx context.Context, userID int64, usageDate time.Time, kind domain.KeenableCallKind, dailyCallLimit int, enrichmentDailyLimit int) (domain.KeenableDailyUsage, bool, error)
-	AddKeenableDailyCredits(ctx context.Context, userID int64, usageDate time.Time, creditsSpent float64) error
-	RecordKeenableSuccess(ctx context.Context, userID int64, creditsRemaining *float64, now time.Time) error
+	RecordKeenableSuccess(ctx context.Context, userID int64, usageDate time.Time, creditsRemaining *float64, startedAt time.Time, completedAt time.Time) error
 	RecordKeenableFailure(ctx context.Context, userID int64, consecutiveFailures int, backoffUntil time.Time, lastError string, now time.Time) error
 	RecordKeenableInsufficientCredits(ctx context.Context, userID int64, now time.Time) error
 }
@@ -267,6 +278,7 @@ func (s *KeenableService) UpdateSettings(ctx context.Context, userID int64, inpu
 		settings.UserID = userID
 	}
 
+	wasEnabled := settings.Enabled
 	keyChanged := false
 	keyCleared := false
 	if input.APIKey != nil || input.ClearAPIKey {
@@ -288,7 +300,9 @@ func (s *KeenableService) UpdateSettings(ctx context.Context, userID int64, inpu
 			keyChanged = true
 		}
 	}
-	if keyChanged || keyCleared {
+	reEnabledOrCreditsReset := input.Enabled != nil && *input.Enabled &&
+		(!wasEnabled || (settings.CreditsRemaining != nil && *settings.CreditsRemaining <= 0))
+	if keyChanged || keyCleared || reEnabledOrCreditsReset {
 		settings.BackoffUntil = nil
 		settings.ConsecutiveFailures = 0
 		settings.LastError = ""
@@ -473,7 +487,7 @@ func (s *KeenableService) execute(
 	if settings.BackoffUntil != nil && now.Before(*settings.BackoffUntil) {
 		return keenableAppError(domain.ErrorKindRateLimited, "keenable_backoff_active", "Keenable 调用处于退避期", "keenable.execute", true, nil)
 	}
-	if settings.CreditsRemaining != nil && *settings.CreditsRemaining <= 0 {
+	if keenableInsufficientCreditsActive(settings, now) {
 		return keenableAppError(domain.ErrorKindRateLimited, "keenable_insufficient_credits", "Keenable 额度已用完", "keenable.execute", false, nil)
 	}
 	apiKey, err := s.codec.Open(settings.APIKeyCiphertext)
@@ -493,20 +507,17 @@ func (s *KeenableService) execute(
 	if err != nil {
 		return err
 	}
+	startedAt := now
 	creditsRemaining, callErr := call(client, settings)
+	completedAt := s.currentTime()
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if callErr != nil {
-		s.recordKeenableCallError(persistCtx, userID, apiKey, settings, now, callErr)
+		s.recordKeenableCallError(persistCtx, userID, apiKey, settings, completedAt, callErr)
 		return callErr
 	}
-	if err := s.store.RecordKeenableSuccess(persistCtx, userID, creditsRemaining, now); err != nil {
+	if err := s.store.RecordKeenableSuccess(persistCtx, userID, usageDate, creditsRemaining, startedAt, completedAt); err != nil {
 		slog.Warn("keenable record success failed", "user_id", userID, "error", err)
-	}
-	if creditsRemaining != nil && settings.CreditsRemaining != nil && *creditsRemaining < *settings.CreditsRemaining {
-		if err := s.store.AddKeenableDailyCredits(persistCtx, userID, usageDate, *settings.CreditsRemaining-*creditsRemaining); err != nil {
-			slog.Warn("keenable record credits failed", "user_id", userID, "error", err)
-		}
 	}
 	return nil
 }
