@@ -395,7 +395,21 @@ func TestSlackSettingsServicePartialTokenUpdateKeepsStoredToken(t *testing.T) {
 		t.Fatalf("decrypt rotated app token = %q err=%v", plain, err)
 	}
 
-	// 显式传空字符串时允许清空默认频道，仅改 enabled 时保留其他字段
+	// 仅改 enabled 时保留默认频道与凭据不变
+	if _, err := svc.SaveForUser(ctx, 2, SlackSettingsInput{
+		Enabled: slackBoolPtr(false),
+	}); err != nil {
+		t.Fatalf("SaveForUser toggle enabled: %v", err)
+	}
+	disabledRow, err := store.GetSlackUserSettings(ctx, 2)
+	if err != nil {
+		t.Fatalf("GetSlackUserSettings disabled: %v", err)
+	}
+	if disabledRow.Enabled || disabledRow.DefaultChannelID != "C2" || disabledRow.BotTokenCiphertext != initial.BotTokenCiphertext {
+		t.Fatalf("toggle enabled mutated unrelated fields: %+v", disabledRow)
+	}
+
+	// 显式传空字符串时允许清空默认频道，且未传 enabled 时保持当前启停状态
 	if _, err := svc.SaveForUser(ctx, 2, SlackSettingsInput{
 		BotToken:         "xoxb-rotated-bot-token",
 		DefaultChannelID: slackStringPtr(""),
@@ -406,8 +420,8 @@ func TestSlackSettingsServicePartialTokenUpdateKeepsStoredToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSlackUserSettings rotated bot: %v", err)
 	}
-	if rotatedBot.DefaultChannelID != "" {
-		t.Fatalf("explicit empty DefaultChannelID must clear channel, got %q", rotatedBot.DefaultChannelID)
+	if rotatedBot.Enabled || rotatedBot.DefaultChannelID != "" {
+		t.Fatalf("explicit empty DefaultChannelID must clear channel and preserve disabled state, got %+v", rotatedBot)
 	}
 	if rotatedBot.AppTokenCiphertext != rotatedApp.AppTokenCiphertext {
 		t.Fatal("rotating bot token overwrote stored app token")
