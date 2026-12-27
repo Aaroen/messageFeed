@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"messagefeed/internal/domain"
@@ -19,7 +20,7 @@ const (
 	eventWatchHardScoreMin      = 45
 	eventWatchRecheckDelay      = 150 * time.Minute
 	eventWatchChannelRetryDelay = 15 * time.Minute
-	eventWatchChannelMaxAge     = 12 * time.Hour
+	eventWatchChannelMaxAge     = 24 * time.Hour
 )
 
 type AgentEventWatchStore interface {
@@ -60,6 +61,28 @@ type AgentEventWatchTaskLocker interface {
 	WithLock(ctx context.Context, name string, ttl time.Duration, run func(context.Context) error) error
 }
 
+type eventWatchStaleDeferredExpirer interface {
+	ExpireStaleDeferredChannelClusters(ctx context.Context, cutoff time.Time, now time.Time) (int64, error)
+}
+
+type eventWatchSplitTrackStore interface {
+	ListDueCollectingEventClusters(ctx context.Context, now time.Time, limit int) ([]domain.AgentEventCluster, error)
+	UpdateEventClusterTriageOutcome(ctx context.Context, userID int64, clusterID int64, status string, triageScore int, triageReason string, urgency string, dropReason string, watchReason string, now time.Time) (bool, error)
+	ClaimNextResearchEventCluster(ctx context.Context, now time.Time) (domain.AgentEventCluster, bool, string, bool, error)
+}
+
+type AgentEventWatchDeliveryResult struct {
+	FlushedQuiet   int
+	RetriedChannel int
+}
+
+type AgentEventWatchTriageResult struct {
+	ScannedCount  int
+	TriagedCount  int
+	DroppedCount  int
+	FailedCount   int
+}
+
 type AgentEventWatchServiceOptions struct {
 	Store           AgentEventWatchStore
 	MemoryReader    AgentEventMemoryReader
@@ -69,6 +92,7 @@ type AgentEventWatchServiceOptions struct {
 	PiClient        *AgentPiClient
 	Conversation    AgentEventWatchConversationBridge
 	WeChatSender    AgentWeChatILinkSender
+	DeliveryRouter  *ProactiveDeliveryRouter
 	TaskLocker      AgentEventWatchTaskLocker
 	OwnerChecker    func(ctx context.Context, userID int64) (bool, error)
 	KeenableService AgentKeenableToolService
@@ -85,6 +109,7 @@ type AgentEventWatchService struct {
 	piClient        *AgentPiClient
 	conversation    AgentEventWatchConversationBridge
 	wechatSender    AgentWeChatILinkSender
+	deliveryRouter  *ProactiveDeliveryRouter
 	taskLocker      AgentEventWatchTaskLocker
 	ownerChecker    func(ctx context.Context, userID int64) (bool, error)
 	keenableService AgentKeenableToolService
@@ -97,6 +122,14 @@ func NewAgentEventWatchService(options AgentEventWatchServiceOptions) *AgentEven
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	router := options.DeliveryRouter
+	if router == nil && options.WeChatSender != nil {
+		router = NewProactiveDeliveryRouter(ProactiveDeliveryRouterOptions{
+			PreferenceReader: options.MemoryReader,
+			WeChatSender:     options.WeChatSender,
+			OwnerChecker:     options.OwnerChecker,
+		})
+	}
 	return &AgentEventWatchService{
 		store:           options.Store,
 		memoryReader:    options.MemoryReader,
@@ -106,6 +139,7 @@ func NewAgentEventWatchService(options AgentEventWatchServiceOptions) *AgentEven
 		piClient:        options.PiClient,
 		conversation:    options.Conversation,
 		wechatSender:    options.WeChatSender,
+		deliveryRouter:  router,
 		taskLocker:      options.TaskLocker,
 		ownerChecker:    options.OwnerChecker,
 		keenableService: options.KeenableService,
@@ -133,6 +167,8 @@ type UpdateAgentEventWatchSettingsInput struct {
 	TriageModel              *string   `json:"triage_model"`
 	ResearchModel            *string   `json:"research_model"`
 	VerifierModel            *string   `json:"verifier_model"`
+	TargetChannel            *string   `json:"target_channel"`
+	FallbackChannel          *string   `json:"fallback_channel"`
 	WatchlistKeywords        *[]string `json:"watchlist_keywords"`
 	WatchlistSourceIDs       *[]int64  `json:"watchlist_source_ids"`
 	BlocklistKeywords        *[]string `json:"blocklist_keywords"`
@@ -159,6 +195,8 @@ type AgentEventWatchSettingsResponse struct {
 	TriageModel              string   `json:"triage_model"`
 	ResearchModel            string   `json:"research_model"`
 	VerifierModel            string   `json:"verifier_model"`
+	TargetChannel            string   `json:"target_channel"`
+	FallbackChannel          string   `json:"fallback_channel"`
 	WatchlistKeywords        []string `json:"watchlist_keywords"`
 	WatchlistSourceIDs       []int64  `json:"watchlist_source_ids"`
 	BlocklistKeywords        []string `json:"blocklist_keywords"`
@@ -200,6 +238,9 @@ type AgentEventClusterResponse struct {
 	DebounceUntil      string   `json:"debounce_until,omitempty"`
 	NextRecheckAt      string   `json:"next_recheck_at,omitempty"`
 	DeferredUntil      string   `json:"deferred_until,omitempty"`
+	DeferredSince      string   `json:"deferred_since,omitempty"`
+	DeliveryChannel    string   `json:"delivery_channel,omitempty"`
+	LastDeliveryError  string   `json:"last_delivery_error,omitempty"`
 	LastPushedAt       string   `json:"last_pushed_at,omitempty"`
 	PublishedAt        string   `json:"published_at,omitempty"`
 	CreatedAt          string   `json:"created_at,omitempty"`
@@ -394,6 +435,28 @@ func (s *AgentEventWatchService) UpdateSettings(ctx context.Context, auth Curren
 	if input.VerifierModel != nil {
 		cur.VerifierModel = strings.TrimSpace(*input.VerifierModel)
 	}
+	if input.TargetChannel != nil {
+		raw := strings.TrimSpace(*input.TargetChannel)
+		if raw == "" {
+			cur.TargetChannel = ""
+		} else if IsLikelySlackChannelID(raw) {
+			cur.TargetChannel = raw
+		} else if norm := NormalizePushChannel(raw); norm != "" {
+			cur.TargetChannel = norm
+		} else {
+			return AgentEventWatchSettingsResponse{}, fmt.Errorf("%w: target_channel must be empty, auto, slack, wechat_ilink, or Slack channel ID", domain.ErrInvalidInput)
+		}
+	}
+	if input.FallbackChannel != nil {
+		raw := strings.TrimSpace(*input.FallbackChannel)
+		if raw == "" {
+			cur.FallbackChannel = ""
+		} else if norm := NormalizePushFallback(raw); norm != "" {
+			cur.FallbackChannel = norm
+		} else {
+			return AgentEventWatchSettingsResponse{}, fmt.Errorf("%w: fallback_channel must be empty, none, slack, or wechat_ilink", domain.ErrInvalidInput)
+		}
+	}
 	if input.WatchlistKeywords != nil {
 		cur.WatchlistKeywords = sanitizeProactiveKeywords(*input.WatchlistKeywords)
 	}
@@ -461,6 +524,65 @@ func (s *AgentEventWatchService) GetClusterDetail(ctx context.Context, auth Curr
 	}, nil
 }
 
+func (s *AgentEventWatchService) RedeliverCluster(ctx context.Context, auth CurrentAuth, clusterID int64) (AgentEventClusterResponse, error) {
+	if !auth.Authenticated || auth.User.ID < 1 || clusterID < 1 {
+		return AgentEventClusterResponse{}, domain.ErrInvalidInput
+	}
+	if s == nil || s.store == nil {
+		return AgentEventClusterResponse{}, domain.NewAppError(domain.ErrorKindUnavailable, "event_watch_unavailable", "event watch service is unavailable", "service.event_watch.redeliver", true, nil)
+	}
+	cluster, err := s.store.GetEventCluster(ctx, auth.User.ID, clusterID)
+	if err != nil {
+		return AgentEventClusterResponse{}, err
+	}
+	text := strings.TrimSpace(cluster.PushMarkdown)
+	if text == "" {
+		return AgentEventClusterResponse{}, domain.NewAppError(domain.ErrorKindInvalidInput, "event_watch_no_card", "该事件尚未生成可推送的快报正文，请点击「重新核实」", "service.event_watch.redeliver", false, nil)
+	}
+	settings, err := s.ensureSettings(ctx, auth.User.ID)
+	if err != nil {
+		return AgentEventClusterResponse{}, err
+	}
+	now := s.now().UTC()
+	idemKey := fmt.Sprintf("event-watch:%d:manual-redeliver:%d", cluster.ID, now.Unix())
+	delRes, sendErr := s.deliverEventCard(ctx, settings, cluster, idemKey, text)
+	if sendErr != nil {
+		cluster.Status = domain.AgentEventClusterStatusDeferredChannel
+		cluster.WatchReason = ""
+		cluster.DropReason = ""
+		cluster.DeliveryChannel = delRes.Channel
+		cluster.LastDeliveryError = safeSummary(sendErr.Error(), 300)
+		if cluster.DeferredSince == nil {
+			deferredAt := now
+			cluster.DeferredSince = &deferredAt
+		}
+		retryAt := now.Add(eventWatchChannelRetryDelay)
+		cluster.DeferredUntil = &retryAt
+		cluster.UpdatedAt = now
+		_, _ = s.store.UpdateEventCluster(ctx, cluster)
+		return AgentEventClusterResponse{}, domain.NewAppError(domain.ErrorKindUnavailable, "event_watch_redeliver_failed", "事件重推失败: "+sendErr.Error(), "service.event_watch.redeliver", true, sendErr)
+	}
+	pushedAt := s.now().UTC()
+	cluster.Status = domain.AgentEventClusterStatusPushed
+	cluster.PushedCount++
+	cluster.LastPushedAt = &pushedAt
+	cluster.DeferredUntil = nil
+	cluster.DeferredSince = nil
+	cluster.WatchReason = ""
+	cluster.DropReason = ""
+	cluster.DeliveryChannel = delRes.Channel
+	cluster.LastDeliveryError = ""
+	cluster.UpdatedAt = pushedAt
+	updated, err := s.store.UpdateEventCluster(ctx, cluster)
+	if err != nil {
+		return AgentEventClusterResponse{}, err
+	}
+	if s.conversation != nil {
+		_ = s.conversation.AppendPrimaryEventBrief(ctx, updated.UserID, updated.ID, firstNonEmptyString(updated.PushTitle, updated.CanonicalTitle), verificationBadge(updated.VerificationStatus, updated.Verdict), firstNonEmptyString(updated.PrimaryBrief, safeSummary(text, 260)), updated.EvidenceURLs)
+	}
+	return eventClusterResponse(updated), nil
+}
+
 func (s *AgentEventWatchService) TriggerManualResearch(ctx context.Context, auth CurrentAuth, clusterID int64) (AgentEventClusterResponse, error) {
 	if !auth.Authenticated || auth.User.ID < 1 || clusterID < 1 {
 		return AgentEventClusterResponse{}, domain.ErrInvalidInput
@@ -469,9 +591,16 @@ func (s *AgentEventWatchService) TriggerManualResearch(ctx context.Context, auth
 	if err != nil {
 		return AgentEventClusterResponse{}, err
 	}
+	now := s.now().UTC()
 	cluster.Status = domain.AgentEventClusterStatusReady
-	cluster.DebounceUntil = s.now().UTC()
+	cluster.DebounceUntil = now
 	cluster.NextRecheckAt = nil
+	cluster.DeferredUntil = nil
+	cluster.DeferredSince = nil
+	cluster.WatchReason = ""
+	cluster.DropReason = ""
+	cluster.LastDeliveryError = ""
+	cluster.UpdatedAt = now
 	updated, err := s.store.UpdateEventCluster(ctx, cluster)
 	if err != nil {
 		return AgentEventClusterResponse{}, err
@@ -671,6 +800,188 @@ func (s *AgentEventWatchService) ProcessItemEvent(ctx context.Context, event dom
 	return err
 }
 
+// RunDeliveryOnce 轨道 A：轻量投递与延迟重试轨（独立 45s 短锁，绝不被 3~5 分钟深度研究阻塞）。
+func (s *AgentEventWatchService) RunDeliveryOnce(ctx context.Context) (AgentEventWatchDeliveryResult, error) {
+	if s == nil || s.store == nil {
+		return AgentEventWatchDeliveryResult{}, nil
+	}
+	var res AgentEventWatchDeliveryResult
+	run := func(runCtx context.Context) error {
+		now := s.now().UTC()
+		res.FlushedQuiet = s.flushDeferredQuiet(runCtx, now)
+		res.RetriedChannel = s.retryDeferredChannel(runCtx, now)
+		return nil
+	}
+	if s.taskLocker != nil {
+		if err := s.taskLocker.WithLock(ctx, "agent-event-watch-delivery", 45*time.Second, run); err != nil {
+			return AgentEventWatchDeliveryResult{}, err
+		}
+		return res, nil
+	}
+	return res, run(ctx)
+}
+
+// RunTriageOnce 轨道 B：轻量初筛轨（独立 60s 短锁 + 2 路并发批量初筛，通过后推进到 triaged）。
+func (s *AgentEventWatchService) RunTriageOnce(ctx context.Context) (AgentEventWatchTriageResult, error) {
+	if s == nil || s.store == nil {
+		return AgentEventWatchTriageResult{}, nil
+	}
+	splitStore, ok := s.store.(eventWatchSplitTrackStore)
+	if !ok {
+		return AgentEventWatchTriageResult{}, nil
+	}
+	var res AgentEventWatchTriageResult
+	run := func(runCtx context.Context) error {
+		now := s.now().UTC()
+		clusters, err := splitStore.ListDueCollectingEventClusters(runCtx, now, 8)
+		if err != nil || len(clusters) == 0 {
+			return err
+		}
+		res.ScannedCount = len(clusters)
+		var (
+			mu  sync.Mutex
+			sem = make(chan struct{}, 2)
+			wg  sync.WaitGroup
+		)
+		for _, cluster := range clusters {
+			cluster := cluster
+			select {
+			case sem <- struct{}{}:
+			case <-runCtx.Done():
+				break
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+				triageCtx, cancel := context.WithTimeout(runCtx, 35*time.Second)
+				defer cancel()
+				outcome, tErr := s.triageCollectingCluster(triageCtx, splitStore, cluster, now)
+				mu.Lock()
+				defer mu.Unlock()
+				if tErr != nil {
+					res.FailedCount++
+					return
+				}
+				switch outcome {
+				case "triaged":
+					res.TriagedCount++
+				case "dropped":
+					res.DroppedCount++
+				}
+			}()
+		}
+		wg.Wait()
+		return nil
+	}
+	if s.taskLocker != nil {
+		if err := s.taskLocker.WithLock(ctx, "agent-event-watch-triage", 60*time.Second, run); err != nil {
+			return AgentEventWatchTriageResult{}, err
+		}
+		return res, nil
+	}
+	return res, run(ctx)
+}
+
+func (s *AgentEventWatchService) triageCollectingCluster(
+	ctx context.Context,
+	splitStore eventWatchSplitTrackStore,
+	cluster domain.AgentEventCluster,
+	now time.Time,
+) (string, error) {
+	startedAt := s.now().UTC()
+	settings, err := s.ensureSettings(ctx, cluster.UserID)
+	if err != nil {
+		return "", err
+	}
+	if !settings.Enabled {
+		_, err = splitStore.UpdateEventClusterTriageOutcome(ctx, cluster.UserID, cluster.ID, domain.AgentEventClusterStatusDropped, 0, "", domain.AgentEventUrgencyNormal, "event watch disabled", "", s.now().UTC())
+		return "dropped", err
+	}
+	items := s.loadClusterItems(ctx, cluster)
+	recentPushed := s.buildRecentPushedAndDigestsContext(ctx, cluster.UserID, 72)
+	triageScore, urgency, shouldResearch, triageReason, usedModel := s.runStage1Triage(ctx, settings, cluster, items, recentPushed)
+	if urgency == domain.AgentEventUrgencyCritical || triageScore >= settings.CriticalThreshold {
+		urgency = domain.AgentEventUrgencyCritical
+	} else {
+		urgency = domain.AgentEventUrgencyNormal
+	}
+	reasonClean := safeSummary(triageReason, 300)
+	doneAt := s.now().UTC()
+	if triageScore < settings.TriageThreshold || !shouldResearch {
+		dropReason := firstNonEmptyString(reasonClean, fmt.Sprintf("triage score %d < %d", triageScore, settings.TriageThreshold))
+		ok, err := splitStore.UpdateEventClusterTriageOutcome(ctx, cluster.UserID, cluster.ID, domain.AgentEventClusterStatusDropped, triageScore, reasonClean, urgency, dropReason, "", doneAt)
+		if err != nil || !ok {
+			return "", err
+		}
+		_, _ = s.store.CreateEventResearchRun(ctx, domain.AgentEventResearchRun{
+			ClusterID:   cluster.ID,
+			UserID:      cluster.UserID,
+			RunKind:     domain.AgentEventRunKindInitial,
+			TriageModel: firstNonEmptyString(usedModel, settings.TriageModel),
+			TriageScore: triageScore,
+			DurationMS:  int(doneAt.Sub(startedAt).Milliseconds()),
+			FinalAction: "dropped_triage",
+			CreatedAt:   startedAt,
+			CompletedAt: &doneAt,
+		})
+		return "dropped", nil
+	}
+	ok, err := splitStore.UpdateEventClusterTriageOutcome(ctx, cluster.UserID, cluster.ID, domain.AgentEventClusterStatusTriaged, triageScore, reasonClean, urgency, "", "", doneAt)
+	if err != nil || !ok {
+		return "", err
+	}
+	return "triaged", nil
+}
+
+// RunResearchOnce 轨道 C：重型研究与终审轨（独立 6m 锁、单并发保护 1GB 内存与交互延迟）。
+func (s *AgentEventWatchService) RunResearchOnce(ctx context.Context) (AgentEventWatchRunOnceResult, error) {
+	if s == nil || s.store == nil {
+		return AgentEventWatchRunOnceResult{}, nil
+	}
+	var res AgentEventWatchRunOnceResult
+	run := func(runCtx context.Context) error {
+		now := s.now().UTC()
+		_, _ = s.store.ReclaimStuckResearchClusters(runCtx, now.Add(-10*time.Minute))
+		if s.conversation != nil && s.conversation.HasActiveInteractiveTurn() {
+			res.YieldedInteractive = true
+			return nil
+		}
+		var (
+			cluster    domain.AgentEventCluster
+			found      bool
+			prevStatus string
+			isRecheck  bool
+			err        error
+		)
+		if splitStore, ok := s.store.(eventWatchSplitTrackStore); ok {
+			cluster, found, prevStatus, isRecheck, err = splitStore.ClaimNextResearchEventCluster(runCtx, now)
+		} else {
+			cluster, found, prevStatus, isRecheck, err = s.store.ClaimNextPendingEventCluster(runCtx, now)
+		}
+		if err != nil || !found {
+			return err
+		}
+		res.ProcessedClusterID = cluster.ID
+		runKind := domain.AgentEventRunKindInitial
+		if prevStatus == domain.AgentEventClusterStatusReady {
+			runKind = domain.AgentEventRunKindManual
+		} else if isRecheck {
+			runKind = domain.AgentEventRunKindRecheck
+		}
+		action, runErr := s.processClaimedCluster(runCtx, cluster, runKind, prevStatus, now)
+		res.FinalAction = action
+		return runErr
+	}
+	if s.taskLocker != nil {
+		if err := s.taskLocker.WithLock(ctx, "agent-event-watch-research", 6*time.Minute, run); err != nil {
+			return AgentEventWatchRunOnceResult{}, err
+		}
+		return res, nil
+	}
+	return res, run(ctx)
+}
+
 func (s *AgentEventWatchService) RunOnce(ctx context.Context) (AgentEventWatchRunOnceResult, error) {
 	if s == nil || s.store == nil {
 		return AgentEventWatchRunOnceResult{}, nil
@@ -722,8 +1033,11 @@ func (s *AgentEventWatchService) runOnceUnlocked(ctx context.Context) (AgentEven
 }
 
 func (s *AgentEventWatchService) flushDeferredQuiet(ctx context.Context, now time.Time) int {
+	if s == nil || s.store == nil || s.deliveryRouter == nil {
+		return 0
+	}
 	clusters, err := s.store.ListDueDeferredQuietClusters(ctx, now, 20)
-	if err != nil || len(clusters) == 0 || s.wechatSender == nil {
+	if err != nil || len(clusters) == 0 {
 		return 0
 	}
 	byUser := map[int64][]domain.AgentEventCluster{}
@@ -732,8 +1046,9 @@ func (s *AgentEventWatchService) flushDeferredQuiet(ctx context.Context, now tim
 	}
 	flushed := 0
 	for userID, list := range byUser {
+		settings, _ := s.ensureSettings(ctx, userID)
 		var b strings.Builder
-		b.WriteString("🌅 **静默时段突发汇总**\n\n")
+		b.WriteString("静默时段突发汇总\n\n")
 		var allURLs []string
 		for i, c := range list {
 			title := firstNonEmptyString(c.PushTitle, c.CanonicalTitle)
@@ -745,11 +1060,28 @@ func (s *AgentEventWatchService) flushDeferredQuiet(ctx context.Context, now tim
 			}
 			b.WriteString("\n")
 		}
+		text := strings.TrimSpace(b.String())
 		idemKey := fmt.Sprintf("event-watch:quiet-flush:%d:%s", userID, now.Format("2006010215"))
-		_, _, sendErr := s.wechatSender.SendProactive(ctx, userID, "", idemKey, strings.TrimSpace(b.String()))
+		blocks := BuildEventWatchSlackBlocks("静默时段突发汇总", fmt.Sprintf("共 %d 条重要事件", len(list)), "", text, allURLs)
+		delRes, sendErr := s.deliveryRouter.Deliver(ctx, ProactiveDeliveryRequest{
+			UserID:           userID,
+			ExplicitChannel:  settings.TargetChannel,
+			FallbackOverride: settings.FallbackChannel,
+			IdempotencyKey:   idemKey,
+			Text:             text,
+			SlackBlocks:      blocks,
+		})
 		for _, c := range list {
 			if sendErr != nil {
 				c.Status = domain.AgentEventClusterStatusDeferredChannel
+				c.WatchReason = ""
+				c.DropReason = ""
+				c.DeliveryChannel = delRes.Channel
+				c.LastDeliveryError = safeSummary(sendErr.Error(), 300)
+				if c.DeferredSince == nil {
+					dAt := now
+					c.DeferredSince = &dAt
+				}
 				retryAt := now.Add(eventWatchChannelRetryDelay)
 				c.DeferredUntil = &retryAt
 				_, _ = s.store.UpdateEventCluster(ctx, c)
@@ -757,8 +1089,14 @@ func (s *AgentEventWatchService) flushDeferredQuiet(ctx context.Context, now tim
 			}
 			c.Status = domain.AgentEventClusterStatusPushed
 			c.PushedCount++
-			c.LastPushedAt = &now
+			pushedAt := now
+			c.LastPushedAt = &pushedAt
 			c.DeferredUntil = nil
+			c.DeferredSince = nil
+			c.WatchReason = ""
+			c.DropReason = ""
+			c.DeliveryChannel = delRes.Channel
+			c.LastDeliveryError = ""
 			if c.VerificationStatus == domain.AgentEventVerificationUnverified && c.RecheckCount < c.MaxRechecks {
 				recheck := now.Add(eventWatchRecheckDelay)
 				c.NextRecheckAt = &recheck
@@ -767,15 +1105,56 @@ func (s *AgentEventWatchService) flushDeferredQuiet(ctx context.Context, now tim
 			flushed++
 		}
 		if sendErr == nil && s.conversation != nil {
-			_ = s.conversation.AppendPrimaryEventBrief(ctx, userID, list[0].ID, "静默时段突发汇总", "🌅 汇总", safeSummary(b.String(), 400), allURLs)
+			_ = s.conversation.AppendPrimaryEventBrief(ctx, userID, list[0].ID, "静默时段突发汇总", "汇总", safeSummary(text, 400), allURLs)
 		}
 	}
 	return flushed
 }
 
+func (s *AgentEventWatchService) deliverEventCard(
+	ctx context.Context,
+	settings domain.AgentEventWatchSettings,
+	cluster domain.AgentEventCluster,
+	idemKey string,
+	cardMarkdown string,
+) (ProactiveDeliveryResult, error) {
+	if s.deliveryRouter == nil {
+		return ProactiveDeliveryResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "delivery_router_unavailable", "主动推送路由器未配置", "service.event_watch.deliver", true, nil)
+	}
+	title := firstNonEmptyString(cluster.PushTitle, cluster.CanonicalTitle)
+	badge := verificationBadge(cluster.VerificationStatus, cluster.Verdict)
+	meta := fmt.Sprintf("初筛 %d 分 · %d 源/%d 篇", cluster.TriageScore, max(cluster.SourceCount, 1), max(cluster.ItemCount, 1))
+	if strings.TrimSpace(cluster.CriticDecision) != "" {
+		meta += " · 终审 " + strings.TrimSpace(cluster.CriticDecision)
+	}
+	blocks := BuildEventWatchSlackBlocks(title, badge, meta, cardMarkdown, cluster.EvidenceURLs)
+	return s.deliveryRouter.Deliver(ctx, ProactiveDeliveryRequest{
+		UserID:           cluster.UserID,
+		ExplicitChannel:  settings.TargetChannel,
+		FallbackOverride: settings.FallbackChannel,
+		IdempotencyKey:   idemKey,
+		Text:             cardMarkdown,
+		SlackBlocks:      blocks,
+	})
+}
+
 func (s *AgentEventWatchService) retryDeferredChannel(ctx context.Context, now time.Time) int {
-	clusters, err := s.store.ListDueDeferredChannelClusters(ctx, now, now.Add(-eventWatchChannelMaxAge), 5)
-	if err != nil || len(clusters) == 0 || s.wechatSender == nil {
+	if s == nil || s.store == nil {
+		return 0
+	}
+	cutoff := now.Add(-eventWatchChannelMaxAge)
+	if expirer, ok := s.store.(eventWatchStaleDeferredExpirer); ok {
+		if expiredCount, expErr := expirer.ExpireStaleDeferredChannelClusters(ctx, cutoff, now); expErr != nil {
+			slog.WarnContext(ctx, "expire stale deferred_channel clusters failed", "error", expErr)
+		} else if expiredCount > 0 {
+			slog.InfoContext(ctx, "expired stale deferred_channel clusters", "count", expiredCount)
+		}
+	}
+	if s.deliveryRouter == nil {
+		return 0
+	}
+	clusters, err := s.store.ListDueDeferredChannelClusters(ctx, now, cutoff, 5)
+	if err != nil || len(clusters) == 0 {
 		return 0
 	}
 	retried := 0
@@ -784,12 +1163,26 @@ func (s *AgentEventWatchService) retryDeferredChannel(ctx context.Context, now t
 		if text == "" {
 			c.Status = domain.AgentEventClusterStatusDropped
 			c.DropReason = "empty deferred payload"
+			c.WatchReason = ""
 			c.DeferredUntil = nil
 			_, _ = s.store.UpdateEventCluster(ctx, c)
 			continue
 		}
+		settings, _ := s.ensureSettings(ctx, c.UserID)
 		idemKey := fmt.Sprintf("event-watch:%d:v%d", c.ID, c.PushedCount+1)
-		if _, _, sendErr := s.wechatSender.SendProactive(ctx, c.UserID, "", idemKey, text); sendErr != nil {
+		delRes, sendErr := s.deliverEventCard(ctx, settings, c, idemKey, text)
+		if sendErr != nil {
+			if c.DeferredSince == nil {
+				dAt := c.CreatedAt
+				if dAt.IsZero() {
+					dAt = now
+				}
+				c.DeferredSince = &dAt
+			}
+			c.WatchReason = ""
+			c.DropReason = ""
+			c.DeliveryChannel = delRes.Channel
+			c.LastDeliveryError = safeSummary(sendErr.Error(), 300)
 			retryAt := now.Add(eventWatchChannelRetryDelay)
 			c.DeferredUntil = &retryAt
 			_, _ = s.store.UpdateEventCluster(ctx, c)
@@ -797,8 +1190,14 @@ func (s *AgentEventWatchService) retryDeferredChannel(ctx context.Context, now t
 		}
 		c.Status = domain.AgentEventClusterStatusPushed
 		c.PushedCount++
-		c.LastPushedAt = &now
+		pushedAt := now
+		c.LastPushedAt = &pushedAt
 		c.DeferredUntil = nil
+		c.DeferredSince = nil
+		c.WatchReason = ""
+		c.DropReason = ""
+		c.DeliveryChannel = delRes.Channel
+		c.LastDeliveryError = ""
 		if c.VerificationStatus == domain.AgentEventVerificationUnverified && c.RecheckCount < c.MaxRechecks {
 			recheck := now.Add(eventWatchRecheckDelay)
 			c.NextRecheckAt = &recheck
@@ -862,8 +1261,10 @@ func (s *AgentEventWatchService) processClaimedCluster(
 	items := s.loadClusterItems(ctx, cluster)
 	recentPushed := s.buildRecentPushedAndDigestsContext(ctx, cluster.UserID, 72)
 
-	// Stage 1: 快速廉价模型初筛（复查轮、手动触发跳过）。
-	if !isRecheck && runKind != domain.AgentEventRunKindManual {
+	// Stage 1: 快速廉价模型初筛（已由轻量初筛轨完成、复查轮、手动触发跳过）。
+	if prevStatus == domain.AgentEventClusterStatusTriaged {
+		run.TriageScore = cluster.TriageScore
+	} else if !isRecheck && runKind != domain.AgentEventRunKindManual {
 		triageScore, urgency, shouldResearch, triageReason, usedModel := s.runStage1Triage(ctx, settings, cluster, items, recentPushed)
 		cluster.TriageScore = triageScore
 		cluster.TriageReason = safeSummary(triageReason, 300)
@@ -1153,7 +1554,7 @@ func (s *AgentEventWatchService) processClaimedCluster(
 	}
 	if !isDebunk && runKind != domain.AgentEventRunKindManual && settings.DailyPushLimit >= 0 && pushUsed >= settings.DailyPushLimit {
 		cluster.Status = domain.AgentEventClusterStatusWatch
-		cluster.WatchReason = fmt.Sprintf("达到每日微信突发上限（%d/%d）", pushUsed, settings.DailyPushLimit)
+		cluster.WatchReason = fmt.Sprintf("达到每日突发推送上限（%d/%d）", pushUsed, settings.DailyPushLimit)
 		_, _ = s.store.UpdateEventCluster(ctx, cluster)
 		return finishRun("skipped_daily_push_cap", "")
 	}
@@ -1164,6 +1565,8 @@ func (s *AgentEventWatchService) processClaimedCluster(
 				canBreak := settings.AllowCriticalBreakQuiet && urgency == domain.AgentEventUrgencyCritical && vStatus == domain.AgentEventVerificationFirsthand
 				if !canBreak && !isDebunk {
 					cluster.Status = domain.AgentEventClusterStatusDeferredQuiet
+					cluster.WatchReason = ""
+					cluster.DropReason = ""
 					cluster.DeferredUntil = &resumeAt
 					_, _ = s.store.UpdateEventCluster(ctx, cluster)
 					return finishRun("deferred_quiet", "")
@@ -1172,18 +1575,33 @@ func (s *AgentEventWatchService) processClaimedCluster(
 		}
 	}
 
-	if s.wechatSender == nil {
+	if s.deliveryRouter == nil {
 		cluster.Status = domain.AgentEventClusterStatusDeferredChannel
+		cluster.WatchReason = ""
+		cluster.DropReason = ""
+		cluster.LastDeliveryError = "主动推送路由器未配置"
+		if cluster.DeferredSince == nil {
+			dAt := now
+			cluster.DeferredSince = &dAt
+		}
 		retryAt := now.Add(eventWatchChannelRetryDelay)
 		cluster.DeferredUntil = &retryAt
 		_, _ = s.store.UpdateEventCluster(ctx, cluster)
-		return finishRun("deferred_channel", "")
+		return finishRun("deferred_channel", "delivery router unavailable")
 	}
 
 	idemKey := fmt.Sprintf("event-watch:%d:v%d", cluster.ID, cluster.PushedCount+1)
-	if _, _, sendErr := s.wechatSender.SendProactive(ctx, cluster.UserID, "", idemKey, cardMarkdown); sendErr != nil {
-		// 严格尊重用户偏好：绝不回退 Slack，转入 deferred_channel 等微信恢复。
+	delRes, sendErr := s.deliverEventCard(ctx, settings, cluster, idemKey, cardMarkdown)
+	if sendErr != nil {
 		cluster.Status = domain.AgentEventClusterStatusDeferredChannel
+		cluster.WatchReason = ""
+		cluster.DropReason = ""
+		cluster.DeliveryChannel = delRes.Channel
+		cluster.LastDeliveryError = safeSummary(sendErr.Error(), 300)
+		if cluster.DeferredSince == nil {
+			dAt := now
+			cluster.DeferredSince = &dAt
+		}
 		retryAt := now.Add(eventWatchChannelRetryDelay)
 		cluster.DeferredUntil = &retryAt
 		_, _ = s.store.UpdateEventCluster(ctx, cluster)
@@ -1195,6 +1613,11 @@ func (s *AgentEventWatchService) processClaimedCluster(
 	cluster.PushedCount++
 	cluster.LastPushedAt = &pushedAt
 	cluster.DeferredUntil = nil
+	cluster.DeferredSince = nil
+	cluster.WatchReason = ""
+	cluster.DropReason = ""
+	cluster.DeliveryChannel = delRes.Channel
+	cluster.LastDeliveryError = "" 
 	if vStatus == domain.AgentEventVerificationUnverified && !isFollowup && cluster.RecheckCount < cluster.MaxRechecks {
 		recheck := pushedAt.Add(eventWatchRecheckDelay)
 		cluster.NextRecheckAt = &recheck
@@ -1546,6 +1969,8 @@ func eventWatchSettingsResponse(s domain.AgentEventWatchSettings) AgentEventWatc
 		TriageModel:              s.TriageModel,
 		ResearchModel:            s.ResearchModel,
 		VerifierModel:            s.VerifierModel,
+		TargetChannel:            s.TargetChannel,
+		FallbackChannel:          s.FallbackChannel,
 		WatchlistKeywords:        append([]string{}, s.WatchlistKeywords...),
 		WatchlistSourceIDs:       append([]int64{}, s.WatchlistSourceIDs...),
 		BlocklistKeywords:        append([]string{}, s.BlocklistKeywords...),
@@ -1587,6 +2012,9 @@ func eventClusterResponse(c domain.AgentEventCluster) AgentEventClusterResponse 
 		DebounceUntil:      formatOptionalTime(&c.DebounceUntil),
 		NextRecheckAt:      formatOptionalTime(c.NextRecheckAt),
 		DeferredUntil:      formatOptionalTime(c.DeferredUntil),
+		DeferredSince:      formatOptionalTime(c.DeferredSince),
+		DeliveryChannel:    c.DeliveryChannel,
+		LastDeliveryError:  c.LastDeliveryError,
 		LastPushedAt:       formatOptionalTime(c.LastPushedAt),
 		PublishedAt:        formatOptionalTime(c.PublishedAt),
 		CreatedAt:          formatOptionalTime(&c.CreatedAt),
@@ -1685,6 +2113,8 @@ func (s *AgentEventWatchService) HandleWatchManageToolCall(ctx context.Context, 
 		TriageModel              *string  `json:"triage_model"`
 		ResearchModel            *string  `json:"research_model"`
 		VerifierModel            *string  `json:"verifier_model"`
+		TargetChannel            *string  `json:"target_channel"`
+		FallbackChannel          *string  `json:"fallback_channel"`
 		Keywords                 []string `json:"keywords"`
 		SourceIDs                []int64  `json:"source_ids"`
 		Status                   string   `json:"status"`
@@ -1727,6 +2157,8 @@ func (s *AgentEventWatchService) HandleWatchManageToolCall(ctx context.Context, 
 			TriageModel:              args.TriageModel,
 			ResearchModel:            args.ResearchModel,
 			VerifierModel:            args.VerifierModel,
+			TargetChannel:            args.TargetChannel,
+			FallbackChannel:          args.FallbackChannel,
 		})
 		if err != nil {
 			return "", nil, err

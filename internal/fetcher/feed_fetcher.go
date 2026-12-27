@@ -26,11 +26,20 @@ import (
 )
 
 const (
-	defaultMaxBodyBytes      = 10 * 1024 * 1024
-	defaultUserAgent         = "messageFeed/0.1"
-	feedFetchCacheTTL        = 60 * time.Second
-	feedFetchCacheMaxEntries = 128
+	defaultMaxBodyBytes       = 10 * 1024 * 1024
+	defaultUserAgent          = "messageFeed/0.1"
+	feedFetchCacheTTL         = 60 * time.Second
+	feedFetchCacheMaxEntries  = 128
+	feedSingleflightTimeout   = 30 * time.Second
+	feedMaxConcurrencyPerHost = 2
+	articleDateCacheMaxEntries = 1024
+	articleDateCacheTTL       = 12 * time.Hour
 )
+
+type articleDateCacheEntry struct {
+	publishedAt time.Time
+	cachedAt    time.Time
+}
 
 type Client struct {
 	httpClient   *http.Client
@@ -38,8 +47,10 @@ type Client struct {
 	userAgent    string
 	now          func() time.Time
 	articleMu    sync.Mutex
-	articleDates map[string]time.Time
+	articleDates map[string]articleDateCacheEntry
 	articleSlots chan struct{}
+	hostMu       sync.Mutex
+	hostSlots    map[string]chan struct{}
 	fetchMu      sync.Mutex
 	fetchCache   map[string]feedFetchCacheEntry
 	fetchFlights singleflight.Group
@@ -82,8 +93,9 @@ func NewClient(options ...Option) *Client {
 		maxBodySize:  defaultMaxBodyBytes,
 		userAgent:    defaultUserAgent,
 		now:          time.Now,
-		articleDates: make(map[string]time.Time),
+		articleDates: make(map[string]articleDateCacheEntry),
 		articleSlots: make(chan struct{}, 6),
+		hostSlots:    make(map[string]chan struct{}),
 		fetchCache:   make(map[string]feedFetchCacheEntry),
 	}
 	for _, option := range options {
@@ -126,11 +138,24 @@ func (c *Client) Fetch(ctx context.Context, source domain.Source) (domain.FeedFe
 		return cloneFeedFetchResultForSource(cached, source.ID), nil
 	}
 
+	if err := ctx.Err(); err != nil {
+		fetchErr = err
+		return domain.FeedFetchResult{}, fetchErr
+	}
+
 	resultChannel := c.fetchFlights.DoChan(cacheKey, func() (any, error) {
 		if cached, ok := c.lookupCachedFetch(cacheKey); ok {
 			return cached, nil
 		}
-		result, err := c.fetchRemote(ctx, source)
+		// 脱离首个调用者的取消/短超时上下文，避免 4s 推荐流超时连带误杀 45s 后台同步任务。
+		flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), feedSingleflightTimeout)
+		defer cancel()
+		releaseHost, slotErr := c.acquireHostSlot(flightCtx, source.URL)
+		if slotErr != nil {
+			return domain.FeedFetchResult{}, slotErr
+		}
+		defer releaseHost()
+		result, err := c.fetchRemote(flightCtx, source)
 		if err != nil {
 			return domain.FeedFetchResult{}, err
 		}
@@ -509,4 +534,39 @@ func truncate(value string, maxLength int) string {
 		end += size
 	}
 	return value[:end]
+}
+
+func (c *Client) acquireHostSlot(ctx context.Context, rawURL string) (func(), error) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return func() {}, nil
+	}
+	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+	if host == "" {
+		return func() {}, nil
+	}
+	c.hostMu.Lock()
+	if c.hostSlots == nil {
+		c.hostSlots = make(map[string]chan struct{})
+	}
+	if len(c.hostSlots) > 512 {
+		for k, ch := range c.hostSlots {
+			if len(ch) == 0 {
+				delete(c.hostSlots, k)
+			}
+		}
+	}
+	slot := c.hostSlots[host]
+	if slot == nil {
+		slot = make(chan struct{}, feedMaxConcurrencyPerHost)
+		c.hostSlots[host] = slot
+	}
+	c.hostMu.Unlock()
+
+	select {
+	case slot <- struct{}{}:
+		return func() { <-slot }, nil
+	case <-ctx.Done():
+		return func() {}, ctx.Err()
+	}
 }

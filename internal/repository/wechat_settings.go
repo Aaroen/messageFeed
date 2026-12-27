@@ -23,9 +23,12 @@ type wechatUserSettingsModel struct {
 	PollCursor             string     `gorm:"column:poll_cursor"`
 	LoginAt                *time.Time `gorm:"column:login_at"`
 	TokenExpiresAt         *time.Time `gorm:"column:token_expires_at"`
-	LastPollAt             *time.Time `gorm:"column:last_poll_at"`
-	LastPollError          string     `gorm:"column:last_poll_error"`
-	CreatedAt              time.Time  `gorm:"column:created_at"`
+	LastPollAt              *time.Time `gorm:"column:last_poll_at"`
+	LastPollError           string     `gorm:"column:last_poll_error"`
+	LastSendError           string     `gorm:"column:last_send_error"`
+	LastSendErrorAt         *time.Time `gorm:"column:last_send_error_at"`
+	ConsecutiveSendFailures int        `gorm:"column:consecutive_send_failures"`
+	CreatedAt               time.Time  `gorm:"column:created_at"`
 	UpdatedAt              time.Time  `gorm:"column:updated_at"`
 }
 
@@ -44,9 +47,12 @@ func (m wechatUserSettingsModel) toDomain() domain.WeChatUserSettings {
 		PollCursor:             m.PollCursor,
 		LoginAt:                m.LoginAt,
 		TokenExpiresAt:         m.TokenExpiresAt,
-		LastPollAt:             m.LastPollAt,
-		LastPollError:          m.LastPollError,
-		CreatedAt:              m.CreatedAt,
+		LastPollAt:              m.LastPollAt,
+		LastPollError:           m.LastPollError,
+		LastSendError:           m.LastSendError,
+		LastSendErrorAt:         m.LastSendErrorAt,
+		ConsecutiveSendFailures: m.ConsecutiveSendFailures,
+		CreatedAt:               m.CreatedAt,
 		UpdatedAt:              m.UpdatedAt,
 	}
 }
@@ -158,9 +164,12 @@ func (r *WeChatSettingsRepository) SaveWeChatUserSettings(ctx context.Context, s
 		PollCursor:             settings.PollCursor,
 		LoginAt:                settings.LoginAt,
 		TokenExpiresAt:         settings.TokenExpiresAt,
-		LastPollAt:             settings.LastPollAt,
-		LastPollError:          settings.LastPollError,
-		CreatedAt:              createdAt,
+		LastPollAt:              settings.LastPollAt,
+		LastPollError:           settings.LastPollError,
+		LastSendError:           settings.LastSendError,
+		LastSendErrorAt:         settings.LastSendErrorAt,
+		ConsecutiveSendFailures: settings.ConsecutiveSendFailures,
+		CreatedAt:               createdAt,
 		UpdatedAt:              now,
 	}
 	if err := r.database.WithContext(ctx).Clauses(clause.OnConflict{
@@ -168,7 +177,8 @@ func (r *WeChatSettingsRepository) SaveWeChatUserSettings(ctx context.Context, s
 		DoUpdates: clause.AssignmentColumns([]string{
 			"enabled", "bot_token_ciphertext", "base_url", "bot_id", "status",
 			"external_user_id", "context_token_ciphertext", "poll_cursor",
-			"login_at", "token_expires_at", "last_poll_at", "last_poll_error", "updated_at",
+			"login_at", "token_expires_at", "last_poll_at", "last_poll_error",
+			"last_send_error", "last_send_error_at", "consecutive_send_failures", "updated_at",
 		}),
 	}).Create(&model).Error; err != nil {
 		return mapRepositoryError(err)
@@ -205,6 +215,26 @@ func (r *WeChatSettingsRepository) UpdateWeChatUserContextToken(ctx context.Cont
 			"context_token_ciphertext": strings.TrimSpace(ciphertext),
 			"updated_at":               now.UTC(),
 		})
+	if res.Error != nil {
+		return mapRepositoryError(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (r *WeChatSettingsRepository) UpdateWeChatUserSendHealth(ctx context.Context, userID int64, lastErr string, errAt *time.Time, consecutiveFailures int, now time.Time) error {
+	if consecutiveFailures < 0 {
+		consecutiveFailures = 0
+	}
+	updates := map[string]any{
+		"last_send_error":           strings.TrimSpace(lastErr),
+		"last_send_error_at":        errAt,
+		"consecutive_send_failures": consecutiveFailures,
+		"updated_at":                now.UTC(),
+	}
+	res := r.database.WithContext(ctx).Model(&wechatUserSettingsModel{}).Where("user_id = ?", userID).Updates(updates)
 	if res.Error != nil {
 		return mapRepositoryError(res.Error)
 	}

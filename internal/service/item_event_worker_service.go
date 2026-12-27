@@ -5,12 +5,17 @@ import (
 	"fmt"
 	"messagefeed/internal/domain"
 	"messagefeed/internal/observability"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 )
 
-const itemEventLastErrorMaxLength = 2000
+const (
+	itemEventLastErrorMaxLength = 2000
+	itemEventDefaultBatchLimit  = 100
+	itemEventDefaultConcurrency = 4
+)
 
 type ItemEventQueueStore interface {
 	ClaimPending(ctx context.Context, input domain.ItemEventClaimInput) ([]domain.ItemEvent, error)
@@ -21,6 +26,10 @@ type ItemEventQueueStore interface {
 type ownedItemEventQueueStore interface {
 	MarkProcessedOwned(ctx context.Context, userID int64, id int64, now time.Time, workerID string) (domain.ItemEvent, error)
 	MarkFailedOwned(ctx context.Context, userID int64, id int64, message string, now time.Time, workerID string) (domain.ItemEvent, error)
+}
+
+type batchOwnedItemEventQueueStore interface {
+	MarkProcessedBatchOwned(ctx context.Context, ids []int64, workerID string, now time.Time) (int64, error)
 }
 
 type ItemEventProcessor interface {
@@ -71,12 +80,14 @@ func NewItemEventWorkerService(
 }
 
 type RunItemEventWorkerOnceInput struct {
-	Now           time.Time
-	WorkerID      string
-	Limit         int
-	LeaseDuration time.Duration
-	LockName      string
-	LockTTL       time.Duration
+	Now            time.Time
+	WorkerID       string
+	Limit          int
+	Concurrency    int
+	LeaseDuration  time.Duration
+	LockName       string
+	LockTTL        time.Duration
+	SkipGlobalLock bool
 }
 
 type RunItemEventWorkerOnceResult struct {
@@ -107,7 +118,7 @@ func (s *ItemEventWorkerService) RunOnce(ctx context.Context, input RunItemEvent
 		result, err = s.runOnceUnlocked(runCtx, input)
 		return err
 	}
-	if s != nil && s.taskLocker != nil {
+	if s != nil && s.taskLocker != nil && !input.SkipGlobalLock {
 		if err := s.taskLocker.WithLock(ctx, input.LockName, input.LockTTL, run); err != nil {
 			return RunItemEventWorkerOnceResult{}, err
 		}
@@ -141,10 +152,14 @@ func (s *ItemEventWorkerService) runOnceUnlocked(ctx context.Context, input RunI
 		workerID = "item-event-worker"
 	}
 
+	limit := input.Limit
+	if limit <= 0 {
+		limit = itemEventDefaultBatchLimit
+	}
 	events, err := s.eventStore.ClaimPending(ctx, domain.ItemEventClaimInput{
 		Now:           now,
 		WorkerID:      workerID,
-		Limit:         input.Limit,
+		Limit:         limit,
 		LeaseDuration: input.LeaseDuration,
 	})
 	if err != nil {
@@ -156,28 +171,100 @@ func (s *ItemEventWorkerService) runOnceUnlocked(ctx context.Context, input RunI
 		ClaimedCount: len(events),
 		Errors:       make([]ItemEventProcessingError, 0),
 	}
+	if len(events) == 0 {
+		return result, nil
+	}
+
+	// 按 user_id 分片：同用户内保持严格串行（避免事件聚类写竞态），跨用户有界并发。
+	userOrder := make([]int64, 0, len(events))
+	byUser := make(map[int64][]domain.ItemEvent)
 	for _, event := range events {
-		processing, err := s.processor.ProcessItemEvent(ctx, ProcessItemEventInput{Event: event})
-		if err != nil {
-			message := truncateError(err.Error(), itemEventLastErrorMaxLength)
-			if _, markErr := s.markFailed(ctx, event, message, now, workerID); markErr != nil {
-				opErr = markErr
-				return result, opErr
-			}
-			result.FailureCount++
-			result.Errors = append(result.Errors, ItemEventProcessingError{
-				EventID: event.ID,
-				UserID:  event.UserID,
-				Message: message,
-			})
-			continue
+		if _, exists := byUser[event.UserID]; !exists {
+			userOrder = append(userOrder, event.UserID)
 		}
-		if _, err := s.markProcessed(ctx, event, now, workerID); err != nil {
-			opErr = err
+		byUser[event.UserID] = append(byUser[event.UserID], event)
+	}
+
+	concurrency := input.Concurrency
+	if concurrency < 1 {
+		concurrency = itemEventDefaultConcurrency
+	}
+	if concurrency > len(userOrder) {
+		concurrency = len(userOrder)
+	}
+	batchStore, supportsBatchAck := s.eventStore.(batchOwnedItemEventQueueStore)
+
+	var (
+		mu           sync.Mutex
+		succeededIDs = make([]int64, 0, len(events))
+		fatalErr     error
+		sem          = make(chan struct{}, concurrency)
+		wg           sync.WaitGroup
+	)
+	for _, uid := range userOrder {
+		shard := byUser[uid]
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(shardEvents []domain.ItemEvent) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			localOK := make([]int64, 0, len(shardEvents))
+			localCandidates := 0
+			localFailures := 0
+			var localErrors []ItemEventProcessingError
+			for _, event := range shardEvents {
+				processing, procErr := s.processor.ProcessItemEvent(ctx, ProcessItemEventInput{Event: event})
+				if procErr != nil {
+					message := truncateError(procErr.Error(), itemEventLastErrorMaxLength)
+					if _, markErr := s.markFailed(ctx, event, message, now, workerID); markErr != nil {
+						mu.Lock()
+						if fatalErr == nil {
+							fatalErr = markErr
+						}
+						mu.Unlock()
+						return
+					}
+					localFailures++
+					localErrors = append(localErrors, ItemEventProcessingError{
+						EventID: event.ID,
+						UserID:  event.UserID,
+						Message: message,
+					})
+					continue
+				}
+				if !supportsBatchAck {
+					if _, markErr := s.markProcessed(ctx, event, now, workerID); markErr != nil {
+						mu.Lock()
+						if fatalErr == nil {
+							fatalErr = markErr
+						}
+						mu.Unlock()
+						return
+					}
+				}
+				localOK = append(localOK, event.ID)
+				localCandidates += processing.CandidateCount
+			}
+			mu.Lock()
+			succeededIDs = append(succeededIDs, localOK...)
+			result.CandidateCount += localCandidates
+			result.FailureCount += localFailures
+			result.Errors = append(result.Errors, localErrors...)
+			mu.Unlock()
+		}(shard)
+	}
+	wg.Wait()
+
+	if supportsBatchAck && len(succeededIDs) > 0 {
+		if _, ackErr := batchStore.MarkProcessedBatchOwned(ctx, succeededIDs, workerID, now); ackErr != nil {
+			opErr = ackErr
 			return result, opErr
 		}
-		result.ProcessedCount++
-		result.CandidateCount += processing.CandidateCount
+	}
+	result.ProcessedCount = len(succeededIDs)
+	if fatalErr != nil {
+		opErr = fatalErr
+		return result, opErr
 	}
 	span.SetAttributes(
 		attribute.Int("item_event.claimed", result.ClaimedCount),

@@ -28,6 +28,14 @@ type ownedSourceFetchJobStore interface {
 	UpdateJobIfOwned(ctx context.Context, job domain.SourceFetchJob, workerID string) (domain.SourceFetchJob, error)
 }
 
+type batchSourceFetchJobStore interface {
+	CreateJobsBatch(ctx context.Context, jobs []domain.SourceFetchJob) ([]domain.SourceFetchJob, error)
+}
+
+type batchItemEventStore interface {
+	CreateBatch(ctx context.Context, events []domain.ItemEvent) (int, error)
+}
+
 type SourceSyncTaskLocker interface {
 	WithLock(ctx context.Context, name string, ttl time.Duration, run func(context.Context) error) error
 }
@@ -55,8 +63,10 @@ type articlePublicationVerifier interface {
 }
 
 const (
-	publicationVerifyCooldown    = 6 * time.Hour
-	publicationVerifyMaxCooldown = 2048
+	publicationVerifyCooldown     = 6 * time.Hour
+	publicationVerifyMaxCooldown  = 2048
+	defaultSourceSyncConcurrency  = 10
+	defaultSourceSyncDBWriteLimit = 4
 )
 
 type SourceSyncService struct {
@@ -68,6 +78,8 @@ type SourceSyncService struct {
 	taskLocker              SourceSyncTaskLocker
 	articleVerifier         articlePublicationVerifier
 	now                     func() time.Time
+	fetchConcurrency        int
+	dbWriteSem              chan struct{}
 	pubVerifyMu             sync.Mutex
 	pubVerifyCooldown       map[int64]time.Time
 	lastRecordedSuccessUnix atomic.Int64
@@ -95,6 +107,22 @@ func WithArticlePublicationVerifier(verifier articlePublicationVerifier) SourceS
 	}
 }
 
+func WithSourceSyncConcurrency(limit int) SourceSyncServiceOption {
+	return func(service *SourceSyncService) {
+		if limit > 0 {
+			service.fetchConcurrency = limit
+		}
+	}
+}
+
+func WithSourceSyncDBWriteConcurrency(limit int) SourceSyncServiceOption {
+	return func(service *SourceSyncService) {
+		if limit > 0 {
+			service.dbWriteSem = make(chan struct{}, limit)
+		}
+	}
+}
+
 func NewSourceSyncService(
 	sourceRepository DueSourceRepository,
 	itemRepository ItemRepository,
@@ -110,6 +138,8 @@ func NewSourceSyncService(
 		fetchJobRepository: fetchJobRepository,
 		itemEventStore:     itemEventStore,
 		now:                time.Now,
+		fetchConcurrency:   defaultSourceSyncConcurrency,
+		dbWriteSem:         make(chan struct{}, defaultSourceSyncDBWriteLimit),
 		pubVerifyCooldown:  make(map[int64]time.Time),
 	}
 	for _, option := range options {
@@ -258,13 +288,24 @@ func (s *SourceSyncService) runOnceAfterEnqueue(ctx context.Context, input RunSo
 		ClaimedCount:  len(jobs),
 		Errors:        make([]SourceSyncJobError, 0),
 	}
+	maxWorkers := s.fetchConcurrency
+	if maxWorkers < 1 {
+		maxWorkers = defaultSourceSyncConcurrency
+	}
+	sem := make(chan struct{}, maxWorkers)
 	var resultMu sync.Mutex
 	var wg sync.WaitGroup
 	for _, job := range jobs {
 		job := job
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break
+		}
 		wg.Add(1)
 		observability.SafeGo(nil, "service.source_sync.job", func() {
 			defer wg.Done()
+			defer func() { <-sem }()
 			jobCtx, jobCancel := context.WithTimeout(ctx, 45*time.Second)
 			defer jobCancel()
 			execution, err := s.ExecuteFetchJob(jobCtx, ExecuteSourceFetchJobInput{Job: job})
@@ -332,22 +373,44 @@ func (s *SourceSyncService) EnqueueDueSources(ctx context.Context, input Enqueue
 		RequestedCount: len(sources),
 		Jobs:           make([]domain.SourceFetchJob, 0, len(sources)),
 	}
-	for _, source := range sources {
-		job, err := s.fetchJobRepository.CreateJob(ctx, domain.SourceFetchJob{
-			UserID:      source.UserID,
-			SourceID:    source.ID,
-			Status:      domain.SourceFetchJobStatusQueued,
-			Trigger:     domain.SourceFetchTriggerScheduled,
-			ScheduledAt: now,
-			MaxAttempts: maxAttempts,
-			Priority:    source.FetchPriority,
-		})
+	if batchStore, ok := s.fetchJobRepository.(batchSourceFetchJobStore); ok && len(sources) > 0 {
+		candidates := make([]domain.SourceFetchJob, 0, len(sources))
+		for _, source := range sources {
+			candidates = append(candidates, domain.SourceFetchJob{
+				UserID:      source.UserID,
+				SourceID:    source.ID,
+				Status:      domain.SourceFetchJobStatusQueued,
+				Trigger:     domain.SourceFetchTriggerScheduled,
+				ScheduledAt: now,
+				MaxAttempts: maxAttempts,
+				Priority:    source.FetchPriority,
+			})
+		}
+		createdJobs, err := batchStore.CreateJobsBatch(ctx, candidates)
 		if err != nil {
 			opErr = err
 			return EnqueueDueSourcesResult{}, opErr
 		}
-		result.CreatedCount++
-		result.Jobs = append(result.Jobs, job)
+		result.CreatedCount = len(createdJobs)
+		result.Jobs = createdJobs
+	} else {
+		for _, source := range sources {
+			job, err := s.fetchJobRepository.CreateJob(ctx, domain.SourceFetchJob{
+				UserID:      source.UserID,
+				SourceID:    source.ID,
+				Status:      domain.SourceFetchJobStatusQueued,
+				Trigger:     domain.SourceFetchTriggerScheduled,
+				ScheduledAt: now,
+				MaxAttempts: maxAttempts,
+				Priority:    source.FetchPriority,
+			})
+			if err != nil {
+				opErr = err
+				return EnqueueDueSourcesResult{}, opErr
+			}
+			result.CreatedCount++
+			result.Jobs = append(result.Jobs, job)
+		}
 	}
 	span.SetAttributes(
 		attribute.Int("source.due_count", result.RequestedCount),
@@ -405,6 +468,13 @@ func (s *SourceSyncService) ExecuteFetchJob(ctx context.Context, input ExecuteSo
 		opErr = err
 		return result, opErr
 	}
+
+	releaseDB, dbSlotErr := s.acquireDBWriteSlot(ctx)
+	if dbSlotErr != nil {
+		opErr = dbSlotErr
+		return ExecuteSourceFetchJobResult{}, opErr
+	}
+	defer releaseDB()
 
 	var upsertResult domain.ItemUpsertResult
 	itemCount := 0
@@ -681,6 +751,32 @@ func (s *SourceSyncService) markPublicationVerifyAttempt(itemID int64, now time.
 }
 
 func (s *SourceSyncService) createItemCreatedEvents(ctx context.Context, source domain.Source, items []domain.Item, isInitialSync bool) (int, error) {
+	if len(items) == 0 {
+		return 0, nil
+	}
+	now := s.now().UTC()
+	if batchStore, ok := s.itemEventStore.(batchItemEventStore); ok {
+		events := make([]domain.ItemEvent, 0, len(items))
+		for _, item := range items {
+			if item.ID < 1 {
+				continue
+			}
+			events = append(events, domain.ItemEvent{
+				UserID:      source.UserID,
+				SourceID:    source.ID,
+				ItemID:      item.ID,
+				EventType:   domain.ItemEventTypeItemCreated,
+				Status:      domain.ItemEventStatusPending,
+				Payload:     itemCreatedEventPayload(source, item, isInitialSync),
+				DedupeKey:   itemCreatedEventDedupeKey(item.ID),
+				AvailableAt: now,
+			})
+		}
+		if len(events) == 0 {
+			return 0, nil
+		}
+		return batchStore.CreateBatch(ctx, events)
+	}
 	count := 0
 	for _, item := range items {
 		if item.ID < 1 {
@@ -694,7 +790,7 @@ func (s *SourceSyncService) createItemCreatedEvents(ctx context.Context, source 
 			Status:      domain.ItemEventStatusPending,
 			Payload:     itemCreatedEventPayload(source, item, isInitialSync),
 			DedupeKey:   itemCreatedEventDedupeKey(item.ID),
-			AvailableAt: s.now().UTC(),
+			AvailableAt: now,
 		})
 		if err != nil {
 			return count, err
@@ -756,4 +852,185 @@ func sourceFetchRetryDelay(job domain.SourceFetchJob) time.Duration {
 
 func timePtr(value time.Time) *time.Time {
 	return &value
+}
+
+func (s *SourceSyncService) acquireDBWriteSlot(ctx context.Context) (func(), error) {
+	if s == nil || s.dbWriteSem == nil {
+		return func() {}, nil
+	}
+	select {
+	case s.dbWriteSem <- struct{}{}:
+		return func() { <-s.dbWriteSem }, nil
+	case <-ctx.Done():
+		return func() {}, ctx.Err()
+	}
+}
+
+type RunSourceSyncWorkerPoolInput struct {
+	WorkerID           string
+	LockName           string
+	LockTTL            time.Duration
+	EnqueueLimit       int
+	MaxConcurrency     int
+	DefaultMaxAttempts int
+	LeaseDuration      time.Duration
+	PollInterval       time.Duration
+	EnqueueInterval    time.Duration
+	JobTimeout         time.Duration
+	OnBatchLog         func(enqueued, claimed int)
+	OnJobError         func(job domain.SourceFetchJob, err error)
+	OnEnqueueError     func(err error)
+	OnClaimError       func(err error)
+	OnPeriodicTick     func(now time.Time)
+}
+
+// RunWorkerPool 以常驻有界槽位池持续消费 RSS 抓取任务，彻底消除整批 wg.Wait() 木桶效应。
+func (s *SourceSyncService) RunWorkerPool(ctx context.Context, input RunSourceSyncWorkerPoolInput) {
+	if s == nil || s.fetchJobRepository == nil {
+		return
+	}
+	maxConcurrency := input.MaxConcurrency
+	if maxConcurrency < 1 {
+		maxConcurrency = s.fetchConcurrency
+	}
+	if maxConcurrency < 1 {
+		maxConcurrency = defaultSourceSyncConcurrency
+	}
+	lockName := input.LockName
+	if lockName == "" {
+		lockName = "source-sync"
+	}
+	lockTTL := input.LockTTL
+	if lockTTL <= 0 {
+		lockTTL = 30 * time.Second
+	}
+	enqueueLimit := input.EnqueueLimit
+	if enqueueLimit < 1 {
+		enqueueLimit = 50
+	}
+	maxAttempts := input.DefaultMaxAttempts
+	if maxAttempts < 1 {
+		maxAttempts = 3
+	}
+	pollInterval := input.PollInterval
+	if pollInterval <= 0 {
+		pollInterval = 2 * time.Second
+	}
+	enqueueInterval := input.EnqueueInterval
+	if enqueueInterval <= 0 {
+		enqueueInterval = 10 * time.Second
+	}
+	jobTimeout := input.JobTimeout
+	if jobTimeout <= 0 {
+		jobTimeout = 45 * time.Second
+	}
+
+	var (
+		activeCount atomic.Int64
+		wg          sync.WaitGroup
+		slotFreedCh = make(chan struct{}, maxConcurrency)
+		lastEnqueue time.Time
+	)
+
+	tryEnqueue := func(now time.Time) int {
+		if !lastEnqueue.IsZero() && now.Sub(lastEnqueue) < enqueueInterval {
+			return 0
+		}
+		lastEnqueue = now
+		enqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		var res EnqueueDueSourcesResult
+		var err error
+		if s.taskLocker != nil {
+			err = s.taskLocker.WithLock(enqCtx, lockName, lockTTL, func(lockCtx context.Context) error {
+				var e error
+				res, e = s.EnqueueDueSources(lockCtx, EnqueueDueSourcesInput{
+					Now:         now.UTC(),
+					Limit:       enqueueLimit,
+					MaxAttempts: maxAttempts,
+				})
+				return e
+			})
+		} else {
+			res, err = s.EnqueueDueSources(enqCtx, EnqueueDueSourcesInput{
+				Now:         now.UTC(),
+				Limit:       enqueueLimit,
+				MaxAttempts: maxAttempts,
+			})
+		}
+		if err != nil && ctx.Err() == nil && input.OnEnqueueError != nil {
+			input.OnEnqueueError(err)
+		}
+		return res.CreatedCount
+	}
+
+	pollTicker := time.NewTicker(pollInterval)
+	defer pollTicker.Stop()
+
+	for {
+		if ctx.Err() != nil {
+			break
+		}
+		now := s.now().UTC()
+		if input.OnPeriodicTick != nil {
+			input.OnPeriodicTick(now)
+		}
+		enqueued := tryEnqueue(now)
+
+		free := maxConcurrency - int(activeCount.Load())
+		claimedCount := 0
+		if free > 0 {
+			claimCtx, claimCancel := context.WithTimeout(ctx, 15*time.Second)
+			jobs, claimErr := s.fetchJobRepository.ClaimDueJobs(claimCtx, domain.SourceFetchJobClaimInput{
+				Now:           now,
+				WorkerID:      input.WorkerID,
+				Limit:         free,
+				LeaseDuration: input.LeaseDuration,
+			})
+			claimCancel()
+			if claimErr != nil {
+				if ctx.Err() == nil && input.OnClaimError != nil {
+					input.OnClaimError(claimErr)
+				}
+			} else {
+				claimedCount = len(jobs)
+				for _, job := range jobs {
+					job := job
+					activeCount.Add(1)
+					wg.Add(1)
+					observability.SafeGo(nil, "service.source_sync.pool_job", func() {
+						defer wg.Done()
+						defer func() {
+							activeCount.Add(-1)
+							select {
+							case slotFreedCh <- struct{}{}:
+							default:
+							}
+						}()
+						jobCtx, jobCancel := context.WithTimeout(ctx, jobTimeout)
+						defer jobCancel()
+						if _, err := s.ExecuteFetchJob(jobCtx, ExecuteSourceFetchJobInput{Job: job}); err != nil && ctx.Err() == nil && input.OnJobError != nil {
+							input.OnJobError(job, err)
+						}
+					})
+				}
+			}
+		}
+		if (enqueued > 0 || claimedCount > 0) && input.OnBatchLog != nil {
+			input.OnBatchLog(enqueued, claimedCount)
+		}
+
+		// 若刚刚拉满空闲槽位且池内还有剩余槽位，直接继续尝试补槽；否则等待槽位释放或轮询 tick。
+		if claimedCount > 0 && int(activeCount.Load()) < maxConcurrency {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			return
+		case <-slotFreedCh:
+		case <-pollTicker.C:
+		}
+	}
+	wg.Wait()
 }

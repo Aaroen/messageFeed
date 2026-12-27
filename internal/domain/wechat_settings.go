@@ -26,10 +26,13 @@ type WeChatUserSettings struct {
 	PollCursor             string
 	LoginAt                *time.Time
 	TokenExpiresAt         *time.Time
-	LastPollAt             *time.Time
-	LastPollError          string
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
+	LastPollAt              *time.Time
+	LastPollError           string
+	LastSendError           string
+	LastSendErrorAt         *time.Time
+	ConsecutiveSendFailures int
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
 }
 
 type WeChatSendLedgerEntry struct {

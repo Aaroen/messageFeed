@@ -96,6 +96,12 @@ func NewSafeTransport() *http.Transport {
 func newFeedTransport() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
+	transport.MaxIdleConns = 100
+	transport.MaxIdleConnsPerHost = 8
+	transport.MaxConnsPerHost = 6
+	transport.IdleConnTimeout = 60 * time.Second
+	transport.TLSHandshakeTimeout = 10 * time.Second
+	transport.ResponseHeaderTimeout = 15 * time.Second
 	dialer := net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	transport.DialContext = func(ctx context.Context, network, target string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(target)

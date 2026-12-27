@@ -5,6 +5,7 @@ import {
   getAgentEventClusterDetail,
   getAgentEventWatchSettings,
   listAgentEventClusters,
+  redeliverAgentEventCluster,
   triggerAgentEventClusterResearch,
   updateAgentEventWatchSettings,
   type AgentEventCluster,
@@ -34,6 +35,8 @@ const settings = ref<AgentEventWatchSettings>({
   triage_model: '',
   research_model: '',
   verifier_model: '',
+  target_channel: '',
+  fallback_channel: '',
   watchlist_keywords: [],
   watchlist_source_ids: [],
   blocklist_keywords: [],
@@ -86,9 +89,13 @@ function statusLabel(status: string): string {
     case 'deferred_quiet':
       return '静默待汇总'
     case 'deferred_channel':
-      return '待微信重推'
+      return '待重推（通道异常）'
+    case 'expired':
+      return '推送超时已归档'
     case 'collecting':
       return '防抖聚集中'
+    case 'triaged':
+      return '已过初筛待研究'
     case 'ready':
       return '排队核实中'
     case 'researching':
@@ -188,12 +195,37 @@ async function toggleDetail(clusterID: number) {
 }
 
 async function recheckCluster(cluster: AgentEventCluster) {
+  errorMessage.value = ''
+  message.value = ''
   try {
     await triggerAgentEventClusterResearch(cluster.id)
     message.value = `已将「${cluster.push_title || cluster.canonical_title}」加入立即核实队列`
     await loadClusters()
   } catch (error) {
     errorMessage.value = formatAPIError(error)
+  }
+}
+
+async function redeliverCluster(cluster: AgentEventCluster) {
+  errorMessage.value = ''
+  message.value = ''
+  try {
+    await redeliverAgentEventCluster(cluster.id)
+    message.value = `已将「${cluster.push_title || cluster.canonical_title}」重新推送到当前目标渠道`
+    await loadClusters()
+  } catch (error) {
+    errorMessage.value = formatAPIError(error)
+  }
+}
+
+function channelDisplayName(channel?: string): string {
+  switch ((channel || '').trim().toLowerCase()) {
+    case 'slack':
+      return 'Slack'
+    case 'wechat_ilink':
+      return '个人微信'
+    default:
+      return channel || ''
   }
 }
 
@@ -207,7 +239,7 @@ defineExpose({ refresh })
       <div>
         <div class="settings-panel__title">事件边缘驱动主动研究助理</div>
         <div class="settings-panel__meta">
-          新订阅事件经防抖聚类 → 初筛模型 → 隔离深度核实（软/硬防循环护栏）→ 独立单向终审 → 微信直推与主会话留痕。
+          新订阅事件经防抖聚类 → 轻量初筛 → 隔离深度核实（软/硬防循环护栏）→ 独立单向终审 → 按推送路由直推与主会话留痕。
           今日已用：研究 {{ settings.today_research_count }}/{{ settings.daily_research_limit }} · 推送 {{ settings.today_push_count }}/{{ settings.daily_push_limit }}
         </div>
       </div>
@@ -232,7 +264,7 @@ defineExpose({ refresh })
       <div class="settings-switch-item ew-mode-item">
         <div class="settings-switch-item__copy">
           <strong>运行模式</strong>
-          <span>自动推送直接发往个人微信；影子观察仅打分研判落库不打扰微信</span>
+          <span>自动推送按配置渠道（默认继承全局）即时发送；影子观察仅打分研判落库不发消息</span>
         </div>
         <div class="settings-segments" role="group" aria-label="事件主动引擎运行模式" data-horizontal-scroll>
           <button type="button" :aria-pressed="settings.mode === 'live'" @click="settings.mode = 'live'">自动推送</button>
@@ -269,8 +301,26 @@ defineExpose({ refresh })
         <input v-model.number="settings.daily_research_limit" class="settings-input" type="number" min="0" max="200" />
       </label>
       <label class="settings-field">
-        <span>每日微信推送上限</span>
+        <span>每日突发推送上限</span>
         <input v-model.number="settings.daily_push_limit" class="settings-input" type="number" min="0" max="100" />
+      </label>
+      <label class="settings-field">
+        <span>突发事件推送渠道</span>
+        <select v-model="settings.target_channel" class="settings-input">
+          <option value="">跟随全局默认推送渠道</option>
+          <option value="slack">仅推 Slack</option>
+          <option value="wechat_ilink">仅推个人微信 (iLink)</option>
+          <option value="auto">自动选择可用渠道</option>
+        </select>
+      </label>
+      <label class="settings-field">
+        <span>事件推送兜底策略</span>
+        <select v-model="settings.fallback_channel" class="settings-input">
+          <option value="">跟随全局兜底策略</option>
+          <option value="none">不自动兜底</option>
+          <option value="slack">异常时回退 Slack</option>
+          <option value="wechat_ilink">异常时回退个人微信</option>
+        </select>
       </label>
       <label class="settings-field">
         <span>软工具上限（强制收口）</span>
@@ -345,16 +395,26 @@ defineExpose({ refresh })
                   {{ c.push_title || c.canonical_title }}
                 </div>
                 <div class="ew-cluster-meta">
-                  {{ statusLabel(c.status) }} · {{ verificationLabel(c.verification_status) }}
+                  {{ statusLabel(c.status) }}<span v-if="c.delivery_channel"> ({{ channelDisplayName(c.delivery_channel) }})</span>
+                  · {{ verificationLabel(c.verification_status) }}
                   · 初筛 {{ c.triage_score }} 分 · {{ c.source_count }} 源/{{ c.item_count }} 篇
                   <span v-if="c.critic_decision"> · 终审 {{ c.critic_decision }}</span>
                 </div>
-                <div v-if="c.drop_reason" class="ew-cluster-reason">丢弃原因：{{ c.drop_reason }}</div>
+                <div v-if="c.last_delivery_error" class="ew-cluster-reason">投递异常：{{ c.last_delivery_error }}</div>
+                <div v-else-if="c.drop_reason" class="ew-cluster-reason">丢弃原因：{{ c.drop_reason }}</div>
                 <div v-else-if="c.watch_reason" class="ew-cluster-reason">观望原因：{{ c.watch_reason }}</div>
               </div>
               <div class="ew-cluster-actions">
                 <button class="settings-action-button" type="button" @click="toggleDetail(c.id)">
                   {{ expandedClusterID === c.id ? '收起' : '研报' }}
+                </button>
+                <button
+                  v-if="c.push_markdown && (c.status === 'deferred_channel' || c.status === 'expired')"
+                  class="settings-action-button settings-action-button--primary"
+                  type="button"
+                  @click="redeliverCluster(c)"
+                >
+                  立即重推
                 </button>
                 <button class="settings-action-button" type="button" @click="recheckCluster(c)">重新核实</button>
               </div>

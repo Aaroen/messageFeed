@@ -60,6 +60,8 @@ type updateAgentNotificationPreferenceRequest struct {
 	QuietHoursStart              *string          `json:"quiet_hours_start"`
 	QuietHoursEnd                *string          `json:"quiet_hours_end"`
 	QuietHoursTimezone           *string          `json:"quiet_hours_timezone"`
+	DefaultPushChannel           *string          `json:"default_push_channel"`
+	FallbackPushChannel          *string          `json:"fallback_push_channel"`
 }
 
 func registerAgentEvalRoutes(router *gin.RouterGroup, evalService agentEvalService) {
@@ -119,6 +121,8 @@ func (h agentEvalHandler) updateNotificationPreference(c *gin.Context) {
 		QuietHoursStart:              request.QuietHoursStart,
 		QuietHoursEnd:                request.QuietHoursEnd,
 		QuietHoursTimezone:           request.QuietHoursTimezone,
+		DefaultPushChannel:           request.DefaultPushChannel,
+		FallbackPushChannel:          request.FallbackPushChannel,
 	})
 	if err != nil {
 		RenderError(c, err, "update agent notification preference failed")

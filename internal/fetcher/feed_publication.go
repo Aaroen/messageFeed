@@ -175,12 +175,16 @@ func parseVerifiableArticleURL(rawURL string) (*url.URL, bool) {
 
 func (c *Client) articlePublicationDate(ctx context.Context, articleURL *url.URL) time.Time {
 	key := articleURL.String()
-	c.articleMu.Lock()
-	cached := c.articleDates[key]
-	c.articleMu.Unlock()
-	if !cached.IsZero() {
-		return cached
+	now := time.Now().UTC()
+	if c.now != nil {
+		now = c.now().UTC()
 	}
+	c.articleMu.Lock()
+	if entry, ok := c.articleDates[key]; ok && !entry.publishedAt.IsZero() && now.Sub(entry.cachedAt) <= articleDateCacheTTL {
+		c.articleMu.Unlock()
+		return entry.publishedAt
+	}
+	c.articleMu.Unlock()
 	select {
 	case c.articleSlots <- struct{}{}:
 		defer func() { <-c.articleSlots }()
@@ -213,12 +217,7 @@ func (c *Client) articlePublicationDate(ctx context.Context, articleURL *url.URL
 		date = date.UTC()
 	}
 	if !date.IsZero() {
-		c.articleMu.Lock()
-		if len(c.articleDates) >= 512 {
-			clear(c.articleDates)
-		}
-		c.articleDates[key] = date
-		c.articleMu.Unlock()
+		c.storeArticleDateCache(key, date, now)
 	}
 	return date
 }
@@ -298,4 +297,41 @@ func extractDatePublishedFromJSON(payload any) time.Time {
 		}
 	}
 	return time.Time{}
+}
+
+func (c *Client) storeArticleDateCache(key string, publishedAt time.Time, now time.Time) {
+	c.articleMu.Lock()
+	defer c.articleMu.Unlock()
+	if c.articleDates == nil {
+		c.articleDates = make(map[string]articleDateCacheEntry)
+	}
+	if len(c.articleDates) >= articleDateCacheMaxEntries {
+		for k, entry := range c.articleDates {
+			if now.Sub(entry.cachedAt) > articleDateCacheTTL {
+				delete(c.articleDates, k)
+			}
+		}
+		if len(c.articleDates) >= articleDateCacheMaxEntries {
+			// 淘汰最旧的 25% 缓存项，避免整表清空引发瞬间回源抖动。
+			targetEvict := articleDateCacheMaxEntries / 4
+			for i := 0; i < targetEvict; i++ {
+				oldestKey := ""
+				var oldestAt time.Time
+				for k, entry := range c.articleDates {
+					if oldestKey == "" || entry.cachedAt.Before(oldestAt) {
+						oldestKey = k
+						oldestAt = entry.cachedAt
+					}
+				}
+				if oldestKey == "" {
+					break
+				}
+				delete(c.articleDates, oldestKey)
+			}
+		}
+	}
+	c.articleDates[key] = articleDateCacheEntry{
+		publishedAt: publishedAt,
+		cachedAt:    now,
+	}
 }

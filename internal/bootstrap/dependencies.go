@@ -258,6 +258,15 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithAgentConversationPublicBaseURL(cfg.Runtime.PublicBaseURL),
 		service.WithAgentConversationEmbeddingClient(embeddingClient, cfg.Embedding.Model),
 	}
+	proactiveDeliveryRouter := service.NewProactiveDeliveryRouter(service.ProactiveDeliveryRouterOptions{
+		PreferenceReader:     agentRepository,
+		SlackSender:          slackSettings,
+		SlackDefaultChannel:  cfg.Slack.DefaultChannelID,
+		SlackChannelResolver: agentRepository.ResolveUserSlackChannel,
+		WeChatSender:         wechatSettings,
+		OwnerChecker:         ownerChecker,
+		AccountDirectory:     agentRepository,
+	})
 	conversationOpts = append(conversationOpts,
 		service.WithAgentConversationSlackSender(slackSettings),
 		service.WithAgentConversationKeenableService(keenableSettings),
@@ -265,6 +274,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithAgentConversationSlackChannelResolver(agentRepository.ResolveUserSlackChannel),
 		service.WithAgentConversationSlackAllowedUsers(cfg.Slack.AllowedUserIDs),
 		service.WithAgentConversationWeChatILinkSender(wechatSettings),
+		service.WithAgentConversationDeliveryRouter(proactiveDeliveryRouter),
 	)
 	if plan.API {
 		conversationOpts = append(conversationOpts, service.WithAgentConversationPersistentQueue(true))
@@ -280,6 +290,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		PiClient:        agentPiClient,
 		Conversation:    agentConversationService,
 		WeChatSender:    wechatSettings,
+		DeliveryRouter:  proactiveDeliveryRouter,
 		TaskLocker:      taskLockRepository,
 		OwnerChecker:    ownerChecker,
 		KeenableService: keenableSettings,
@@ -300,22 +311,25 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		SlackDefaultChannel:  cfg.Slack.DefaultChannelID,
 		SlackChannelResolver: agentRepository.ResolveUserSlackChannel,
 		WeChatSender:         wechatSettings,
+		DeliveryRouter:       proactiveDeliveryRouter,
 		OwnerChecker:         ownerChecker,
 		AccountDirectory:     agentRepository,
 	})
 	agentConversationService.SetProactiveService(agentProactiveService)
 	marketAlertRepository := repository.NewMarketAlertRepository(database)
 	marketWatcherService := service.NewMarketWatcherService(service.MarketWatcherServiceOptions{
-		Store:        marketAlertRepository,
-		Quotes:       marketService,
-		WeChatSender: wechatSettings,
-		Conversation: agentConversationService,
-		TaskLocker:   taskLockRepository,
+		Store:          marketAlertRepository,
+		Quotes:         marketService,
+		WeChatSender:   wechatSettings,
+		DeliveryRouter: proactiveDeliveryRouter,
+		Conversation:   agentConversationService,
+		TaskLocker:     taskLockRepository,
 	})
 	inboundWebhookService := service.NewInboundWebhookService(service.InboundWebhookServiceOptions{
-		Store:        marketAlertRepository,
-		WeChatSender: wechatSettings,
-		Conversation: agentConversationService,
+		Store:          marketAlertRepository,
+		WeChatSender:   wechatSettings,
+		DeliveryRouter: proactiveDeliveryRouter,
+		Conversation:   agentConversationService,
 	})
 	agentConversationService.SetMarketAlertService(marketWatcherService)
 	if plan.AgentWorker {

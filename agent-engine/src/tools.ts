@@ -647,6 +647,8 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
       triage_model: Type.Optional(Type.String({ description: "初筛快模型（空字符串表示跟随默认模型）。" })),
       research_model: Type.Optional(Type.String({ description: "深度研究主力模型（空字符串表示跟随默认模型）。" })),
       verifier_model: Type.Optional(Type.String({ description: "独立终审 Critic 模型（空字符串表示跟随默认模型）。" })),
+      target_channel: Type.Optional(Type.String({ description: "事件突发推送主渠道：空字符串表示跟随全局默认，可选 auto / slack / wechat_ilink 或 Slack 频道 ID。" })),
+      fallback_channel: Type.Optional(Type.String({ description: "主渠道异常时的兜底渠道：空字符串表示跟随全局，可选 none / slack / wechat_ilink。" })),
       keywords: Type.Optional(Type.Array(Type.String(), { description: "添加或移除的必盯/屏蔽关键词列表。" })),
       source_ids: Type.Optional(Type.Array(Type.Integer(), { description: "添加或移除的必盯/屏蔽订阅源 ID 列表。" })),
       status: Type.Optional(Type.String({ description: "list_events 可选状态过滤。" })),

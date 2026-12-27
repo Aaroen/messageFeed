@@ -51,6 +51,7 @@ type AgentProactiveServiceOptions struct {
 	SlackDefaultChannel  string
 	SlackChannelResolver func(ctx context.Context, userID int64) (string, error)
 	WeChatSender         AgentWeChatILinkSender
+	DeliveryRouter       *ProactiveDeliveryRouter
 	OwnerChecker         func(ctx context.Context, userID int64) (bool, error)
 	AccountDirectory     externalAccountDirectory
 	Now                  func() time.Time
@@ -65,6 +66,7 @@ type AgentProactiveService struct {
 	slackDefaultChannel  string
 	slackChannelResolver func(ctx context.Context, userID int64) (string, error)
 	wechatSender         AgentWeChatILinkSender
+	deliveryRouter       *ProactiveDeliveryRouter
 	ownerChecker         channelOwnerChecker
 	accountDirectory     externalAccountDirectory
 	now                  func() time.Time
@@ -86,6 +88,7 @@ func NewAgentProactiveService(options AgentProactiveServiceOptions) *AgentProact
 		slackDefaultChannel:  strings.TrimSpace(options.SlackDefaultChannel),
 		slackChannelResolver: options.SlackChannelResolver,
 		wechatSender:         options.WeChatSender,
+		deliveryRouter:       options.DeliveryRouter,
 		ownerChecker:         options.OwnerChecker,
 		accountDirectory:     options.AccountDirectory,
 		now:                  nowFn,
@@ -520,17 +523,30 @@ func (s *AgentProactiveService) executeRule(
 	}
 	prompt := buildProactiveRulePrompt(rule, triggerKind, matchedItems)
 	if recentBreaking != "" {
-		prompt += "\n\n<recent_breaking_pushes>\n过去 24 小时事件边缘引擎已向用户微信推送过以下突发快报；若无实质新进展（新数字/官方定性/政策变化），请不要重复占用篇幅，最多在文末用一句“今日已快报”收口：\n" + recentBreaking + "\n</recent_breaking_pushes>"
+		prompt += "\n\n<recent_breaking_pushes>\n过去 24 小时事件边缘引擎已向用户推送过以下突发快报；若无实质新进展（新数字/官方定性/政策变化），请不要重复占用篇幅，最多在文末用一句“今日已快报”收口：\n" + recentBreaking + "\n</recent_breaking_pushes>"
 	}
 	ruleCtx, ruleCancel := context.WithTimeout(ctx, 420*time.Second)
 	defer ruleCancel()
+	effectiveTarget := strings.TrimSpace(rule.TargetChannel)
+	if effectiveTarget == "" && s.deliveryRouter != nil {
+		route := s.deliveryRouter.ResolveRoute(ctx, rule.UserID, "", "", "")
+		if route.PrimaryChannel == domain.AgentPushChannelSlack {
+			if ch, rErr := s.deliveryRouter.ResolveSlackChannel(ctx, rule.UserID, route.PrimaryTarget); rErr == nil && ch != "" {
+				effectiveTarget = ch
+			} else {
+				effectiveTarget = domain.AgentPushChannelSlack
+			}
+		} else if route.PrimaryChannel != "" {
+			effectiveTarget = route.PrimaryChannel
+		}
+	}
 	turnRes, err := s.conversation.RunProactivePrimaryTurn(ruleCtx, ProactivePrimaryTurnInput{
 		UserID:        rule.UserID,
 		RuleID:        rule.ID,
 		RuleName:      rule.Name,
 		TriggerKind:   triggerKind,
 		SkillName:     rule.SkillName,
-		TargetChannel: rule.TargetChannel,
+		TargetChannel: effectiveTarget,
 		Prompt:        prompt,
 	})
 	if err != nil {
@@ -554,6 +570,18 @@ func (s *AgentProactiveService) executeRule(
 
 	targetChannel := strings.TrimSpace(rule.TargetChannel)
 	formatted := formatProactiveSlackBrief(rule, turnRes.Reply)
+	if s.deliveryRouter != nil {
+		delRes, delErr := s.deliveryRouter.Deliver(ctx, ProactiveDeliveryRequest{
+			UserID:          rule.UserID,
+			ExplicitChannel: targetChannel,
+			IdempotencyKey:  fmt.Sprintf("proactive:%d:%d", rule.ID, run.ID),
+			Text:            formatted,
+		})
+		if delErr != nil {
+			return finishRun(domain.AgentProactiveRunStatusFailed, firstNonEmptyString(delRes.Target, delRes.Channel, targetChannel), "", turnRes.Reply, delErr.Error(), turnRes.TurnID, false)
+		}
+		return finishRun(domain.AgentProactiveRunStatusPushed, firstNonEmptyString(delRes.Target, delRes.Channel), delRes.MessageID, turnRes.Reply, "", turnRes.TurnID, true)
+	}
 	policy := s.channelPolicy()
 	userIsOwner := policy.isOwner(ctx, rule.UserID)
 	if strings.EqualFold(targetChannel, domain.AgentProviderWeChatILink) {

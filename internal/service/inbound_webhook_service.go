@@ -33,18 +33,20 @@ type InboundWebhookTriggerStore interface {
 }
 
 type InboundWebhookServiceOptions struct {
-	Store        InboundWebhookTriggerStore
-	WeChatSender ProactivePushSender
-	Conversation ProactivePrimaryTurnRunner
-	Now          func() time.Time
+	Store          InboundWebhookTriggerStore
+	WeChatSender   ProactivePushSender
+	DeliveryRouter *ProactiveDeliveryRouter
+	Conversation   ProactivePrimaryTurnRunner
+	Now            func() time.Time
 }
 
 type InboundWebhookService struct {
-	store        InboundWebhookTriggerStore
-	wechatSender ProactivePushSender
-	conversation ProactivePrimaryTurnRunner
-	now          func() time.Time
-	async        *proactiveAsyncDispatcher
+	store          InboundWebhookTriggerStore
+	wechatSender   ProactivePushSender
+	deliveryRouter *ProactiveDeliveryRouter
+	conversation   ProactivePrimaryTurnRunner
+	now            func() time.Time
+	async          *proactiveAsyncDispatcher
 }
 
 func NewInboundWebhookService(options InboundWebhookServiceOptions) *InboundWebhookService {
@@ -53,11 +55,12 @@ func NewInboundWebhookService(options InboundWebhookServiceOptions) *InboundWebh
 		nowFn = time.Now
 	}
 	return &InboundWebhookService{
-		store:        options.Store,
-		wechatSender: options.WeChatSender,
-		conversation: options.Conversation,
-		now:          nowFn,
-		async:        newProactiveAsyncDispatcher(),
+		store:          options.Store,
+		wechatSender:   options.WeChatSender,
+		deliveryRouter: options.DeliveryRouter,
+		conversation:   options.Conversation,
+		now:            nowFn,
+		async:          newProactiveAsyncDispatcher(),
 	}
 }
 
@@ -231,8 +234,8 @@ func (s *InboundWebhookService) HandleInbound(ctx context.Context, token string,
 			return InboundWebhookHandleResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "inbound_webhook_conversation_unavailable", "agent conversation service is unavailable", "service.inbound_webhook.handle", true, nil)
 		}
 	case domain.MarketAlertActionDirectPush:
-		if s.wechatSender == nil {
-			return InboundWebhookHandleResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "inbound_webhook_wechat_unavailable", "wechat sender is unavailable", "service.inbound_webhook.handle", true, nil)
+		if s.deliveryRouter == nil && s.wechatSender == nil {
+			return InboundWebhookHandleResult{}, domain.NewAppError(domain.ErrorKindUnavailable, "inbound_webhook_push_unavailable", "proactive push sender is unavailable", "service.inbound_webhook.handle", true, nil)
 		}
 	default:
 		return InboundWebhookHandleResult{}, fmt.Errorf("%w: unsupported action_mode %q", domain.ErrInvalidInput, trigger.ActionMode)
@@ -256,13 +259,26 @@ func (s *InboundWebhookService) HandleInbound(ctx context.Context, token string,
 	case domain.MarketAlertActionWakeAgent:
 		prompt := buildUntrustedInboundWebhookPrompt(trigger, summary, now)
 		idemKey := fmt.Sprintf("inbound-webhook-agent-fallback:%d:%d", trigger.ID, trigger.TriggerCount)
+		targetChannel := domain.AgentProviderWeChatILink
+		if s.deliveryRouter != nil {
+			route := s.deliveryRouter.ResolveRoute(ctx, trigger.UserID, "", "", "")
+			if route.PrimaryChannel == domain.AgentPushChannelSlack {
+				if ch, rErr := s.deliveryRouter.ResolveSlackChannel(ctx, trigger.UserID, route.PrimaryTarget); rErr == nil && ch != "" {
+					targetChannel = ch
+				} else {
+					targetChannel = domain.AgentPushChannelSlack
+				}
+			} else if route.PrimaryChannel != "" {
+				targetChannel = route.PrimaryChannel
+			}
+		}
 		s.async.Go(ctx, func(asyncCtx context.Context) {
 			turnRes, turnErr := s.conversation.RunProactivePrimaryTurn(asyncCtx, ProactivePrimaryTurnInput{
 				UserID:            trigger.UserID,
 				RuleID:            trigger.ID,
 				RuleName:          trigger.Name,
 				TriggerKind:       domain.InboundWebhookTriggerKind,
-				TargetChannel:     domain.AgentProviderWeChatILink,
+				TargetChannel:     targetChannel,
 				Prompt:            prompt,
 				UntrustedExternal: true,
 			})
@@ -270,11 +286,19 @@ func (s *InboundWebhookService) HandleInbound(ctx context.Context, token string,
 				slog.WarnContext(asyncCtx, "入站 Webhook 唤醒 Agent 失败", "trigger_id", trigger.ID, "user_id", trigger.UserID, "error", turnErr)
 				return
 			}
-			sendProactiveFallback(asyncCtx, s.wechatSender, trigger.UserID, idemKey, turnRes)
+			sendProactiveFallback(asyncCtx, s.deliveryRouter, s.wechatSender, trigger.UserID, idemKey, turnRes)
 		})
 	case domain.MarketAlertActionDirectPush:
 		idemKey := fmt.Sprintf("inbound-webhook:%d:%d", trigger.ID, trigger.TriggerCount)
-		if _, _, err := s.wechatSender.SendProactive(ctx, trigger.UserID, "", idemKey, message); err != nil {
+		if s.deliveryRouter != nil {
+			if _, err := s.deliveryRouter.Deliver(ctx, ProactiveDeliveryRequest{
+				UserID:         trigger.UserID,
+				IdempotencyKey: idemKey,
+				Text:           message,
+			}); err != nil {
+				return InboundWebhookHandleResult{}, err
+			}
+		} else if _, _, err := s.wechatSender.SendProactive(ctx, trigger.UserID, "", idemKey, message); err != nil {
 			return InboundWebhookHandleResult{}, err
 		}
 	}

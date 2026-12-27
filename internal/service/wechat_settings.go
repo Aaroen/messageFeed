@@ -39,8 +39,26 @@ var ErrWeChatNotBound = domain.NewAppError(domain.ErrorKindUnavailable, "wechat_
 
 var ErrWeChatUserInactive = domain.NewAppError(domain.ErrorKindForbidden, "wechat_user_inactive", "当前账号已停用，无法使用个人微信功能", "service.wechat.user", false, nil)
 
+var ErrWeChatSendRejected = domain.NewAppError(domain.ErrorKindUnavailable, "wechat_send_rejected", "个人微信消息发送被通道拒绝", "service.wechat.send", true, nil)
+
 func shouldFallbackWeChatToSlack(err error) bool {
-	return errors.Is(err, ErrWeChatUnavailable) || errors.Is(err, wechatchannel.ErrTokenExpired)
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrWeChatUnavailable) ||
+		errors.Is(err, ErrWeChatNotBound) ||
+		errors.Is(err, wechatchannel.ErrTokenExpired) ||
+		errors.Is(err, ErrWeChatSendRejected) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "prepare failed") ||
+		strings.Contains(lower, "ret=-2") ||
+		strings.Contains(lower, "session timeout")
+}
+
+type wechatSendHealthStore interface {
+	UpdateWeChatUserSendHealth(ctx context.Context, userID int64, lastErr string, errAt *time.Time, consecutiveFailures int, now time.Time) error
 }
 
 type WeChatSettingsStore interface {
@@ -123,9 +141,13 @@ type WeChatUserStatus struct {
 	HasContextToken     bool   `json:"has_context_token"`
 	LoginAt             string `json:"login_at,omitempty"`
 	TokenExpiresAt      string `json:"token_expires_at,omitempty"`
-	LastPollAt          string `json:"last_poll_at,omitempty"`
-	LastPollError       string `json:"last_poll_error,omitempty"`
-	BindWindowOpen      bool   `json:"bind_window_open"`
+	LastPollAt              string `json:"last_poll_at,omitempty"`
+	LastPollError           string `json:"last_poll_error,omitempty"`
+	LastSendError           string `json:"last_send_error,omitempty"`
+	LastSendErrorAt         string `json:"last_send_error_at,omitempty"`
+	ConsecutiveSendFailures int    `json:"consecutive_send_failures"`
+	SendHealthy             bool   `json:"send_healthy"`
+	BindWindowOpen          bool   `json:"bind_window_open"`
 	BindWindowExpiresAt string `json:"bind_window_expires_at,omitempty"`
 	Warning             string `json:"warning,omitempty"`
 }
@@ -334,6 +356,13 @@ func (s *WeChatSettingsService) UserStatus(ctx context.Context, userID int64) (W
 		status.TokenExpiresAt = formatOptionalWeChatTime(settings.TokenExpiresAt)
 		status.LastPollAt = formatOptionalWeChatTime(settings.LastPollAt)
 		status.LastPollError = settings.LastPollError
+		status.LastSendError = settings.LastSendError
+		status.LastSendErrorAt = formatOptionalWeChatTime(settings.LastSendErrorAt)
+		status.ConsecutiveSendFailures = settings.ConsecutiveSendFailures
+		status.SendHealthy = status.Configured && status.Enabled &&
+			status.Status == domain.WeChatStatusActive &&
+			strings.TrimSpace(settings.ExternalUserID) != "" &&
+			settings.ConsecutiveSendFailures < 3
 	}
 	now := s.now().UTC()
 	s.mu.Lock()
@@ -1403,17 +1432,26 @@ func (s *WeChatSettingsService) sendWithLedger(
 		}
 		if sendErr != nil {
 			_ = s.store.UpdateWeChatSendLedger(ctx, partKey, domain.WeChatSendStatusUnknown, "", s.now().UTC())
+			s.recordWeChatSendFailure(ctx, userID, sendErr)
 			return lastResult, sentCount, sendErr
 		}
 		outcome := wechatchannel.ClassifySendResponse(res, true)
 		if outcome == wechatchannel.SendOutcomeTokenExpired {
 			_ = s.store.UpdateWeChatSendLedger(ctx, partKey, domain.WeChatSendStatusUnknown, "", s.now().UTC())
+			s.recordWeChatSendFailure(ctx, userID, wechatchannel.ErrTokenExpired)
 			s.handleUserTokenExpired(ctx, userID)
 			return lastResult, sentCount, wechatchannel.ErrTokenExpired
 		}
 		if outcome != wechatchannel.SendOutcomeOK {
 			_ = s.store.UpdateWeChatSendLedger(ctx, partKey, domain.WeChatSendStatusUnknown, res.MessageID.String(), s.now().UTC())
-			return lastResult, sentCount, fmt.Errorf("wechat send rejected code=%d ret=%d msg=%s", res.Code, res.Ret, res.ErrMsg)
+			var rejErr error
+			if res.Ret == -2 || strings.Contains(strings.ToLower(res.ErrMsg), "prepare failed") || strings.Contains(strings.ToLower(res.ErrMsg), "session timeout") {
+				rejErr = fmt.Errorf("%w: code=%d ret=%d msg=%s", ErrWeChatSendRejected, res.Code, res.Ret, res.ErrMsg)
+				s.recordWeChatSendFailure(ctx, userID, rejErr)
+			} else {
+				rejErr = fmt.Errorf("wechat send rejected code=%d ret=%d msg=%s", res.Code, res.Ret, res.ErrMsg)
+			}
+			return lastResult, sentCount, rejErr
 		}
 		_ = s.store.UpdateWeChatSendLedger(ctx, partKey, domain.WeChatSendStatusSent, res.MessageID.String(), s.now().UTC())
 		_ = s.store.UpsertWeChatQuote(ctx, domain.WeChatQuoteEntry{
@@ -1426,7 +1464,55 @@ func (s *WeChatSettingsService) sendWithLedger(
 		lastResult = notifier.ChannelSendResult{MessageID: res.MessageID.String()}
 		sentCount++
 	}
+	s.recordWeChatSendSuccess(ctx, userID)
 	return lastResult, sentCount, nil
+}
+
+func (s *WeChatSettingsService) recordWeChatSendSuccess(ctx context.Context, userID int64) {
+	if s == nil || s.store == nil || userID < 1 {
+		return
+	}
+	healthStore, ok := s.store.(wechatSendHealthStore)
+	if !ok {
+		return
+	}
+	settings, err := s.store.GetWeChatUserSettings(ctx, userID)
+	if err != nil || (settings.ConsecutiveSendFailures == 0 && strings.TrimSpace(settings.LastSendError) == "") {
+		return
+	}
+	_ = healthStore.UpdateWeChatUserSendHealth(ctx, userID, "", nil, 0, s.now().UTC())
+}
+
+func (s *WeChatSettingsService) recordWeChatSendFailure(ctx context.Context, userID int64, sendErr error) {
+	if s == nil || s.store == nil || userID < 1 || sendErr == nil {
+		return
+	}
+	healthStore, ok := s.store.(wechatSendHealthStore)
+	if !ok {
+		return
+	}
+	now := s.now().UTC()
+	consecutive := 1
+	if settings, err := s.store.GetWeChatUserSettings(ctx, userID); err == nil {
+		consecutive = settings.ConsecutiveSendFailures + 1
+	}
+	errText := truncateError(sendErr.Error(), 500)
+	_ = healthStore.UpdateWeChatUserSendHealth(ctx, userID, errText, &now, consecutive, now)
+	if consecutive >= 3 {
+		s.mu.Lock()
+		if s.lastAlertAt == nil {
+			s.lastAlertAt = map[int64]time.Time{}
+		}
+		lastAlert := s.lastAlertAt[userID]
+		shouldAlert := lastAlert.IsZero() || now.Sub(lastAlert) >= 6*time.Hour
+		if shouldAlert {
+			s.lastAlertAt[userID] = now
+		}
+		s.mu.Unlock()
+		if shouldAlert {
+			s.sendOpsAlert(ctx, fmt.Sprintf("[messageFeed 微信通道发送异常] user_id=%d 连续发送失败 %d 次（轮询未失效但发送被拒）：%s。建议检查微信会话或切换默认推送渠道为 Slack。", userID, consecutive, errText))
+		}
+	}
 }
 
 func (s *WeChatSettingsService) SendTyping(ctx context.Context, userID int64, toUserID string, start bool) {

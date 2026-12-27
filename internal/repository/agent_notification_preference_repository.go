@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"messagefeed/internal/domain"
+	"strings"
 	"time"
 
 	"gorm.io/gorm/clause"
@@ -34,6 +35,8 @@ type agentNotificationPreferenceModel struct {
 	QuietHoursStart              string
 	QuietHoursEnd                string
 	QuietHoursTimezone           string
+	DefaultPushChannel           string
+	FallbackPushChannel          string
 	CreatedAt                    time.Time
 	UpdatedAt                    time.Time
 }
@@ -85,6 +88,8 @@ func (r *AgentRepository) UpsertAgentNotificationPreference(ctx context.Context,
 				"quiet_hours_start":              model.QuietHoursStart,
 				"quiet_hours_end":                model.QuietHoursEnd,
 				"quiet_hours_timezone":           model.QuietHoursTimezone,
+				"default_push_channel":           model.DefaultPushChannel,
+				"fallback_push_channel":          model.FallbackPushChannel,
 				"updated_at":                     model.UpdatedAt,
 			}),
 		}).
@@ -166,8 +171,20 @@ func normalizeAgentNotificationPreference(preference domain.AgentNotificationPre
 	if preference.QuietHoursEnd == "" {
 		preference.QuietHoursEnd = "08:00"
 	}
-	if preference.QuietHoursTimezone == "" {
+	if strings.TrimSpace(preference.QuietHoursTimezone) == "" {
 		preference.QuietHoursTimezone = "Asia/Shanghai"
+	}
+	switch strings.ToLower(strings.TrimSpace(preference.DefaultPushChannel)) {
+	case domain.AgentPushChannelSlack, domain.AgentPushChannelWeChatILink, domain.AgentPushChannelAuto:
+		preference.DefaultPushChannel = strings.ToLower(strings.TrimSpace(preference.DefaultPushChannel))
+	default:
+		preference.DefaultPushChannel = domain.AgentPushChannelAuto
+	}
+	switch strings.ToLower(strings.TrimSpace(preference.FallbackPushChannel)) {
+	case domain.AgentPushChannelSlack, domain.AgentPushChannelWeChatILink, domain.AgentPushFallbackNone:
+		preference.FallbackPushChannel = strings.ToLower(strings.TrimSpace(preference.FallbackPushChannel))
+	default:
+		preference.FallbackPushChannel = domain.AgentPushFallbackNone
 	}
 	if preference.CreatedAt.IsZero() {
 		preference.CreatedAt = time.Now().UTC()
@@ -210,6 +227,8 @@ func agentNotificationPreferenceModelFromDomain(preference domain.AgentNotificat
 		QuietHoursStart:              preference.QuietHoursStart,
 		QuietHoursEnd:                preference.QuietHoursEnd,
 		QuietHoursTimezone:           preference.QuietHoursTimezone,
+		DefaultPushChannel:           preference.DefaultPushChannel,
+		FallbackPushChannel:          preference.FallbackPushChannel,
 		CreatedAt:                    preference.CreatedAt,
 		UpdatedAt:                    preference.UpdatedAt,
 	}
@@ -237,6 +256,8 @@ func agentNotificationPreferenceModelToDomain(model agentNotificationPreferenceM
 		QuietHoursStart:              model.QuietHoursStart,
 		QuietHoursEnd:                model.QuietHoursEnd,
 		QuietHoursTimezone:           model.QuietHoursTimezone,
+		DefaultPushChannel:           model.DefaultPushChannel,
+		FallbackPushChannel:          model.FallbackPushChannel,
 		CreatedAt:                    model.CreatedAt,
 		UpdatedAt:                    model.UpdatedAt,
 	}

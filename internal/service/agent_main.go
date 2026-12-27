@@ -41,6 +41,7 @@ type AgentConversationService struct {
 	sender                   AgentConversationSender
 	slackSender              AgentSlackSender
 	wechatILinkSender        AgentWeChatILinkSender
+	deliveryRouter           *ProactiveDeliveryRouter
 	wechatBurstMu            sync.Mutex
 	wechatPending            map[string]*wechatPendingConversation
 	wechatSuperseded         map[int64]bool
@@ -205,6 +206,12 @@ func WithAgentConversationUploadDir(dir string) AgentConversationServiceOption {
 func WithAgentConversationWeChatILinkSender(sender AgentWeChatILinkSender) AgentConversationServiceOption {
 	return func(service *AgentConversationService) {
 		service.wechatILinkSender = sender
+	}
+}
+
+func WithAgentConversationDeliveryRouter(router *ProactiveDeliveryRouter) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.deliveryRouter = router
 	}
 }
 

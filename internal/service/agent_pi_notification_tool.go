@@ -72,6 +72,13 @@ func (s *AgentConversationService) executeNotificationSend(ctx context.Context, 
 	if channel == "" {
 		if strings.TrimSpace(args.WebhookURL) != "" || looksLikeHTTPURL(args.Target) {
 			channel = "webhook"
+		} else if s.deliveryRouter != nil {
+			explicitHint := ""
+			if isProactiveProvider(input.Provider) {
+				explicitHint = s.proactiveChannelFor(input.SessionID)
+			}
+			route := s.deliveryRouter.ResolveRoute(ctx, input.UserID, explicitHint, strings.TrimSpace(args.Target), "")
+			channel = firstNonEmptyString(route.PrimaryChannel, "slack")
 		} else {
 			channel = "slack"
 		}
@@ -346,7 +353,12 @@ func (s *AgentConversationService) sendDirectWeChatILinkNotification(
 			},
 		}
 	}
-	if policy.isOwner(ctx, input.UserID) && shouldFallbackWeChatToSlack(err) && s.slackSender != nil {
+	allowSlackFallback := policy.isOwner(ctx, input.UserID)
+	if s.deliveryRouter != nil {
+		route := s.deliveryRouter.ResolveRoute(ctx, input.UserID, domain.AgentPushChannelWeChatILink, "", "")
+		allowSlackFallback = route.FallbackChannel == domain.AgentPushChannelSlack
+	}
+	if allowSlackFallback && shouldFallbackWeChatToSlack(err) && s.slackSender != nil {
 		fbArgs := args
 		if strings.Contains(fbArgs.Target, "@") {
 			fbArgs.Target = ""

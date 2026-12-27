@@ -16,6 +16,7 @@ type agentEventWatchService interface {
 	ListClusters(ctx context.Context, auth service.CurrentAuth, status string, limit int) ([]service.AgentEventClusterResponse, error)
 	GetClusterDetail(ctx context.Context, auth service.CurrentAuth, clusterID int64) (service.AgentEventClusterDetailResponse, error)
 	TriggerManualResearch(ctx context.Context, auth service.CurrentAuth, clusterID int64) (service.AgentEventClusterResponse, error)
+	RedeliverCluster(ctx context.Context, auth service.CurrentAuth, clusterID int64) (service.AgentEventClusterResponse, error)
 }
 
 type agentEventWatchHandler struct {
@@ -33,6 +34,7 @@ func registerAgentEventWatchRoutes(router *gin.RouterGroup, watch agentEventWatc
 	group.GET("/clusters", h.listClusters)
 	group.GET("/clusters/:id", h.getCluster)
 	group.POST("/clusters/:id/research", h.triggerResearch)
+	group.POST("/clusters/:id/redeliver", h.redeliverCluster)
 }
 
 func (h agentEventWatchHandler) getSettings(c *gin.Context) {
@@ -117,6 +119,24 @@ func (h agentEventWatchHandler) triggerResearch(c *gin.Context) {
 	res, err := h.service.TriggerManualResearch(c.Request.Context(), currentAuth(c), id)
 	if err != nil {
 		RenderError(c, err, "trigger event cluster research failed")
+		return
+	}
+	Success(c, res)
+}
+
+func (h agentEventWatchHandler) redeliverCluster(c *gin.Context) {
+	if h.service == nil {
+		Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "event watch service unavailable")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id < 1 {
+		Error(c, http.StatusBadRequest, http.StatusBadRequest, "invalid cluster id")
+		return
+	}
+	res, err := h.service.RedeliverCluster(c.Request.Context(), currentAuth(c), id)
+	if err != nil {
+		RenderError(c, err, "redeliver event cluster failed")
 		return
 	}
 	Success(c, res)

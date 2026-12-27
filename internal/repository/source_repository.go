@@ -112,6 +112,7 @@ func (r *SourceRepository) ListDueForFetch(ctx context.Context, options domain.S
 		Where("status = ? AND fetch_interval_seconds > 0 AND url NOT LIKE ? AND url NOT LIKE ?", string(domain.SourceStatusActive), "messagefeed://ai/%", "keenable://%").
 		Where("next_fetch_at IS NULL OR next_fetch_at <= ?", options.Now).
 		Where("EXISTS (SELECT 1 FROM users u WHERE u.id = sources.user_id AND u.status = ?)", string(domain.UserStatusActive)).
+		Where("NOT EXISTS (SELECT 1 FROM source_fetch_jobs j WHERE j.user_id = sources.user_id AND j.source_id = sources.id AND j.status IN (?, ?))", string(domain.SourceFetchJobStatusQueued), string(domain.SourceFetchJobStatusRunning)).
 		Order("fetch_priority DESC, next_fetch_at ASC NULLS FIRST, id ASC").
 		Limit(options.Limit).
 		Find(&models).Error; err != nil {

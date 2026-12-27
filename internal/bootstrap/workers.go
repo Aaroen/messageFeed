@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"messagefeed/internal/config"
 	"messagefeed/internal/db"
+	"messagefeed/internal/domain"
 	"messagefeed/internal/metrics"
 	"messagefeed/internal/observability"
 	"messagefeed/internal/service"
@@ -134,7 +135,13 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 		})
 		if workers.agentEventWatch != nil {
 			start(config.AppRoleAgentWorker, func() {
-				runAgentEventWatchWorker(ctx, logger, workers.agentEventWatch, 15*time.Second)
+				runAgentEventWatchDeliveryWorker(ctx, logger, workers.agentEventWatch, 15*time.Second)
+			})
+			start(config.AppRoleAgentWorker, func() {
+				runAgentEventWatchTriageWorker(ctx, logger, workers.agentEventWatch, 15*time.Second)
+			})
+			start(config.AppRoleAgentWorker, func() {
+				runAgentEventWatchResearchWorker(ctx, logger, workers.agentEventWatch, 15*time.Second)
 			})
 		}
 		if workers.marketWatcher != nil {
@@ -177,7 +184,65 @@ func runAgentTurnEffects(ctx context.Context, logger *slog.Logger, worker *servi
 	}
 }
 
-func runAgentEventWatchWorker(ctx context.Context, logger *slog.Logger, workerService *service.AgentEventWatchService, interval time.Duration) {
+func runAgentEventWatchDeliveryWorker(ctx context.Context, logger *slog.Logger, workerService *service.AgentEventWatchService, interval time.Duration) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(10 * time.Second):
+	}
+	ticker := time.NewTicker(positiveDurationOrDefault(interval, 15*time.Second))
+	defer ticker.Stop()
+	for {
+		runCtx, cancel := context.WithTimeout(ctx, 50*time.Second)
+		res, err := workerService.RunDeliveryOnce(runCtx)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("agent event watch delivery run failed", "error", err)
+		} else if res.FlushedQuiet > 0 || res.RetriedChannel > 0 {
+			logger.Info("agent event watch delivery run completed",
+				"flushed_quiet", res.FlushedQuiet,
+				"retried_channel", res.RetriedChannel,
+			)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func runAgentEventWatchTriageWorker(ctx context.Context, logger *slog.Logger, workerService *service.AgentEventWatchService, interval time.Duration) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(15 * time.Second):
+	}
+	ticker := time.NewTicker(positiveDurationOrDefault(interval, 15*time.Second))
+	defer ticker.Stop()
+	for {
+		runCtx, cancel := context.WithTimeout(ctx, 75*time.Second)
+		res, err := workerService.RunTriageOnce(runCtx)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("agent event watch triage run failed", "error", err)
+		} else if res.ScannedCount > 0 {
+			logger.Info("agent event watch triage run completed",
+				"scanned", res.ScannedCount,
+				"triaged", res.TriagedCount,
+				"dropped", res.DroppedCount,
+				"failed", res.FailedCount,
+			)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func runAgentEventWatchResearchWorker(ctx context.Context, logger *slog.Logger, workerService *service.AgentEventWatchService, interval time.Duration) {
 	select {
 	case <-ctx.Done():
 		return
@@ -187,16 +252,14 @@ func runAgentEventWatchWorker(ctx context.Context, logger *slog.Logger, workerSe
 	defer ticker.Stop()
 	for {
 		runCtx, cancel := context.WithTimeout(ctx, 7*time.Minute)
-		res, err := workerService.RunOnce(runCtx)
+		res, err := workerService.RunResearchOnce(runCtx)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			logger.Warn("agent event watch worker run failed", "error", err)
-		} else if res.ProcessedClusterID > 0 || res.FlushedQuiet > 0 || res.RetriedChannel > 0 {
-			logger.Info("agent event watch worker run completed",
+			logger.Warn("agent event watch research run failed", "error", err)
+		} else if res.ProcessedClusterID > 0 {
+			logger.Info("agent event watch research run completed",
 				"cluster_id", res.ProcessedClusterID,
 				"action", res.FinalAction,
-				"flushed_quiet", res.FlushedQuiet,
-				"retried_channel", res.RetriedChannel,
 			)
 		}
 		select {
@@ -276,67 +339,67 @@ func workerID(nodeID string, role config.AppRole) string {
 }
 
 func runSourceSyncWorker(ctx context.Context, logger *slog.Logger, workerID string, sourceSyncService *service.SourceSyncService, pollInterval time.Duration) {
-	ticker := time.NewTicker(positiveDurationOrDefault(pollInterval, 2*time.Second))
-	defer ticker.Stop()
-
 	var lastMetricsAt time.Time
 	var lastHeartbeatAt time.Time
 	var lastPubVerifyAt time.Time
 
-	for {
-		now := time.Now()
-		if lastMetricsAt.IsZero() || now.Sub(lastMetricsAt) >= 30*time.Second {
-			statsCtx, statsCancel := context.WithTimeout(ctx, 10*time.Second)
-			stats, supported, statsErr := sourceSyncService.CollectSchedulingStats(statsCtx, 15*time.Minute)
-			statsCancel()
-			if statsErr != nil && ctx.Err() == nil {
-				logger.Warn("collect source scheduling stats failed", "error", statsErr)
-			} else if supported {
-				lastMetricsAt = now
-				if lastHeartbeatAt.IsZero() || now.Sub(lastHeartbeatAt) >= 10*time.Minute {
-					lastHeartbeatAt = now
-					logger.Info(
-						"source sync worker heartbeat",
-						"schedulable_sources", stats.ActiveSchedulableCount,
-						"missing_next_fetch", stats.MissingNextFetchCount,
-						"overdue_sources", stats.OverdueCount,
-						"earliest_next_fetch_at", stats.EarliestNextFetchAt,
-						"latest_last_fetched_at", stats.LatestLastFetchedAt,
-					)
+	sourceSyncService.RunWorkerPool(ctx, service.RunSourceSyncWorkerPoolInput{
+		WorkerID:           workerID,
+		LockName:           "source-sync",
+		LockTTL:            30 * time.Second,
+		EnqueueLimit:       50,
+		MaxConcurrency:     10,
+		DefaultMaxAttempts: 3,
+		PollInterval:       positiveDurationOrDefault(pollInterval, 2*time.Second),
+		EnqueueInterval:    10 * time.Second,
+		JobTimeout:         45 * time.Second,
+		OnBatchLog: func(enqueued, claimed int) {
+			logger.Info("source sync worker dispatched", "enqueued", enqueued, "claimed", claimed)
+		},
+		OnEnqueueError: func(err error) {
+			logger.Warn("source sync enqueue failed", "error", err)
+		},
+		OnClaimError: func(err error) {
+			logger.Warn("source sync claim failed", "error", err)
+		},
+		OnJobError: func(job domain.SourceFetchJob, err error) {
+			logger.Debug("source sync job finished with error", "job_id", job.ID, "source_id", job.SourceID, "error", err)
+		},
+		OnPeriodicTick: func(now time.Time) {
+			if lastMetricsAt.IsZero() || now.Sub(lastMetricsAt) >= 30*time.Second {
+				statsCtx, statsCancel := context.WithTimeout(ctx, 10*time.Second)
+				stats, supported, statsErr := sourceSyncService.CollectSchedulingStats(statsCtx, 15*time.Minute)
+				statsCancel()
+				if statsErr != nil && ctx.Err() == nil {
+					logger.Warn("collect source scheduling stats failed", "error", statsErr)
+				} else if supported {
+					lastMetricsAt = now
+					if lastHeartbeatAt.IsZero() || now.Sub(lastHeartbeatAt) >= 10*time.Minute {
+						lastHeartbeatAt = now
+						logger.Info(
+							"source sync worker heartbeat",
+							"schedulable_sources", stats.ActiveSchedulableCount,
+							"missing_next_fetch", stats.MissingNextFetchCount,
+							"overdue_sources", stats.OverdueCount,
+							"earliest_next_fetch_at", stats.EarliestNextFetchAt,
+							"latest_last_fetched_at", stats.LatestLastFetchedAt,
+						)
+					}
 				}
 			}
-		}
-
-		runCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		result, err := sourceSyncService.RunOnce(runCtx, service.RunSourceSyncOnceInput{
-			WorkerID: workerID, LockName: "source-sync", LockTTL: 30 * time.Second,
-			EnqueueLimit: 50, ClaimLimit: 50, DefaultMaxAttempts: 3,
-		})
-		cancel()
-		if err != nil && ctx.Err() == nil {
-			logger.Warn("source sync worker run failed", "error", err)
-		} else if result.ClaimedCount > 0 || result.EnqueuedCount > 0 {
-			logger.Info("source sync worker run completed", "enqueued", result.EnqueuedCount, "claimed", result.ClaimedCount, "success", result.SuccessCount, "failed", result.FailureCount, "retry", result.RetryCount)
-		}
-
-		if lastPubVerifyAt.IsZero() || now.Sub(lastPubVerifyAt) >= 60*time.Second {
-			lastPubVerifyAt = now
-			verifyCtx, verifyCancel := context.WithTimeout(ctx, 20*time.Second)
-			checked, updated, verifyErr := sourceSyncService.VerifyPendingItemPublications(verifyCtx, 10)
-			verifyCancel()
-			if verifyErr != nil && ctx.Err() == nil {
-				logger.Warn("verify pending item publications failed", "error", verifyErr)
-			} else if updated > 0 {
-				logger.Info("verified pending item publications", "checked", checked, "updated", updated)
+			if lastPubVerifyAt.IsZero() || now.Sub(lastPubVerifyAt) >= 60*time.Second {
+				lastPubVerifyAt = now
+				verifyCtx, verifyCancel := context.WithTimeout(ctx, 20*time.Second)
+				checked, updated, verifyErr := sourceSyncService.VerifyPendingItemPublications(verifyCtx, 10)
+				verifyCancel()
+				if verifyErr != nil && ctx.Err() == nil {
+					logger.Warn("verify pending item publications failed", "error", verifyErr)
+				} else if updated > 0 {
+					logger.Info("verified pending item publications", "checked", checked, "updated", updated)
+				}
 			}
-		}
-
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+		},
+	})
 }
 
 func runKeenableEnrichmentWorker(ctx context.Context, logger *slog.Logger, workerService *service.KeenableEnrichmentService, interval time.Duration) {
@@ -480,16 +543,39 @@ func runAgentEmbeddingWorker(ctx context.Context, logger *slog.Logger, workerID 
 }
 
 func runItemEventWorker(ctx context.Context, logger *slog.Logger, workerID string, workerService *service.ItemEventWorkerService, pollInterval time.Duration) {
-	ticker := time.NewTicker(positiveDurationOrDefault(pollInterval, 5*time.Second))
+	const (
+		batchLimit     = 100
+		maxDrainRounds = 20
+	)
+	interval := positiveDurationOrDefault(pollInterval, 2*time.Second)
+	if interval > 2*time.Second {
+		interval = 2 * time.Second
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		result, err := workerService.RunOnce(runCtx, service.RunItemEventWorkerOnceInput{WorkerID: workerID, Limit: 20})
-		cancel()
-		if err != nil && ctx.Err() == nil {
-			logger.Warn("item event worker run failed", "error", err)
-		} else if result.ClaimedCount > 0 {
-			logger.Info("item event worker run completed", "claimed", result.ClaimedCount, "processed", result.ProcessedCount, "failed", result.FailureCount, "candidates", result.CandidateCount)
+		for round := 0; round < maxDrainRounds; round++ {
+			if ctx.Err() != nil {
+				return
+			}
+			runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+			result, err := workerService.RunOnce(runCtx, service.RunItemEventWorkerOnceInput{
+				WorkerID:       workerID,
+				Limit:          batchLimit,
+				Concurrency:    4,
+				SkipGlobalLock: true,
+			})
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				logger.Warn("item event worker run failed", "error", err)
+				break
+			}
+			if result.ClaimedCount > 0 {
+				logger.Info("item event worker run completed", "claimed", result.ClaimedCount, "processed", result.ProcessedCount, "failed", result.FailureCount, "candidates", result.CandidateCount)
+			}
+			if result.ClaimedCount < batchLimit {
+				break
+			}
 		}
 		select {
 		case <-ctx.Done():

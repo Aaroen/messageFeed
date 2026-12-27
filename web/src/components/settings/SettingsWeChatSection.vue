@@ -421,6 +421,9 @@ defineExpose({ refresh })
       <div v-if="status?.last_poll_error" class="settings-inline-alert settings-inline-alert--warning" role="alert">
         最近轮询状态：{{ status.last_poll_error }}
       </div>
+      <div v-if="status?.last_send_error" class="settings-inline-alert settings-inline-alert--error" role="alert">
+        发送通道异常（连续失败 {{ status.consecutive_send_failures ?? 0 }} 次）：{{ status.last_send_error }}
+      </div>
       <div v-if="sectionError" class="settings-inline-alert settings-inline-alert--error" role="alert">
         {{ sectionError }}
       </div>

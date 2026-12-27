@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"fmt"
 	"errors"
 	"messagefeed/internal/domain"
 	"strings"
@@ -102,16 +103,7 @@ func (r *ItemRepository) UpsertMany(ctx context.Context, items []domain.Item) (d
 		if loadErr != nil {
 			return loadErr
 		}
-		for _, item := range items {
-			upserted, created, changed, err := upsertItemWithCache(ctx, tx, item, cache)
-			if err != nil {
-				return err
-			}
-			if created || changed {
-				appendItemUpsertResult(&result, upserted, created)
-			}
-		}
-		return nil
+		return upsertManyBatched(ctx, tx, items, cache, &result)
 	})
 	if err != nil {
 		opErr = mapRepositoryError(err)
@@ -774,6 +766,159 @@ func (r *ItemRepository) UpdateItemPublicationDate(ctx context.Context, itemID i
 	if result.RowsAffected == 0 {
 		opErr = domain.ErrNotFound
 		return opErr
+	}
+	return nil
+}
+
+func upsertManyBatched(
+	ctx context.Context,
+	tx *gorm.DB,
+	items []domain.Item,
+	cache *itemLookupCache,
+	result *domain.ItemUpsertResult,
+) error {
+	type pendingInsert struct {
+		item  domain.Item
+		model itemModel
+	}
+	var (
+		toInsert     []pendingInsert
+		toUpdate     []itemModel
+		seenInsertID = make(map[string]struct{}, len(items))
+		updateByID   = make(map[int64]int)
+	)
+
+	for _, raw := range items {
+		item := sanitizeItemText(raw)
+		model := itemModelFromDomain(item)
+		existing, found := cache.find(model.SourceID, model.RawGUID, model.NormalizedURL)
+		if !found {
+			// 批内去重（同一次 RSS 抓取可能含重复 GUID 或 URL）。
+			dup := false
+			if model.RawGUID != "" {
+				k := fmt.Sprintf("g:%d:%s", model.SourceID, model.RawGUID)
+				if _, ok := seenInsertID[k]; ok {
+					dup = true
+				} else {
+					seenInsertID[k] = struct{}{}
+				}
+			}
+			if !dup && model.NormalizedURL != "" {
+				k := fmt.Sprintf("u:%d:%s", model.SourceID, model.NormalizedURL)
+				if _, ok := seenInsertID[k]; ok {
+					dup = true
+				} else {
+					seenInsertID[k] = struct{}{}
+				}
+			}
+			if dup {
+				continue
+			}
+			toInsert = append(toInsert, pendingInsert{item: item, model: model})
+			continue
+		}
+
+		model.ID = existing.ID
+		model.CreatedAt = existing.CreatedAt
+		model.KeenableEnrichedAt = existing.KeenableEnrichedAt
+		if (existing.PublicationVerified && !model.PublicationVerified || model.PublishedAt == nil) &&
+			(existing.PublishedAt == nil || model.FetchedAt.IsZero() || !existing.PublishedAt.After(model.FetchedAt)) {
+			model.PublishedAt = existing.PublishedAt
+			model.PublicationVerified = existing.PublicationVerified
+		}
+		if itemRecordUnchanged(existing, model) {
+			cache.store(existing)
+			continue
+		}
+		cache.store(model)
+		if pos, exists := updateByID[model.ID]; exists {
+			toUpdate[pos] = model
+		} else {
+			updateByID[model.ID] = len(toUpdate)
+			toUpdate = append(toUpdate, model)
+		}
+	}
+
+	const insertBatchSize = 100
+	for start := 0; start < len(toInsert); start += insertBatchSize {
+		end := min(start+insertBatchSize, len(toInsert))
+		chunk := toInsert[start:end]
+		models := make([]itemModel, len(chunk))
+		for i := range chunk {
+			models[i] = chunk[i].model
+		}
+		if err := tx.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&models).Error; err != nil {
+			return err
+		}
+		for i := range models {
+			if models[i].ID > 0 {
+				cache.store(models[i])
+				appendItemUpsertResult(result, itemModelToDomain(models[i]), true)
+				continue
+			}
+			// 并发冲突兜底回查更新。
+			upserted, created, changed, err := upsertItemWithCache(ctx, tx, chunk[i].item, cache)
+			if err != nil {
+				return err
+			}
+			if created || changed {
+				appendItemUpsertResult(result, upserted, created)
+			}
+		}
+	}
+
+	if len(toUpdate) > 0 {
+		if err := batchUpdateItems(ctx, tx, toUpdate); err != nil {
+			return err
+		}
+		for _, m := range toUpdate {
+			appendItemUpsertResult(result, itemModelToDomain(m), false)
+		}
+	}
+	return nil
+}
+
+func batchUpdateItems(ctx context.Context, tx *gorm.DB, models []itemModel) error {
+	if len(models) == 0 {
+		return nil
+	}
+	if len(models) == 1 {
+		m := models[0]
+		return tx.WithContext(ctx).
+			Model(&itemModel{}).
+			Where("id = ?", m.ID).
+			Select("Title", "URL", "NormalizedURL", "RawGUID", "ContentHash", "Summary", "ContentSnippet", "Author", "PublishedAt", "SourceUpdatedAt", "PublicationVerified", "FetchedAt").
+			Updates(&m).Error
+	}
+	const chunkSize = 50
+	now := time.Now().UTC()
+	for start := 0; start < len(models); start += chunkSize {
+		end := min(start+chunkSize, len(models))
+		chunk := models[start:end]
+		var b strings.Builder
+		b.WriteString("UPDATE items AS t SET ")
+		b.WriteString("title = v.title, url = v.url, normalized_url = v.normalized_url, raw_guid = v.raw_guid, ")
+		b.WriteString("content_hash = v.content_hash, summary = v.summary, content_snippet = v.content_snippet, ")
+		b.WriteString("author = v.author, published_at = v.published_at, source_updated_at = v.source_updated_at, ")
+		b.WriteString("publication_verified = v.publication_verified, fetched_at = v.fetched_at, updated_at = v.updated_at ")
+		b.WriteString("FROM (VALUES ")
+		args := make([]any, 0, len(chunk)*14)
+		for i, m := range chunk {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString("(CAST(? AS bigint), CAST(? AS text), CAST(? AS text), CAST(? AS text), CAST(? AS text), CAST(? AS text), CAST(? AS text), CAST(? AS text), CAST(? AS text), CAST(? AS timestamptz), CAST(? AS timestamptz), CAST(? AS boolean), CAST(? AS timestamptz), CAST(? AS timestamptz))")
+			args = append(args,
+				m.ID, m.Title, m.URL, m.NormalizedURL, m.RawGUID,
+				m.ContentHash, m.Summary, m.ContentSnippet, m.Author,
+				m.PublishedAt, m.SourceUpdatedAt, m.PublicationVerified, m.FetchedAt, now,
+			)
+		}
+		b.WriteString(") AS v(id, title, url, normalized_url, raw_guid, content_hash, summary, content_snippet, author, published_at, source_updated_at, publication_verified, fetched_at, updated_at) ")
+		b.WriteString("WHERE t.id = v.id")
+		if err := tx.WithContext(ctx).Exec(b.String(), args...).Error; err != nil {
+			return err
+		}
 	}
 	return nil
 }

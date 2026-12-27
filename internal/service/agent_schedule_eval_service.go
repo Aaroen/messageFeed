@@ -721,6 +721,8 @@ type AgentNotificationPreferenceResponse struct {
 	QuietHoursStart              string           `json:"quiet_hours_start"`
 	QuietHoursEnd                string           `json:"quiet_hours_end"`
 	QuietHoursTimezone           string           `json:"quiet_hours_timezone"`
+	DefaultPushChannel           string           `json:"default_push_channel"`
+	FallbackPushChannel          string           `json:"fallback_push_channel"`
 	UpdatedAt                    string           `json:"updated_at,omitempty"`
 }
 
@@ -744,6 +746,8 @@ type UpdateAgentNotificationPreferenceInput struct {
 	QuietHoursStart              *string
 	QuietHoursEnd                *string
 	QuietHoursTimezone           *string
+	DefaultPushChannel           *string
+	FallbackPushChannel          *string
 }
 
 type RetryAgentPlanStepInput struct {
@@ -1028,6 +1032,20 @@ func (s *AgentScheduleEvalService) UpdateNotificationPreference(ctx context.Cont
 			return AgentNotificationPreferenceResponse{}, err
 		}
 		preference.QuietHoursTimezone = tz
+	}
+	if input.DefaultPushChannel != nil {
+		ch := NormalizePushChannel(*input.DefaultPushChannel)
+		if ch == "" {
+			return AgentNotificationPreferenceResponse{}, fmt.Errorf("%w: default_push_channel must be auto, slack, or wechat_ilink", domain.ErrInvalidInput)
+		}
+		preference.DefaultPushChannel = ch
+	}
+	if input.FallbackPushChannel != nil {
+		fb := NormalizePushFallback(*input.FallbackPushChannel)
+		if fb == "" {
+			return AgentNotificationPreferenceResponse{}, fmt.Errorf("%w: fallback_push_channel must be none, slack, or wechat_ilink", domain.ErrInvalidInput)
+		}
+		preference.FallbackPushChannel = fb
 	}
 	if preference.CreatedAt.IsZero() {
 		preference.CreatedAt = now
@@ -1631,6 +1649,8 @@ func defaultAgentNotificationPreference(userID int64, now time.Time) domain.Agen
 		QuietHoursStart:              "23:00",
 		QuietHoursEnd:                "08:00",
 		QuietHoursTimezone:           "Asia/Shanghai",
+		DefaultPushChannel:           domain.AgentPushChannelAuto,
+		FallbackPushChannel:          domain.AgentPushFallbackNone,
 		CreatedAt:                    now,
 		UpdatedAt:                    now,
 	}
@@ -1658,6 +1678,8 @@ func agentNotificationPreferenceResponse(preference domain.AgentNotificationPref
 		QuietHoursStart:              preference.QuietHoursStart,
 		QuietHoursEnd:                preference.QuietHoursEnd,
 		QuietHoursTimezone:           preference.QuietHoursTimezone,
+		DefaultPushChannel:           firstNonEmptyString(NormalizePushChannel(preference.DefaultPushChannel), domain.AgentPushChannelAuto),
+		FallbackPushChannel:          firstNonEmptyString(NormalizePushFallback(preference.FallbackPushChannel), domain.AgentPushFallbackNone),
 		UpdatedAt:                    formatOptionalTime(&preference.UpdatedAt),
 	}
 }

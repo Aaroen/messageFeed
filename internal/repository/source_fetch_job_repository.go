@@ -98,11 +98,63 @@ func (r *SourceFetchJobRepository) CreateJob(ctx context.Context, job domain.Sou
 	}
 
 	model := sourceFetchJobModelFromDomain(job)
-	if err := r.db.WithContext(ctx).Create(&model).Error; err != nil {
-		opErr = mapRepositoryError(err)
+	res := r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&model)
+	if res.Error != nil {
+		opErr = mapRepositoryError(res.Error)
 		return domain.SourceFetchJob{}, opErr
 	}
+	if res.RowsAffected == 0 {
+		if err := r.db.WithContext(ctx).
+			Where("user_id = ? AND source_id = ? AND status IN ?", job.UserID, job.SourceID, []string{
+				string(domain.SourceFetchJobStatusQueued),
+				string(domain.SourceFetchJobStatusRunning),
+			}).
+			Order("created_at DESC, id DESC").
+			First(&existing).Error; err == nil {
+			return sourceFetchJobModelToDomain(existing), nil
+		}
+	}
 	return sourceFetchJobModelToDomain(model), nil
+}
+
+func (r *SourceFetchJobRepository) CreateJobsBatch(ctx context.Context, jobs []domain.SourceFetchJob) ([]domain.SourceFetchJob, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.source_fetch_job.create_batch", "create", "source_fetch_jobs")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if len(jobs) == 0 {
+		return nil, nil
+	}
+	type sourceKey struct {
+		userID   int64
+		sourceID int64
+	}
+	seen := make(map[sourceKey]struct{}, len(jobs))
+	models := make([]sourceFetchJobModel, 0, len(jobs))
+	for _, job := range jobs {
+		key := sourceKey{userID: job.UserID, sourceID: job.SourceID}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		models = append(models, sourceFetchJobModelFromDomain(job))
+	}
+	if len(models) == 0 {
+		return nil, nil
+	}
+	if err := r.db.WithContext(ctx).
+		Clauses(clause.OnConflict{DoNothing: true}).
+		CreateInBatches(&models, 100).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return nil, opErr
+	}
+	created := make([]domain.SourceFetchJob, 0, len(models))
+	for _, model := range models {
+		if model.ID > 0 {
+			created = append(created, sourceFetchJobModelToDomain(model))
+		}
+	}
+	return created, nil
 }
 
 func (r *SourceFetchJobRepository) ClaimDueJobs(ctx context.Context, input domain.SourceFetchJobClaimInput) ([]domain.SourceFetchJob, error) {

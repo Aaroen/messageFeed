@@ -21,6 +21,10 @@ export interface WeChatUserStatus {
   token_expires_at?: string
   last_poll_at?: string
   last_poll_error?: string
+  last_send_error?: string
+  last_send_error_at?: string
+  consecutive_send_failures?: number
+  send_healthy?: boolean
   bind_window_open: boolean
   bind_window_expires_at?: string
   warning?: string

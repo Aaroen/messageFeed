@@ -572,6 +572,8 @@ export interface AgentNotificationPreference {
   quiet_hours_start: string
   quiet_hours_end: string
   quiet_hours_timezone: string
+  default_push_channel?: 'auto' | 'slack' | 'wechat_ilink'
+  fallback_push_channel?: 'none' | 'slack' | 'wechat_ilink'
   updated_at?: string
 }
 
@@ -999,6 +1001,8 @@ export interface AgentEventWatchSettings {
   triage_model: string
   research_model: string
   verifier_model: string
+  target_channel?: string
+  fallback_channel?: string
   watchlist_keywords: string[]
   watchlist_source_ids: number[]
   blocklist_keywords: string[]
@@ -1040,6 +1044,9 @@ export interface AgentEventCluster {
   debounce_until?: string
   next_recheck_at?: string
   deferred_until?: string
+  deferred_since?: string
+  delivery_channel?: string
+  last_delivery_error?: string
   last_pushed_at?: string
   published_at?: string
   created_at?: string
@@ -1097,5 +1104,10 @@ export async function getAgentEventClusterDetail(clusterID: number) {
 
 export async function triggerAgentEventClusterResearch(clusterID: number) {
   const response = await apiClient.post<APIEnvelope<AgentEventCluster>>(`/api/v1/agent/event-watch/clusters/${clusterID}/research`)
+  return response.data.data
+}
+
+export async function redeliverAgentEventCluster(clusterID: number) {
+  const response = await apiClient.post<APIEnvelope<AgentEventCluster>>(`/api/v1/agent/event-watch/clusters/${clusterID}/redeliver`)
   return response.data.data
 }

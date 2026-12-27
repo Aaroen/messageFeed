@@ -77,6 +77,8 @@ const agentNotificationPreference = ref<AgentNotificationPreference>({
   quiet_hours_start: '23:00',
   quiet_hours_end: '08:00',
   quiet_hours_timezone: 'Asia/Shanghai',
+  default_push_channel: 'auto',
+  fallback_push_channel: 'none',
 })
 const capabilityPolicyText = ref('')
 const loading = ref(false)
@@ -94,6 +96,7 @@ const newRuleForm = ref({
   trigger_kind: 'schedule' as 'schedule' | 'event',
   schedule_cron: '0 8 * * *',
   timezone: 'Asia/Shanghai',
+  target_channel: '',
   keywordsText: '',
   prompt_template: '',
   cooldown_minutes: 60,
@@ -168,6 +171,7 @@ async function createProactiveRule() {
       skill_name: ruleType === 'daily_digest' ? 'daily-digest' : 'proactive-watch',
       schedule_cron: newRuleForm.value.trigger_kind === 'schedule' ? newRuleForm.value.schedule_cron.trim() : '',
       timezone: newRuleForm.value.timezone,
+      target_channel: newRuleForm.value.target_channel.trim(),
       keywords,
       prompt_template: newRuleForm.value.prompt_template.trim(),
       cooldown_minutes: newRuleForm.value.cooldown_minutes,
@@ -319,10 +323,28 @@ defineExpose({ refresh })
         <div class="settings-switch-item">
           <div class="settings-switch-item__copy">
             <strong>静默时段（免打扰）</strong>
-            <span>默认关闭；开启后在该时段内不向 Slack 发送定时与主动提醒，自动顺延到结束时间</span>
+            <span>默认关闭；开启后在该时段内不发送定时与主动提醒，自动顺延到结束时间</span>
           </div>
           <label class="settings-switch"><input v-model="agentNotificationPreference.quiet_hours_enabled" type="checkbox" /><span /></label>
         </div>
+      </div>
+      <div class="settings-quota-grid pref-section-gap">
+        <label class="settings-field">
+          <span>全局默认主动推送渠道</span>
+          <select v-model="agentNotificationPreference.default_push_channel" class="settings-input">
+            <option value="auto">自动选择（优先已就绪的 Slack，其次个人微信）</option>
+            <option value="slack">Slack（全站统一推送到 Slack）</option>
+            <option value="wechat_ilink">个人微信 (iLink)</option>
+          </select>
+        </label>
+        <label class="settings-field">
+          <span>主渠道异常时兜底策略</span>
+          <select v-model="agentNotificationPreference.fallback_push_channel" class="settings-input">
+            <option value="none">不自动兜底（保持延迟队列，避免串渠道）</option>
+            <option value="slack">异常时自动回退到 Slack</option>
+            <option value="wechat_ilink">异常时自动回退到个人微信</option>
+          </select>
+        </label>
       </div>
       <div v-if="agentNotificationPreference.quiet_hours_enabled" class="settings-quota-grid pref-section-gap">
         <label class="settings-field">
@@ -394,6 +416,14 @@ defineExpose({ refresh })
           </select>
         </label>
         <label class="settings-field">
+          <span>推送渠道</span>
+          <select v-model="newRuleForm.target_channel" class="settings-input">
+            <option value="">跟随全局默认渠道</option>
+            <option value="slack">Slack</option>
+            <option value="wechat_ilink">个人微信 (iLink)</option>
+          </select>
+        </label>
+        <label class="settings-field">
           <span>补充说明（可选）</span>
           <input v-model="newRuleForm.prompt_template" class="settings-input" type="text" placeholder="例如：重点突出开源模型发布与工程实践" />
         </label>
@@ -405,7 +435,7 @@ defineExpose({ refresh })
         <div v-for="rule in proactiveRules" :key="rule.id" class="settings-switch-item proactive-rule-item">
           <div class="settings-switch-item__copy">
             <strong>{{ rule.name }} <small>({{ rule.skill_name }} · {{ rule.trigger_kind === 'event' ? `关键词: ${rule.keywords.join(', ')}` : rule.schedule_cron }})</small></strong>
-            <span>状态：{{ rule.last_status || (rule.enabled ? '等待触发' : '已暂停') }}<template v-if="rule.next_run_at"> · 下次：{{ rule.next_run_at }}</template></span>
+            <span>渠道：{{ rule.target_channel || '跟随全局默认' }} · 状态：{{ rule.last_status || (rule.enabled ? '等待触发' : '已暂停') }}<template v-if="rule.next_run_at"> · 下次：{{ rule.next_run_at }}</template></span>
           </div>
           <div class="proactive-rule-actions">
             <button class="settings-action-button" type="button" :disabled="proactiveBusy" @click="triggerProactiveRuleNow(rule)">立即运行</button>

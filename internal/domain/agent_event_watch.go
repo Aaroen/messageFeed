@@ -12,6 +12,7 @@ const (
 	AgentEventSourceTierUnknown    = "unknown"
 
 	AgentEventClusterStatusCollecting      = "collecting"
+	AgentEventClusterStatusTriaged         = "triaged"
 	AgentEventClusterStatusReady           = "ready"
 	AgentEventClusterStatusResearching     = "researching"
 	AgentEventClusterStatusPushed          = "pushed"
@@ -20,6 +21,7 @@ const (
 	AgentEventClusterStatusDeferredChannel = "deferred_channel"
 	AgentEventClusterStatusShadowLogged    = "shadow_logged"
 	AgentEventClusterStatusDropped         = "dropped"
+	AgentEventClusterStatusExpired         = "expired"
 	AgentEventClusterStatusFailed          = "failed"
 
 	AgentEventUrgencyNormal   = "normal"
@@ -66,6 +68,8 @@ type AgentEventWatchSettings struct {
 	TriageModel              string
 	ResearchModel            string
 	VerifierModel            string
+	TargetChannel            string
+	FallbackChannel          string
 	WatchlistKeywords        []string
 	WatchlistSourceIDs       []int64
 	BlocklistKeywords        []string
@@ -135,6 +139,9 @@ type AgentEventCluster struct {
 	DebounceUntil      time.Time
 	NextRecheckAt      *time.Time
 	DeferredUntil      *time.Time
+	DeferredSince      *time.Time
+	DeliveryChannel    string
+	LastDeliveryError  string
 	LastPushedAt       *time.Time
 	PublishedAt        *time.Time
 	CreatedAt          time.Time

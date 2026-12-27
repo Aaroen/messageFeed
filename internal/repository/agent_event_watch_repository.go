@@ -39,6 +39,8 @@ type agentEventWatchSettingsModel struct {
 	TriageModel              string    `gorm:"not null"`
 	ResearchModel            string    `gorm:"not null"`
 	VerifierModel            string    `gorm:"not null"`
+	TargetChannel            string    `gorm:"column:target_channel;not null"`
+	FallbackChannel          string    `gorm:"column:fallback_channel;not null"`
 	WatchlistKeywords        []string  `gorm:"column:watchlist_keywords;serializer:json;type:jsonb;not null"`
 	WatchlistSourceIDs       []int64   `gorm:"column:watchlist_source_ids;serializer:json;type:jsonb;not null"`
 	BlocklistKeywords        []string  `gorm:"column:blocklist_keywords;serializer:json;type:jsonb;not null"`
@@ -87,6 +89,9 @@ type agentEventClusterModel struct {
 	DebounceUntil      time.Time  `gorm:"not null"`
 	NextRecheckAt      *time.Time `gorm:""`
 	DeferredUntil      *time.Time `gorm:""`
+	DeferredSince      *time.Time `gorm:"column:deferred_since"`
+	DeliveryChannel    string     `gorm:"column:delivery_channel;not null"`
+	LastDeliveryError  string     `gorm:"column:last_delivery_error;not null"`
 	LastPushedAt       *time.Time `gorm:""`
 	PublishedAt        *time.Time `gorm:""`
 	CreatedAt          time.Time  `gorm:"not null"`
@@ -156,6 +161,7 @@ func (r *AgentEventWatchRepository) UpsertEventWatchSettings(ctx context.Context
 			"cluster_cooldown_minutes", "allow_critical_break_quiet", "allow_unverified_rumor_push",
 			"soft_tool_calls", "hard_tool_calls", "soft_duration_seconds", "hard_duration_seconds",
 			"triage_model", "research_model", "verifier_model",
+			"target_channel", "fallback_channel",
 			"watchlist_keywords", "watchlist_source_ids", "blocklist_keywords", "blocklist_source_ids",
 			"updated_at",
 		}),
@@ -286,10 +292,13 @@ func (r *AgentEventWatchRepository) ClaimNextPendingEventCluster(ctx context.Con
 		var model agentEventClusterModel
 		qErr := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Where(
-				"(status IN (?, ?) AND debounce_until <= ?) OR (next_recheck_at IS NOT NULL AND next_recheck_at <= ? AND status IN (?, ?) AND recheck_count < max_rechecks)",
+				"(status IN (?, ?, ?) AND debounce_until <= ?) OR (status IN (?, ?)) OR (next_recheck_at IS NOT NULL AND next_recheck_at <= ? AND status IN (?, ?) AND recheck_count < max_rechecks)",
 				domain.AgentEventClusterStatusCollecting,
+				domain.AgentEventClusterStatusTriaged,
 				domain.AgentEventClusterStatusReady,
 				now.UTC(),
+				domain.AgentEventClusterStatusTriaged,
+				domain.AgentEventClusterStatusReady,
 				now.UTC(),
 				domain.AgentEventClusterStatusWatch,
 				domain.AgentEventClusterStatusPushed,
@@ -344,13 +353,138 @@ func (r *AgentEventWatchRepository) ListDueDeferredQuietClusters(ctx context.Con
 	return out, nil
 }
 
+func (r *AgentEventWatchRepository) ExpireStaleDeferredChannelClusters(ctx context.Context, cutoff time.Time, now time.Time) (int64, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.event_cluster.expire_deferred", "update", "agent_event_clusters")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	res := r.db.WithContext(ctx).Model(&agentEventClusterModel{}).
+		Where("status = ? AND COALESCE(deferred_since, created_at) < ?", domain.AgentEventClusterStatusDeferredChannel, cutoff.UTC()).
+		Updates(map[string]any{
+			"status":              domain.AgentEventClusterStatusExpired,
+			"deferred_until":      nil,
+			"watch_reason":        "",
+			"drop_reason":         "",
+			"last_delivery_error": gorm.Expr("CASE WHEN COALESCE(last_delivery_error, '') = '' THEN ? ELSE last_delivery_error END", "推送等待超时已自动归档"),
+			"updated_at":          now.UTC(),
+		})
+	if res.Error != nil {
+		opErr = mapRepositoryError(res.Error)
+		return 0, opErr
+	}
+	return res.RowsAffected, nil
+}
+
+func (r *AgentEventWatchRepository) ListDueCollectingEventClusters(ctx context.Context, now time.Time, limit int) ([]domain.AgentEventCluster, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.event_cluster.list_due_collecting", "select", "agent_event_clusters")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if limit <= 0 || limit > 32 {
+		limit = 8
+	}
+	var models []agentEventClusterModel
+	if err := r.db.WithContext(ctx).
+		Where("status = ? AND debounce_until <= ?", domain.AgentEventClusterStatusCollecting, now.UTC()).
+		Where("EXISTS (SELECT 1 FROM users u WHERE u.id = agent_event_clusters.user_id AND u.status = ?)", string(domain.UserStatusActive)).
+		Order("hard_score DESC, debounce_until ASC, id ASC").
+		Limit(limit).
+		Find(&models).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return nil, opErr
+	}
+	out := make([]domain.AgentEventCluster, 0, len(models))
+	for _, m := range models {
+		out = append(out, eventClusterToDomain(m))
+	}
+	return out, nil
+}
+
+func (r *AgentEventWatchRepository) UpdateEventClusterTriageOutcome(ctx context.Context, userID int64, clusterID int64, status string, triageScore int, triageReason string, urgency string, dropReason string, watchReason string, now time.Time) (bool, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.event_cluster.update_triage", "update", "agent_event_clusters")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if strings.TrimSpace(urgency) == "" {
+		urgency = domain.AgentEventUrgencyNormal
+	}
+	res := r.db.WithContext(ctx).Model(&agentEventClusterModel{}).
+		Where("user_id = ? AND id = ? AND status = ?", userID, clusterID, domain.AgentEventClusterStatusCollecting).
+		Updates(map[string]any{
+			"status":        status,
+			"triage_score":  triageScore,
+			"triage_reason": triageReason,
+			"urgency":       urgency,
+			"drop_reason":   dropReason,
+			"watch_reason":  watchReason,
+			"updated_at":    now.UTC(),
+		})
+	if res.Error != nil {
+		opErr = mapRepositoryError(res.Error)
+		return false, opErr
+	}
+	return res.RowsAffected > 0, nil
+}
+
+func (r *AgentEventWatchRepository) ClaimNextResearchEventCluster(ctx context.Context, now time.Time) (domain.AgentEventCluster, bool, string, bool, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.event_cluster.claim_next_research", "update", "agent_event_clusters")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	var (
+		claimed    agentEventClusterModel
+		found      bool
+		isRecheck  bool
+		prevStatus string
+	)
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var model agentEventClusterModel
+		qErr := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
+			Where(
+				"(status IN (?, ?)) OR (next_recheck_at IS NOT NULL AND next_recheck_at <= ? AND status IN (?, ?) AND recheck_count < max_rechecks)",
+				domain.AgentEventClusterStatusTriaged,
+				domain.AgentEventClusterStatusReady,
+				now.UTC(),
+				domain.AgentEventClusterStatusWatch,
+				domain.AgentEventClusterStatusPushed,
+			).
+			Where("EXISTS (SELECT 1 FROM users u WHERE u.id = agent_event_clusters.user_id AND u.status = ?)", string(domain.UserStatusActive)).
+			Order("CASE WHEN status = 'ready' THEN 0 WHEN status = 'triaged' AND urgency = 'critical' THEN 1 WHEN status = 'triaged' THEN 2 ELSE 3 END ASC, triage_score DESC, hard_score DESC, debounce_until ASC, id ASC").
+			First(&model).Error
+		if qErr != nil {
+			if qErr == gorm.ErrRecordNotFound {
+				return nil
+			}
+			return qErr
+		}
+		found = true
+		prevStatus = model.Status
+		isRecheck = (model.Status == domain.AgentEventClusterStatusWatch || model.Status == domain.AgentEventClusterStatusPushed) && model.NextRecheckAt != nil
+		model.Status = domain.AgentEventClusterStatusResearching
+		model.UpdatedAt = now.UTC()
+		if err := tx.Save(&model).Error; err != nil {
+			return err
+		}
+		claimed = model
+		return nil
+	})
+	if err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.AgentEventCluster{}, false, "", false, opErr
+	}
+	if !found {
+		return domain.AgentEventCluster{}, false, "", false, nil
+	}
+	return eventClusterToDomain(claimed), true, prevStatus, isRecheck, nil
+}
+
 func (r *AgentEventWatchRepository) ListDueDeferredChannelClusters(ctx context.Context, now time.Time, oldest time.Time, limit int) ([]domain.AgentEventCluster, error) {
 	if limit <= 0 || limit > 20 {
 		limit = 10
 	}
 	var models []agentEventClusterModel
 	if err := r.db.WithContext(ctx).
-		Where("status = ? AND (deferred_until IS NULL OR deferred_until <= ?) AND updated_at >= ?", domain.AgentEventClusterStatusDeferredChannel, now.UTC(), oldest.UTC()).
+		Where("status = ? AND (deferred_until IS NULL OR deferred_until <= ?) AND COALESCE(deferred_since, created_at) >= ?", domain.AgentEventClusterStatusDeferredChannel, now.UTC(), oldest.UTC()).
 		Where("EXISTS (SELECT 1 FROM users u WHERE u.id = agent_event_clusters.user_id AND u.status = ?)", string(domain.UserStatusActive)).
 		Order("created_at ASC").
 		Limit(limit).
@@ -468,6 +602,8 @@ func eventWatchSettingsToDomain(m agentEventWatchSettingsModel) domain.AgentEven
 		TriageModel:              m.TriageModel,
 		ResearchModel:            m.ResearchModel,
 		VerifierModel:            m.VerifierModel,
+		TargetChannel:            m.TargetChannel,
+		FallbackChannel:          m.FallbackChannel,
 		WatchlistKeywords:        nonNilStrings(m.WatchlistKeywords),
 		WatchlistSourceIDs:       nonNilInt64s(m.WatchlistSourceIDs),
 		BlocklistKeywords:        nonNilStrings(m.BlocklistKeywords),
@@ -498,6 +634,8 @@ func eventWatchSettingsFromDomain(s domain.AgentEventWatchSettings) agentEventWa
 		TriageModel:              strings.TrimSpace(s.TriageModel),
 		ResearchModel:            strings.TrimSpace(s.ResearchModel),
 		VerifierModel:            strings.TrimSpace(s.VerifierModel),
+		TargetChannel:            strings.TrimSpace(s.TargetChannel),
+		FallbackChannel:          strings.TrimSpace(s.FallbackChannel),
 		WatchlistKeywords:        nonNilStrings(s.WatchlistKeywords),
 		WatchlistSourceIDs:       nonNilInt64s(s.WatchlistSourceIDs),
 		BlocklistKeywords:        nonNilStrings(s.BlocklistKeywords),
@@ -544,6 +682,9 @@ func eventClusterToDomain(m agentEventClusterModel) domain.AgentEventCluster {
 		DebounceUntil:      m.DebounceUntil,
 		NextRecheckAt:      m.NextRecheckAt,
 		DeferredUntil:      m.DeferredUntil,
+		DeferredSince:      m.DeferredSince,
+		DeliveryChannel:    m.DeliveryChannel,
+		LastDeliveryError:  m.LastDeliveryError,
 		LastPushedAt:       m.LastPushedAt,
 		PublishedAt:        m.PublishedAt,
 		CreatedAt:          m.CreatedAt,
@@ -600,6 +741,9 @@ func eventClusterFromDomain(c domain.AgentEventCluster) agentEventClusterModel {
 		DebounceUntil:      c.DebounceUntil,
 		NextRecheckAt:      c.NextRecheckAt,
 		DeferredUntil:      c.DeferredUntil,
+		DeferredSince:      c.DeferredSince,
+		DeliveryChannel:    strings.TrimSpace(c.DeliveryChannel),
+		LastDeliveryError:  strings.TrimSpace(c.LastDeliveryError),
 		LastPushedAt:       c.LastPushedAt,
 		PublishedAt:        c.PublishedAt,
 		CreatedAt:          c.CreatedAt,

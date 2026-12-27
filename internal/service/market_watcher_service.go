@@ -51,12 +51,25 @@ func (d *proactiveAsyncDispatcher) Wait() {
 	}
 }
 
-func sendProactiveFallback(ctx context.Context, sender ProactivePushSender, userID int64, idempotencyKey string, turnRes ProactivePrimaryTurnResult) {
-	if sender == nil || turnRes.Notified || turnRes.SkippedNoPush {
+func sendProactiveFallback(ctx context.Context, router *ProactiveDeliveryRouter, sender ProactivePushSender, userID int64, idempotencyKey string, turnRes ProactivePrimaryTurnResult) {
+	if turnRes.Notified || turnRes.SkippedNoPush {
 		return
 	}
 	reply := strings.TrimSpace(turnRes.Reply)
 	if reply == "" {
+		return
+	}
+	if router != nil {
+		if _, err := router.Deliver(ctx, ProactiveDeliveryRequest{
+			UserID:         userID,
+			IdempotencyKey: idempotencyKey,
+			Text:           reply,
+		}); err != nil {
+			slog.WarnContext(ctx, "主动轮次兜底推送失败", "user_id", userID, "error", err)
+		}
+		return
+	}
+	if sender == nil {
 		return
 	}
 	if _, _, err := sender.SendProactive(ctx, userID, "", idempotencyKey, reply); err != nil {
@@ -87,22 +100,24 @@ type MarketWatcherTaskLocker interface {
 }
 
 type MarketWatcherServiceOptions struct {
-	Store        MarketAlertRuleStore
-	Quotes       MarketQuoteProvider
-	WeChatSender ProactivePushSender
-	Conversation ProactivePrimaryTurnRunner
-	TaskLocker   MarketWatcherTaskLocker
-	Now          func() time.Time
+	Store          MarketAlertRuleStore
+	Quotes         MarketQuoteProvider
+	WeChatSender   ProactivePushSender
+	DeliveryRouter *ProactiveDeliveryRouter
+	Conversation   ProactivePrimaryTurnRunner
+	TaskLocker     MarketWatcherTaskLocker
+	Now            func() time.Time
 }
 
 type MarketWatcherService struct {
-	store        MarketAlertRuleStore
-	quotes       MarketQuoteProvider
-	wechatSender ProactivePushSender
-	conversation ProactivePrimaryTurnRunner
-	taskLocker   MarketWatcherTaskLocker
-	now          func() time.Time
-	async        *proactiveAsyncDispatcher
+	store          MarketAlertRuleStore
+	quotes         MarketQuoteProvider
+	wechatSender   ProactivePushSender
+	deliveryRouter *ProactiveDeliveryRouter
+	conversation   ProactivePrimaryTurnRunner
+	taskLocker     MarketWatcherTaskLocker
+	now            func() time.Time
+	async          *proactiveAsyncDispatcher
 }
 
 func NewMarketWatcherService(options MarketWatcherServiceOptions) *MarketWatcherService {
@@ -111,13 +126,14 @@ func NewMarketWatcherService(options MarketWatcherServiceOptions) *MarketWatcher
 		nowFn = time.Now
 	}
 	return &MarketWatcherService{
-		store:        options.Store,
-		quotes:       options.Quotes,
-		wechatSender: options.WeChatSender,
-		conversation: options.Conversation,
-		taskLocker:   options.TaskLocker,
-		now:          nowFn,
-		async:        newProactiveAsyncDispatcher(),
+		store:          options.Store,
+		quotes:         options.Quotes,
+		wechatSender:   options.WeChatSender,
+		deliveryRouter: options.DeliveryRouter,
+		conversation:   options.Conversation,
+		taskLocker:     options.TaskLocker,
+		now:            nowFn,
+		async:          newProactiveAsyncDispatcher(),
 	}
 }
 
@@ -390,15 +406,24 @@ func (s *MarketWatcherService) dispatchMarketAlert(ctx context.Context, rule dom
 	case domain.MarketAlertActionWakeAgent:
 		return s.runMarketAlertWakeAgent(ctx, rule, quote, evaluation, now)
 	case domain.MarketAlertActionDirectPush:
-		if s.wechatSender == nil {
-			return domain.NewAppError(domain.ErrorKindUnavailable, "market_alert_wechat_unavailable", "wechat sender is unavailable", "service.market_watcher.dispatch", true, nil)
-		}
 		text := strings.TrimSpace(rule.PromptTemplate)
 		if text == "" {
 			text = defaultMarketAlertPushText
 		}
+		rendered := renderAlertTemplate(text, vars)
 		idemKey := fmt.Sprintf("market-alert:%d:%s:L%d:%d", rule.ID, evaluation.TradingDay, evaluation.Level, rule.TriggerCount+1)
-		_, _, err := s.wechatSender.SendProactive(ctx, rule.UserID, "", idemKey, renderAlertTemplate(text, vars))
+		if s.deliveryRouter != nil {
+			_, err := s.deliveryRouter.Deliver(ctx, ProactiveDeliveryRequest{
+				UserID:         rule.UserID,
+				IdempotencyKey: idemKey,
+				Text:           rendered,
+			})
+			return err
+		}
+		if s.wechatSender == nil {
+			return domain.NewAppError(domain.ErrorKindUnavailable, "market_alert_push_unavailable", "proactive push sender is unavailable", "service.market_watcher.dispatch", true, nil)
+		}
+		_, _, err := s.wechatSender.SendProactive(ctx, rule.UserID, "", idemKey, rendered)
 		return err
 	default:
 		return fmt.Errorf("%w: unsupported action_mode %q", domain.ErrInvalidInput, rule.ActionMode)
@@ -422,19 +447,32 @@ func (s *MarketWatcherService) runMarketAlertWakeAgent(ctx context.Context, rule
 	if prompt == "" {
 		prompt = defaultMarketAlertAgentPrompt
 	}
+	targetChannel := domain.AgentProviderWeChatILink
+	if s.deliveryRouter != nil {
+		route := s.deliveryRouter.ResolveRoute(ctx, rule.UserID, "", "", "")
+		if route.PrimaryChannel == domain.AgentPushChannelSlack {
+			if ch, rErr := s.deliveryRouter.ResolveSlackChannel(ctx, rule.UserID, route.PrimaryTarget); rErr == nil && ch != "" {
+				targetChannel = ch
+			} else {
+				targetChannel = domain.AgentPushChannelSlack
+			}
+		} else if route.PrimaryChannel != "" {
+			targetChannel = route.PrimaryChannel
+		}
+	}
 	turnRes, err := s.conversation.RunProactivePrimaryTurn(ctx, ProactivePrimaryTurnInput{
 		UserID:        rule.UserID,
 		RuleID:        rule.ID,
 		RuleName:      marketAlertDisplayName(rule),
 		TriggerKind:   domain.MarketAlertTriggerKind,
-		TargetChannel: domain.AgentProviderWeChatILink,
+		TargetChannel: targetChannel,
 		Prompt:        renderAlertTemplate(prompt, vars),
 	})
 	if err != nil {
 		return err
 	}
 	idemKey := fmt.Sprintf("market-alert-agent-fallback:%d:%s:L%d:%d", rule.ID, evaluation.TradingDay, evaluation.Level, rule.TriggerCount)
-	sendProactiveFallback(ctx, s.wechatSender, rule.UserID, idemKey, turnRes)
+	sendProactiveFallback(ctx, s.deliveryRouter, s.wechatSender, rule.UserID, idemKey, turnRes)
 	return nil
 }
 

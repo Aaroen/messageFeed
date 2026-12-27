@@ -65,6 +65,58 @@ func (r *ItemEventRepository) Create(ctx context.Context, event domain.ItemEvent
 	return itemEventModelToDomain(model), nil
 }
 
+func (r *ItemEventRepository) CreateBatch(ctx context.Context, events []domain.ItemEvent) (int, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.item_event.create_batch", "create", "item_events")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if len(events) == 0 {
+		return 0, nil
+	}
+	models := make([]itemEventModel, 0, len(events))
+	for _, event := range events {
+		models = append(models, itemEventModelFromDomain(event))
+	}
+	res := r.db.WithContext(ctx).
+		Clauses(clause.OnConflict{DoNothing: true}).
+		CreateInBatches(&models, 100)
+	if res.Error != nil {
+		opErr = mapRepositoryError(res.Error)
+		return 0, opErr
+	}
+	return int(res.RowsAffected), nil
+}
+
+func (r *ItemEventRepository) MarkProcessedBatchOwned(ctx context.Context, ids []int64, workerID string, now time.Time) (int64, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.item_event.mark_processed_batch", "update", "item_events")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	now = now.UTC()
+	query := r.db.WithContext(ctx).Model(&itemEventModel{}).
+		Where("id IN ? AND status = ?", ids, string(domain.ItemEventStatusProcessing))
+	if strings.TrimSpace(workerID) != "" {
+		query = query.Where("locked_by = ?", strings.TrimSpace(workerID))
+	}
+	res := query.Updates(map[string]any{
+		"status":       string(domain.ItemEventStatusProcessed),
+		"processed_at": now,
+		"locked_by":    "",
+		"locked_at":    nil,
+		"lease_until":  nil,
+		"last_error":   "",
+		"updated_at":   now,
+	})
+	if res.Error != nil {
+		opErr = mapRepositoryError(res.Error)
+		return 0, opErr
+	}
+	return res.RowsAffected, nil
+}
+
 func (r *ItemEventRepository) ClaimPending(ctx context.Context, input domain.ItemEventClaimInput) ([]domain.ItemEvent, error) {
 	ctx, finish := traceRepositoryOperation(ctx, "repository.item_event.claim_pending", "update", "item_events")
 	var opErr error

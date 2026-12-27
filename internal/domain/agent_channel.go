@@ -345,6 +345,15 @@ type AgentNotificationPreference struct {
 	QuietHoursStart              string
 	QuietHoursEnd                string
 	QuietHoursTimezone           string
+	DefaultPushChannel           string
+	FallbackPushChannel          string
 	CreatedAt                    time.Time
 	UpdatedAt                    time.Time
 }
+
+const (
+	AgentPushChannelAuto        = "auto"
+	AgentPushChannelSlack       = "slack"
+	AgentPushChannelWeChatILink = "wechat_ilink"
+	AgentPushFallbackNone       = "none"
+)
