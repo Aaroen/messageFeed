@@ -295,12 +295,16 @@ func (s *SourceSyncService) runOnceAfterEnqueue(ctx context.Context, input RunSo
 	sem := make(chan struct{}, maxWorkers)
 	var resultMu sync.Mutex
 	var wg sync.WaitGroup
+loop:
 	for _, job := range jobs {
+		if ctx.Err() != nil {
+			break loop
+		}
 		job := job
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
-			break
+			break loop
 		}
 		wg.Add(1)
 		observability.SafeGo(nil, "service.source_sync.job", func() {

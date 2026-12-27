@@ -201,18 +201,29 @@ func (s *ItemEventWorkerService) runOnceUnlocked(ctx context.Context, input RunI
 		sem          = make(chan struct{}, concurrency)
 		wg           sync.WaitGroup
 	)
+loop:
 	for _, uid := range userOrder {
+		if ctx.Err() != nil {
+			break loop
+		}
 		shard := byUser[uid]
-		sem <- struct{}{}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break loop
+		}
 		wg.Add(1)
-		go func(shardEvents []domain.ItemEvent) {
+		observability.SafeGo(nil, "service.item_event_worker.shard", func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			localOK := make([]int64, 0, len(shardEvents))
+			localOK := make([]int64, 0, len(shard))
 			localCandidates := 0
 			localFailures := 0
 			var localErrors []ItemEventProcessingError
-			for _, event := range shardEvents {
+			for _, event := range shard {
+				if ctx.Err() != nil {
+					break
+				}
 				processing, procErr := s.processor.ProcessItemEvent(ctx, ProcessItemEventInput{Event: event})
 				if procErr != nil {
 					message := truncateError(procErr.Error(), itemEventLastErrorMaxLength)
@@ -251,7 +262,7 @@ func (s *ItemEventWorkerService) runOnceUnlocked(ctx context.Context, input RunI
 			result.FailureCount += localFailures
 			result.Errors = append(result.Errors, localErrors...)
 			mu.Unlock()
-		}(shard)
+		})
 	}
 	wg.Wait()
 

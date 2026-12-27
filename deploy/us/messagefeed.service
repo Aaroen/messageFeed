@@ -8,6 +8,9 @@ Type=simple
 User=aroen
 Group=aroen
 WorkingDirectory=/opt/messagefeed
+# Keep GOMEMLIMIT strictly below MemoryHigh < MemoryMax for the 1GB gcp-us VM.
+# EnvironmentFile=/etc/messagefeed/env is loaded after this line and can override on larger hosts.
+Environment=GOMEMLIMIT=140MiB
 EnvironmentFile=/etc/messagefeed/env
 ExecStart=/opt/messagefeed/messagefeed
 Restart=on-failure

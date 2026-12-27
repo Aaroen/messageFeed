@@ -12,6 +12,7 @@ import (
 
 	"messagefeed/internal/domain"
 	"messagefeed/internal/llm"
+	"messagefeed/internal/observability"
 )
 
 const (
@@ -77,10 +78,10 @@ type AgentEventWatchDeliveryResult struct {
 }
 
 type AgentEventWatchTriageResult struct {
-	ScannedCount  int
-	TriagedCount  int
-	DroppedCount  int
-	FailedCount   int
+	ScannedCount int
+	TriagedCount int
+	DroppedCount int
+	FailedCount  int
 }
 
 type AgentEventWatchServiceOptions struct {
@@ -843,15 +844,19 @@ func (s *AgentEventWatchService) RunTriageOnce(ctx context.Context) (AgentEventW
 			sem = make(chan struct{}, 2)
 			wg  sync.WaitGroup
 		)
+	loop:
 		for _, cluster := range clusters {
+			if runCtx.Err() != nil {
+				break loop
+			}
 			cluster := cluster
 			select {
 			case sem <- struct{}{}:
 			case <-runCtx.Done():
-				break
+				break loop
 			}
 			wg.Add(1)
-			go func() {
+			observability.SafeGo(nil, "service.event_watch.triage", func() {
 				defer wg.Done()
 				defer func() { <-sem }()
 				triageCtx, cancel := context.WithTimeout(runCtx, 35*time.Second)
@@ -869,7 +874,7 @@ func (s *AgentEventWatchService) RunTriageOnce(ctx context.Context) (AgentEventW
 				case "dropped":
 					res.DroppedCount++
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		return nil
@@ -1617,7 +1622,7 @@ func (s *AgentEventWatchService) processClaimedCluster(
 	cluster.WatchReason = ""
 	cluster.DropReason = ""
 	cluster.DeliveryChannel = delRes.Channel
-	cluster.LastDeliveryError = "" 
+	cluster.LastDeliveryError = ""
 	if vStatus == domain.AgentEventVerificationUnverified && !isFollowup && cluster.RecheckCount < cluster.MaxRechecks {
 		recheck := pushedAt.Add(eventWatchRecheckDelay)
 		cluster.NextRecheckAt = &recheck

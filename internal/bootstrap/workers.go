@@ -81,6 +81,9 @@ func startWorkerLoops(ctx context.Context, logger *slog.Logger, nodeID string, p
 		start(config.AppRoleSourceWorker, func() {
 			runSourceSyncWorker(ctx, logger, workerID(nodeID, config.AppRoleSourceWorker), workers.source, sourceInterval)
 		})
+		start(config.AppRoleSourceWorker, func() {
+			runSourcePublicationVerifyWorker(ctx, logger, workers.source, 60*time.Second)
+		})
 	}
 	if plan.SourceWorker && workers.keenableEnrichment != nil {
 		start(config.AppRoleSourceWorker, func() {
@@ -341,7 +344,6 @@ func workerID(nodeID string, role config.AppRole) string {
 func runSourceSyncWorker(ctx context.Context, logger *slog.Logger, workerID string, sourceSyncService *service.SourceSyncService, pollInterval time.Duration) {
 	var lastMetricsAt time.Time
 	var lastHeartbeatAt time.Time
-	var lastPubVerifyAt time.Time
 
 	sourceSyncService.RunWorkerPool(ctx, service.RunSourceSyncWorkerPoolInput{
 		WorkerID:           workerID,
@@ -387,19 +389,28 @@ func runSourceSyncWorker(ctx context.Context, logger *slog.Logger, workerID stri
 					}
 				}
 			}
-			if lastPubVerifyAt.IsZero() || now.Sub(lastPubVerifyAt) >= 60*time.Second {
-				lastPubVerifyAt = now
-				verifyCtx, verifyCancel := context.WithTimeout(ctx, 20*time.Second)
-				checked, updated, verifyErr := sourceSyncService.VerifyPendingItemPublications(verifyCtx, 10)
-				verifyCancel()
-				if verifyErr != nil && ctx.Err() == nil {
-					logger.Warn("verify pending item publications failed", "error", verifyErr)
-				} else if updated > 0 {
-					logger.Info("verified pending item publications", "checked", checked, "updated", updated)
-				}
-			}
 		},
 	})
+}
+
+func runSourcePublicationVerifyWorker(ctx context.Context, logger *slog.Logger, sourceSyncService *service.SourceSyncService, interval time.Duration) {
+	ticker := time.NewTicker(positiveDurationOrDefault(interval, 60*time.Second))
+	defer ticker.Stop()
+	for {
+		verifyCtx, verifyCancel := context.WithTimeout(ctx, 20*time.Second)
+		checked, updated, verifyErr := sourceSyncService.VerifyPendingItemPublications(verifyCtx, 10)
+		verifyCancel()
+		if verifyErr != nil && ctx.Err() == nil {
+			logger.Warn("verify pending item publications failed", "error", verifyErr)
+		} else if updated > 0 {
+			logger.Info("verified pending item publications", "checked", checked, "updated", updated)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func runKeenableEnrichmentWorker(ctx context.Context, logger *slog.Logger, workerService *service.KeenableEnrichmentService, interval time.Duration) {

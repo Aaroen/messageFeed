@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"io"
+	"log/slog"
 	"messagefeed/internal/domain"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -113,6 +115,15 @@ func (c *Client) verifyArticlePublicationDates(ctx context.Context, items []doma
 		}
 		item := &items[index]
 		workers.Go(func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					slog.Default().Error("verify article publication date panic recovered",
+						"url", articleURL.String(),
+						"panic", recovered,
+						"stack", string(debug.Stack()),
+					)
+				}
+			}()
 			date := c.articlePublicationDate(ctx, articleURL)
 			if !date.IsZero() && !date.After(item.FetchedAt.Add(maxFutureClockSkew)) {
 				if date.After(item.FetchedAt) {

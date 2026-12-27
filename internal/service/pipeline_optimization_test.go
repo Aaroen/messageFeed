@@ -97,28 +97,28 @@ func TestEventWatchDeliveryExpiresStaleAndRedeliversToSlack(t *testing.T) {
 	store := &splitTrackEventWatchFakeStore{fakeEventWatchStore: baseStore}
 
 	store.clusters[1] = domain.AgentEventCluster{
-		ID:            1,
-		UserID:        1,
+		ID:             1,
+		UserID:         1,
 		CanonicalTitle: "旧积压事件",
-		PushTitle:     "旧积压事件",
-		PushMarkdown:  "旧快报正文",
-		Status:        domain.AgentEventClusterStatusDeferredChannel,
-		WatchReason:   "达到每日研究上限（25/25），次日待复查",
-		DeferredSince: &oldSince,
-		CreatedAt:     oldSince,
-		UpdatedAt:     now.Add(-5 * time.Minute), // 即便 updated_at 刚被刷新，也必须按 deferred_since 过期！
+		PushTitle:      "旧积压事件",
+		PushMarkdown:   "旧快报正文",
+		Status:         domain.AgentEventClusterStatusDeferredChannel,
+		WatchReason:    "达到每日研究上限（25/25），次日待复查",
+		DeferredSince:  &oldSince,
+		CreatedAt:      oldSince,
+		UpdatedAt:      now.Add(-5 * time.Minute), // 即便 updated_at 刚被刷新，也必须按 deferred_since 过期！
 	}
 	store.clusters[2] = domain.AgentEventCluster{
-		ID:            2,
-		UserID:        1,
+		ID:             2,
+		UserID:         1,
 		CanonicalTitle: "新突发事件",
-		PushTitle:     "新突发事件",
-		PushMarkdown:  "**重要更新**：新模型发布",
-		Status:        domain.AgentEventClusterStatusDeferredChannel,
-		WatchReason:   "旧观望原因不应残留",
-		DeferredSince: &freshSince,
-		CreatedAt:     freshSince,
-		UpdatedAt:     now.Add(-5 * time.Minute),
+		PushTitle:      "新突发事件",
+		PushMarkdown:   "**重要更新**：新模型发布",
+		Status:         domain.AgentEventClusterStatusDeferredChannel,
+		WatchReason:    "旧观望原因不应残留",
+		DeferredSince:  &freshSince,
+		CreatedAt:      freshSince,
+		UpdatedAt:      now.Add(-5 * time.Minute),
 	}
 
 	slack := &stubRouterSlackSender{userDefaults: map[int64]string{1: "D0CN12BE4QZ"}}
@@ -176,11 +176,11 @@ func TestEventWatchDeliveryExpiresStaleAndRedeliversToSlack(t *testing.T) {
 }
 
 type batchAckFakeEventStore struct {
-	mu              sync.Mutex
-	events          []domain.ItemEvent
-	batchAckCalls   int
-	batchAckIDs     []int64
-	singleAckCalls  int
+	mu             sync.Mutex
+	events         []domain.ItemEvent
+	batchAckCalls  int
+	batchAckIDs    []int64
+	singleAckCalls int
 }
 
 func (f *batchAckFakeEventStore) ClaimPending(_ context.Context, input domain.ItemEventClaimInput) ([]domain.ItemEvent, error) {
@@ -265,5 +265,249 @@ func TestItemEventWorkerShardedBatchAckPreservesUserOrder(t *testing.T) {
 	u1 := proc.userOrder[1]
 	if len(u1) != 3 || u1[0] != 1 || u1[1] != 3 || u1[2] != 5 {
 		t.Fatalf("expected per-user order [1 3 5], got %v", u1)
+	}
+}
+
+type blockingTriageStore struct {
+	*splitTrackEventWatchFakeStore
+	onGetSettings func(ctx context.Context)
+}
+
+func (s *blockingTriageStore) GetEventWatchSettings(ctx context.Context, userID int64) (domain.AgentEventWatchSettings, error) {
+	if s.onGetSettings != nil {
+		s.onGetSettings(ctx)
+	}
+	return s.splitTrackEventWatchFakeStore.GetEventWatchSettings(ctx, userID)
+}
+
+func TestRunTriageOnceCanceledContextDoesNotDeadlock(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	baseStore := newFakeEventWatchStore()
+	splitStore := &splitTrackEventWatchFakeStore{fakeEventWatchStore: baseStore}
+	for id := int64(1); id <= 6; id++ {
+		splitStore.clusters[id] = domain.AgentEventCluster{
+			ID:             id,
+			UserID:         1,
+			CanonicalTitle: "事件测试",
+			Status:         domain.AgentEventClusterStatusCollecting,
+			DebounceUntil:  now.Add(-time.Minute),
+			HardScore:      80,
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var started atomic.Int32
+	store := &blockingTriageStore{
+		splitTrackEventWatchFakeStore: splitStore,
+		onGetSettings: func(callCtx context.Context) {
+			if started.Add(1) == 2 {
+				cancel()
+			}
+			<-callCtx.Done()
+		},
+	}
+
+	svc := NewAgentEventWatchService(AgentEventWatchServiceOptions{
+		Store:        store,
+		OwnerChecker: ownerCheckerFor(1),
+		Now:          func() time.Time { return now },
+	})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = svc.RunTriageOnce(ctx)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("RunTriageOnce deadlocked when context was canceled while waiting on semaphore")
+	}
+}
+
+type cancelTestSourceStore struct {
+	*fakeSourceRepository
+	mu sync.Mutex
+}
+
+func (s *cancelTestSourceStore) ListDueForFetch(_ context.Context, _ domain.SourceDueFetchOptions) ([]domain.Source, error) {
+	return nil, nil
+}
+
+func (s *cancelTestSourceStore) GetByID(ctx context.Context, userID int64, id int64) (domain.Source, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fakeSourceRepository.GetByID(ctx, userID, id)
+}
+
+func (s *cancelTestSourceStore) Update(ctx context.Context, source domain.Source) (domain.Source, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fakeSourceRepository.Update(ctx, source)
+}
+
+func (s *cancelTestSourceStore) UpdateFetchResult(ctx context.Context, source domain.Source) (domain.Source, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fakeSourceRepository.UpdateFetchResult(ctx, source)
+}
+
+type cancelTestJobStore struct {
+	mu   sync.Mutex
+	jobs []domain.SourceFetchJob
+}
+
+func (s *cancelTestJobStore) HasActiveJob(_ context.Context, _ int64, _ int64) (bool, error) {
+	return false, nil
+}
+func (s *cancelTestJobStore) CreateJob(_ context.Context, job domain.SourceFetchJob) (domain.SourceFetchJob, error) {
+	return job, nil
+}
+func (s *cancelTestJobStore) ClaimDueJobs(_ context.Context, _ domain.SourceFetchJobClaimInput) ([]domain.SourceFetchJob, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := append([]domain.SourceFetchJob(nil), s.jobs...)
+	s.jobs = nil
+	return out, nil
+}
+func (s *cancelTestJobStore) UpdateJob(_ context.Context, job domain.SourceFetchJob) (domain.SourceFetchJob, error) {
+	return job, nil
+}
+func (s *cancelTestJobStore) CreateAttempt(_ context.Context, attempt domain.SourceFetchAttempt) (domain.SourceFetchAttempt, error) {
+	return attempt, nil
+}
+
+type cancelTestFetcher struct {
+	started atomic.Int32
+	cancel  context.CancelFunc
+}
+
+func (f *cancelTestFetcher) Fetch(ctx context.Context, _ domain.Source) (domain.FeedFetchResult, error) {
+	if f.started.Add(1) == 2 {
+		f.cancel()
+	}
+	<-ctx.Done()
+	return domain.FeedFetchResult{}, ctx.Err()
+}
+
+func TestSourceSyncRunOnceCanceledContextDoesNotDeadlock(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	baseRepo := &fakeSourceRepository{sources: make(map[int64]domain.Source)}
+	jobStore := &cancelTestJobStore{}
+	for id := int64(1); id <= 6; id++ {
+		baseRepo.sources[id] = domain.Source{
+			ID:                   id,
+			UserID:               1,
+			URL:                  "https://example.com/feed.xml",
+			Status:               domain.SourceStatusActive,
+			FetchIntervalSeconds: 300,
+		}
+		jobStore.jobs = append(jobStore.jobs, domain.SourceFetchJob{
+			ID:          id,
+			UserID:      1,
+			SourceID:    id,
+			Status:      domain.SourceFetchJobStatusRunning,
+			ScheduledAt: now,
+			MaxAttempts: 3,
+		})
+	}
+	srcStore := &cancelTestSourceStore{fakeSourceRepository: baseRepo}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	fetcher := &cancelTestFetcher{cancel: cancel}
+	svc := NewSourceSyncService(
+		srcStore,
+		&fakeSourceSyncItemRepository{},
+		fetcher,
+		jobStore,
+		&fakeItemEventStore{},
+		WithSourceSyncConcurrency(2),
+	)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = svc.RunOnce(ctx, RunSourceSyncOnceInput{
+			Now:        now,
+			WorkerID:   "w-cancel-test",
+			ClaimLimit: 6,
+		})
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("SourceSyncService.RunOnce deadlocked when context was canceled while waiting on semaphore")
+	}
+}
+
+type panicAndCancelEventProcessor struct {
+	started atomic.Int32
+	cancel  context.CancelFunc
+}
+
+func (p *panicAndCancelEventProcessor) ProcessItemEvent(ctx context.Context, input ProcessItemEventInput) (ProcessItemEventResult, error) {
+	if input.Event.UserID == 1 {
+		panic("simulated shard panic")
+	}
+	if p.cancel != nil && p.started.Add(1) == 1 {
+		p.cancel()
+		<-ctx.Done()
+		return ProcessItemEventResult{}, ctx.Err()
+	}
+	return ProcessItemEventResult{CandidateCount: 1}, nil
+}
+
+func TestItemEventWorkerPanicRecoveryAndContextCancel(t *testing.T) {
+	// 1. Panic in user 1 shard must be recovered by SafeGo while user 2 shard completes normally.
+	store := &batchAckFakeEventStore{
+		events: []domain.ItemEvent{
+			{ID: 1, UserID: 1},
+			{ID: 2, UserID: 2},
+		},
+	}
+	worker := NewItemEventWorkerService(store, &panicAndCancelEventProcessor{})
+	res, err := worker.RunOnce(context.Background(), RunItemEventWorkerOnceInput{
+		WorkerID:       "w-panic",
+		Limit:          10,
+		Concurrency:    2,
+		SkipGlobalLock: true,
+	})
+	if err != nil {
+		t.Fatalf("RunOnce failed after recovered panic: %v", err)
+	}
+	if res.ProcessedCount != 1 {
+		t.Fatalf("expected non-panicking user 2 shard to process 1 event, got %d", res.ProcessedCount)
+	}
+
+	// 2. Context cancellation while waiting on semaphore must exit promptly without deadlock.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	store2 := &batchAckFakeEventStore{
+		events: []domain.ItemEvent{
+			{ID: 10, UserID: 2},
+			{ID: 11, UserID: 3},
+			{ID: 12, UserID: 4},
+			{ID: 13, UserID: 5},
+		},
+	}
+	worker2 := NewItemEventWorkerService(store2, &panicAndCancelEventProcessor{cancel: cancel})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = worker2.RunOnce(ctx, RunItemEventWorkerOnceInput{
+			WorkerID:       "w-cancel",
+			Limit:          10,
+			Concurrency:    1,
+			SkipGlobalLock: true,
+		})
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("ItemEventWorkerService.RunOnce blocked on semaphore after context cancel")
 	}
 }
