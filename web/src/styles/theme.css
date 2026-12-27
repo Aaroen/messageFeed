@@ -2,19 +2,19 @@
   color-scheme: light;
   --mf-page: #f5f6f8;
   --mf-surface: #ffffff;
-  --mf-surface-raised: rgba(255, 255, 255, 0.88);
-  --mf-surface-subtle: rgba(255, 255, 255, 0.66);
+  --mf-surface-raised: rgba(255, 255, 255, 0.9);
+  --mf-surface-subtle: rgba(255, 255, 255, 0.72);
   --mf-surface-muted: #eceef2;
   --mf-text: #16191f;
   --mf-text-muted: #5a6270;
   --mf-border: rgba(15, 23, 42, 0.11);
   --mf-border-strong: rgba(15, 23, 42, 0.22);
-  --mf-primary: #243b55;
-  --mf-primary-strong: #132238;
-  --mf-accent: #2563eb;
-  --mf-accent-soft: rgba(37, 99, 235, 0.11);
-  --mf-accent-border: rgba(37, 99, 235, 0.34);
-  --mf-aqua: #0e7490;
+  --mf-primary: #1f242d;
+  --mf-primary-strong: #111318;
+  --mf-accent: #16191f;
+  --mf-accent-soft: rgba(22, 25, 31, 0.08);
+  --mf-accent-border: rgba(22, 25, 31, 0.24);
+  --mf-aqua: #3f4756;
   --mf-amber: #b45309;
   --mf-success: #047857;
   --mf-success-bg: rgba(5, 150, 105, 0.11);
@@ -27,10 +27,14 @@
   --mf-danger-border: rgba(220, 38, 38, 0.24);
   --mf-panel-shadow: 0 24px 72px rgba(15, 23, 42, 0.14);
   --mf-card-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  --mf-notice-surface: var(--mf-surface-raised);
+  --mf-notice-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  --mf-notice-warning: var(--mf-danger);
+  --mf-control-focus: var(--mf-accent);
   --mf-page-tint: linear-gradient(135deg, #eef1f6, transparent 40%);
   --mf-tab-active-bg: #e6eaf0;
   --mf-on-accent: #ffffff;
-  --mf-switch-track: #e2e5ea;
+  --mf-switch-track: #dfe3ea;
   --mf-switch-thumb: #ffffff;
   --mf-safe-top: env(safe-area-inset-top, 0px);
   --mf-safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -44,6 +48,12 @@
   --mf-chart-3: #22c55e;
   --mf-chart-4: #f59e0b;
   --mf-chart-5: #3b82f6;
+  --mf-code-comment: #6a737d;
+  --mf-code-keyword: #9a3412;
+  --mf-code-string: #0f766e;
+  --mf-code-number: #1d4ed8;
+  --mf-code-type: #6d28d9;
+  --mf-code-fn: #0369a1;
   --mf-font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --mf-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
   /* Unified z-index layer scale */
@@ -93,6 +103,7 @@ body[data-theme='dark'] {
   --mf-danger-border: rgba(239, 68, 68, 0.32);
   --mf-panel-shadow: 0 24px 84px rgba(0, 0, 0, 0.68);
   --mf-card-shadow: 0 2px 12px rgba(0, 0, 0, 0.36);
+  --mf-notice-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
   --mf-page-tint: none;
   --mf-tab-active-bg: #242424;
   --mf-on-accent: #121212;
@@ -108,4 +119,10 @@ body[data-theme='dark'] {
   --mf-chart-3: #86efac;
   --mf-chart-4: #fcd34d;
   --mf-chart-5: #93c5fd;
+  --mf-code-comment: #7f8794;
+  --mf-code-keyword: #f472b6;
+  --mf-code-string: #6ee7b7;
+  --mf-code-number: #93c5fd;
+  --mf-code-type: #c4b5fd;
+  --mf-code-fn: #7dd3fc;
 }

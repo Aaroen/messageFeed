@@ -291,7 +291,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .guest-answer-heading small { color: var(--mf-text-muted); font-size: 12px; }
-.guest-send-button { flex: none; display: grid; place-items: center; width: 35px; height: 35px; border: 0; border-radius: 50%; background: var(--mf-text); color: var(--mf-surface); cursor: pointer; font-size: 17px; }
+.guest-send-button { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--mf-accent); color: var(--mf-on-accent); cursor: pointer; font-size: 17px; }
 .guest-send-button:disabled { opacity: .28; cursor: default; }
 .guest-send-button.stop { background: var(--mf-surface-muted); color: var(--mf-text); border: 1px solid var(--mf-border); }
 .guest-message { margin-bottom: 30px; font-size: 14px; line-height: 1.8; }
@@ -308,7 +308,7 @@ onBeforeUnmount(() => {
   .guest-message.user { margin-bottom: 20px; }
   .guest-message.user p { max-width: 94%; padding: 9px 13px; }
 }
-@media (max-width: 799px), (pointer: coarse) { .guest-send-button { width: 30px; height: 30px; min-width: 30px; min-height: 30px; } }
+@media (max-width: 799px), (pointer: coarse) { .guest-send-button { width: 36px; height: 36px; min-width: 36px; min-height: 36px; } }
 .guest-answer-footer { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .guest-footer-btn { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 6px; background: transparent; padding: 5px 8px; color: var(--mf-text-muted); font-size: 12px; cursor: pointer; }
 .guest-footer-btn:hover { background: var(--mf-surface-muted); color: var(--mf-text); }

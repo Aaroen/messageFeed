@@ -143,13 +143,13 @@ onUnmounted(() => {
       <input :id="`${credentialID}-auth`" class="sources-input" type="password" name="auth_token" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="512" required />
       <label :for="`${credentialID}-ct0`">ct0（必填）</label>
       <input :id="`${credentialID}-ct0`" class="sources-input" type="password" name="ct0" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="512" required />
-      <button class="sources-button" type="submit" :disabled="credentialPending">{{ credentialPending ? '正在验证…' : '验证并保存' }}</button>
+      <button class="sources-button sources-button--active" type="submit" :disabled="credentialPending">{{ credentialPending ? '正在验证…' : '验证并保存' }}</button>
     </form>
     <form v-if="connected" class="x-browser__row" @submit.prevent="subscribe(account)">
       <input v-model.trim="account" class="sources-input" aria-label="X 用户名或列表 ID" placeholder="@用户名 或 list:列表ID" maxlength="29" autocapitalize="none" :spellcheck="false" required />
-      <button class="sources-button" type="submit" :disabled="pending">添加订阅</button>
+      <button class="sources-button sources-button--active" type="submit" :disabled="pending">添加订阅</button>
     </form>
-    <p v-if="error" class="settings-inline-alert settings-inline-alert--warning x-browser__wide" role="alert">{{ error }}</p>
+    <p v-if="error" class="settings-inline-alert settings-inline-alert--error x-browser__wide" role="alert">{{ error }}</p>
     <p v-if="pending" class="x-browser__wide" role="status">正在同步推文…</p>
     <div v-if="subscription" class="x-browser__row" role="status">
       <span>{{ subscription.source.name }}已同步 {{ subscription.item_count }} 条推文</span>

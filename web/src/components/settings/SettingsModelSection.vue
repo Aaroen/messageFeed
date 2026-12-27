@@ -27,6 +27,7 @@ const testingID = ref<number | null>(null)
 const editingID = ref<number | null>(null)
 const actionID = ref<number | null>(null)
 const resultMessage = ref('')
+const resultError = ref('')
 const testMessage = ref('')
 const testResult = ref<AgentLLMProviderConfigTestResult | null>(null)
 const form = ref({
@@ -59,6 +60,7 @@ function resetForm() {
   }
   testResult.value = null
   resultMessage.value = ''
+  resultError.value = ''
 }
 
 function editConfig(config: AgentLLMProviderConfig) {
@@ -77,6 +79,7 @@ function editConfig(config: AgentLLMProviderConfig) {
   }
   testResult.value = null
   resultMessage.value = ''
+  resultError.value = ''
 }
 
 function buildPayload(includeBlankKey: boolean): AgentLLMProviderConfigInput {
@@ -99,7 +102,7 @@ function buildPayload(includeBlankKey: boolean): AgentLLMProviderConfigInput {
 
 async function refresh() {
   loading.value = true
-  resultMessage.value = ''
+  resultError.value = ''
   try {
     const res = await listAgentLLMProviderConfigs()
     configs.value = res.configs
@@ -108,7 +111,7 @@ async function refresh() {
       resetForm()
     }
   } catch (error) {
-    resultMessage.value = formatAPIError(error)
+    resultError.value = formatAPIError(error)
   } finally {
     loading.value = false
   }
@@ -117,6 +120,7 @@ async function refresh() {
 async function saveConfig() {
   saving.value = true
   resultMessage.value = ''
+  resultError.value = ''
   testResult.value = null
   try {
     if (editingID.value) {
@@ -126,10 +130,12 @@ async function saveConfig() {
       await createAgentLLMProviderConfig(buildPayload(true))
       resultMessage.value = '模型配置已保存'
     }
+    const successText = resultMessage.value
     resetForm()
     await refresh()
+    resultMessage.value = successText
   } catch (error) {
-    resultMessage.value = formatAPIError(error)
+    resultError.value = formatAPIError(error)
   } finally {
     saving.value = false
   }
@@ -138,12 +144,13 @@ async function saveConfig() {
 async function setDefault(id: number) {
   actionID.value = id
   resultMessage.value = ''
+  resultError.value = ''
   try {
     await setDefaultAgentLLMProviderConfig(id)
     resultMessage.value = '默认模型配置已切换'
     await refresh()
   } catch (error) {
-    resultMessage.value = formatAPIError(error)
+    resultError.value = formatAPIError(error)
   } finally {
     actionID.value = null
   }
@@ -152,12 +159,13 @@ async function setDefault(id: number) {
 async function toggleEnabled(config: AgentLLMProviderConfig) {
   actionID.value = config.id
   resultMessage.value = ''
+  resultError.value = ''
   try {
     await updateAgentLLMProviderConfig(config.id, { enabled: !config.enabled })
     resultMessage.value = config.enabled ? '模型配置已停用' : '模型配置已启用'
     await refresh()
   } catch (error) {
-    resultMessage.value = formatAPIError(error)
+    resultError.value = formatAPIError(error)
   } finally {
     actionID.value = null
   }
@@ -166,11 +174,12 @@ async function toggleEnabled(config: AgentLLMProviderConfig) {
 async function testConfig(id: number) {
   testingID.value = id
   resultMessage.value = ''
+  resultError.value = ''
   testResult.value = null
   try {
     testResult.value = await testAgentLLMProviderConfig(id, { message: testMessage.value })
   } catch (error) {
-    resultMessage.value = formatAPIError(error)
+    resultError.value = formatAPIError(error)
   } finally {
     testingID.value = null
   }
@@ -188,7 +197,10 @@ defineExpose({ refresh })
           <div class="settings-panel__title">模型配置</div>
           <div class="settings-panel__meta">{{ editingID ? `编辑配置 #${editingID}` : '新增当前用户的 Agent 模型供应商' }}</div>
         </div>
-        <button class="settings-action-button" type="button" :disabled="saving" @click="saveConfig">{{ saving ? '保存中' : '保存' }}</button>
+        <div class="settings-panel__actions">
+          <button v-if="editingID" class="settings-action-button" type="button" @click="resetForm">取消编辑</button>
+          <button class="settings-action-button settings-action-button--primary" type="button" :disabled="saving" @click="saveConfig">{{ saving ? '保存中…' : '保存' }}</button>
+        </div>
       </div>
       <div class="settings-form-grid settings-form-grid--split">
         <label class="settings-field"><span>名称</span><input v-model="form.name" class="settings-input" type="text" autocomplete="off" /></label>
@@ -210,7 +222,8 @@ defineExpose({ refresh })
         <div class="settings-switch-row"><span>设为默认</span><label class="settings-switch"><input v-model="form.is_default" type="checkbox" /><span /></label></div>
       </div>
       <div class="settings-binding-row__actions"><button class="settings-action-button" type="button" @click="resetForm">新建配置</button></div>
-      <div v-if="resultMessage" class="settings-inline-alert">{{ resultMessage }}</div>
+      <div v-if="resultMessage" class="settings-inline-alert settings-inline-alert--success">{{ resultMessage }}</div>
+      <div v-if="resultError" class="settings-inline-alert settings-inline-alert--error">{{ resultError }}</div>
     </section>
 
     <section class="settings-panel settings-panel--wide">
@@ -234,7 +247,7 @@ defineExpose({ refresh })
             <div class="settings-binding-row__title">
               {{ config.name }}
               <span v-if="config.is_default" class="settings-status-pill settings-status-pill--ok">默认</span>
-              <span class="settings-status-pill" :class="{ 'settings-status-pill--ok': config.enabled }">{{ config.enabled ? '启用' : '停用' }}</span>
+              <span class="settings-status-pill" :class="config.enabled ? 'settings-status-pill--ok' : 'settings-status-pill--neutral'">{{ config.enabled ? '启用' : '停用' }}</span>
             </div>
             <div class="settings-binding-row__meta">{{ config.provider }} / {{ config.model }} / {{ protocolModeLabel(config.protocol_mode) }}</div>
             <div class="settings-binding-row__meta">{{ config.base_url || '默认 Base URL' }} / Key {{ config.api_key_hint || '未保存' }} / 最近 {{ formatTime(config.last_used_at) }}</div>

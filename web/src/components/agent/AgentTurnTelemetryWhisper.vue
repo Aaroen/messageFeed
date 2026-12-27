@@ -85,13 +85,16 @@ const cachePctText = computed(() => {
   flex: none;
 }
 .mf-whisper-dot.is-ok {
-  background: rgba(16, 185, 129, 0.65);
+  background: var(--mf-success);
+  opacity: 0.72;
 }
 .mf-whisper-dot.is-warn {
-  background: rgba(245, 158, 11, 0.78);
+  background: var(--mf-warning);
+  opacity: 0.85;
 }
 .mf-whisper-dot.is-danger {
-  background: rgba(244, 63, 94, 0.85);
+  background: var(--mf-danger);
+  opacity: 0.88;
 }
 .mf-whisper-sep {
   opacity: 0.42;

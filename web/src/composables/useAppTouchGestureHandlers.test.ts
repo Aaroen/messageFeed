@@ -195,4 +195,176 @@ describe('useAppTouchGestureHandlers view swipe axis lock', () => {
 
     expect(pager.viewSwipeActive.value).toBe(true)
   })
+
+  it('does not arm page back-swipe when touching inside a horizontal scroll strip', () => {
+    const direction = useGestureDirection({ viewDragThreshold: 10 })
+    const pager = useFeedPagerTransition({
+      getActiveKey: () => 'settings',
+      getWindowWidth: () => 390,
+      isFeedRoute: () => false,
+      isDetailReaderOpen: () => false,
+    })
+    let startX = 0
+    let startY = 0
+    const beginReaderBackSwipeCandidateState = vi.fn()
+    const handlers = useAppTouchGestureHandlers({
+      navigationVisible: ref(false),
+      navigationOpen: ref(false),
+      navigationProgress: ref(0),
+      sourceReaderOpen: ref(false),
+      isFeedRoute: ref(false),
+      viewSwipeCandidateActive: pager.viewSwipeCandidateActive,
+      viewSwipeActive: pager.viewSwipeActive,
+      viewDragOffset: pager.dragOffset,
+      topChromeRevealThreshold: ref(50),
+      readerBackSwipeCandidateActive: ref(false),
+      readerBackSwipeTrackingActive: ref(false),
+      navigationOpenDistance: 72,
+      viewSwitchDistance: 108,
+      gestureOrigin: {
+        begin: (x, y) => {
+          startX = x
+          startY = y
+        },
+        originX: () => startX,
+        navigationProgress: () => 0,
+        delta: (x, y) => ({ deltaX: x - startX, deltaY: y - startY }),
+      },
+      navigationGesture: {
+        setCandidates: vi.fn(),
+        cancelCandidates: vi.fn(),
+        hasCandidate: () => false,
+        hasActiveSwipe: () => false,
+        edgeSwipeCandidate: () => false,
+        closeSwipeCandidate: () => false,
+        beginEdgeSwipe: vi.fn(),
+        beginCloseSwipe: vi.fn(),
+        edgeSwipe: () => false,
+        closeSwipe: () => false,
+        dragStarted: () => false,
+      },
+      navigationDrawer: { beginDrag: vi.fn(), updateOpeningDrag: vi.fn(), updateClosingDrag: vi.fn() },
+      feedPagerTransition: pager,
+      finishCommittedListReturnForGesture: vi.fn(),
+      resetGestureTracking: vi.fn(),
+      detailBlocksGestures: () => false,
+      beginDetailGestureCandidate: vi.fn(),
+      beginReaderBackSwipeCandidateState,
+      resetReaderBackSwipeCandidateState: vi.fn(),
+      updateBackSwipe: vi.fn(() => true),
+      finishBackSwipe: vi.fn(),
+      cancelBackSwipe: vi.fn(),
+      canStartNavigationOpen: () => false,
+      canStartViewSwipe: () => false,
+      isScrollableSwipeTarget: () => true,
+      isHorizontalSwipe: direction.isHorizontalSwipe,
+      isViewHorizontalSwipe: direction.isViewHorizontalSwipe,
+      isNavigationDrag: direction.isNavigationDrag,
+      settleNavigation: vi.fn(),
+      showTopChromeForVerticalSwipe: vi.fn(),
+      showTopChromeForViewSwipe: vi.fn(),
+      beginViewSwipeTransition: vi.fn(),
+      syncViewSwipeTransition: vi.fn(),
+      suppressFollowingClick: vi.fn(),
+      finishViewSwipe: vi.fn(),
+    })
+
+    const strip = document.createElement('nav')
+    strip.setAttribute('data-horizontal-scroll', '')
+    const tab = document.createElement('a')
+    strip.appendChild(tab)
+
+    const startEvt = { ...touchEvent(220, 90, 0), target: tab } as unknown as TouchEvent
+    handlers.handleTouchStart(startEvt)
+
+    expect(beginReaderBackSwipeCandidateState).not.toHaveBeenCalled()
+  })
+
+  it('cancels page back-swipe candidate when dragging inside a scrollable horizontal container', () => {
+    const direction = useGestureDirection({ viewDragThreshold: 10 })
+    const pager = useFeedPagerTransition({
+      getActiveKey: () => 'settings',
+      getWindowWidth: () => 390,
+      isFeedRoute: () => false,
+      isDetailReaderOpen: () => false,
+    })
+    let startX = 0
+    let startY = 0
+    const readerBackCandidate = ref(false)
+    const updateBackSwipe = vi.fn(() => true)
+    const resetReaderBackSwipeCandidateState = vi.fn(() => {
+      readerBackCandidate.value = false
+    })
+    const handlers = useAppTouchGestureHandlers({
+      navigationVisible: ref(false),
+      navigationOpen: ref(false),
+      navigationProgress: ref(0),
+      sourceReaderOpen: ref(false),
+      isFeedRoute: ref(false),
+      viewSwipeCandidateActive: pager.viewSwipeCandidateActive,
+      viewSwipeActive: pager.viewSwipeActive,
+      viewDragOffset: pager.dragOffset,
+      topChromeRevealThreshold: ref(50),
+      readerBackSwipeCandidateActive: readerBackCandidate,
+      readerBackSwipeTrackingActive: ref(false),
+      navigationOpenDistance: 72,
+      viewSwitchDistance: 108,
+      gestureOrigin: {
+        begin: (x, y) => {
+          startX = x
+          startY = y
+        },
+        originX: () => startX,
+        navigationProgress: () => 0,
+        delta: (x, y) => ({ deltaX: x - startX, deltaY: y - startY }),
+      },
+      navigationGesture: {
+        setCandidates: vi.fn(),
+        cancelCandidates: vi.fn(),
+        hasCandidate: () => false,
+        hasActiveSwipe: () => false,
+        edgeSwipeCandidate: () => false,
+        closeSwipeCandidate: () => false,
+        beginEdgeSwipe: vi.fn(),
+        beginCloseSwipe: vi.fn(),
+        edgeSwipe: () => false,
+        closeSwipe: () => false,
+        dragStarted: () => false,
+      },
+      navigationDrawer: { beginDrag: vi.fn(), updateOpeningDrag: vi.fn(), updateClosingDrag: vi.fn() },
+      feedPagerTransition: pager,
+      finishCommittedListReturnForGesture: vi.fn(),
+      resetGestureTracking: vi.fn(),
+      detailBlocksGestures: () => false,
+      beginDetailGestureCandidate: vi.fn(),
+      beginReaderBackSwipeCandidateState: () => {
+        readerBackCandidate.value = true
+      },
+      resetReaderBackSwipeCandidateState,
+      updateBackSwipe,
+      finishBackSwipe: vi.fn(),
+      cancelBackSwipe: vi.fn(),
+      canStartNavigationOpen: () => false,
+      canStartViewSwipe: () => false,
+      isScrollableSwipeTarget: () => true,
+      isHorizontalSwipe: direction.isHorizontalSwipe,
+      isViewHorizontalSwipe: direction.isViewHorizontalSwipe,
+      isNavigationDrag: direction.isNavigationDrag,
+      settleNavigation: vi.fn(),
+      showTopChromeForVerticalSwipe: vi.fn(),
+      showTopChromeForViewSwipe: vi.fn(),
+      beginViewSwipeTransition: vi.fn(),
+      syncViewSwipeTransition: vi.fn(),
+      suppressFollowingClick: vi.fn(),
+      finishViewSwipe: vi.fn(),
+    })
+
+    const preventDefault = vi.fn()
+    handlers.handleTouchStart(touchEvent(220, 90, 0))
+    handlers.handleTouchMove(touchEvent(170, 90, 20, preventDefault))
+
+    expect(resetReaderBackSwipeCandidateState).toHaveBeenCalledTimes(1)
+    expect(updateBackSwipe).not.toHaveBeenCalled()
+    expect(preventDefault).not.toHaveBeenCalled()
+  })
 })

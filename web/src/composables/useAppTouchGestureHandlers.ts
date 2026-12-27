@@ -102,6 +102,10 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
     }
   }
 
+  function isDedicatedHorizontalScrollTarget(target: EventTarget | null) {
+    return target instanceof Element && Boolean(target.closest('[data-horizontal-scroll]'))
+  }
+
   function isDownwardChromeRevealSwipe(deltaX: number, deltaY: number) {
     return deltaY > 0 && deltaY >= options.topChromeRevealThreshold.value && Math.abs(deltaY) > Math.abs(deltaX) * 1.18
   }
@@ -192,7 +196,9 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
       return
     }
     if (!options.isFeedRoute.value && !options.navigationVisible.value) {
-      options.beginReaderBackSwipeCandidateState('page')
+      if (!isDedicatedHorizontalScrollTarget(event.target)) {
+        options.beginReaderBackSwipeCandidateState('page')
+      }
     }
 
     options.navigationGesture.setCandidates({
@@ -235,6 +241,14 @@ export function useAppTouchGestureHandlers(options: AppTouchGestureHandlersOptio
       options.viewSwipeActive.value || options.isViewHorizontalSwipe(deltaX, deltaY)
 
     if (options.readerBackSwipeCandidateActive.value || options.readerBackSwipeTrackingActive.value) {
+      if (
+        options.readerBackSwipeCandidateActive.value &&
+        !options.readerBackSwipeTrackingActive.value &&
+        options.isScrollableSwipeTarget?.(touchGestureTarget, deltaX)
+      ) {
+        options.resetReaderBackSwipeCandidateState()
+        return
+      }
       const handledBackSwipe = options.updateBackSwipe(deltaX, deltaY, false, touch.clientX)
       if (!handledBackSwipe) {
         return

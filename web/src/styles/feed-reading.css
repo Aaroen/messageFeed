@@ -87,8 +87,24 @@
 
 .feed-article-links { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 
-.feed-skeleton-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.feed-skeleton-card { display: grid; gap: 10px; padding: 18px; border-radius: 8px; background: var(--mf-surface); border: 1px solid var(--mf-border); }
+.feed-skeleton-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  margin-inline: calc(-1 * var(--feed-gutter));
+}
+.feed-skeleton-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px var(--feed-gutter) 12px;
+  border-radius: 0;
+  background: var(--mf-surface);
+  border: 0;
+  border-bottom: 1px solid var(--mf-border);
+}
+.feed-skeleton-card:first-child {
+  border-top: 1px solid var(--mf-border);
+}
 .feed-skeleton-meta { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .feed-skeleton-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
 .feed-skeleton-bar, .feed-skeleton-pill {

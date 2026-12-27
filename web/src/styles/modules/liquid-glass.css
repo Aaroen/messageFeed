@@ -22,6 +22,7 @@
     0 2px 6px rgba(15, 23, 42, 0.05);
 }
 
+html[data-theme='dark'],
 body[data-theme='dark'] {
   --lg-tint: rgba(18, 18, 18, 0.56);
   --lg-tint-hover: rgba(32, 32, 32, 0.72);
@@ -67,12 +68,16 @@ body[data-theme='dark'] {
 
 /* Pill Liquid Glass surfaces (3-tab capsule, page title, floating composer, jump-to-latest pill) */
 .feed-tabs,
+html[data-theme='dark'] .feed-tabs,
 body[data-theme='dark'] .feed-tabs,
 .page-title-pill,
+html[data-theme='dark'] .page-title-pill,
 body[data-theme='dark'] .page-title-pill,
 .agent-chat-jump,
+html[data-theme='dark'] .agent-chat-jump,
 body[data-theme='dark'] .agent-chat-jump,
 .agent-composer,
+html[data-theme='dark'] .agent-composer,
 body[data-theme='dark'] .agent-composer {
   position: relative;
   border-color: transparent;
@@ -347,6 +352,16 @@ html.agent-header-hidden .app-main--feed > .app-header .app-header-slot--feed {
 
   .app-main--feed .app-header-slot--feed {
     --feed-tabs-width: 288px;
+  }
+
+  /* 桌面端助理页左侧会话栏展开时（248px），顶部 3-tab 胶囊向对话画布中心精准对齐（+124px） */
+  .app-shell--agent-docked .app-main--feed .app-header-slot--feed {
+    transform: translate3d(124px, 0, 0) !important;
+  }
+
+  html.agent-header-hidden .app-shell--agent-docked .app-main--feed > .app-header .app-header-slot--feed,
+  html.feed-header-hidden .app-shell--agent-docked .app-main--feed > .app-header .app-header-slot--feed {
+    transform: translate3d(124px, -76px, 0) !important;
   }
 
   .app-content.app-content--feed:has(.feed-stage--assistant) {

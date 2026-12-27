@@ -139,8 +139,8 @@ function handleKey(event: KeyboardEvent) {
 .effort-input:disabled { cursor: default; }
 .effort-track { position: absolute; inset: calc((100% - var(--effort-track-height)) / 2) 0; overflow: clip; border-radius: 999px; background: var(--mf-surface-muted); }
 .effort-range-wrap:has(:focus-visible) .effort-track { outline: 2px solid var(--mf-primary); outline-offset: 4px; }
-.effort-progress { position: absolute; inset: 0; visibility: hidden; clip-path: inset(0 calc(100% - var(--effort-progress-end)) 0 0); background: linear-gradient(90deg, var(--mf-primary), var(--mf-aqua)); }
-:global(body[data-theme='dark']) .effort-progress { background: linear-gradient(90deg, #3a3a3a, #606060); }
+.effort-progress { position: absolute; inset: 0; visibility: hidden; clip-path: inset(0 calc(100% - var(--effort-progress-end)) 0 0); background: linear-gradient(90deg, var(--mf-accent), var(--mf-aqua)); }
+:global(html[data-theme='dark']) .effort-progress { background: linear-gradient(90deg, #3a3a3a, #6b6b6b); }
 .effort-flow { position: absolute; inset: 0 4px; display: grid; grid-template-columns: repeat(3, 1fr); }
 .effort-flow-zone { position: relative; }
 .effort-flow-speck { position: absolute; left: var(--flow-start); top: var(--flow-height); width: var(--flow-size); height: var(--flow-size); border-radius: 50%; background: #fff; box-shadow: 0 0 2px rgb(0 0 0 / 74%); opacity: 0; }

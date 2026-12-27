@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, inject, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { RefreshCw } from '@lucide/vue'
 import { getAdminConfigStatus, type AdminConfigStatus } from '@/api/adminConfig'
@@ -29,6 +29,32 @@ const configStatus = ref<AdminConfigStatus | null>(null)
 const configLoading = ref(false)
 const configError = ref('')
 const activeSectionRef = ref<{ refresh?: () => Promise<void> | void } | null>(null)
+const tabsNavRef = ref<HTMLElement | null>(null)
+const tabsCanScrollLeft = ref(false)
+const tabsCanScrollRight = ref(false)
+
+function updateTabsScrollHints() {
+  const el = tabsNavRef.value
+  if (!el) {
+    tabsCanScrollLeft.value = false
+    tabsCanScrollRight.value = false
+    return
+  }
+  const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth)
+  tabsCanScrollLeft.value = el.scrollLeft > 4
+  tabsCanScrollRight.value = maxScroll - el.scrollLeft > 4
+}
+
+async function syncActiveTabIntoView(behavior: ScrollBehavior = 'smooth') {
+  await nextTick()
+  const el = tabsNavRef.value
+  if (!el) return
+  const activeTab = el.querySelector<HTMLElement>('.settings-tab.is-active')
+  if (activeTab && typeof activeTab.scrollIntoView === 'function') {
+    activeTab.scrollIntoView({ behavior, inline: 'center', block: 'nearest' })
+  }
+  updateTabsScrollHints()
+}
 
 const isOwner = computed(() => authStatus.value?.user?.role === 'owner')
 const activeSettingsSection = computed(() => typeof route.meta.settingsSection === 'string' ? route.meta.settingsSection : 'account')
@@ -138,8 +164,25 @@ async function refreshPage() {
   await activeSectionRef.value?.refresh?.()
 }
 
-onMounted(() => { void refreshPage().catch(() => undefined) })
-watch(activeSettingsPanel, () => { void refreshPage().catch(() => undefined) })
+onMounted(() => {
+  void refreshPage().catch(() => undefined)
+  void syncActiveTabIntoView('auto')
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', updateTabsScrollHints, { passive: true })
+  }
+})
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', updateTabsScrollHints)
+  }
+})
+watch(activeSettingsPanel, () => {
+  void refreshPage().catch(() => undefined)
+  void syncActiveTabIntoView('smooth')
+})
+watch(groupTabs, () => {
+  void syncActiveTabIntoView('auto')
+})
 defineExpose({ refreshPage })
 </script>
 
@@ -147,19 +190,31 @@ defineExpose({ refreshPage })
   <section class="settings-page" :data-settings-section="activeSettingsSection">
     <main class="settings-content">
       <div class="settings-toolbar">
-        <nav v-if="groupTabs.length" class="settings-tabs" aria-label="设置子项">
-          <a
-            v-for="tab in groupTabs"
-            :key="tab.id"
-            class="settings-tab"
-            :class="{ 'is-active': isTabActive(tab.id) }"
-            :href="tab.path"
-            :aria-current="isTabActive(tab.id) ? 'page' : undefined"
-            @click="openTab($event, tab.path)"
+        <div
+          v-if="groupTabs.length"
+          class="settings-tabs-wrap"
+          :class="{ 'is-scrollable-left': tabsCanScrollLeft, 'is-scrollable-right': tabsCanScrollRight }"
+        >
+          <nav
+            ref="tabsNavRef"
+            class="settings-tabs"
+            aria-label="设置子项"
+            data-horizontal-scroll
+            @scroll.passive="updateTabsScrollHints"
           >
-            {{ tab.title }}
-          </a>
-        </nav>
+            <a
+              v-for="tab in groupTabs"
+              :key="tab.id"
+              class="settings-tab"
+              :class="{ 'is-active': isTabActive(tab.id) }"
+              :href="tab.path"
+              :aria-current="isTabActive(tab.id) ? 'page' : undefined"
+              @click="openTab($event, tab.path)"
+            >
+              {{ tab.title }}
+            </a>
+          </nav>
+        </div>
         <button class="settings-refresh-button" type="button" aria-label="刷新" :disabled="authLoading || configLoading" @click="refreshPage">
           <RefreshCw :class="{ 'is-spinning': authLoading || configLoading }" aria-hidden="true" />
           <span>{{ authLoading || configLoading ? '刷新中' : '刷新' }}</span>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { Clock, X, MessageSquare, Plus, Pencil, Trash2, Check } from '@lucide/vue'
+import { Clock, X, MessageSquare, PanelLeftClose, Plus, Pencil, Trash2, Check } from '@lucide/vue'
 import { registerAgentTopBarHandlers, syncAgentPanelStates } from '@/composables/useAgentTopBarBridge'
 
 defineProps<{
@@ -87,7 +87,7 @@ function selectSession(id: number) {
 
 let unregisterTopBarHandlers: (() => void) | null = null
 
-watch([sessionsOpen, drawer], () => {
+watch([leftDocked, sessionsOpen, drawer], () => {
   syncAgentPanelStates(leftDocked.value ? sessionsOpen.value : drawer.value === 'sessions')
 }, { immediate: true })
 
@@ -118,7 +118,10 @@ defineExpose({ closePanels })
     <Teleport :to="sessionsDialog ?? 'body'" :disabled="leftDocked || !sessionsDialog">
       <aside :id="sessionsID" class="assistant-shell-sidebar assistant-shell-sessions" :inert="leftDocked && !sessionsOpen" aria-label="会话列表">
         <header v-if="!leftDocked" class="assistant-shell-sidebar-header"><button type="button" class="assistant-shell-button" aria-label="关闭会话列表" title="关闭会话列表" autofocus @click="sessionsDialog?.close()"><X aria-hidden="true" /></button></header>
-        <button class="assistant-shell-new-session" type="button" :disabled="sessionBusy" @click="selectSession(0)"><Plus aria-hidden="true" />新建对话</button>
+        <div class="assistant-shell-new-row">
+          <button class="assistant-shell-new-session" type="button" :disabled="sessionBusy" @click="selectSession(0)"><Plus aria-hidden="true" />新建对话</button>
+          <button v-if="leftDocked" type="button" class="assistant-shell-button assistant-shell-collapse" aria-label="收起会话列表" title="收起会话列表" @click="toggleSessions"><PanelLeftClose aria-hidden="true" /></button>
+        </div>
         <h2 class="assistant-shell-section-label"><Clock aria-hidden="true" />最近对话</h2>
         <nav class="assistant-shell-history" aria-label="历史会话">
           <div v-for="session in sessions" :key="session.id" class="assistant-shell-session-row" :class="{ active: session.id === activeID }">
@@ -151,17 +154,17 @@ defineExpose({ closePanels })
 
 <style scoped>
 .assistant-shell { --assistant-left: 0px; --assistant-right: 0px; --assistant-panel-motion: 190ms cubic-bezier(.2, .75, .25, 1); position: relative; isolation: isolate; display: grid; grid-template-columns: var(--assistant-left) minmax(0, 1fr) var(--assistant-right); flex: 1; min-height: 0; height: 100%; overflow: clip; background: var(--mf-surface); color: var(--mf-text); font: 14px/1.5 var(--mf-font-family); }
-.has-sessions { --assistant-left: 248px; }
 .assistant-shell-conversation { position: relative; display: flex; flex-direction: column; grid-column: 2; min-width: 0; min-height: 0; container-type: inline-size; }
 .assistant-shell-button, .assistant-shell-session, .assistant-shell-new-session { padding: 0; border: 0; background: transparent; color: var(--mf-text-muted); font: inherit; cursor: pointer; }
-.assistant-shell-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; min-width: 34px; min-height: 34px; border-radius: 6px; }
+.assistant-shell-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; min-width: 34px; min-height: 34px; border-radius: 8px; }
 .assistant-shell-button svg { width: 17px; height: 17px; }
 .assistant-shell-button:hover, .assistant-shell-session-row:hover .assistant-shell-session:not(:disabled), .assistant-shell-foot :slotted(a:hover) { background: color-mix(in oklab, var(--mf-text-muted) 12%, var(--mf-surface)); color: var(--mf-text); }
 .assistant-shell-sidebar { position: absolute; z-index: 2; inset-block: 0; display: flex; flex-direction: column; min-height: 0; overflow: clip; background: var(--mf-surface-muted); }
 .assistant-shell-sessions { --assistant-shadow-offset: 4px; inset-inline-start: 0; width: 248px; transform: translateX(-100%); }
-.has-sessions > .assistant-shell-sessions { transform: translateX(0); box-shadow: var(--assistant-shadow-offset) 0 12px -6px rgb(0 0 0 / 22%); }
 .assistant-shell-sidebar-header { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-height: 70px; padding: 12px 17px; }
-.assistant-shell-new-session { flex: none; display: flex; align-items: center; gap: 8px; min-height: 37px; margin: 5px 12px 0; padding-inline: 10px; border-radius: 8px; background: var(--mf-surface); color: var(--mf-text); text-align: start; font-weight: 600; }
+.assistant-shell-new-row { display: flex; align-items: center; gap: 6px; margin: 5px 12px 0; }
+.assistant-shell-new-session { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 37px; padding-inline: 10px; border-radius: 9px; background: var(--mf-surface); border: 1px solid var(--mf-border); color: var(--mf-text); text-align: start; font-weight: 620; }
+.assistant-shell-collapse { width: 37px; height: 37px; background: transparent; }
 .assistant-shell-new-session:hover:not(:disabled), .assistant-shell-session[aria-current] { background: color-mix(in oklab, var(--mf-primary) 14%, var(--mf-surface)); color: var(--mf-primary-strong); }
 .assistant-shell-section-label, .assistant-shell-foot, .assistant-shell-empty { display: flex; align-items: center; gap: 8px; padding-inline: 17px; color: var(--mf-text-muted); font-size: 12px; font-weight: 550; }
 .assistant-shell-section-label { margin: 22px 0 8px; }
@@ -192,6 +195,7 @@ defineExpose({ closePanels })
 @media (max-width: 799px) {
   /* 助理页与推荐/订阅一致走主文档滚动：容器不再锁高度，底部元素用 sticky 贴视口 */
   .assistant-shell {
+    --assistant-left: 0px;
     height: auto;
     min-height: var(--mf-viewport-height);
     overflow: visible;
@@ -205,9 +209,10 @@ defineExpose({ closePanels })
     container-type: normal;
   }
 
-  .assistant-shell-dialog > .assistant-shell-sidebar { width: 50vw; min-width: 184px; max-width: 50vw; }
+  .assistant-shell-dialog > .assistant-shell-sidebar { width: min(300px, 78vw); min-width: 220px; max-width: 82vw; }
   .assistant-shell-dialog .assistant-shell-sidebar-header { gap: 8px; padding-inline: 12px; }
-  .assistant-shell-dialog .assistant-shell-new-session { gap: 6px; margin-inline: 8px; padding-inline: 8px; }
+  .assistant-shell-dialog .assistant-shell-new-row { margin-inline: 10px; }
+  .assistant-shell-dialog .assistant-shell-new-session { gap: 6px; padding-inline: 10px; }
   .assistant-shell-dialog .assistant-shell-section-label { margin-top: 18px; padding-inline: 12px; }
   .assistant-shell-dialog .assistant-shell-history { padding-inline: 6px; }
   .assistant-shell-dialog .assistant-shell-session { gap: 6px; padding-inline: 6px; font-size: 13px; }
@@ -241,6 +246,8 @@ defineExpose({ closePanels })
   }
 }
 @media (min-width: 800px) {
+  .assistant-shell.has-sessions { --assistant-left: 248px; }
+  .assistant-shell.has-sessions > .assistant-shell-sessions { transform: translateX(0); box-shadow: var(--assistant-shadow-offset) 0 12px -6px rgb(0 0 0 / 16%); }
   /* 桌面端会话栏顶部避让直接写在侧边栏上，不依赖路由类名，切页不跳动 */
   .assistant-shell-sessions { padding-top: calc(var(--feed-header-height, 56px) + var(--mf-safe-top, 0px) + 12px); }
 }

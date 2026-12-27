@@ -70,6 +70,7 @@ type SwipeSurface =
 const route = useRoute()
 const router = useRouter()
 const currentUserRole = ref('')
+const currentUserAuthenticated = ref<boolean | null>(null)
 const feedContent = useFeedContentState()
 const pageOutlet = usePageOutletState()
 const scrollHistory = useScrollHistory()
@@ -690,8 +691,10 @@ const visibleManagementItems = computed(() =>
 async function refreshNavigationAuth() {
   try {
     const auth = await getCurrentAuth({ silent: true })
+    currentUserAuthenticated.value = Boolean(auth.authenticated)
     currentUserRole.value = auth.authenticated ? auth.user?.role || '' : ''
   } catch {
+    currentUserAuthenticated.value = false
     currentUserRole.value = ''
   }
 }
@@ -1260,7 +1263,8 @@ const handlePageTouchEnd = pagePullInteractions.handlePageTouchEnd
 const handlePageTouchCancel = pagePullInteractions.handlePageTouchCancel
 // 依据已落地的路由判定助理页，横滑过程中不切换主导航布局的类名
 const agentRouteActive = computed(() => activeTopTabKey.value === 'agent')
-const { triggerAgentToggleSessions } = useAgentTopBarBridge()
+const { agentSessionsOpen, triggerAgentToggleSessions } = useAgentTopBarBridge()
+const desktopAgentSidebarOpen = computed(() => desktopAgentNavPinned.value && agentSessionsOpen.value)
 
 const { handleTopTabNavigate } = useAppHeadroomRuntime({
   route,
@@ -1475,7 +1479,7 @@ useAppRuntimeEffects({
 </script>
 
 <template>
-  <div class="app-shell" @click.capture="handleClickCapture">
+  <div class="app-shell" :class="{ 'app-shell--agent-docked': desktopAgentSidebarOpen }" @click.capture="handleClickCapture">
     <LiquidGlassDefs />
     <BackendMaintenanceBanner />
     <AppNavigationLayer
@@ -1491,6 +1495,8 @@ useAppRuntimeEffects({
       :dark-theme="darkTheme"
       :settings-active="route.meta.section === 'settings'"
       :agent-route-active="agentRouteActive"
+      :agent-sessions-open="agentSessionsOpen"
+      :authenticated="currentUserAuthenticated"
       @corner-click="handleCornerButtonClick"
       @agent-toggle-sessions="triggerAgentToggleSessions"
       @close-navigation="closeNavigation"
@@ -1498,6 +1504,7 @@ useAppRuntimeEffects({
       @menu-click="handleMenuClick"
       @toggle-theme="toggleTheme"
       @open-settings="pushRoute('/settings/account'); closeNavigation()"
+      @open-login="pushRoute('/auth/login'); closeNavigation()"
     />
 
     <AppMainOutlet v-bind="mainOutletProps" v-on="mainOutletListeners" />

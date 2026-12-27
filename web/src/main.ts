@@ -6,7 +6,6 @@ import { installAuthSessionGuard } from './composables/useAuthSessionGuard'
 import { useThemeState } from './composables/useThemeState'
 import router from './router'
 import './styles/app.css'
-import './styles/management.css'
 
 useThemeState().load()
 

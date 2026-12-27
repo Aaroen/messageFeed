@@ -713,7 +713,7 @@ defineExpose({ refreshPage, clearNotice })
 
     <section class="sources-panel sources-catalog-panel">
       <div class="sources-catalog-toolbar">
-        <div class="settings-tabs" role="tablist" aria-label="订阅状态筛选">
+        <div class="settings-tabs" role="tablist" aria-label="订阅状态筛选" data-horizontal-scroll>
           <button type="button" class="settings-tab" :class="{ 'is-active': catalogFilter === 'all' }" @click="catalogFilter = 'all'">
             全部 ({{ totalSubscriptionCount }})
           </button>
@@ -801,7 +801,7 @@ defineExpose({ refreshPage, clearNotice })
         </div>
         <textarea v-model="urlInput" class="sources-textarea" rows="4" aria-label="订阅地址" placeholder="https://example.com/feed.xml"></textarea>
         <div class="sources-import-actions">
-          <button class="sources-button" type="button" :disabled="pageBusy" @click="handleImportURLs">
+          <button class="sources-button sources-button--active" type="button" :disabled="pageBusy" @click="handleImportURLs">
             导入 URL
           </button>
         </div>

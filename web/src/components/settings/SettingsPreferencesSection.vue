@@ -324,7 +324,7 @@ defineExpose({ refresh })
           <label class="settings-switch"><input v-model="agentNotificationPreference.quiet_hours_enabled" type="checkbox" /><span /></label>
         </div>
       </div>
-      <div v-if="agentNotificationPreference.quiet_hours_enabled" class="settings-quota-grid" style="margin-top: 12px;">
+      <div v-if="agentNotificationPreference.quiet_hours_enabled" class="settings-quota-grid pref-section-gap">
         <label class="settings-field">
           <span>开始时间 (HH:MM)</span>
           <input v-model="agentNotificationPreference.quiet_hours_start" class="settings-input" type="text" placeholder="23:00" />
@@ -401,21 +401,21 @@ defineExpose({ refresh })
       <div v-if="proactiveMessage" class="settings-inline-alert settings-inline-alert--success">{{ proactiveMessage }}</div>
       <div v-if="proactiveError" class="settings-inline-alert settings-inline-alert--error">{{ proactiveError }}</div>
 
-      <div v-if="proactiveRules.length > 0" class="settings-switch-list" style="margin-top: 12px;">
-        <div v-for="rule in proactiveRules" :key="rule.id" class="settings-switch-item">
+      <div v-if="proactiveRules.length > 0" class="settings-switch-list pref-section-gap">
+        <div v-for="rule in proactiveRules" :key="rule.id" class="settings-switch-item proactive-rule-item">
           <div class="settings-switch-item__copy">
             <strong>{{ rule.name }} <small>({{ rule.skill_name }} · {{ rule.trigger_kind === 'event' ? `关键词: ${rule.keywords.join(', ')}` : rule.schedule_cron }})</small></strong>
             <span>状态：{{ rule.last_status || (rule.enabled ? '等待触发' : '已暂停') }}<template v-if="rule.next_run_at"> · 下次：{{ rule.next_run_at }}</template></span>
           </div>
-          <div style="display: flex; align-items: center; gap: 8px;">
+          <div class="proactive-rule-actions">
             <button class="settings-action-button" type="button" :disabled="proactiveBusy" @click="triggerProactiveRuleNow(rule)">立即运行</button>
-            <button class="settings-action-button" type="button" :disabled="proactiveBusy" @click="removeProactiveRule(rule)">删除</button>
+            <button class="settings-action-button settings-action-button--danger" type="button" :disabled="proactiveBusy" @click="removeProactiveRule(rule)">删除</button>
             <label class="settings-switch"><input :checked="rule.enabled" type="checkbox" :disabled="proactiveBusy" @change="toggleProactiveRule(rule)" /><span /></label>
           </div>
         </div>
       </div>
 
-      <details v-if="proactiveRuns.length > 0" class="settings-advanced-disclosure" style="margin-top: 12px;">
+      <details v-if="proactiveRuns.length > 0" class="settings-advanced-disclosure pref-section-gap">
         <summary class="settings-advanced-disclosure__summary">
           <div>
             <div class="settings-panel__title">最近主动推送记录 ({{ proactiveRuns.length }})</div>
@@ -423,7 +423,7 @@ defineExpose({ refresh })
           <ChevronDown class="settings-advanced-disclosure__chevron" aria-hidden="true" />
         </summary>
         <div class="settings-advanced-disclosure__body">
-          <div v-for="run in proactiveRuns.slice(0, 8)" :key="run.id" style="font-size: 13px; padding: 4px 0;">
+          <div v-for="run in proactiveRuns.slice(0, 8)" :key="run.id" class="proactive-run-row">
             <strong>#{{ run.rule_id }}</strong> · {{ run.status }} <span v-if="run.slack_channel">→ Slack {{ run.slack_channel }}</span>
             <span v-if="run.summary"> · {{ run.summary.slice(0, 120) }}</span>
           </div>
@@ -446,7 +446,7 @@ defineExpose({ refresh })
             <strong><Globe aria-hidden="true" />默认联网能力</strong>
             <span>选择后立即生效，助理发消息时按此策略执行联网</span>
           </div>
-          <div class="settings-segments" role="group" aria-label="默认联网能力">
+          <div class="settings-segments" role="group" aria-label="默认联网能力" data-horizontal-scroll>
             <button v-for="mode in webSearchModes" :key="mode.value" type="button" :aria-pressed="assistant.webSearchMode === mode.value" @click="assistant.setWebSearchMode(mode.value)">{{ mode.label }}</button>
           </div>
         </div>
@@ -555,16 +555,28 @@ defineExpose({ refresh })
 </template>
 
 <style scoped>
-.settings-switch-item__copy strong { display: inline-flex; align-items: center; gap: 5px; }
+.pref-section-gap { margin-top: 4px; }
+.settings-switch-item__copy strong { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .settings-switch-item__copy strong svg { width: 13px; height: 13px; color: var(--mf-text-muted); }
-.settings-segments { display: flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--mf-border); border-radius: 999px; background: var(--mf-page); }
-.settings-segments button { min-height: 30px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; color: var(--mf-text-muted); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
-.settings-segments button:hover { color: var(--mf-text); }
-.settings-segments button[aria-pressed='true'] { background: var(--mf-accent); color: var(--mf-surface); font-weight: 700; }
 .settings-chat-actions { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-@media (max-width: 560px) {
-  .settings-chat-preference { flex-direction: column; align-items: stretch; gap: 10px; }
-  .settings-chat-actions { justify-content: flex-start; }
-  .settings-segments { align-self: flex-start; }
+.proactive-rule-actions { display: flex; align-items: center; flex: none; flex-wrap: wrap; gap: 8px; }
+.proactive-run-row { font-size: 13px; line-height: 1.5; padding: 4px 0; color: var(--mf-text); overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .settings-chat-preference,
+  .proactive-rule-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .settings-chat-actions,
+  .proactive-rule-actions {
+    justify-content: flex-start;
+  }
+
+  .settings-segments {
+    align-self: flex-start;
+  }
 }
 </style>

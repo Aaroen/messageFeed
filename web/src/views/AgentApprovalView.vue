@@ -136,14 +136,21 @@ onMounted(() => {
         </button>
       </div>
 
-      <div v-if="errorMessage" class="settings-inline-alert settings-inline-alert--warning">
+      <div v-if="errorMessage" class="settings-inline-alert settings-inline-alert--error" role="alert">
         {{ errorMessage }}
       </div>
 
       <dl v-if="approval" class="settings-description-list">
         <div>
           <dt>状态</dt>
-          <dd>{{ statusLabel }}</dd>
+          <dd>
+            <span
+              class="settings-status-pill"
+              :class="approval.status === 'approved' ? 'settings-status-pill--ok' : approval.status === 'pending' ? 'settings-status-pill--neutral' : ''"
+            >
+              {{ statusLabel }}
+            </span>
+          </dd>
         </div>
         <div>
           <dt>渠道</dt>
@@ -168,20 +175,20 @@ onMounted(() => {
 
       <div class="approval-actions">
         <button
-          class="settings-action-button"
+          class="settings-action-button settings-action-button--danger"
           type="button"
           :disabled="!canDecide || Boolean(deciding)"
           @click="decide('reject')"
         >
-          {{ deciding === 'reject' ? '拒绝中' : '拒绝' }}
+          {{ deciding === 'reject' ? '拒绝中…' : '拒绝' }}
         </button>
         <button
-          class="settings-action-button"
+          class="settings-action-button settings-action-button--primary"
           type="button"
           :disabled="!canDecide || Boolean(deciding)"
           @click="decide('approve')"
         >
-          {{ deciding === 'approve' ? '批准中' : '批准' }}
+          {{ deciding === 'approve' ? '批准中…' : '批准' }}
         </button>
       </div>
     </section>

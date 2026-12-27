@@ -211,9 +211,9 @@ defineExpose({ refresh })
           今日已用：研究 {{ settings.today_research_count }}/{{ settings.daily_research_limit }} · 推送 {{ settings.today_push_count }}/{{ settings.daily_push_limit }}
         </div>
       </div>
-      <div style="display: flex; align-items: center; gap: 8px;">
-        <button class="settings-action-button" type="button" :disabled="loading" @click="refresh">
-          <RefreshCw :class="{ 'is-spinning': loading }" aria-hidden="true" style="width: 14px; height: 14px;" />
+      <div class="settings-panel__actions">
+        <button class="settings-action-button" type="button" aria-label="刷新事件配置" :disabled="loading" @click="refresh">
+          <RefreshCw :class="{ 'is-spinning': loading }" aria-hidden="true" />
         </button>
         <button class="settings-action-button settings-action-button--primary" type="button" :disabled="saving" @click="save">
           {{ saving ? '保存中…' : '保存' }}
@@ -229,12 +229,12 @@ defineExpose({ refresh })
         </div>
         <label class="settings-switch"><input v-model="settings.enabled" type="checkbox" /><span /></label>
       </div>
-      <div class="settings-switch-item">
+      <div class="settings-switch-item ew-mode-item">
         <div class="settings-switch-item__copy">
           <strong>运行模式</strong>
           <span>自动推送直接发往个人微信；影子观察仅打分研判落库不打扰微信</span>
         </div>
-        <div class="settings-segments" role="group" aria-label="事件主动引擎运行模式">
+        <div class="settings-segments" role="group" aria-label="事件主动引擎运行模式" data-horizontal-scroll>
           <button type="button" :aria-pressed="settings.mode === 'live'" @click="settings.mode = 'live'">自动推送</button>
           <button type="button" :aria-pressed="settings.mode === 'shadow'" @click="settings.mode = 'shadow'">影子观察</button>
         </div>
@@ -255,7 +255,7 @@ defineExpose({ refresh })
       </div>
     </div>
 
-    <div class="settings-quota-grid" style="margin-top: 12px;">
+    <div class="settings-quota-grid">
       <label class="settings-field">
         <span>初筛阈值 (0-100)</span>
         <input v-model.number="settings.triage_threshold" class="settings-input" type="number" min="0" max="100" />
@@ -282,7 +282,7 @@ defineExpose({ refresh })
       </label>
     </div>
 
-    <div class="settings-quota-grid" style="margin-top: 12px;">
+    <div class="settings-quota-grid">
       <label class="settings-field">
         <span>初筛快模型（留空=默认）</span>
         <input v-model="settings.triage_model" class="settings-input" list="event-watch-models" placeholder="留空跟随默认模型" />
@@ -302,7 +302,7 @@ defineExpose({ refresh })
       </datalist>
     </div>
 
-    <div class="settings-quota-grid" style="margin-top: 12px;">
+    <div class="settings-form-grid settings-form-grid--split">
       <label class="settings-field">
         <span>必盯关键词（逗号分隔，命中加权）</span>
         <input v-model="watchlistText" class="settings-input" type="text" placeholder="例如：NVDA, Claude, 出口管制" />
@@ -313,10 +313,10 @@ defineExpose({ refresh })
       </label>
     </div>
 
-    <div v-if="message" class="settings-inline-alert settings-inline-alert--success" style="margin-top: 10px;">{{ message }}</div>
-    <div v-if="errorMessage" class="settings-inline-alert settings-inline-alert--error" style="margin-top: 10px;">{{ errorMessage }}</div>
+    <div v-if="message" class="settings-inline-alert settings-inline-alert--success">{{ message }}</div>
+    <div v-if="errorMessage" class="settings-inline-alert settings-inline-alert--error">{{ errorMessage }}</div>
 
-    <details class="settings-advanced-disclosure" style="margin-top: 14px;" open>
+    <details class="settings-advanced-disclosure ew-disclosure" open>
       <summary class="settings-advanced-disclosure__summary">
         <div>
           <div class="settings-panel__title">近期事件核实记录 ({{ clusters.length }})</div>
@@ -324,7 +324,7 @@ defineExpose({ refresh })
         <ChevronDown class="settings-advanced-disclosure__chevron" aria-hidden="true" />
       </summary>
       <div class="settings-advanced-disclosure__body">
-        <div class="settings-segments" role="group" aria-label="事件状态筛选" style="margin-bottom: 10px;">
+        <div class="settings-segments ew-filter-bar" role="group" aria-label="事件状态筛选" data-horizontal-scroll>
           <button
             v-for="item in statusFilters"
             :key="item.value"
@@ -337,22 +337,22 @@ defineExpose({ refresh })
         </div>
 
         <div v-if="clusters.length === 0" class="settings-panel__meta">暂无符合条件的事件记录</div>
-        <div v-else class="settings-switch-list">
-          <div v-for="c in clusters" :key="c.id" style="padding: 10px 0; border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.08));">
-            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
-              <div style="min-width: 0; flex: 1;">
-                <div style="font-weight: 600; font-size: 13px;">
+        <div v-else class="ew-cluster-list">
+          <div v-for="c in clusters" :key="c.id" class="ew-cluster-item">
+            <div class="ew-cluster-row">
+              <div class="ew-cluster-copy">
+                <div class="ew-cluster-title">
                   {{ c.push_title || c.canonical_title }}
                 </div>
-                <div style="font-size: 12px; opacity: 0.78; margin-top: 3px;">
+                <div class="ew-cluster-meta">
                   {{ statusLabel(c.status) }} · {{ verificationLabel(c.verification_status) }}
                   · 初筛 {{ c.triage_score }} 分 · {{ c.source_count }} 源/{{ c.item_count }} 篇
                   <span v-if="c.critic_decision"> · 终审 {{ c.critic_decision }}</span>
                 </div>
-                <div v-if="c.drop_reason" style="font-size: 12px; opacity: 0.65; margin-top: 2px;">丢弃原因：{{ c.drop_reason }}</div>
-                <div v-else-if="c.watch_reason" style="font-size: 12px; opacity: 0.65; margin-top: 2px;">观望原因：{{ c.watch_reason }}</div>
+                <div v-if="c.drop_reason" class="ew-cluster-reason">丢弃原因：{{ c.drop_reason }}</div>
+                <div v-else-if="c.watch_reason" class="ew-cluster-reason">观望原因：{{ c.watch_reason }}</div>
               </div>
-              <div style="display: flex; gap: 6px; flex-shrink: 0;">
+              <div class="ew-cluster-actions">
                 <button class="settings-action-button" type="button" @click="toggleDetail(c.id)">
                   {{ expandedClusterID === c.id ? '收起' : '研报' }}
                 </button>
@@ -360,18 +360,18 @@ defineExpose({ refresh })
               </div>
             </div>
 
-            <div v-if="expandedClusterID === c.id && clusterDetails[c.id]" style="margin-top: 8px; padding: 10px; border-radius: 8px; background: rgba(255,255,255,0.03); font-size: 12px; line-height: 1.6;">
-              <div v-if="clusterDetails[c.id].cluster.primary_brief" style="margin-bottom: 6px;">
+            <div v-if="expandedClusterID === c.id && clusterDetails[c.id]" class="ew-cluster-detail">
+              <div v-if="clusterDetails[c.id].cluster.primary_brief" class="ew-cluster-detail__block">
                 <strong>简报摘要：</strong>{{ clusterDetails[c.id].cluster.primary_brief }}
               </div>
-              <div v-if="clusterDetails[c.id].runs.length > 0 && clusterDetails[c.id].runs[0].report_markdown" style="white-space: pre-wrap; margin-bottom: 6px;">
+              <div v-if="clusterDetails[c.id].runs.length > 0 && clusterDetails[c.id].runs[0].report_markdown" class="ew-cluster-detail__block ew-cluster-detail__report">
                 <strong>核实笔记（工具 {{ clusterDetails[c.id].runs[0].tool_calls_count }} 次<span v-if="clusterDetails[c.id].runs[0].wrap_up_triggered"> · 已触发软收口</span>）：</strong>
-                <div style="margin-top: 4px;">{{ clusterDetails[c.id].runs[0].report_markdown }}</div>
+                <div class="ew-cluster-detail__markdown">{{ clusterDetails[c.id].runs[0].report_markdown }}</div>
               </div>
-              <div v-if="clusterDetails[c.id].cluster.evidence_urls?.length">
+              <div v-if="clusterDetails[c.id].cluster.evidence_urls?.length" class="ew-cluster-detail__links">
                 <strong>可信链接：</strong>
                 <div v-for="url in clusterDetails[c.id].cluster.evidence_urls" :key="url">
-                  <a :href="url" target="_blank" rel="noopener noreferrer" style="word-break: break-all;">{{ url }}</a>
+                  <a :href="url" target="_blank" rel="noopener noreferrer">{{ url }}</a>
                 </div>
               </div>
             </div>
@@ -381,3 +381,117 @@ defineExpose({ refresh })
     </details>
   </section>
 </template>
+
+<style scoped>
+.ew-disclosure {
+  padding-top: 4px;
+  border-top: 1px solid var(--mf-border);
+}
+
+.ew-filter-bar {
+  justify-self: start;
+}
+
+.ew-cluster-list {
+  display: grid;
+  gap: 10px;
+}
+
+.ew-cluster-item {
+  padding: 12px;
+  border: 1px solid var(--mf-border);
+  border-radius: 10px;
+  background: var(--mf-page);
+}
+
+.ew-cluster-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.ew-cluster-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.ew-cluster-title {
+  color: var(--mf-text);
+  font-size: 13.5px;
+  font-weight: 660;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ew-cluster-meta {
+  margin-top: 4px;
+  color: var(--mf-text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ew-cluster-reason {
+  margin-top: 3px;
+  color: var(--mf-text-muted);
+  font-size: 12px;
+  opacity: 0.86;
+}
+
+.ew-cluster-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+  flex-wrap: wrap;
+}
+
+.ew-cluster-detail {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--mf-border);
+  border-radius: 10px;
+  background: var(--mf-page);
+  color: var(--mf-text);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.ew-cluster-detail__report {
+  white-space: pre-wrap;
+}
+
+.ew-cluster-detail__markdown {
+  margin-top: 4px;
+}
+
+.ew-cluster-detail__links a {
+  color: var(--mf-primary-strong);
+  word-break: break-all;
+}
+
+@media (max-width: 640px) {
+  .ew-mode-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .ew-filter-bar {
+    flex-wrap: wrap;
+    border-radius: 14px;
+    padding: 4px;
+    gap: 3px;
+  }
+
+  .ew-cluster-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ew-cluster-actions {
+    justify-content: flex-start;
+  }
+}
+</style>

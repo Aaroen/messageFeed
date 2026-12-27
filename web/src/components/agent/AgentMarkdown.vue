@@ -104,29 +104,25 @@ onBeforeUnmount(() => {
 .assistant-markdown h1 { font-size: 1.45em; }
 .assistant-markdown h2 { font-size: 1.25em; }
 .assistant-markdown h3 { font-size: 1.1em; }
-.assistant-markdown .md-code-block { margin: 1em 0; border: 1px solid var(--mf-border); border-radius: 10px; overflow: hidden; background: var(--mf-surface-muted, #f4f5f6); }
+.assistant-markdown .md-code-block { margin: 1em 0; border: 1px solid var(--mf-border); border-radius: 10px; overflow: hidden; background: var(--mf-surface-muted); }
 .assistant-markdown .md-code-header { display: flex; align-items: center; justify-content: space-between; padding: 6px 14px; border-bottom: 1px solid var(--mf-border); font-size: 12px; color: var(--mf-text-muted); }
-.assistant-markdown .md-code-lang { font-family: var(--mf-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace); text-transform: lowercase; }
+.assistant-markdown .md-code-lang { font-family: var(--mf-font-mono); text-transform: lowercase; }
 .assistant-markdown .md-code-copy { border: 1px solid var(--mf-border); background: var(--mf-surface); color: var(--mf-text-muted); border-radius: 6px; padding: 2px 9px; font-size: 12px; cursor: pointer; line-height: 1.5; transition: color 140ms ease, border-color 140ms ease; }
 .assistant-markdown .md-code-copy:hover { color: var(--mf-text); border-color: var(--mf-border-strong); }
-.assistant-markdown .md-code-copy[data-copied='true'] { color: var(--mf-success, #047857); border-color: var(--mf-success-border); }
+.assistant-markdown .md-code-copy[data-copied='true'] { color: var(--mf-success); border-color: var(--mf-success-border); }
 .assistant-markdown .md-code-block pre { margin: 0; border: 0; border-radius: 0; padding: 14px 16px; background: transparent; overflow-x: auto; white-space: pre; line-height: 1.65; }
-.assistant-markdown pre { background: var(--mf-surface-muted, #f4f5f6); border: 1px solid var(--mf-border); padding: 14px 16px; border-radius: 10px; overflow-x: auto; white-space: pre; line-height: 1.65; }
-.assistant-markdown code { font-family: var(--mf-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace); font-size: .88em; }
-.assistant-markdown :not(pre) > code { padding: 2px 5px; border-radius: 4px; background: var(--mf-surface-muted, #f4f5f6); }
-.assistant-markdown .hl-keyword { color: #7c3aed; font-weight: 500; }
-.assistant-markdown .hl-string { color: #047857; }
-.assistant-markdown .hl-comment { color: var(--mf-text-muted); font-style: italic; }
-.assistant-markdown .hl-number, .assistant-markdown .hl-literal { color: #c2410c; }
-.assistant-markdown .hl-attr, .assistant-markdown .hl-tag { color: #1d4ed8; }
-body[data-theme='dark'] .assistant-markdown .hl-keyword { color: #c4b5fd; }
-body[data-theme='dark'] .assistant-markdown .hl-string { color: #6ee7b7; }
-body[data-theme='dark'] .assistant-markdown .hl-number, body[data-theme='dark'] .assistant-markdown .hl-literal { color: #fdba74; }
-body[data-theme='dark'] .assistant-markdown .hl-attr, body[data-theme='dark'] .assistant-markdown .hl-tag { color: #93c5fd; }
+.assistant-markdown pre { background: var(--mf-surface-muted); border: 1px solid var(--mf-border); padding: 14px 16px; border-radius: 10px; overflow-x: auto; white-space: pre; line-height: 1.65; }
+.assistant-markdown code { font-family: var(--mf-font-mono); font-size: .88em; }
+.assistant-markdown :not(pre) > code { padding: 2px 5px; border-radius: 4px; background: var(--mf-surface-muted); }
+.assistant-markdown .hl-keyword { color: var(--mf-code-keyword); font-weight: 500; }
+.assistant-markdown .hl-string { color: var(--mf-code-string); }
+.assistant-markdown .hl-comment { color: var(--mf-code-comment); font-style: italic; }
+.assistant-markdown .hl-number, .assistant-markdown .hl-literal { color: var(--mf-code-number); }
+.assistant-markdown .hl-attr, .assistant-markdown .hl-tag { color: var(--mf-code-fn); }
 .assistant-markdown blockquote { margin-left: 0; padding-left: 16px; border-left: 3px solid var(--mf-border); color: var(--mf-text-muted); }
 .assistant-markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 13px; }
 .assistant-markdown th, .assistant-markdown td { border: 1px solid var(--mf-border); padding: 8px 12px; text-align: left; }
-.assistant-markdown a { color: var(--mf-accent, var(--mf-primary)); text-decoration: underline; text-underline-offset: 3px; }
+.assistant-markdown a { color: var(--mf-primary-strong); text-decoration: underline; text-underline-offset: 3px; }
 .assistant-markdown img { max-width: 100%; height: auto; border-radius: 8px; }
 @media (max-width: 799px) {
   .assistant-markdown ul, .assistant-markdown ol { padding-inline-start: 20px; }

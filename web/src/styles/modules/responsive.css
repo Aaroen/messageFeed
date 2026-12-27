@@ -29,14 +29,32 @@
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 799px) {
   .app-main--feed,
   .app-main--page {
     --app-content-top-gap: 12px;
   }
 
+  .nav-open-button {
+    left: 8px;
+  }
+
+  .feed-header-brand {
+    display: none;
+  }
+
+  .feed-tab {
+    height: 44px;
+    gap: 5px;
+  }
+
+  .app-header-slot--feed {
+    --feed-tabs-width: min(296px, calc(100% - 92px));
+  }
+
   .app-header h1 {
     font-size: 14px;
+    font-weight: 650;
   }
 
   .app-content {
@@ -89,46 +107,16 @@
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .settings-status-grid,
-  .settings-config-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .settings-panel__header {
-    align-items: flex-start;
-  }
-
-  .settings-description-list div {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 3px;
-  }
-
-  .settings-binding-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .settings-form-grid--split {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .approval-metadata__row {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
 }
 
-@media (max-width: 799px) {
-  .nav-open-button { left: 8px; }
-  .feed-header-brand { display: none; }
-  .feed-tab { height: 44px; gap: 5px; }
-  .app-header-slot--feed { --feed-tabs-width: min(360px, calc(100vw - 116px)); }
-  .app-header h1 { font-size: 14px; font-weight: 650; }
-}
-
 @media (max-height: 760px) {
   .brand {
-    min-height: 72px;
-    padding: 14px 16px;
+    min-height: 68px;
+    padding: 14px 16px 10px;
   }
 
   .brand-mark {
@@ -137,16 +125,12 @@
   }
 
   .app-menu {
-    gap: 6px;
-    margin: 10px 12px 8px;
+    gap: 10px;
+    margin: 6px 12px;
   }
 
   .nav-item {
-    height: 42px;
-  }
-
-  .nav-panel-actions {
-    padding: 10px 14px 14px;
+    min-block-size: 38px;
   }
 
   .theme-icon-button,

@@ -340,7 +340,7 @@ defineExpose({ refresh })
         </div>
       </form>
 
-      <div v-if="sectionError" class="settings-inline-alert settings-inline-alert--warning" role="alert">{{ sectionError }}</div>
+      <div v-if="sectionError" class="settings-inline-alert settings-inline-alert--error" role="alert">{{ sectionError }}</div>
       <div v-if="sectionMessage" class="settings-inline-alert settings-inline-alert--success" role="status">{{ sectionMessage }}</div>
     </section>
 
@@ -356,7 +356,12 @@ defineExpose({ refresh })
         <div class="settings-status-card">
           <div class="settings-status-card__top">
             <span class="settings-status-card__meta">今日已用 / 每日上限</span>
-            <span class="settings-status-pill" :class="{ 'settings-status-pill--ok': status?.enabled && hasAPIKey }">{{ statusLabel }}</span>
+            <span
+              class="settings-status-pill"
+              :class="backoffActive ? '' : (status?.enabled && hasAPIKey ? 'settings-status-pill--ok' : 'settings-status-pill--neutral')"
+            >
+              {{ statusLabel }}
+            </span>
           </div>
           <div class="settings-status-card__value">{{ usage.total_calls }} / {{ status?.daily_call_limit ?? 0 }}</div>
           <div class="settings-status-card__meta">

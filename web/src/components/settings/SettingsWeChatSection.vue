@@ -421,7 +421,7 @@ defineExpose({ refresh })
       <div v-if="status?.last_poll_error" class="settings-inline-alert settings-inline-alert--warning" role="alert">
         最近轮询状态：{{ status.last_poll_error }}
       </div>
-      <div v-if="sectionError" class="settings-inline-alert settings-inline-alert--warning" role="alert">
+      <div v-if="sectionError" class="settings-inline-alert settings-inline-alert--error" role="alert">
         {{ sectionError }}
       </div>
       <div v-if="sectionMessage" class="settings-inline-alert settings-inline-alert--success" role="status">
@@ -528,8 +528,10 @@ defineExpose({ refresh })
   width: 220px;
   height: 220px;
   padding: 10px;
+  border: 1px solid var(--mf-border);
   background: #ffffff;
-  border-radius: 12px;
+  border-radius: 14px;
+  box-shadow: var(--mf-card-shadow);
   object-fit: contain;
 }
 

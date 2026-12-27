@@ -107,8 +107,20 @@ function buttonTitle(kind: 'read' | 'favorite' | 'hidden') {
 }
 
 .item-action-bar--compact .item-action-bar__button {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
+}
+
+@media (max-width: 799px), (pointer: coarse) {
+  .item-action-bar--compact {
+    gap: 5px;
+  }
+
+  .item-action-bar--compact .item-action-bar__button {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+  }
 }
 
 .item-action-bar__button svg {

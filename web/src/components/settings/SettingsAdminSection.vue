@@ -166,7 +166,7 @@ defineExpose({ refresh })
         <div class="settings-panel__title">邀请码</div>
         <div class="settings-panel__meta">生成后只显示一次明文邀请码</div>
       </div>
-      <button class="settings-action-button" type="button" :disabled="inviteCreating" @click="createInviteCode">{{ inviteCreating ? '生成中' : '生成' }}</button>
+      <button class="settings-action-button settings-action-button--primary" type="button" :disabled="inviteCreating" @click="createInviteCode">{{ inviteCreating ? '生成中…' : '生成邀请码' }}</button>
     </div>
     <div class="settings-form-grid">
       <label class="settings-field"><span>有效期秒数</span><input v-model.number="inviteTTLSeconds" class="settings-input" type="number" min="60" /></label>
@@ -181,7 +181,7 @@ defineExpose({ refresh })
           <div class="settings-binding-row__title">{{ invite.status }} / {{ invite.use_count }} / {{ invite.max_uses }}</div>
           <div class="settings-binding-row__meta">{{ invite.role }} / 过期 {{ formatTime(invite.expires_at) }}</div>
         </div>
-        <button class="settings-action-button" type="button" :disabled="inviteDeletingID === invite.id" @click="deleteInviteCode(invite.id)">{{ inviteDeletingID === invite.id ? '删除中' : '删除' }}</button>
+        <button class="settings-action-button settings-action-button--danger" type="button" :disabled="inviteDeletingID === invite.id" @click="deleteInviteCode(invite.id)">{{ inviteDeletingID === invite.id ? '删除中…' : '删除' }}</button>
       </div>
       <div v-if="!invites.length" class="settings-panel__meta">{{ invitesLoading ? '加载中' : '暂无邀请码' }}</div>
     </div>
@@ -276,10 +276,10 @@ defineExpose({ refresh })
           <div class="settings-panel__title">AI 调用测试</div>
           <div class="settings-panel__meta">Provider 与模型配置验证</div>
         </div>
-        <button class="settings-action-button" type="button" :disabled="llmTesting || !configStatus?.llm.client_ready" @click="runLLMTest">{{ llmTesting ? '测试中' : '测试' }}</button>
+        <button class="settings-action-button settings-action-button--primary" type="button" :disabled="llmTesting || !configStatus?.llm.client_ready" @click="runLLMTest">{{ llmTesting ? '测试中…' : '发起测试' }}</button>
       </div>
       <textarea v-model="llmTestMessage" class="settings-textarea" rows="3" placeholder="请回复 OK" />
-      <div v-if="llmTestError" class="settings-inline-alert settings-inline-alert--warning">{{ llmTestError }}</div>
+      <div v-if="llmTestError" class="settings-inline-alert settings-inline-alert--error">{{ llmTestError }}</div>
       <dl v-if="llmTestResult" class="settings-description-list">
         <div><dt>结果</dt><dd>{{ llmTestResult.status }} / {{ llmTestResult.latency_ms }}ms</dd></div>
         <div><dt>回复</dt><dd>{{ llmTestResult.response_text }}</dd></div>

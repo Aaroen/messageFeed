@@ -72,7 +72,7 @@ async function createNewAgentSession() {
   try {
     const created = await createAgentSession({ external_account_id: newAgentSessionAccountID.value, title: newAgentSessionTitle.value })
     selectedAgentSessionID.value = created.id
-    agentSessionResult.value = 'session 已创建'
+    agentSessionResult.value = '会话已创建'
     await loadAgentSessions()
   } catch (error) {
     emit('error', formatAPIError(error))
@@ -87,7 +87,7 @@ async function selectCurrentAgentSession(id: number) {
   emit('error', '')
   try {
     await selectAgentSession(id)
-    agentSessionResult.value = '当前 Agent session 已切换'
+    agentSessionResult.value = '当前助理会话已切换'
     await loadAgentSessions()
   } catch (error) {
     emit('error', formatAPIError(error))
@@ -117,7 +117,7 @@ async function clearAgentContext(id: number) {
   emit('error', '')
   try {
     await clearAgentSessionContext(id)
-    agentSessionResult.value = '上下文索引已清空，原文 transcript 保留'
+    agentSessionResult.value = '上下文索引已清空，对话原文记录保留'
     await loadAgentSessions()
   } catch (error) {
     emit('error', formatAPIError(error))
@@ -144,7 +144,7 @@ async function confirmDeleteAgentSession() {
   emit('error', '')
   try {
     await deleteAgentSession(agentSessionDeleteID.value, { current_password: agentSessionDeletePassword.value })
-    agentSessionResult.value = 'session 已删除'
+    agentSessionResult.value = '会话已删除'
     agentSessionDeleteID.value = null
     agentSessionDeletePassword.value = ''
     agentTranscripts.value = []
@@ -176,8 +176,8 @@ defineExpose({ refresh })
     <section class="settings-panel settings-panel--wide">
       <div class="settings-panel__header">
         <div>
-          <div class="settings-panel__title">Agent Session</div>
-          <div class="settings-panel__meta">{{ agentSessionsLoading ? '加载中' : `${agentSessions.length} 个 session` }}</div>
+          <div class="settings-panel__title">助理会话</div>
+          <div class="settings-panel__meta">{{ agentSessionsLoading ? '加载中' : `${agentSessions.length} 个会话` }}</div>
         </div>
         <button class="settings-action-button" type="button" :disabled="agentSessionsLoading" @click="loadAgentSessions">刷新</button>
       </div>
@@ -185,63 +185,68 @@ defineExpose({ refresh })
         <label class="settings-field">
           <span class="settings-field__label">绑定账号</span>
           <select v-model.number="newAgentSessionAccountID" class="settings-input">
-            <option v-for="account in agentAccounts" :key="account.id" :value="account.id">{{ account.external_user_id }} / Agent {{ account.agent_id }}</option>
+            <option v-for="account in agentAccounts" :key="account.id" :value="account.id">{{ account.external_user_id }} / 助理 {{ account.agent_id }}</option>
           </select>
         </label>
         <label class="settings-field">
-          <span class="settings-field__label">新 session 标题</span>
+          <span class="settings-field__label">新会话标题</span>
           <input v-model="newAgentSessionTitle" class="settings-input" type="text" autocomplete="off" />
         </label>
       </div>
-      <button class="settings-action-button" type="button" :disabled="agentSessionCreating || !agentAccounts.length" @click="createNewAgentSession">
-        {{ agentSessionCreating ? '创建中' : '新建 session' }}
-      </button>
+      <div class="settings-panel__actions">
+        <button class="settings-action-button settings-action-button--primary" type="button" :disabled="agentSessionCreating || !agentAccounts.length" @click="createNewAgentSession">
+          {{ agentSessionCreating ? '创建中…' : '新建会话' }}
+        </button>
+      </div>
       <div v-if="agentSessionResult" class="settings-inline-alert settings-inline-alert--success">{{ agentSessionResult }}</div>
       <div class="settings-bindings">
         <div v-for="session in agentSessions" :key="session.id" class="settings-binding-row">
           <div>
             <div class="settings-binding-row__title">
-              {{ session.title || `Session ${session.id}` }}
-              <span v-if="session.is_primary" class="settings-status-pill">主会话</span>
+              {{ session.title || `会话 ${session.id}` }}
+              <span v-if="session.is_primary" class="settings-status-pill settings-status-pill--neutral">主会话</span>
               <span v-if="session.active_for_account" class="settings-status-pill settings-status-pill--ok">当前</span>
             </div>
-            <div class="settings-binding-row__meta">ID {{ session.id }} / 原文 {{ session.stats.transcript_count }} / 索引 {{ session.stats.archive_index_count }} / 召回 {{ session.stats.recall_count }}</div>
-            <div class="settings-binding-row__meta">首条 {{ formatTime(session.stats.first_transcript_at) }} / 最新 {{ formatTime(session.stats.last_transcript_at) }}</div>
+            <div class="settings-binding-row__meta">ID {{ session.id }} · 原文 {{ session.stats.transcript_count }} · 索引 {{ session.stats.archive_index_count }} · 召回 {{ session.stats.recall_count }}</div>
+            <div class="settings-binding-row__meta">首条 {{ formatTime(session.stats.first_transcript_at) }} · 最新 {{ formatTime(session.stats.last_transcript_at) }}</div>
           </div>
           <div class="settings-binding-row__actions">
             <button class="settings-action-button" type="button" @click="loadAgentTranscripts(session.id)">查看</button>
             <button class="settings-action-button" type="button" :disabled="agentSessionActionID === session.id || session.active_for_account" @click="selectCurrentAgentSession(session.id)">设为当前</button>
             <button class="settings-action-button" type="button" :disabled="agentSessionActionID === session.id" @click="rebuildAgentContext(session.id)">重建索引</button>
             <button class="settings-action-button" type="button" :disabled="agentSessionActionID === session.id" @click="clearAgentContext(session.id)">清空上下文</button>
-            <button v-if="!session.is_primary" class="settings-action-button" type="button" :disabled="agentSessionActionID === session.id" @click="prepareDeleteAgentSession(session.id)">删除</button>
+            <button v-if="!session.is_primary" class="settings-action-button settings-action-button--danger" type="button" :disabled="agentSessionActionID === session.id" @click="prepareDeleteAgentSession(session.id)">删除</button>
           </div>
         </div>
-        <div v-if="!agentSessions.length" class="settings-panel__meta">暂无 agent session</div>
+        <div v-if="!agentSessions.length" class="settings-panel__meta">暂无助理会话</div>
       </div>
 
-      <div v-if="agentSessionDeleteID" class="settings-inline-alert settings-inline-alert--warning">
+      <div v-if="agentSessionDeleteID" class="settings-inline-alert settings-inline-alert--warning settings-section-stack">
         <label class="settings-field">
-          <span class="settings-field__label">输入当前登录密码后删除 Session {{ agentSessionDeleteID }}</span>
+          <span class="settings-field__label">输入当前登录密码后删除会话 #{{ agentSessionDeleteID }}</span>
           <input v-model="agentSessionDeletePassword" class="settings-input" type="password" autocomplete="current-password" />
         </label>
-        <button class="settings-action-button" type="button" :disabled="agentSessionActionID === agentSessionDeleteID" @click="confirmDeleteAgentSession">确认删除整个 session</button>
+        <div class="settings-panel__actions">
+          <button class="settings-action-button settings-action-button--danger" type="button" :disabled="agentSessionActionID === agentSessionDeleteID" @click="confirmDeleteAgentSession">确认删除整个会话</button>
+          <button class="settings-action-button" type="button" @click="agentSessionDeleteID = null">取消</button>
+        </div>
       </div>
     </section>
 
     <section class="settings-panel settings-panel--wide">
       <div class="settings-panel__header">
         <div>
-          <div class="settings-panel__title">Session 原文记录</div>
-          <div class="settings-panel__meta">{{ selectedAgentSessionID ? `Session ${selectedAgentSessionID}` : '未选择 session' }}</div>
+          <div class="settings-panel__title">会话原文记录</div>
+          <div class="settings-panel__meta">{{ selectedAgentSessionID ? `会话 #${selectedAgentSessionID}` : '未选择会话' }}</div>
         </div>
       </div>
       <div class="settings-transcript-list">
-        <div v-if="agentTranscriptsLoading" class="settings-panel__meta">加载中</div>
+        <div v-if="agentTranscriptsLoading" class="settings-panel__meta">加载中…</div>
         <div v-for="entry in agentTranscripts" :key="entry.id" class="settings-transcript-row">
-          <div class="settings-binding-row__meta">#{{ entry.id }} / turn {{ entry.turn_id }} / {{ entry.role }} / {{ formatTime(entry.created_at) }}</div>
+          <div class="settings-binding-row__meta">#{{ entry.id }} · 轮次 {{ entry.turn_id }} · {{ entry.role }} · {{ formatTime(entry.created_at) }}</div>
           <div>{{ entry.content }}</div>
         </div>
-        <div v-if="!agentTranscriptsLoading && !agentTranscripts.length" class="settings-panel__meta">暂无 transcript</div>
+        <div v-if="!agentTranscriptsLoading && !agentTranscripts.length" class="settings-panel__meta">暂无对话原文记录</div>
       </div>
     </section>
   </div>

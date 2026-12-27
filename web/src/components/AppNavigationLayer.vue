@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, type Component, type StyleValue } from 'vue'
-import { MessageSquare, PanelLeftOpen, Moon, Settings, Sun } from '@lucide/vue'
+import { MessageSquare, PanelLeftOpen, Moon, Settings, Sun, X } from '@lucide/vue'
 
 type ManagementItem = {
   key: string
@@ -23,6 +23,8 @@ const props = withDefaults(
     darkTheme?: boolean
     settingsActive?: boolean
     agentRouteActive?: boolean
+    agentSessionsOpen?: boolean
+    authenticated?: boolean | null
   }>(),
   {
     navigationVisible: false,
@@ -37,6 +39,8 @@ const props = withDefaults(
     darkTheme: false,
     settingsActive: false,
     agentRouteActive: false,
+    agentSessionsOpen: false,
+    authenticated: null,
   },
 )
 
@@ -47,8 +51,11 @@ const emit = defineEmits<{
   (event: 'menu-click', key: string): void
   (event: 'toggle-theme'): void
   (event: 'open-settings'): void
+  (event: 'open-login'): void
   (event: 'agent-toggle-sessions'): void
 }>()
+
+const topRightHidden = computed(() => !props.agentRouteActive || (props.navOpenButtonPinned && props.agentSessionsOpen))
 
 const panel = ref<HTMLElement | null>(null)
 const opener = ref<HTMLButtonElement | null>(null)
@@ -110,12 +117,12 @@ function keepFocusInPanel(event: KeyboardEvent) {
   <button
     v-if="!navigationVisible"
     class="agent-top-right-button"
-    :class="{ 'is-empty': !agentRouteActive }"
+    :class="{ 'is-empty': topRightHidden }"
     type="button"
     aria-label="打开对话记录"
     title="对话记录"
-    :aria-hidden="!agentRouteActive ? 'true' : undefined"
-    :tabindex="!agentRouteActive ? -1 : undefined"
+    :aria-hidden="topRightHidden ? 'true' : undefined"
+    :tabindex="topRightHidden ? -1 : undefined"
     @pointerdown.stop
     @touchstart.stop
     @click="emit('agent-toggle-sessions')"
@@ -159,6 +166,17 @@ function keepFocusInPanel(event: KeyboardEvent) {
         <div class="brand-title">messageFeed</div>
         <div class="brand-subtitle">信息阅读</div>
       </button>
+      <button
+        class="nav-close-button"
+        type="button"
+        aria-label="收起导航"
+        title="收起导航"
+        @pointerdown.stop
+        @touchstart.stop
+        @click="emit('close-navigation')"
+      >
+        <X aria-hidden="true" />
+      </button>
     </div>
 
     <nav class="app-menu" aria-label="管理导航">
@@ -181,30 +199,47 @@ function keepFocusInPanel(event: KeyboardEvent) {
       </section>
     </nav>
 
-    <div class="nav-panel-actions">
+    <div class="nav-panel-footer">
       <button
-        class="theme-icon-button"
+        v-if="authenticated === false"
+        class="nav-auth-banner"
         type="button"
-        :aria-label="darkTheme ? '切换到日间模式' : '切换到深色模式'"
-        :title="darkTheme ? '切换到日间模式' : '切换到深色模式'"
         @pointerdown.stop
         @touchstart.stop
-        @click="emit('toggle-theme')"
+        @click="emit('open-login')"
       >
-        <component :is="darkTheme ? Sun : Moon" />
+        <span class="nav-auth-banner__copy">
+          <strong>当前为游客模式</strong>
+          <span>登录同步订阅、记忆与全部设置</span>
+        </span>
+        <span class="nav-auth-banner__cta">登录</span>
       </button>
 
-      <button
-        class="settings-icon-button"
-        :class="{ 'settings-icon-button--active': settingsActive }"
-        type="button"
-        aria-label="设置"
-        @pointerdown.stop
-        @touchstart.stop
-        @click="emit('open-settings')"
-      >
-        <Settings />
-      </button>
+      <div class="nav-panel-actions">
+        <button
+          class="theme-icon-button"
+          type="button"
+          :aria-label="darkTheme ? '切换到日间模式' : '切换到深色模式'"
+          :title="darkTheme ? '切换到日间模式' : '切换到深色模式'"
+          @pointerdown.stop
+          @touchstart.stop
+          @click="emit('toggle-theme')"
+        >
+          <component :is="darkTheme ? Sun : Moon" />
+        </button>
+
+        <button
+          class="settings-icon-button"
+          :class="{ 'settings-icon-button--active': settingsActive }"
+          type="button"
+          aria-label="设置"
+          @pointerdown.stop
+          @touchstart.stop
+          @click="emit('open-settings')"
+        >
+          <Settings />
+        </button>
+      </div>
     </div>
   </aside>
 </template>

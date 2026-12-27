@@ -78,12 +78,15 @@ onBeforeUnmount(() => {
 <template>
   <section class="auth-page">
     <form class="settings-panel auth-panel" novalidate @submit.prevent="submitLogin">
-      <div>
-        <div class="settings-panel__title">登录</div>
-        <div class="settings-panel__meta">messageFeed 管理入口</div>
+      <div class="auth-brand">
+        <div class="auth-brand__mark" aria-hidden="true">MF</div>
+        <div>
+          <div class="settings-panel__title">欢迎回来</div>
+          <div class="settings-panel__meta">登录到 messageFeed 工作区</div>
+        </div>
       </div>
 
-      <div v-if="errorMessage" class="settings-inline-alert settings-inline-alert--warning">
+      <div v-if="errorMessage" class="settings-inline-alert settings-inline-alert--error" role="alert">
         {{ errorMessage }}
       </div>
 
@@ -98,6 +101,7 @@ onBeforeUnmount(() => {
           class="settings-input"
           type="text"
           autocomplete="username"
+          placeholder="输入用户名"
           required
           aria-required="true"
         />
@@ -110,18 +114,42 @@ onBeforeUnmount(() => {
           class="settings-input"
           type="password"
           autocomplete="current-password"
+          placeholder="输入密码"
           required
           aria-required="true"
         />
       </label>
 
-      <button class="settings-action-button auth-submit-button" type="submit" :disabled="loading || !loginEnabled">
-        {{ loading ? '登录中' : '登录' }}
+      <button class="settings-action-button settings-action-button--primary auth-submit-button" type="submit" :disabled="loading || !loginEnabled">
+        {{ loading ? '登录中…' : '登录' }}
       </button>
 
       <button class="settings-link-button" type="button" @click="goRegister">
-        注册
+        使用邀请码注册账号
       </button>
     </form>
   </section>
 </template>
+
+<style scoped>
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+
+.auth-brand__mark {
+  display: grid;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--mf-accent);
+  color: var(--mf-on-accent);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+</style>

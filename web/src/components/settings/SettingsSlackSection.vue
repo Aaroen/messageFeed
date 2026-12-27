@@ -251,7 +251,7 @@ defineExpose({ refresh })
         </div>
       </form>
       <p v-else-if="slackSettings" class="settings-panel__meta">服务端尚未配置加密密钥，网页保存暂不可用。</p>
-      <div v-if="slackSettingsError" class="settings-inline-alert settings-inline-alert--warning" role="alert">{{ slackSettingsError }}</div>
+      <div v-if="slackSettingsError" class="settings-inline-alert settings-inline-alert--error" role="alert">{{ slackSettingsError }}</div>
       <div v-if="slackSettingsMessage" class="settings-inline-alert settings-inline-alert--success" role="status">{{ slackSettingsMessage }}</div>
     </section>
 
@@ -296,10 +296,10 @@ defineExpose({ refresh })
           <input id="slack-member-id" v-model.trim="slackMemberID" class="settings-input" name="slack_user_id" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" pattern="[A-Z][A-Z0-9]{1,63}" maxlength="64" required aria-describedby="slack-member-help" />
           <span id="slack-member-help" class="settings-panel__meta">在 Slack 打开该成员的个人资料，从更多操作中复制成员 ID。</span>
         </label>
-        <div><button class="settings-action-button" type="submit" :disabled="slackBindingSaving">{{ slackBindingSaving ? '正在绑定' : '绑定账号' }}</button></div>
+        <div><button class="settings-action-button settings-action-button--primary" type="submit" :disabled="slackBindingSaving">{{ slackBindingSaving ? '正在绑定' : '绑定账号' }}</button></div>
       </form>
       <p v-else class="settings-panel__meta">保存 Slack 凭据后即可绑定成员。</p>
-      <div v-if="slackBindingError" class="settings-inline-alert settings-inline-alert--warning" role="alert">{{ slackBindingError }}</div>
+      <div v-if="slackBindingError" class="settings-inline-alert settings-inline-alert--error" role="alert">{{ slackBindingError }}</div>
       <div v-if="slackBindingMessage" class="settings-inline-alert settings-inline-alert--success" role="status">{{ slackBindingMessage }}</div>
     </section>
 
@@ -311,7 +311,7 @@ defineExpose({ refresh })
             <div class="settings-binding-row__title">{{ binding.external_user_id }}</div>
             <div class="settings-binding-row__meta">{{ binding.binding_status === 'active' ? '已绑定' : '已禁用' }}</div>
           </div>
-          <button class="settings-action-button" type="button" :disabled="bindingActionID === binding.id || binding.binding_status === 'disabled'" @click="disableBinding(binding.id)">禁用绑定</button>
+          <button class="settings-action-button settings-action-button--danger" type="button" :disabled="bindingActionID === binding.id || binding.binding_status === 'disabled'" @click="disableBinding(binding.id)">禁用绑定</button>
         </div>
       </div>
       <p v-else class="settings-panel__meta">当前账号没有 Slack 绑定。{{ isOwner ? '' : '请联系 messageFeed 所有者绑定。' }}</p>
@@ -323,9 +323,12 @@ defineExpose({ refresh })
 .slack-scope {
   display: inline-block;
   margin: 0 0.4rem 0.4rem 0;
-  padding: 0.15rem 0.45rem;
-  border-radius: 4px;
-  background: rgba(127, 127, 127, 0.14);
-  font-size: 0.85em;
+  padding: 0.16rem 0.5rem;
+  border: 1px solid var(--mf-border);
+  border-radius: 6px;
+  background: var(--mf-page);
+  color: var(--mf-text);
+  font-family: var(--mf-font-mono);
+  font-size: 0.84em;
 }
 </style>

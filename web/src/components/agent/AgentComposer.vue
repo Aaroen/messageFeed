@@ -146,7 +146,7 @@ defineExpose({ focus: () => input.value?.focus(), blur: () => input.value?.blur(
 .agent-composer-line { display: flex; align-items: flex-end; gap: 6px; min-width: 0; }
 .agent-composer-field { flex: 1 1 auto; min-width: 0; }
 .agent-composer-inline-send { flex: none; display: flex; }
-.agent-composer-inline-send :deep(button) { width: 30px; height: 30px; min-width: 30px; min-height: 30px; }
+.agent-composer-inline-send :deep(button) { width: 34px; height: 34px; min-width: 34px; min-height: 34px; }
 .agent-composer textarea { display: block; box-sizing: border-box; width: 100%; height: auto; min-height: var(--composer-height); max-height: min(224px, 32dvh); padding: 2px 4px; overflow: auto; resize: none; border: 0; background: transparent; color: var(--mf-text); font: inherit; font-size: 15px; line-height: 1.55; field-sizing: content; }
 .agent-composer textarea:focus { outline: none; }
 .agent-composer textarea::placeholder { color: var(--mf-text-muted); }

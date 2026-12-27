@@ -90,12 +90,15 @@ onBeforeUnmount(() => {
 <template>
   <section class="auth-page">
     <form class="settings-panel auth-panel" novalidate @submit.prevent="submitRegister">
-      <div>
-        <div class="settings-panel__title">注册</div>
-        <div class="settings-panel__meta">使用管理员生成的邀请码创建账号</div>
+      <div class="auth-brand">
+        <div class="auth-brand__mark" aria-hidden="true">MF</div>
+        <div>
+          <div class="settings-panel__title">创建账号</div>
+          <div class="settings-panel__meta">使用管理员生成的邀请码加入 messageFeed</div>
+        </div>
       </div>
 
-      <div v-if="errorMessage" class="settings-inline-alert settings-inline-alert--warning">
+      <div v-if="errorMessage" class="settings-inline-alert settings-inline-alert--error" role="alert">
         {{ errorMessage }}
       </div>
 
@@ -110,6 +113,7 @@ onBeforeUnmount(() => {
           class="settings-input"
           type="text"
           autocomplete="one-time-code"
+          placeholder="粘贴邀请码"
           required
           aria-required="true"
         />
@@ -122,6 +126,7 @@ onBeforeUnmount(() => {
           class="settings-input"
           type="text"
           autocomplete="username"
+          placeholder="设置登录用户名"
           required
           aria-required="true"
         />
@@ -129,12 +134,12 @@ onBeforeUnmount(() => {
 
       <label class="settings-field">
         <span>显示名</span>
-        <input v-model="displayName" class="settings-input" type="text" autocomplete="name" />
+        <input v-model="displayName" class="settings-input" type="text" autocomplete="name" placeholder="可选" />
       </label>
 
       <label class="settings-field">
         <span>邮箱</span>
-        <input v-model="email" class="settings-input" type="email" autocomplete="email" />
+        <input v-model="email" class="settings-input" type="email" autocomplete="email" placeholder="可选" />
       </label>
 
       <label class="settings-field">
@@ -145,13 +150,14 @@ onBeforeUnmount(() => {
           type="password"
           minlength="6"
           autocomplete="new-password"
+          placeholder="至少 6 位字符"
           required
           aria-required="true"
         />
       </label>
 
-      <button class="settings-action-button auth-submit-button" type="submit" :disabled="loading || !registrationEnabled">
-        {{ loading ? '注册中' : '注册' }}
+      <button class="settings-action-button settings-action-button--primary auth-submit-button" type="submit" :disabled="loading || !registrationEnabled">
+        {{ loading ? '注册中…' : '创建账号' }}
       </button>
 
       <button class="settings-link-button" type="button" @click="goLogin">
@@ -160,3 +166,26 @@ onBeforeUnmount(() => {
     </form>
   </section>
 </template>
+
+<style scoped>
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+
+.auth-brand__mark {
+  display: grid;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--mf-accent);
+  color: var(--mf-on-accent);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+</style>

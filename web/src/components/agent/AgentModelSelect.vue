@@ -18,7 +18,11 @@ const selected = computed(() => props.models.find((model) => modelSelectionKey(m
 const selectedKey = computed(() => selected.value ? modelSelectionKey(selected.value) : '')
 const selectedName = computed(() => selected.value ? selected.value.display_name || selected.value.model : '')
 const effortLabel = computed(() => effort.value ? labels[effort.value] || effort.value : '')
-const levels = computed(() => (selectedKey.value ? levelsMap.value[selectedKey.value] || [] : []))
+const levels = computed(() => {
+  if (!selectedKey.value) return []
+  const raw = levelsMap.value[selectedKey.value]
+  return Array.isArray(raw) ? raw : []
+})
 const levelsLoading = computed(() => (selectedKey.value ? Boolean(loadingMap.value[selectedKey.value]) : false))
 const levelsUnavailable = computed(() => (selectedKey.value ? Boolean(unavailableMap.value[selectedKey.value]) : false))
 const effortOptions = computed(() => ['', ...levels.value])
@@ -104,8 +108,8 @@ function chooseModel(key: string) {
 </template>
 
 <style scoped>
-.model-trigger { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: min(52vw, 220px); min-height: 28px; padding: 0 9px; border: 1px solid var(--mf-border); border-radius: 999px; background: var(--mf-surface-muted, #f4f5f7); color: var(--mf-text); font: 12px/1 var(--mf-font-family); cursor: pointer; transition: background 140ms ease, border-color 140ms ease, color 140ms ease; }
-.model-trigger:hover:not(:disabled) { border-color: var(--mf-border-strong, var(--mf-border)); }
+.model-trigger { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: min(56vw, 220px); min-height: 32px; padding: 0 11px; border: 1px solid var(--mf-border); border-radius: 999px; background: var(--mf-surface-muted); color: var(--mf-text); font: 12.5px/1 var(--mf-font-family); cursor: pointer; transition: background 140ms ease, border-color 140ms ease, color 140ms ease; }
+.model-trigger:hover:not(:disabled) { border-color: var(--mf-border-strong); }
 .model-trigger:disabled { opacity: .45; cursor: default; }
 .model-trigger svg { flex: none; width: 13px; height: 13px; color: var(--mf-text-muted); }
 .model-trigger-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -132,7 +136,7 @@ function chooseModel(key: string) {
 .model-overlay-retry { margin-inline-start: 6px; padding: 2px 8px; border: 1px solid var(--mf-border); border-radius: 999px; background: transparent; color: var(--mf-primary-strong); font: inherit; cursor: pointer; }
 .model-overlay-retry:hover { background: var(--mf-surface-muted); }
 @media (max-width: 799px), (pointer: coarse) {
-  .model-trigger { min-height: 28px; padding-inline: 8px; }
+  .model-trigger { min-height: 36px; padding-inline: 11px; }
   .model-overlay-model { min-height: 44px; }
 }
 @media (max-width: 799px) {
