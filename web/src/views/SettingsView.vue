@@ -16,7 +16,6 @@ const SettingsModelSection = defineAsyncComponent(() => import('@/components/set
 const SettingsKeenableSection = defineAsyncComponent(() => import('@/components/settings/SettingsKeenableSection.vue'))
 const SettingsPersonaSection = defineAsyncComponent(() => import('@/components/settings/SettingsPersonaSection.vue'))
 const SettingsAdminSection = defineAsyncComponent(() => import('@/components/settings/SettingsAdminSection.vue'))
-const SettingsContextSection = defineAsyncComponent(() => import('@/components/settings/SettingsContextSection.vue'))
 const SettingsUsageSection = defineAsyncComponent(() => import('@/components/settings/SettingsUsageSection.vue'))
 
 const route = useRoute()
@@ -72,7 +71,7 @@ type SettingsTabItem = {
 const allowedSections = computed(() => {
   const base = ['account', 'profile', 'security', 'preferences', 'notifications', 'model', 'keenable', 'persona', 'agent-policy', 'usage']
   if (!isOwner.value) return base
-  return [...base, 'overview', 'invites', 'users', 'runtime', 'tests', 'context']
+  return [...base, 'overview', 'invites', 'users', 'runtime', 'tests']
 })
 
 const groupTabs = computed<SettingsTabItem[]>(() => {
@@ -91,18 +90,14 @@ const groupTabs = computed<SettingsTabItem[]>(() => {
     ]
     return tabs
   }
-  if (['model', 'keenable', 'persona', 'agent-policy', 'usage', 'context'].includes(section)) {
-    const tabs: SettingsTabItem[] = [
+  if (['model', 'keenable', 'persona', 'agent-policy', 'usage'].includes(section)) {
+    return [
       { id: 'model', title: '模型配置', path: '/settings/model' },
       { id: 'keenable', title: 'Keenable 搜索', path: '/settings/keenable' },
-      { id: 'persona', title: '人设与记忆', path: '/settings/persona' },
+      { id: 'persona', title: '人设记忆', path: '/settings/persona' },
       { id: 'agent-policy', title: 'Agent 策略', path: '/settings/agent-policy' },
-      { id: 'usage', title: '用量与上下文', path: '/settings/usage' },
+      { id: 'usage', title: '用量', path: '/settings/usage' },
     ]
-    if (isOwner.value) {
-      tabs.push({ id: 'context', title: '上下文边界', path: '/settings/context' })
-    }
-    return tabs
   }
   if (isOwner.value) {
     return [
@@ -274,6 +269,8 @@ defineExpose({ refreshPage })
       <SettingsPersonaSection
         v-else-if="activeSettingsPanel === 'persona'"
         ref="activeSectionRef"
+        :is-owner="isOwner"
+        :initial-view="route.query.view === 'context' ? 'context' : 'overview'"
         @error="authError = $event"
       />
       <SettingsAdminSection
@@ -289,11 +286,6 @@ defineExpose({ refreshPage })
       />
       <SettingsUsageSection
         v-else-if="activeSettingsPanel === 'usage'"
-        ref="activeSectionRef"
-        @error="authError = $event"
-      />
-      <SettingsContextSection
-        v-else-if="activeSettingsPanel === 'context' && isOwner"
         ref="activeSectionRef"
         @error="authError = $event"
       />

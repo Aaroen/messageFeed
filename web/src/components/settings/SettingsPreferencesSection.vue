@@ -22,6 +22,7 @@ const props = withDefaults(defineProps<{ mode?: 'reading' | 'agent' }>(), { mode
 
 const assistant = useAssistantStore()
 const primarySessionID = ref(0)
+const eventWatchRef = ref<{ refresh?: () => Promise<void> | void } | null>(null)
 const confirmClearContext = ref(false)
 const clearingContext = ref(false)
 const contextMessage = ref('')
@@ -138,14 +139,23 @@ async function refresh() {
   loading.value = true
   resultMessage.value = ''
   try {
-    const [pref, proactive] = await Promise.all([
-      getAgentNotificationPreference(),
-      listAgentProactiveRules().catch(() => ({ rules: [], recent_runs: [] })),
-    ])
-    agentNotificationPreference.value = pref
-    capabilityPolicyText.value = formatCapabilityPolicy(pref.capability_policy)
-    proactiveRules.value = proactive.rules ?? []
-    proactiveRuns.value = proactive.recent_runs ?? []
+    if (props.mode === 'reading') {
+      const [pref, proactive] = await Promise.all([
+        getAgentNotificationPreference(),
+        listAgentProactiveRules().catch(() => ({ rules: [], recent_runs: [] })),
+      ])
+      agentNotificationPreference.value = pref
+      capabilityPolicyText.value = formatCapabilityPolicy(pref.capability_policy)
+      proactiveRules.value = proactive.rules ?? []
+      proactiveRuns.value = proactive.recent_runs ?? []
+    } else {
+      const [pref] = await Promise.all([
+        getAgentNotificationPreference(),
+        eventWatchRef.value?.refresh?.(),
+      ])
+      agentNotificationPreference.value = pref
+      capabilityPolicyText.value = formatCapabilityPolicy(pref.capability_policy)
+    }
   } catch (error) {
     resultMessage.value = formatAPIError(error)
   } finally {
@@ -368,8 +378,6 @@ defineExpose({ refresh })
       <div v-if="resultMessage" class="settings-inline-alert settings-inline-alert--success">{{ resultMessage }}</div>
     </section>
 
-    <SettingsEventWatchSection />
-
     <section class="settings-panel">
       <div class="settings-panel__header">
         <div>
@@ -581,6 +589,8 @@ defineExpose({ refresh })
         </label>
       </div>
     </details>
+
+    <SettingsEventWatchSection ref="eventWatchRef" />
   </div>
 </template>
 

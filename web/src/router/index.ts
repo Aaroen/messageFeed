@@ -61,7 +61,7 @@ const settingsRoutes = [
   { path: 'notifications/:channel(slack|wechat)?', name: 'settings-notifications', title: '阅读与通知', section: 'notifications' },
   { path: 'preferences', name: 'settings-preferences', title: '阅读与通知', section: 'preferences' },
   { path: 'model', name: 'settings-model', title: '助理配置', section: 'model' },
-  { path: 'keenable', name: 'settings-keenable', title: 'Keenable 搜索', section: 'keenable' },
+  { path: 'keenable', name: 'settings-keenable', title: '助理配置', section: 'keenable' },
   { path: 'persona', name: 'settings-persona', title: '助理配置', section: 'persona' },
   { path: 'agent-policy', name: 'settings-agent-policy', title: '助理配置', section: 'agent-policy' },
   { path: 'usage', name: 'settings-usage', title: '助理配置', section: 'usage' },
@@ -70,7 +70,6 @@ const settingsRoutes = [
   { path: 'users', name: 'settings-users', title: '系统管理', section: 'users', ownerOnly: true },
   { path: 'runtime', name: 'settings-runtime', title: '系统管理', section: 'runtime', ownerOnly: true },
   { path: 'tests', name: 'settings-tests', title: '系统管理', section: 'tests', ownerOnly: true },
-  { path: 'context', name: 'settings-context', title: '助理配置', section: 'context', ownerOnly: true },
 ]
 
 const router = createRouter({
@@ -183,6 +182,10 @@ const router = createRouter({
     {
       path: '/settings/wechat',
       redirect: '/settings/notifications/wechat',
+    },
+    {
+      path: '/settings/context',
+      redirect: '/settings/persona?view=context',
     },
     ...settingsRoutes.map((route) => ({
       path: `/settings/${route.path}`,

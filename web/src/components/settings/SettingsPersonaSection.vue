@@ -1,13 +1,24 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { ArrowLeft, Bookmark, Check, ChevronDown, Plus, Search, Sparkles, Trash2, X } from '@lucide/vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { ArrowLeft, Bookmark, Check, ChevronDown, Layers, Plus, Search, Sparkles, Trash2, X } from '@lucide/vue'
 import { getUserProfile, updateUserProfile, type UserProfile } from '@/api/auth'
 import { createAgentMemory, deleteAgentMemory, listAgentMemories, type AgentMemoryBlock } from '@/api/agent'
 import { formatAPIError } from '@/api/client'
 
-const emit = defineEmits<{ error: [message: string] }>()
+const SettingsContextSection = defineAsyncComponent(() => import('@/components/settings/SettingsContextSection.vue'))
 
-type PersonaView = 'overview' | 'persona' | 'memory'
+type PersonaView = 'overview' | 'persona' | 'memory' | 'context'
+
+const props = withDefaults(defineProps<{
+  isOwner?: boolean
+  initialView?: PersonaView
+}>(), {
+  isOwner: false,
+  initialView: 'overview',
+})
+
+const emit = defineEmits<{ error: [message: string] }>()
+const contextSectionRef = ref<{ refresh?: () => Promise<void> | void } | null>(null)
 
 const MEMORY_KIND_LABELS: Record<string, string> = {
   preference: '偏好',
@@ -31,7 +42,7 @@ const REPLY_STYLES = [
   { value: 'markdown', label: 'Markdown 结构化', hint: '分节、列表与代码块' },
 ]
 
-const view = ref<PersonaView>('overview')
+const view = ref<PersonaView>(props.initialView === 'context' && !props.isOwner ? 'overview' : props.initialView)
 const loading = ref(false)
 const saving = ref(false)
 const notice = ref('')
@@ -182,7 +193,12 @@ async function loadMemories() {
 }
 
 async function refresh() {
-  await Promise.all([loadProfile(), loadMemories()])
+  const tasks: Array<Promise<unknown>> = [loadProfile(), loadMemories()]
+  if (props.isOwner && view.value === 'context') {
+    const res = contextSectionRef.value?.refresh?.()
+    if (res) tasks.push(res)
+  }
+  await Promise.all(tasks)
 }
 
 async function savePersona() {
@@ -285,6 +301,18 @@ function backToOverview() {
   void refresh()
 }
 
+watch(
+  () => [props.initialView, props.isOwner] as const,
+  ([nextInitial, owner], prev) => {
+    if (nextInitial === 'context') {
+      view.value = owner ? 'context' : 'overview'
+    } else if ((!owner && view.value === 'context') || (prev?.[0] === 'context' && nextInitial === 'overview')) {
+      view.value = 'overview'
+    }
+  },
+  { immediate: true },
+)
+
 onMounted(() => {
   void refresh()
 })
@@ -324,6 +352,40 @@ defineExpose({ refresh })
           <span class="persona-card-icon"><Bookmark aria-hidden="true" /></span>
         </span>
       </button>
+
+      <button
+        v-if="isOwner"
+        type="button"
+        class="persona-card persona-card--context"
+        @click="openView('context')"
+      >
+        <span class="persona-card-glow" aria-hidden="true" />
+        <span class="persona-card-noise" aria-hidden="true" />
+        <span class="persona-card-content">
+          <span class="persona-card-kicker">CONTEXT · 上下文边界</span>
+          <strong>上下文边界</strong>
+          <span class="persona-card-subtitle">用户上下文隔离、助理会话索引重建与原文记录</span>
+        </span>
+        <span class="persona-card-footer">
+          <span class="persona-card-date">管理员 · 会话与索引</span>
+          <span class="persona-card-icon"><Layers aria-hidden="true" /></span>
+        </span>
+      </button>
+    </div>
+
+    <div v-else-if="view === 'context' && isOwner" class="persona-detail">
+      <header class="persona-topbar">
+        <div class="persona-topbar-main">
+          <button type="button" class="persona-back" @click="backToOverview">
+            <ArrowLeft aria-hidden="true" />
+            <span>返回</span>
+          </button>
+          <h2>上下文边界</h2>
+          <span class="persona-badge">会话与原文管理</span>
+        </div>
+      </header>
+
+      <SettingsContextSection ref="contextSectionRef" @error="emit('error', $event)" />
     </div>
 
     <div v-else-if="view === 'persona'" class="persona-detail">
@@ -604,6 +666,30 @@ defineExpose({ refresh })
   );
 }
 
+.persona-card--context {
+  grid-column: 1 / -1;
+  min-height: 158px;
+  color: #16181d;
+  border-color: rgba(17, 19, 24, 0.1);
+  background:
+    radial-gradient(110% 130% at 92% 10%, rgba(255, 255, 255, 0.94) 0%, rgba(255, 255, 255, 0.44) 44%, transparent 74%),
+    linear-gradient(138deg, rgba(244, 246, 250, 0.94) 0%, rgba(226, 230, 238, 0.86) 52%, rgba(208, 214, 224, 0.82) 100%);
+  box-shadow:
+    inset 0 1px 1.4px rgba(255, 255, 255, 0.95),
+    inset 0 -1px 1px rgba(15, 23, 42, 0.08),
+    0 18px 36px -18px rgba(15, 23, 42, 0.22);
+}
+
+.persona-card--context::after {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(255, 255, 255, 0.34) 38%,
+    rgba(15, 23, 42, 0.08) 66%,
+    rgba(255, 255, 255, 0.82) 100%
+  );
+}
+
 /* Dark mode: Deep Graphite Liquid Glass + Luminous Silver-Smoke Liquid Glass */
 :global(html[data-theme='dark']) .persona-card--persona {
   color: #f8f8f8;
@@ -629,14 +715,27 @@ defineExpose({ refresh })
     0 16px 36px -16px rgba(0, 0, 0, 0.68);
 }
 
-:global(html[data-theme='dark']) .persona-card--memory::after {
+:global(html[data-theme='dark']) .persona-card--memory::after,
+:global(html[data-theme='dark']) .persona-card--context::after {
   background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.56) 0%,
-    rgba(255, 255, 255, 0.16) 38%,
+    rgba(255, 255, 255, 0.52) 0%,
+    rgba(255, 255, 255, 0.15) 38%,
     rgba(255, 255, 255, 0.05) 64%,
-    rgba(255, 255, 255, 0.36) 100%
+    rgba(255, 255, 255, 0.34) 100%
   );
+}
+
+:global(html[data-theme='dark']) .persona-card--context {
+  color: #f4f5f7;
+  border-color: rgba(255, 255, 255, 0.12);
+  background:
+    radial-gradient(115% 130% at 90% 8%, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.08) 44%, transparent 72%),
+    linear-gradient(138deg, rgba(74, 78, 88, 0.54) 0%, rgba(30, 32, 37, 0.82) 54%, rgba(12, 13, 16, 0.94) 100%);
+  box-shadow:
+    inset 0 1px 1.3px rgba(255, 255, 255, 0.34),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.44),
+    0 16px 36px -16px rgba(0, 0, 0, 0.7);
 }
 
 .persona-card-glow {
@@ -685,11 +784,13 @@ defineExpose({ refresh })
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
 }
-.persona-card--memory .persona-card-icon {
+.persona-card--memory .persona-card-icon,
+.persona-card--context .persona-card-icon {
   background: rgba(17, 19, 24, 0.06);
   border-color: rgba(17, 19, 24, 0.12);
 }
-:global(html[data-theme='dark']) .persona-card--memory .persona-card-icon {
+:global(html[data-theme='dark']) .persona-card--memory .persona-card-icon,
+:global(html[data-theme='dark']) .persona-card--context .persona-card-icon {
   background: rgba(255, 255, 255, 0.14);
   border-color: rgba(255, 255, 255, 0.24);
 }
@@ -805,6 +906,7 @@ defineExpose({ refresh })
 @media (max-width: 899px) {
   .persona-cards { grid-template-columns: minmax(0, 1fr); }
   .persona-card { min-height: 184px; }
+  .persona-card--context { grid-column: auto; min-height: 164px; }
   .persona-styles { grid-template-columns: minmax(0, 1fr); }
   .persona-search { min-width: 0; width: 100%; }
 }
