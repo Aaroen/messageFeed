@@ -93,7 +93,7 @@ const groupTabs = computed<SettingsTabItem[]>(() => {
   if (['model', 'keenable', 'persona', 'agent-policy', 'usage'].includes(section)) {
     return [
       { id: 'model', title: '模型配置', path: '/settings/model' },
-      { id: 'keenable', title: 'Keenable 搜索', path: '/settings/keenable' },
+      { id: 'keenable', title: '搜索引擎', path: '/settings/keenable' },
       { id: 'persona', title: '人设记忆', path: '/settings/persona' },
       { id: 'agent-policy', title: 'Agent 策略', path: '/settings/agent-policy' },
       { id: 'usage', title: '用量', path: '/settings/usage' },

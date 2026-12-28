@@ -115,7 +115,7 @@ const router = createRouter({
       path: '/agent/plans',
       name: 'agent-plans',
       component: AgentPlanView,
-      meta: { title: '执行进度', section: 'agent' },
+      meta: { title: '主动研究记录', section: 'agent' },
     },
     {
       path: '/agent/plans/:id',

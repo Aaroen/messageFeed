@@ -38,6 +38,44 @@ vi.mock('@/api/agent', () => ({
   listAgentSessions: vi.fn().mockResolvedValue([]),
   listAgentAccounts: vi.fn().mockResolvedValue([]),
   listAgentSessionTranscripts: vi.fn().mockResolvedValue([]),
+  getAgentEventWatchSettings: vi.fn().mockResolvedValue({
+    user_id: 1,
+    enabled: true,
+    mode: 'live',
+    triage_threshold: 60,
+    critical_threshold: 80,
+    debounce_seconds: 240,
+    freshness_hours: 24,
+    daily_research_limit: 25,
+    daily_push_limit: 8,
+    cluster_cooldown_minutes: 210,
+    allow_unverified_rumor_push: true,
+    allow_critical_break_quiet: true,
+    soft_tool_calls: 14,
+    hard_tool_calls: 20,
+    soft_duration_seconds: 210,
+    hard_duration_seconds: 300,
+    triage_model: '',
+    research_model: '',
+    verifier_model: '',
+    target_channel: '',
+    fallback_channel: '',
+    watchlist_keywords: [],
+    blocklist_keywords: [],
+    watchlist_source_ids: [],
+    blocklist_source_ids: [],
+    today_research_count: 1,
+    today_push_count: 0,
+  }),
+  updateAgentEventWatchSettings: vi.fn(),
+  listAgentEventClusters: vi.fn().mockResolvedValue([]),
+  getAgentEventClusterDetail: vi.fn(),
+  triggerAgentEventClusterResearch: vi.fn(),
+  redeliverAgentEventCluster: vi.fn(),
+}))
+
+vi.mock('@/api/agentModels', () => ({
+  listAssistantModels: vi.fn().mockResolvedValue([]),
 }))
 
 vi.mock('@/api/auth', () => ({
@@ -54,7 +92,7 @@ vi.mock('@/components/settings/SettingsEventWatchSection.vue', () => ({
     name: 'SettingsEventWatchSection',
     setup(_, { expose }) {
       expose({ refresh: vi.fn() })
-      return () => h('section', { 'data-test': 'event-watch-stub' }, '事件边缘驱动主动研究助理')
+      return () => h('section', { 'data-test': 'event-watch-stub' }, '主动研究配置')
     },
   }),
 }))
@@ -113,7 +151,7 @@ afterEach(() => {
 })
 
 describe('设置页信息架构重组', () => {
-  it('阅读与通知保留阅读体验、Agent 消息提醒与主动定时推送，且不再包含事件边缘驱动主动研究助理', async () => {
+  it('阅读与通知保留阅读体验、Agent 消息提醒与主动定时推送，且不再包含主动研究配置', async () => {
     const el = mountComponent(SettingsPreferencesSection, { mode: 'reading' })
     await flush()
 
@@ -124,7 +162,7 @@ describe('设置页信息架构重组', () => {
     expect(el.querySelector('[data-test="event-watch-stub"]')).toBeNull()
   })
 
-  it('Agent 策略包含对话偏好、配额、高级策略，并合并了事件边缘驱动主动研究助理', async () => {
+  it('Agent 策略包含对话偏好、配额、高级策略，并合并了主动研究配置', async () => {
     const el = mountComponent(SettingsPreferencesSection, { mode: 'agent' })
     await flush()
 
@@ -154,5 +192,23 @@ describe('设置页信息架构重组', () => {
     contextCard?.click()
     await flush()
     expect(ownerEl.querySelector('.persona-topbar h2')?.textContent).toBe('上下文边界')
+  })
+
+  it('主动研究配置标题已更新，近期事件核实记录默认收纳且不显示括号与次数', async () => {
+    const mod = await vi.importActual<{ default: Parameters<typeof h>[0] }>(
+      '@/components/settings/SettingsEventWatchSection.vue',
+    )
+    const el = mountComponent(mod.default, {})
+    await flush()
+
+    const title = el.querySelector('.settings-panel__title')?.textContent?.trim()
+    expect(title).toBe('主动研究配置')
+
+    const details = el.querySelector<HTMLDetailsElement>('details.ew-disclosure')
+    expect(details).not.toBeNull()
+    expect(details?.open).toBe(false)
+
+    const summaryTitle = details?.querySelector('summary .settings-panel__title')?.textContent?.trim()
+    expect(summaryTitle).toBe('近期事件核实记录')
   })
 })

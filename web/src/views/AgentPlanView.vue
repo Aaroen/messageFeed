@@ -7,7 +7,6 @@ import {
   agentProgressStreamURL,
   getAgentProgress,
   getAgentTraceBundle,
-  listAgentTasks,
   retryAgentPlan,
   retryAgentPlanStep,
   stopAgentPlan,
@@ -16,12 +15,12 @@ import {
   type AgentProgressSnapshot,
   type AgentRecallTrace,
   type AgentRun,
-  type AgentTaskSummary,
   type AgentTraceBundle,
   type AgentTraceEvent,
 } from '@/api/agent'
 import { apiUrl, formatAPIError } from '@/api/client'
 import AgentLoadingState from '@/components/agent/AgentLoadingState.vue'
+import EventWatchRecordsList from '@/components/agent/EventWatchRecordsList.vue'
 import { appPushRouteKey } from '@/composables/useAppNavigationActions'
 import { isTerminalAgentProgressStatus, resolveAgentProgressPollingInterval } from '@/utils/agentProgress'
 
@@ -57,7 +56,7 @@ const progress = ref<AgentProgressSnapshot | null>(null)
 const plan = ref<AgentPlan | null>(null)
 const runs = ref<AgentRun[]>([])
 const traceBundle = ref<AgentTraceBundle | null>(null)
-const taskRecords = ref<AgentTaskSummary[]>([])
+const eventWatchRecordsRef = ref<{ refresh?: () => Promise<void> } | null>(null)
 const loading = ref(false)
 const refreshing = ref(false)
 const traceLoading = ref(false)
@@ -74,11 +73,6 @@ let traceRequestSeq = 0
 let pollTimer: number | undefined
 let progressStream: EventSource | undefined
 let progressStreamKey = ''
-let taskRecordPress: { id: string; pointerId: number; x: number; y: number } | null = null
-let lastTaskRecordNavigation: { id: string; at: number } | null = null
-const taskRecordLimit = 100
-const taskRecordPressMoveLimit = 10
-const taskRecordNavigationDedupeMS = 400
 
 const planID = computed(() => {
   return positiveRouteNumber(route.params.id)
@@ -104,7 +98,7 @@ const backDestination = computed(() => {
     return { label: '返回任务详情', route: { name: 'agent-plan', params: { id: planID.value } } }
   }
   if (isTaskListMode.value) return { label: '返回助理', route: { name: 'agent' } }
-  return { label: '返回任务记录', route: { name: 'agent-plans' } }
+  return { label: '返回主动研究记录', route: { name: 'agent-plans' } }
 })
 
 const effectivePlanID = computed(() => planID.value || queryPlanID.value || 0)
@@ -214,7 +208,7 @@ const canRetryPlan = computed(() => Boolean(plan.value && plan.value.status === 
 
 const pageTitle = computed(() => {
   if (isTaskListMode.value) {
-    return '任务记录'
+    return '主动研究记录'
   }
   if (plan.value?.goal) {
     return plan.value.goal
@@ -227,7 +221,7 @@ const pageTitle = computed(() => {
 
 const pageSummary = computed(() => {
   if (isTaskListMode.value) {
-    return taskRecords.value.length > 0 ? `已加载 ${taskRecords.value.length} 条任务记录。` : '正在读取任务记录。'
+    return '查看事件边缘监测、深度核实研报与主动推送记录。'
   }
   return progress.value?.next_action || plan.value?.summary || '正在读取任务进度。'
 })
@@ -256,7 +250,9 @@ async function loadPlan(options: { silent?: boolean } = {}) {
   errorMessage.value = ''
   try {
     if (isTaskListMode.value) {
-      await loadTaskRecords()
+      if (options.silent) {
+        await eventWatchRecordsRef.value?.refresh?.()
+      }
       if (seq !== requestSeq) {
         return
       }
@@ -418,88 +414,6 @@ function clearPollTimer() {
   }
 }
 
-async function loadTaskRecords() {
-  const result = await listAgentTasks({ limit: taskRecordLimit })
-  taskRecords.value = result.tasks.filter((task) => task.plan_id > 0 || task.scheduled_task_id > 0 || task.turn_id > 0)
-}
-
-function openTaskRecord(task: AgentTaskSummary) {
-  const now = Date.now()
-  if (
-    lastTaskRecordNavigation?.id === task.id &&
-    now - lastTaskRecordNavigation.at < taskRecordNavigationDedupeMS
-  ) {
-    return
-  }
-  lastTaskRecordNavigation = { id: task.id, at: now }
-  if (task.plan_id > 0) {
-    void router.push({ name: 'agent-plan', params: { id: String(task.plan_id) } })
-    return
-  }
-  if (task.scheduled_task_id > 0) {
-    void router.push({ name: 'agent', query: { scheduled_task_id: String(task.scheduled_task_id) } })
-    return
-  }
-  if (task.turn_id > 0) {
-    void router.push({ name: 'agent', query: { turn_id: String(task.turn_id) } })
-  }
-}
-
-function beginTaskRecordPress(task: AgentTaskSummary, event: PointerEvent) {
-  if (event.pointerType === 'mouse' && event.button !== 0) {
-    taskRecordPress = null
-    return
-  }
-  taskRecordPress = { id: task.id, pointerId: event.pointerId, x: event.clientX, y: event.clientY }
-}
-
-function openTaskRecordFromPointer(task: AgentTaskSummary, event: PointerEvent) {
-  if (event.pointerType === 'mouse' && event.button !== 0) {
-    taskRecordPress = null
-    return
-  }
-  const press = taskRecordPress
-  taskRecordPress = null
-  if (!press || press.id !== task.id || press.pointerId !== event.pointerId) {
-    return
-  }
-  const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y)
-  if (moved > taskRecordPressMoveLimit) {
-    return
-  }
-  event.preventDefault()
-  event.stopPropagation()
-  openTaskRecord(task)
-}
-
-function cancelTaskRecordPress() {
-  taskRecordPress = null
-}
-
-function taskKindLabel(kind: string) {
-  const labels: Record<string, string> = {
-    plan: '执行计划',
-    scheduled_task: '调度任务',
-  }
-  return labels[kind] || kind || '任务'
-}
-
-function permissionLabel(value?: string) {
-  const labels: Record<string, string> = {
-    allow: '策略放行',
-    deny: '策略拦截',
-    confirm: '需确认',
-  }
-  return labels[value || ''] || value || '权限未知'
-}
-
-function budgetLabel(value?: string) {
-  const labels: Record<string, string> = {
-    within_budget: '预算内',
-    over_budget: '超出预算',
-  }
-  return labels[value || ''] || value || '预算未知'
-}
 
 function progressQuery() {
   const query: { plan_id?: number; turn_id?: number; run_id?: number; scheduled_task_id?: number } = {}
@@ -778,7 +692,7 @@ function boolValue(value: unknown) {
         <ArrowLeft aria-hidden="true" />
       </button>
       <div class="header-copy">
-        <p class="eyebrow">Agent 任务进度</p>
+        <p class="eyebrow">{{ isTaskListMode ? '主动研究' : 'Agent 任务进度' }}</p>
         <h1>{{ pageTitle }}</h1>
         <p>{{ pageSummary }}</p>
       </div>
@@ -797,49 +711,17 @@ function boolValue(value: unknown) {
       </div>
     </header>
 
-    <section v-if="loading" class="state-band state-band--loading"><AgentLoadingState compact :title="isTaskListMode ? '正在加载任务记录' : '正在加载任务进度'" /></section>
-    <section v-else-if="errorMessage" class="state-band state-band--error">{{ errorMessage }}</section>
-    <section v-else-if="isTaskListMode" class="task-history-layout">
+    <section v-if="isTaskListMode" class="task-history-layout">
       <section class="panel">
         <div class="section-heading">
-          <h2>全部任务记录</h2>
-          <span>{{ refreshNotice || `${taskRecords.length} 条` }}</span>
+          <h2>近期事件核实记录</h2>
+          <span v-if="refreshNotice">{{ refreshNotice }}</span>
         </div>
-        <div v-if="taskRecords.length" class="task-record-list">
-          <button
-            v-for="task in taskRecords"
-            :key="task.id"
-            class="task-record-row"
-            type="button"
-            @pointerdown.stop="beginTaskRecordPress(task, $event)"
-            @pointerup.stop="openTaskRecordFromPointer(task, $event)"
-            @pointercancel="cancelTaskRecordPress"
-            @pointerleave="cancelTaskRecordPress"
-            @click.prevent.stop="openTaskRecord(task)"
-            @keydown.enter.prevent.stop="openTaskRecord(task)"
-            @keydown.space.prevent.stop="openTaskRecord(task)"
-          >
-            <span class="step-status" :class="`tone-${statusTone(task.status)}`">
-              <component :is="statusIcon(task.status)" />
-            </span>
-            <span class="task-record-main">
-              <span class="task-record-title">{{ task.goal || task.summary || task.id }}</span>
-              <span class="task-record-summary">{{ task.next_action || task.latest_progress || task.summary || '暂无进展摘要' }}</span>
-              <span class="task-record-meta">
-                <span>{{ taskKindLabel(task.kind) }}</span>
-                <span>{{ statusLabel(task.status) }}</span>
-                <span>{{ formatTime(task.updated_at) }}</span>
-              </span>
-            </span>
-            <span class="task-record-side">
-              <span>{{ permissionLabel(task.permission_status) }}</span>
-              <strong>{{ budgetLabel(task.budget_status) }}</strong>
-            </span>
-          </button>
-        </div>
-        <p v-else class="empty-text">暂无任务记录。</p>
+        <EventWatchRecordsList ref="eventWatchRecordsRef" :limit="50" show-inline-alerts />
       </section>
     </section>
+    <section v-else-if="loading" class="state-band state-band--loading"><AgentLoadingState compact title="正在加载任务进度" /></section>
+    <section v-else-if="errorMessage" class="state-band state-band--error">{{ errorMessage }}</section>
     <section v-else class="progress-layout">
       <section class="progress-overview">
         <div class="progress-ring" :style="{ '--progress': `${progressPercent}%` }">

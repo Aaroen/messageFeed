@@ -621,7 +621,7 @@ defineExpose({ refreshPage: () => store.sessionID ? store.selectSession(store.se
     @dragleave="handleComposerDragLeave"
     @drop="handleComposerDrop"
   >
-    <template #sessions-footer><router-link :to="{ name: 'agent-plans' }"><History aria-hidden="true" />任务与执行记录</router-link></template>
+    <template #sessions-footer><router-link :to="{ name: 'agent-plans' }"><History aria-hidden="true" />主动研究记录</router-link></template>
     <template #banners>
       <div v-if="statusNotice" class="assistant-notice" role="status">{{ statusNotice }}</div>
       <div v-if="store.reconnecting" class="assistant-reconnect" role="status">连接中断，正在尝试恢复实时对话…</div>

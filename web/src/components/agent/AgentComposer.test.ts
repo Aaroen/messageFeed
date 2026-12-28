@@ -146,4 +146,61 @@ describe('AgentComposer', () => {
     expect(document.activeElement).not.toBe(textarea)
     app.unmount()
   })
+
+  it('未点击聚焦直接拉高输入框时立即切换为展开圆角与工具栏样式', async () => {
+    const mounted = mountComposer({ draft: '' })
+    const { app, form, textarea, handle } = mounted
+    expect(form.classList.contains('is-expanded')).toBe(false)
+    expect(document.activeElement).not.toBe(textarea)
+
+    // 1. 键盘直接拉高（不先聚焦 textarea）
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+    await flush()
+    expect(handle.getAttribute('aria-valuenow')).toBe('42')
+    expect(form.classList.contains('is-expanded')).toBe(true)
+    expect(form.querySelector('.agent-composer-toolbar-send')).not.toBeNull()
+    expect(form.querySelector('.agent-composer-inline-send')).toBeNull()
+
+    // 点击外部失焦后，只要高度仍大于最小高度，保持展开圆角形态避免回退为大椭圆
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await flush()
+    expect(form.classList.contains('is-expanded')).toBe(true)
+
+    // 拉回最小高度后收起回紧凑胶囊
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    await flush()
+    expect(handle.getAttribute('aria-valuenow')).toBe('26')
+    expect(form.classList.contains('is-expanded')).toBe(false)
+
+    // 2. 指针直接拖拽把手（不先聚焦 textarea）
+    const PointerCtor = typeof PointerEvent !== 'undefined' ? PointerEvent : MouseEvent
+    const down = new PointerCtor('pointerdown', { button: 0, clientY: 200, bubbles: true })
+    Object.defineProperty(down, 'pointerId', { value: 7 })
+    handle.dispatchEvent(down)
+    await flush()
+    expect(form.classList.contains('is-expanded')).toBe(true)
+
+    const up = new PointerCtor('pointerup', { button: 0, clientY: 140, bubbles: true })
+    Object.defineProperty(up, 'pointerId', { value: 7 })
+    handle.dispatchEvent(up)
+    await flush()
+    expect(handle.getAttribute('aria-valuenow')).toBe('86')
+    expect(form.classList.contains('is-expanded')).toBe(true)
+    expect(form.querySelector('.agent-composer-toolbar-send')).not.toBeNull()
+    expect(form.querySelector('.agent-composer-inline-send')).toBeNull()
+    expect(document.activeElement).toBe(textarea)
+
+    // 拖回最小高度并失焦后自然收起回紧凑胶囊
+    textarea.blur()
+    const down2 = new PointerCtor('pointerdown', { button: 0, clientY: 140, bubbles: true })
+    Object.defineProperty(down2, 'pointerId', { value: 8 })
+    handle.dispatchEvent(down2)
+    const up2 = new PointerCtor('pointerup', { button: 0, clientY: 240, bubbles: true })
+    Object.defineProperty(up2, 'pointerId', { value: 8 })
+    handle.dispatchEvent(up2)
+    await flush()
+    expect(handle.getAttribute('aria-valuenow')).toBe('26')
+    expect(form.classList.contains('is-expanded')).toBe(false)
+    app.unmount()
+  })
 })

@@ -13,7 +13,7 @@ const height = ref(minHeight)
 const focused = ref(false)
 const interacting = ref(false)
 const drawerInteractive = ref(false)
-const expanded = computed(() => focused.value || interacting.value || draft.value.trim() !== '' || Boolean(props.expand))
+const expanded = computed(() => focused.value || interacting.value || height.value > minHeight || draft.value.trim() !== '' || Boolean(props.expand))
 let drawerTimer = 0
 let drag: { id: number; start: number; height: number; nextHeight: number } | null = null
 let frame = 0
@@ -72,7 +72,8 @@ function handleKey(event: KeyboardEvent) {
 function startResize(event: PointerEvent) {
   if (event.button !== 0 || drag) return
   const handle = event.currentTarget as HTMLElement
-  handle.setPointerCapture(event.pointerId)
+  handle.setPointerCapture?.(event.pointerId)
+  interacting.value = true
   drag = { id: event.pointerId, start: event.clientY, height: height.value, nextHeight: height.value }
 }
 
@@ -92,6 +93,11 @@ function stopResize(event: PointerEvent) {
   frame = 0
   resize(event.type === 'pointerup' ? drag.height + drag.start - event.clientY : drag.nextHeight)
   drag = null
+  if (height.value > minHeight) {
+    input.value?.focus({ preventScroll: true })
+  } else if (!focused.value) {
+    interacting.value = false
+  }
 }
 
 function handleOutsidePointerDown(event: PointerEvent) {
