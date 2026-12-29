@@ -3,6 +3,9 @@ package service
 import (
 	"context"
 	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +37,7 @@ type searchRecencyHint string
 
 const (
 	recencyNone  searchRecencyHint = ""
+	recencyHour  searchRecencyHint = "hour"
 	recencyDay   searchRecencyHint = "day"
 	recencyWeek  searchRecencyHint = "week"
 	recencyMonth searchRecencyHint = "month"
@@ -209,7 +213,7 @@ func (o *SearchOrchestrator) executeSequential(ctx context.Context, req SearchPr
 			entry, fresh, stale := o.cache.Get(cacheKey, req.Now)
 			if fresh {
 				metrics.SearchCacheHitsTotal.WithLabelValues(engine, "fresh").Inc()
-				cleaned := cleanSearchResults(req.Query, entry.Results)
+				cleaned := cleanSearchResultsWithOptions(req.Query, req.Recency, req.Now, entry.Results)
 				filtered, temporalCounts := filterAgentWebSearchResultsByTemporalEvidence(req.Query, req.UserMessage, req.Now, cleaned)
 				if len(filtered) >= minValid {
 					if len(filtered) > req.Limit {
@@ -246,7 +250,7 @@ func (o *SearchOrchestrator) executeSequential(ctx context.Context, req SearchPr
 			if err != nil {
 				return SearchCacheEntry{}, err
 			}
-			cleaned := cleanSearchResults(req.Query, resp.Results)
+			cleaned := cleanSearchResultsWithOptions(req.Query, req.Recency, req.Now, resp.Results)
 			if len(cleaned) > defaultSearchCacheMaxResults {
 				cleaned = cleaned[:defaultSearchCacheMaxResults]
 			}
@@ -293,7 +297,7 @@ func (o *SearchOrchestrator) executeSequential(ctx context.Context, req SearchPr
 			continue
 		}
 
-		cleaned := cleanSearchResults(req.Query, entry.Results)
+		cleaned := cleanSearchResultsWithOptions(req.Query, req.Recency, req.Now, entry.Results)
 		valid, temporalCounts := filterAgentWebSearchResultsByTemporalEvidence(req.Query, req.UserMessage, req.Now, cleaned)
 		lastTemporal = temporalCounts
 		validCount := len(valid)
@@ -341,7 +345,7 @@ func (o *SearchOrchestrator) executeSequential(ctx context.Context, req SearchPr
 	}
 
 	if staleFallback != nil {
-		cleaned := cleanSearchResults(req.Query, staleFallback.Results)
+		cleaned := cleanSearchResultsWithOptions(req.Query, req.Recency, req.Now, staleFallback.Results)
 		valid, temporalCounts := filterAgentWebSearchResultsByTemporalEvidence(req.Query, req.UserMessage, req.Now, cleaned)
 		if len(valid) > 0 {
 			if len(valid) > req.Limit {
@@ -425,7 +429,7 @@ loop:
 				metrics.SearchRequestsTotal.WithLabelValues(engine, status).Inc()
 				return
 			}
-			resp.Results = cleanSearchResults(req.Query, resp.Results)
+			resp.Results = cleanSearchResultsWithOptions(req.Query, req.Recency, req.Now, resp.Results)
 			batches = append(batches, resp)
 			metrics.SearchRequestsTotal.WithLabelValues(engine, "ok").Inc()
 		})
@@ -480,11 +484,32 @@ func emptyTemporalCounts() map[string]int {
 	}
 }
 
+const traditionalChineseMarkers = "臺體國學開發經濟會業網訊機電時過與這為發對點說還從進關問題實報聞廣東門長書馬鳥魚風雲華漢語際區產價數術"
+
+// detectSearchLanguage 按 Unicode 脚本优先识别日文假名、韩文、繁体中文、简体中文与英文，
+// 避免日文含汉字时被误路由到 cn-zh。
 func detectSearchLanguage(query string) string {
+	hasHan := false
+	hasTrad := false
 	for _, r := range query {
-		if unicode.Is(unicode.Han, r) {
-			return "zh"
+		if unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) {
+			return "ja"
 		}
+		if unicode.Is(unicode.Hangul, r) {
+			return "ko"
+		}
+		if unicode.Is(unicode.Han, r) {
+			hasHan = true
+			if strings.ContainsRune(traditionalChineseMarkers, r) {
+				hasTrad = true
+			}
+		}
+	}
+	if hasHan {
+		if hasTrad {
+			return "zh-TW"
+		}
+		return "zh-CN"
 	}
 	return "en"
 }
@@ -494,17 +519,26 @@ func detectSearchRecency(query string, userMessage string, now time.Time) search
 	if combined == "" {
 		return recencyNone
 	}
-	for _, kw := range []string{"今天", "今日", "刚刚", "突发", "today", "breaking"} {
+	for _, kw := range []string{
+		"最近几小时", "近几小时", "过去1小时", "过去一小时", "近1小时", "近一小时",
+		"刚刚", "刚发布", "突发", "快讯", "速報", "速报", "直近", "속보",
+		"breaking", "past hour", "last hour", "just announced", "just happened",
+	} {
+		if strings.Contains(combined, kw) {
+			return recencyHour
+		}
+	}
+	for _, kw := range []string{"今天", "今日", "本日", "当日", "当天", "오늘", "today"} {
 		if strings.Contains(combined, kw) {
 			return recencyDay
 		}
 	}
-	for _, kw := range []string{"最新", "近期", "本周", "这周", "latest", "recent", "this week", "past week"} {
+	for _, kw := range []string{"最新", "近期", "本周", "这周", "今週", "最近", "이번 주", "최신", "latest", "recent", "this week", "past week"} {
 		if strings.Contains(combined, kw) {
 			return recencyWeek
 		}
 	}
-	for _, kw := range []string{"本月", "近一月", "这月", "this month", "past month"} {
+	for _, kw := range []string{"本月", "近一月", "这月", "今月", "이번 달", "this month", "past month"} {
 		if strings.Contains(combined, kw) {
 			return recencyMonth
 		}
@@ -524,15 +558,38 @@ func detectSearchRecency(query string, userMessage string, now time.Time) search
 	return recencyNone
 }
 
+func normalizeSearchLocale(lang string) string {
+	switch strings.TrimSpace(lang) {
+	case "ja":
+		return "ja"
+	case "ko":
+		return "ko"
+	case "zh-TW":
+		return "zh-TW"
+	case "zh", "zh-CN":
+		return "zh-CN"
+	default:
+		return "en"
+	}
+}
+
 func buildDuckDuckGoSearchURL(query string, lang string, recency searchRecencyHint) string {
 	values := url.Values{"q": []string{query}}
-	if lang == "zh" {
+	switch normalizeSearchLocale(lang) {
+	case "ja":
+		values.Set("kl", "jp-jp")
+	case "ko":
+		values.Set("kl", "kr-kr")
+	case "zh-TW":
+		values.Set("kl", "tw-tzh")
+	case "zh-CN":
 		values.Set("kl", "cn-zh")
-	} else {
+	default:
 		values.Set("kl", "us-en")
 	}
+	// DuckDuckGo 的 df 参数仅支持 d/w/m/y，小时级请求最高映射为 df=d（绝不传无效的 df=h）。
 	switch recency {
-	case recencyDay:
+	case recencyHour, recencyDay:
 		values.Set("df", "d")
 	case recencyWeek:
 		values.Set("df", "w")
@@ -546,6 +603,8 @@ func buildGoogleNewsRSSURL(query string, lang string, recency searchRecencyHint)
 	q := strings.TrimSpace(query)
 	if !strings.Contains(strings.ToLower(q), "when:") {
 		switch recency {
+		case recencyHour:
+			q += " when:6h"
 		case recencyDay:
 			q += " when:1d"
 		case recencyWeek:
@@ -555,11 +614,24 @@ func buildGoogleNewsRSSURL(query string, lang string, recency searchRecencyHint)
 		}
 	}
 	values := url.Values{"q": []string{q}}
-	if lang == "zh" {
+	switch normalizeSearchLocale(lang) {
+	case "ja":
+		values.Set("hl", "ja")
+		values.Set("gl", "JP")
+		values.Set("ceid", "JP:ja")
+	case "ko":
+		values.Set("hl", "ko")
+		values.Set("gl", "KR")
+		values.Set("ceid", "KR:ko")
+	case "zh-TW":
+		values.Set("hl", "zh-TW")
+		values.Set("gl", "TW")
+		values.Set("ceid", "TW:zh-Hant")
+	case "zh-CN":
 		values.Set("hl", "zh-CN")
 		values.Set("gl", "CN")
 		values.Set("ceid", "CN:zh-Hans")
-	} else {
+	default:
 		values.Set("hl", "en-US")
 		values.Set("gl", "US")
 		values.Set("ceid", "US:en")
@@ -572,10 +644,20 @@ func buildBingNewsRSSURL(query string, lang string) string {
 		"q":      []string{query},
 		"format": []string{"rss"},
 	}
-	if lang == "zh" {
+	switch normalizeSearchLocale(lang) {
+	case "ja":
+		values.Set("setlang", "ja-JP")
+		values.Set("mkt", "ja-JP")
+	case "ko":
+		values.Set("setlang", "ko-KR")
+		values.Set("mkt", "ko-KR")
+	case "zh-TW":
+		values.Set("setlang", "zh-Hant")
+		values.Set("mkt", "zh-TW")
+	case "zh-CN":
 		values.Set("setlang", "zh-Hans")
 		values.Set("mkt", "zh-CN")
-	} else {
+	default:
 		values.Set("setlang", "en-US")
 		values.Set("mkt", "en-US")
 	}
@@ -584,10 +666,20 @@ func buildBingNewsRSSURL(query string, lang string) string {
 
 func buildBingWebHTMLURL(query string, lang string) string {
 	values := url.Values{"q": []string{query}}
-	if lang == "zh" {
+	switch normalizeSearchLocale(lang) {
+	case "ja":
+		values.Set("setlang", "ja-JP")
+		values.Set("mkt", "ja-JP")
+	case "ko":
+		values.Set("setlang", "ko-KR")
+		values.Set("mkt", "ko-KR")
+	case "zh-TW":
+		values.Set("setlang", "zh-Hant")
+		values.Set("mkt", "zh-TW")
+	case "zh-CN":
 		values.Set("setlang", "zh-Hans")
 		values.Set("mkt", "zh-CN")
-	} else {
+	default:
 		values.Set("setlang", "en-US")
 		values.Set("mkt", "en-US")
 	}
@@ -609,6 +701,59 @@ var defaultSearchBlockedHosts = map[string]struct{}{
 	"coder.work":          {},
 	"thinbug.com":         {},
 	"voidcc.com":          {},
+	"aizhijian.com":       {},
+	"aizhijian.cn":        {},
+	"sflood.com":          {},
+	"sflood.cn":           {},
+	"ninezenith.com":      {},
+	"ttkit.cn":            {},
+	"ttkit.com":           {},
+}
+
+var defaultSearchBlockedLabels = map[string]struct{}{
+	"aizhijian":  {},
+	"sflood":     {},
+	"ninezenith": {},
+	"ttkit":      {},
+}
+
+var defaultSearchEncyclopediaHosts = map[string]struct{}{
+	"baike.baidu.com": {},
+	"baike.so.com":    {},
+	"baike.sogou.com": {},
+}
+
+var defaultSearchAuthoritativeHosts = map[string]struct{}{
+	"news.cn":              {},
+	"xinhuanet.com":        {},
+	"people.com.cn":        {},
+	"gov.cn":               {},
+	"cls.cn":               {},
+	"ithome.com":           {},
+	"secrss.com":           {},
+	"bleepingcomputer.com": {},
+	"reuters.com":          {},
+	"apnews.com":           {},
+	"bloomberg.com":        {},
+	"ft.com":               {},
+	"wsj.com":              {},
+	"techcrunch.com":       {},
+	"theverge.com":         {},
+	"arstechnica.com":      {},
+	"thehackernews.com":    {},
+	"caixin.com":           {},
+	"yicai.com":            {},
+	"thepaper.cn":          {},
+	"36kr.com":             {},
+	"jiemian.com":          {},
+	"nhk.or.jp":            {},
+	"nikkei.com":           {},
+	"yna.co.kr":            {},
+	"github.com":           {},
+	"arxiv.org":            {},
+	"openai.com":           {},
+	"anthropic.com":        {},
+	"deepmind.google":      {},
 }
 
 var defaultSearchShallowPaths = map[string]struct{}{
@@ -642,6 +787,11 @@ func isBlockedSearchResultURL(parsed *url.URL) bool {
 			return true
 		}
 	}
+	for _, label := range strings.Split(host, ".") {
+		if _, blocked := defaultSearchBlockedLabels[label]; blocked {
+			return true
+		}
+	}
 	if (host == "bing.com" || strings.HasSuffix(host, ".bing.com")) && strings.HasPrefix(strings.ToLower(parsed.Path), "/dict") {
 		return true
 	}
@@ -667,17 +817,233 @@ func canonicalSearchURLKey(rawURL string) string {
 	return parsed.String()
 }
 
-// cleanSearchResults 执行确定性去重、域名黑名单过滤及多词事件查询的浅路径首页过滤/降权。
+var (
+	searchURLSlashDatePattern   = regexp.MustCompile(`/(20\d{2})/(0[1-9]|1[0-2])/(0[1-9]|[12]\d|3[01])(?:/|$|[._-])`)
+	searchURLHyphenDatePattern  = regexp.MustCompile(`(?:^|[^\d])(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?:[^\d]|$)`)
+	searchURLCompactDatePattern = regexp.MustCompile(`(?:^|[/_-])(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:[/_.-]|$)`)
+	searchSnippetCJKDatePattern = regexp.MustCompile(`(20\d{2})年(\d{1,2})月(\d{1,2})日`)
+	searchSnippetEngDatePattern = regexp.MustCompile(`(?i)\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(20\d{2})\b`)
+	searchSnippetDMYDatePattern = regexp.MustCompile(`(?i)\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+(20\d{2})\b`)
+	searchSnippetRelEngPattern  = regexp.MustCompile(`(?i)\b(\d+)\s+(minute|min|hour|hr|day|week|month)s?\s+ago\b`)
+	searchSnippetRelCJKPattern  = regexp.MustCompile(`(\d+)\s*(分钟|小时|時間|天|日|周|週間|个月)前`)
+	searchSnippetRelKoPattern   = regexp.MustCompile(`(\d+)\s*(분|시간|일|주)\s*전`)
+)
+
+func validCalendarDateString(year, month, day int, now time.Time) string {
+	maxYear := now.Year() + 1
+	if now.IsZero() {
+		maxYear = time.Now().UTC().Year() + 1
+	}
+	if year < 2000 || year > maxYear || month < 1 || month > 12 || day < 1 || day > 31 {
+		return ""
+	}
+	dt := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+	if dt.Year() != year || int(dt.Month()) != month || dt.Day() != day {
+		return ""
+	}
+	return dt.Format("2006-01-02")
+}
+
+func monthFromEngPrefix(raw string) int {
+	switch strings.ToLower(strings.TrimSpace(raw))[:min(3, len(strings.TrimSpace(raw)))] {
+	case "jan":
+		return 1
+	case "feb":
+		return 2
+	case "mar":
+		return 3
+	case "apr":
+		return 4
+	case "may":
+		return 5
+	case "jun":
+		return 6
+	case "jul":
+		return 7
+	case "aug":
+		return 8
+	case "sep":
+		return 9
+	case "oct":
+		return 10
+	case "nov":
+		return 11
+	case "dec":
+		return 12
+	default:
+		return 0
+	}
+}
+
+// inferPublishedAtFromSearchItem 在搜索列表阶段零额外网络开销抽取发布时间（仅采纳合法日历日期）。
+func inferPublishedAtFromSearchItem(rawURL string, snippet string, now time.Time) string {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	if trimmedURL := strings.TrimSpace(rawURL); trimmedURL != "" {
+		for _, pat := range []*regexp.Regexp{searchURLSlashDatePattern, searchURLHyphenDatePattern, searchURLCompactDatePattern} {
+			if m := pat.FindStringSubmatch(trimmedURL); len(m) == 4 {
+				y, _ := strconv.Atoi(m[1])
+				mo, _ := strconv.Atoi(m[2])
+				d, _ := strconv.Atoi(m[3])
+				if dateStr := validCalendarDateString(y, mo, d, now); dateStr != "" {
+					return dateStr
+				}
+			}
+		}
+	}
+	if trimmed := strings.TrimSpace(snippet); trimmed != "" {
+		if m := searchSnippetRelEngPattern.FindStringSubmatch(trimmed); len(m) == 3 {
+			n, _ := strconv.Atoi(m[1])
+			if n >= 0 && n <= 365 {
+				unit := strings.ToLower(m[2])
+				switch {
+				case strings.HasPrefix(unit, "min"):
+					return now.Add(-time.Duration(n) * time.Minute).Format(time.RFC3339)
+				case strings.HasPrefix(unit, "hour"), strings.HasPrefix(unit, "hr"):
+					return now.Add(-time.Duration(n) * time.Hour).Format(time.RFC3339)
+				case strings.HasPrefix(unit, "day"):
+					return now.AddDate(0, 0, -n).Format("2006-01-02")
+				case strings.HasPrefix(unit, "week"):
+					return now.AddDate(0, 0, -7*n).Format("2006-01-02")
+				case strings.HasPrefix(unit, "month"):
+					return now.AddDate(0, -n, 0).Format("2006-01-02")
+				}
+			}
+		}
+		if m := searchSnippetRelCJKPattern.FindStringSubmatch(trimmed); len(m) == 3 {
+			n, _ := strconv.Atoi(m[1])
+			if n >= 0 && n <= 365 {
+				switch m[2] {
+				case "分钟":
+					return now.Add(-time.Duration(n) * time.Minute).Format(time.RFC3339)
+				case "小时", "時間":
+					return now.Add(-time.Duration(n) * time.Hour).Format(time.RFC3339)
+				case "天", "日":
+					return now.AddDate(0, 0, -n).Format("2006-01-02")
+				case "周", "週間":
+					return now.AddDate(0, 0, -7*n).Format("2006-01-02")
+				case "个月":
+					return now.AddDate(0, -n, 0).Format("2006-01-02")
+				}
+			}
+		}
+		if m := searchSnippetRelKoPattern.FindStringSubmatch(trimmed); len(m) == 3 {
+			n, _ := strconv.Atoi(m[1])
+			if n >= 0 && n <= 365 {
+				switch m[2] {
+				case "분":
+					return now.Add(-time.Duration(n) * time.Minute).Format(time.RFC3339)
+				case "시간":
+					return now.Add(-time.Duration(n) * time.Hour).Format(time.RFC3339)
+				case "일":
+					return now.AddDate(0, 0, -n).Format("2006-01-02")
+				case "주":
+					return now.AddDate(0, 0, -7*n).Format("2006-01-02")
+				}
+			}
+		}
+		if m := searchSnippetCJKDatePattern.FindStringSubmatch(trimmed); len(m) == 4 {
+			y, _ := strconv.Atoi(m[1])
+			mo, _ := strconv.Atoi(m[2])
+			d, _ := strconv.Atoi(m[3])
+			if dateStr := validCalendarDateString(y, mo, d, now); dateStr != "" {
+				return dateStr
+			}
+		}
+		if m := searchURLHyphenDatePattern.FindStringSubmatch(trimmed); len(m) == 4 {
+			y, _ := strconv.Atoi(m[1])
+			mo, _ := strconv.Atoi(m[2])
+			d, _ := strconv.Atoi(m[3])
+			if dateStr := validCalendarDateString(y, mo, d, now); dateStr != "" {
+				return dateStr
+			}
+		}
+		if m := searchSnippetEngDatePattern.FindStringSubmatch(trimmed); len(m) == 4 {
+			mo := monthFromEngPrefix(m[1])
+			d, _ := strconv.Atoi(m[2])
+			y, _ := strconv.Atoi(m[3])
+			if dateStr := validCalendarDateString(y, mo, d, now); dateStr != "" {
+				return dateStr
+			}
+		}
+		if m := searchSnippetDMYDatePattern.FindStringSubmatch(trimmed); len(m) == 4 {
+			d, _ := strconv.Atoi(m[1])
+			mo := monthFromEngPrefix(m[2])
+			y, _ := strconv.Atoi(m[3])
+			if dateStr := validCalendarDateString(y, mo, d, now); dateStr != "" {
+				return dateStr
+			}
+		}
+	}
+	return ""
+}
+
+func hostMatchesSet(host string, set map[string]struct{}) bool {
+	h := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(host)), "www.")
+	if h == "" {
+		return false
+	}
+	if _, ok := set[h]; ok {
+		return true
+	}
+	for suffix := range set {
+		if strings.HasSuffix(h, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isNewsLikeSearchQuery(query string, recency searchRecencyHint) bool {
+	if recency != recencyNone {
+		return true
+	}
+	lower := strings.ToLower(strings.TrimSpace(query))
+	for _, kw := range []string{"新闻", "快讯", "发布", "宣布", "突发", "最新", "消息", "报道", "速報", "速报", "속보", "news", "breaking", "release", "announced"} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func scoreSearchResultHost(item agentWebSearchResult, parsed *url.URL, newsQuery bool) int {
+	score := 0
+	host := strings.TrimPrefix(strings.ToLower(parsed.Hostname()), "www.")
+	if hostMatchesSet(host, defaultSearchAuthoritativeHosts) || (item.SourceURL != "" && hostMatchesSet(hostNameForURL(item.SourceURL), defaultSearchAuthoritativeHosts)) {
+		score += 12
+	}
+	if host == "mp.weixin.qq.com" {
+		score -= 15
+	}
+	if newsQuery && hostMatchesSet(host, defaultSearchEncyclopediaHosts) {
+		score -= 50
+	}
+	return score
+}
+
+// cleanSearchResults 执行确定性去重、域名黑名单过滤及域名分级排序。
 func cleanSearchResults(query string, results []agentWebSearchResult) []agentWebSearchResult {
+	return cleanSearchResultsWithOptions(query, recencyNone, time.Now().UTC(), results)
+}
+
+func cleanSearchResultsWithOptions(query string, recency searchRecencyHint, now time.Time, results []agentWebSearchResult) []agentWebSearchResult {
 	if len(results) == 0 {
 		return nil
 	}
 	queryTokens := normalizeEventTokens(query)
 	multiToken := len(queryTokens) >= 2
+	newsQuery := isNewsLikeSearchQuery(query, recency)
 
+	type scoredItem struct {
+		item  agentWebSearchResult
+		score int
+	}
 	seen := make(map[string]struct{}, len(results))
-	matched := make([]agentWebSearchResult, 0, len(results))
-	demoted := make([]agentWebSearchResult, 0, len(results))
+	kept := make([]scoredItem, 0, len(results))
 
 	for _, item := range results {
 		item.Title = cleanWhitespace(item.Title)
@@ -702,6 +1068,10 @@ func cleanSearchResults(query string, results []agentWebSearchResult) []agentWeb
 		}
 		seen[key] = struct{}{}
 
+		if strings.TrimSpace(item.PublishedAt) == "" {
+			item.PublishedAt = inferPublishedAtFromSearchItem(item.URL, item.Snippet, now)
+		}
+		score := scoreSearchResultHost(item, parsed, newsQuery)
 		if multiToken {
 			contentTokens := normalizeEventTokens(item.Title + " " + item.Snippet)
 			overlap := countTokenOverlap(queryTokens, contentTokens)
@@ -710,13 +1080,19 @@ func cleanSearchResults(query string, results []agentWebSearchResult) []agentWeb
 				continue
 			}
 			if overlap == 0 {
-				demoted = append(demoted, item)
-				continue
+				score -= 30
 			}
 		}
-		matched = append(matched, item)
+		kept = append(kept, scoredItem{item: item, score: score})
 	}
-	return append(matched, demoted...)
+	sort.SliceStable(kept, func(i, j int) bool {
+		return kept[i].score > kept[j].score
+	})
+	out := make([]agentWebSearchResult, len(kept))
+	for i, entry := range kept {
+		out[i] = entry.item
+	}
+	return out
 }
 
 func countTokenOverlap(a map[string]struct{}, b map[string]struct{}) int {
@@ -742,7 +1118,7 @@ func (a builtinSearchProviderAdapter) Search(ctx context.Context, req SearchProv
 	return a.fn(ctx, req)
 }
 
-func (e agentP0CapabilityExecutor) builtinWebSearchProviders() []SearchProvider {
+func (e agentP0CapabilityExecutor) builtinWebSearchProvidersForRecency(recency searchRecencyHint) []SearchProvider {
 	providers := make([]SearchProvider, 0, 4)
 	providers = append(providers, builtinSearchProviderAdapter{
 		caps: SearchProviderCapabilities{
@@ -848,6 +1224,10 @@ func (e agentP0CapabilityExecutor) builtinWebSearchProviders() []SearchProvider 
 				}, nil
 			},
 		})
+	}
+	// 小时级突发时效优先路由到支持 when:6h 的 Google News RSS，失败或低质再回退 DuckDuckGo。
+	if recency == recencyHour && len(providers) >= 2 && providers[0].Capabilities().Name == "duckduckgo_html" && providers[1].Capabilities().Name == "google_news_rss" {
+		providers[0], providers[1] = providers[1], providers[0]
 	}
 	return providers
 }

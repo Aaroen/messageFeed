@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -262,4 +263,153 @@ func TestSearchOrchestratorParallelModeMergesAndDeduplicates(t *testing.T) {
 	if res.Engine != "parallel" || len(res.Results) != 3 {
 		t.Fatalf("expected 3 deduplicated parallel results, got engine=%s len=%d results=%#v", res.Engine, len(res.Results), res.Results)
 	}
+}
+
+func TestMultiScriptLocaleAndHourRecencyNeverUsesDDGdfH(t *testing.T) {
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		query    string
+		wantLang string
+		wantKL   string
+		wantGN   string
+	}{
+		{"今日のAIニュース速報", "ja", "kl=jp-jp", "hl=ja&"},
+		{"오늘 AI 속보", "ko", "kl=kr-kr", "hl=ko&"},
+		{"台灣半導體開發動態", "zh-TW", "kl=tw-tzh", "hl=zh-TW&"},
+		{"摩尔线程最新消息", "zh-CN", "kl=cn-zh", "hl=zh-CN&"},
+		{"OpenAI breaking news past hour", "en", "kl=us-en", "hl=en-US&"},
+	} {
+		gotLang := detectSearchLanguage(tc.query)
+		if gotLang != tc.wantLang {
+			t.Fatalf("detectSearchLanguage(%q) = %q, want %q", tc.query, gotLang, tc.wantLang)
+		}
+		rec := detectSearchRecency(tc.query, tc.query, now)
+		ddgURL := buildDuckDuckGoSearchURL(tc.query, gotLang, rec)
+		if !strings.Contains(ddgURL, tc.wantKL) {
+			t.Fatalf("ddgURL %q missing %q", ddgURL, tc.wantKL)
+		}
+		if strings.Contains(ddgURL, "df=h") {
+			t.Fatalf("ddgURL must never emit df=h: %q", ddgURL)
+		}
+		if rec == recencyHour && !strings.Contains(ddgURL, "df=d") {
+			t.Fatalf("expected recencyHour to map DDG df=d: %q", ddgURL)
+		}
+		gnURL := buildGoogleNewsRSSURL(tc.query, gotLang, rec)
+		unescaped := strings.ReplaceAll(gnURL, "%3A", ":")
+		if !strings.Contains(unescaped, tc.wantGN) {
+			t.Fatalf("gnURL %q missing %q", unescaped, tc.wantGN)
+		}
+		if rec == recencyHour && !strings.Contains(gnURL, "when%3A6h") {
+			t.Fatalf("expected recencyHour Google News when:6h: %q", gnURL)
+		}
+	}
+
+	exec := agentP0CapabilityExecutor{webSearchBingNewsRSSEnabled: true}
+	providers := exec.builtinWebSearchProvidersForRecency(recencyHour)
+	if len(providers) < 2 || providers[0].Capabilities().Name != "google_news_rss" {
+		t.Fatalf("expected google_news_rss first for recencyHour, got %+v", providers)
+	}
+}
+
+func TestInferPublishedAtFromSearchItemAndDomainTiering(t *testing.T) {
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	if got := inferPublishedAtFromSearchItem("https://example.com/2026/12/29/post", "", now); got != "2026-12-29" {
+		t.Fatalf("slash date = %q", got)
+	}
+	if got := inferPublishedAtFromSearchItem("https://example.com/news/20261228-report.html", "", now); got != "2026-12-28" {
+		t.Fatalf("compact date = %q", got)
+	}
+	if got := inferPublishedAtFromSearchItem("https://example.com/id/20261299/item", "", now); got != "" {
+		t.Fatalf("invalid calendar id must return empty, got %q", got)
+	}
+	if got := inferPublishedAtFromSearchItem("https://example.com/p", "2 hours ago · summary", now); got != "2026-12-29T08:00:00Z" {
+		t.Fatalf("relative eng = %q", got)
+	}
+	if got := inferPublishedAtFromSearchItem("https://example.com/p", "1天前 发布", now); got != "2026-12-28" {
+		t.Fatalf("relative zh = %q", got)
+	}
+	if got := inferPublishedAtFromSearchItem("https://example.com/p", "Dec 27, 2026 - article", now); got != "2026-12-27" {
+		t.Fatalf("eng date = %q", got)
+	}
+
+	raw := []agentWebSearchResult{
+		{Title: "DeepSeek 新闻", URL: "https://aizhijian.com/deepseek-1", Snippet: "spam"},
+		{Title: "DeepSeek 新闻", URL: "https://www.sflood.cn/deepseek-2", Snippet: "spam"},
+		{Title: "DeepSeek 新闻", URL: "https://ninezenith.com/deepseek-3", Snippet: "spam"},
+		{Title: "DeepSeek 新闻", URL: "https://ttkit.cn/deepseek-4", Snippet: "spam"},
+		{Title: "DeepSeek 百科", URL: "https://baike.baidu.com/item/DeepSeek", Snippet: "DeepSeek 新闻"},
+		{Title: "DeepSeek 微信转载", URL: "https://mp.weixin.qq.com/s/abc", Snippet: "DeepSeek 新闻"},
+		{Title: "DeepSeek 普通报道", URL: "https://blog.example.org/2026/12/29/ds", Snippet: "DeepSeek 新闻"},
+		{Title: "DeepSeek 财联社报道", URL: "https://www.cls.cn/detail/123", Snippet: "DeepSeek 新闻"},
+	}
+	cleanedNews := cleanSearchResultsWithOptions("DeepSeek 最新新闻", recencyDay, now, raw)
+	if len(cleanedNews) != 4 {
+		t.Fatalf("expected 4 spam sites dropped and 4 kept, got %d: %#v", len(cleanedNews), cleanedNews)
+	}
+	if !strings.Contains(cleanedNews[0].URL, "cls.cn") || !strings.Contains(cleanedNews[1].URL, "blog.example.org") || !strings.Contains(cleanedNews[2].URL, "mp.weixin.qq.com") || !strings.Contains(cleanedNews[3].URL, "baike.baidu.com") {
+		t.Fatalf("unexpected news ranking order: %#v", cleanedNews)
+	}
+
+	cleanedEvergreen := cleanSearchResultsWithOptions("DeepSeek", recencyNone, now, []agentWebSearchResult{
+		{Title: "DeepSeek", URL: "https://baike.baidu.com/item/DeepSeek", Snippet: "模型介绍"},
+		{Title: "DeepSeek Blog", URL: "https://blog.example.org/ds", Snippet: "介绍"},
+	})
+	if len(cleanedEvergreen) != 2 || !strings.Contains(cleanedEvergreen[0].URL, "baike.baidu.com") {
+		t.Fatalf("expected baike preserved on evergreen query, got %#v", cleanedEvergreen)
+	}
+}
+
+func TestGoogleNewsTwoLevelLazyResolution(t *testing.T) {
+	// Level 1: batchexecute decode + cache hit
+	origHook := googleNewsBatchPayloadHook
+	defer func() { googleNewsBatchPayloadHook = origHook }()
+	googleNewsBatchPayloadHook = func(_ context.Context, _ *http.Request) (*http.Response, error) {
+		payload := ")]}'\n\n" + `[["wrb.fr","Fbv4je","[\"garturlres\",\"https://www.cls.cn/detail/999999\",1]",null,null,null,"generic"]]`
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       ioNopCloserString(payload),
+			Header:     make(http.Header),
+		}, nil
+	}
+	gnURL1 := "https://news.google.com/rss/articles/CBMiTestTokenOne"
+	fetchCalls := 0
+	resolved, mode, err := resolveGoogleNewsArticleURL(context.Background(), gnURL1, func(_ context.Context, _ string) ([]byte, string, int, string, error) {
+		fetchCalls++
+		return []byte(`<div data-n-a-sg="SIG1" data-n-a-ts="1798520000"></div>`), gnURL1, 200, "text/html", nil
+	}, nil)
+	if err != nil || mode != "batchexecute" || resolved != "https://www.cls.cn/detail/999999" {
+		t.Fatalf("level 1 failed: resolved=%q mode=%q err=%v", resolved, mode, err)
+	}
+	resolvedCached, modeCached, err := resolveGoogleNewsArticleURL(context.Background(), gnURL1, nil, nil)
+	if err != nil || modeCached != "cache" || resolvedCached != resolved || fetchCalls != 1 {
+		t.Fatalf("cache hit failed: resolved=%q mode=%q fetchCalls=%d err=%v", resolvedCached, modeCached, fetchCalls, err)
+	}
+
+	// Level 2: 503 triggers site:<sourceHost> <cleanTitle> lookup
+	gnURL2 := "https://news.google.com/rss/articles/CBMiTestTokenTwo"
+	rss := []byte(`<rss><channel><item><title>摩尔线程发布 S6000 - 财联社</title><link>` + gnURL2 + `</link><source url="https://www.cls.cn">财联社</source></item></channel></rss>`)
+	parsed := parseRSSSearchResults(rss, 5)
+	if len(parsed) != 1 || parsed[0].SourceURL != "https://www.cls.cn" {
+		t.Fatalf("expected SourceURL preserved, got %#v", parsed)
+	}
+	var capturedQuery string
+	resolved2, mode2, err := resolveGoogleNewsArticleURL(context.Background(), gnURL2, func(_ context.Context, _ string) ([]byte, string, int, string, error) {
+		return []byte("automated queries"), gnURL2, 503, "text/html", fmt.Errorf("unexpected HTTP status 503")
+	}, func(_ context.Context, query string) ([]agentWebSearchResult, error) {
+		capturedQuery = query
+		return []agentWebSearchResult{
+			{Title: "无关站", URL: "https://other.example/x"},
+			{Title: "摩尔线程发布 S6000", URL: "https://www.cls.cn/detail/888888"},
+		}, nil
+	})
+	if err != nil || mode2 != "source_site_search" || resolved2 != "https://www.cls.cn/detail/888888" {
+		t.Fatalf("level 2 failed: resolved=%q mode=%q err=%v", resolved2, mode2, err)
+	}
+	if !strings.Contains(capturedQuery, "site:cls.cn") || !strings.Contains(capturedQuery, "摩尔线程发布 S6000") {
+		t.Fatalf("unexpected fallback search query: %q", capturedQuery)
+	}
+}
+
+func ioNopCloserString(s string) io.ReadCloser {
+	return io.NopCloser(strings.NewReader(s))
 }

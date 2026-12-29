@@ -1761,7 +1761,7 @@ func (e agentP0CapabilityExecutor) runWebSearch(ctx context.Context, capabilityK
 	lang := detectSearchLanguage(query)
 	recency := detectSearchRecency(query, userMessage, now)
 	candidateCap := max(limit*3, 24)
-	providers := e.builtinWebSearchProviders()
+	providers := e.builtinWebSearchProvidersForRecency(recency)
 	orchestrator := NewSearchOrchestrator(
 		WithSearchOrchestratorMode(SearchProviderModeSequential),
 		WithSearchOrchestratorCache(e.searchCache),
@@ -1846,27 +1846,77 @@ func (e agentP0CapabilityExecutor) webExtractPage(ctx context.Context, input age
 		observation.Summary = "web extract url temporal validation failed: " + temporal.Status
 		return agent.NewMCPTextCallToolResult(formatAgentToolTemporalValidationFailure("web.extract_page", args.URL, temporal), true, observation), nil
 	}
-	body, finalURL, statusCode, contentType, err := e.fetchWebURL(ctx, args.URL)
+	targetURL := args.URL
+	if isGoogleNewsArticleURL(targetURL) {
+		resolved, _, gnErr := resolveGoogleNewsArticleURL(ctx, targetURL, e.fetchWebURL, func(sCtx context.Context, q string) ([]agentWebSearchResult, error) {
+			lang := detectSearchLanguage(q)
+			ddgEndpoint := buildDuckDuckGoSearchURL(q, lang, recencyNone)
+			ddgBody, _, ddgStatus, _, fErr := e.fetchWebURL(sCtx, ddgEndpoint)
+			if fErr != nil || isDuckDuckGoSearchChallenge(ddgBody, ddgStatus) {
+				return nil, fErr
+			}
+			return parseDuckDuckGoResults(ddgBody, 8), nil
+		})
+		if gnErr != nil {
+			observation.Status = "failed"
+			observation.Summary = safeSummary(gnErr.Error(), 300)
+			return agent.NewMCPTextCallToolResult("web.extract_page 执行失败（错误码：google_news_redirect_blocked）："+gnErr.Error()+"。请改用新闻标题与源站名直接搜索开放网页报道。", true, observation), nil
+		}
+		targetURL = resolved
+	}
+
+	body, finalURL, statusCode, contentType, err := e.fetchWebURL(ctx, targetURL)
 	var extracted agentWebExtractedPage
 	if err == nil {
 		extracted = extractAgentWebPage(body, finalURL)
 	}
-	if (err != nil || isSparseWebExtract(extracted)) && e.jinaReaderEnabled {
-		if jinaPage, jinaErr := fetchWebMarkdownWithJinaReader(ctx, e.jinaReaderURL, firstNonEmptyString(finalURL, args.URL)); jinaErr == nil {
-			if extracted.Title != "" && jinaPage.Title == "" {
-				jinaPage.Title = extracted.Title
-			}
-			if len(extracted.Links) > 0 {
-				jinaPage.Links = extracted.Links
-			}
-			extracted = jinaPage
-			finalURL = firstNonEmptyString(finalURL, args.URL)
-			if statusCode == 0 {
+	blockCode, skipJina := classifyWebExtractBlock(firstNonEmptyString(finalURL, targetURL), statusCode, body, extracted, err)
+	recovered := false
+	if err != nil || isSparseWebExtract(extracted) || blockCode != "" {
+		if e.keenableTool != nil && input.UserID > 0 {
+			if kPage, kOK := e.tryKeenableFetchFallback(ctx, input.UserID, firstNonEmptyString(finalURL, targetURL)); kOK {
+				extracted = kPage
+				finalURL = firstNonEmptyString(finalURL, targetURL)
 				statusCode = http.StatusOK
+				contentType = "text/markdown; charset=utf-8"
+				err = nil
+				blockCode = ""
+				recovered = true
 			}
-			contentType = "text/markdown; charset=utf-8"
-			err = nil
 		}
+		if !recovered && !skipJina && e.jinaReaderEnabled {
+			if jinaPage, jinaErr := fetchWebMarkdownWithJinaReader(ctx, e.jinaReaderURL, firstNonEmptyString(finalURL, targetURL)); jinaErr == nil {
+				if extracted.Title != "" && jinaPage.Title == "" {
+					jinaPage.Title = extracted.Title
+				}
+				if len(extracted.Links) > 0 {
+					jinaPage.Links = extracted.Links
+				}
+				if extracted.PublishedAt != "" && jinaPage.PublishedAt == "" {
+					jinaPage.PublishedAt = extracted.PublishedAt
+				}
+				extracted = jinaPage
+				finalURL = firstNonEmptyString(finalURL, targetURL)
+				if statusCode == 0 {
+					statusCode = http.StatusOK
+				}
+				contentType = "text/markdown; charset=utf-8"
+				err = nil
+				blockCode = ""
+				recovered = true
+			}
+		}
+	}
+	if !recovered && blockCode != "" {
+		observation.Status = "failed"
+		observation.Summary = blockCode + ": blocked page extraction"
+		hint := "请改用文章标题搜索开放网页转载或权威媒体报道补齐内容。"
+		if blockCode == "wechat_captcha_blocked" {
+			hint = "微信公众号触发验证拦截（已跳过 r.jina.ai 无效重试），请改用文章标题搜索开放网页转载源。"
+		} else if blockCode == "paywall_blocked" {
+			hint = "目标站点存在付费墙或 Cloudflare 限制（已跳过 r.jina.ai），请改用搜索摘要或其他公开报道补齐。"
+		}
+		return agent.NewMCPTextCallToolResult(fmt.Sprintf("web.extract_page 执行失败（错误码：%s）：%s", blockCode, hint), true, observation), nil
 	}
 	if err != nil {
 		observation.Status = "failed"
@@ -2318,6 +2368,7 @@ type agentWebSearchResult struct {
 	URL         string
 	Snippet     string
 	Source      string
+	SourceURL   string
 	PublishedAt string
 	Body        string
 }
@@ -2515,6 +2566,7 @@ type rssSearchItem struct {
 	Published   string `xml:"published"`
 	Source      struct {
 		Name string `xml:",chardata"`
+		URL  string `xml:"url,attr"`
 	} `xml:"source"`
 }
 
@@ -2553,15 +2605,21 @@ func parseRSSSearchResults(body []byte, limit int) []agentWebSearchResult {
 		if summary == "" {
 			summary = cleanHTMLText(item.Summary)
 		}
-		source := cleanWhitespace(html.UnescapeString(item.Source.Name))
+		sourceName := cleanWhitespace(html.UnescapeString(item.Source.Name))
+		sourceURL := cleanWhitespace(html.UnescapeString(item.Source.URL))
+		source := sourceName
 		if source == "" {
-			source = hostNameForURL(rawURL)
+			source = hostNameForURL(firstNonEmptyString(sourceURL, rawURL))
+		}
+		if isGoogleNewsArticleURL(rawURL) {
+			recordGoogleNewsArticleMeta(rawURL, sourceURL, sourceName, title)
 		}
 		results = append(results, agentWebSearchResult{
 			Title:       title,
 			URL:         rawURL,
 			Snippet:     safeSummary(summary, 300),
 			Source:      source,
+			SourceURL:   sourceURL,
 			PublishedAt: firstNonEmptyString(item.PubDate, item.Published, item.Updated),
 		})
 	}
@@ -2617,18 +2675,71 @@ func normalizeDuckDuckGoResultURL(value string) string {
 	return value
 }
 
+func extractJSONLDDatePublished(document *goquery.Document) string {
+	var found string
+	var walk func(node any)
+	walk = func(node any) {
+		if found != "" || node == nil {
+			return
+		}
+		switch typed := node.(type) {
+		case map[string]any:
+			if raw, ok := typed["datePublished"].(string); ok && cleanWhitespace(raw) != "" {
+				found = cleanWhitespace(raw)
+				return
+			}
+			if graph, ok := typed["@graph"]; ok {
+				walk(graph)
+			}
+		case []any:
+			for _, item := range typed {
+				walk(item)
+				if found != "" {
+					return
+				}
+			}
+		}
+	}
+	document.Find("script[type='application/ld+json']").EachWithBreak(func(_ int, selection *goquery.Selection) bool {
+		raw := strings.TrimSpace(selection.Text())
+		if raw == "" {
+			return true
+		}
+		var payload any
+		if err := json.Unmarshal([]byte(raw), &payload); err == nil {
+			walk(payload)
+		}
+		return found == ""
+	})
+	return found
+}
+
 func extractAgentWebPage(body []byte, sourceURL string) agentWebExtractedPage {
 	document, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
 	if err != nil {
 		return agentWebExtractedPage{}
 	}
+	// 必须在移除 <script> 标签前抽取 JSON-LD datePublished。
+	jsonLDDate := extractJSONLDDatePublished(document)
+	publishedAt := firstNonEmptyString(
+		cleanWhitespace(firstMetaContent(document, "property", "article:published_time")),
+		cleanWhitespace(firstMetaContent(document, "name", "pubdate")),
+		cleanWhitespace(firstMetaContent(document, "name", "publishdate")),
+		cleanWhitespace(firstMetaContent(document, "name", "publish_date")),
+		cleanWhitespace(firstMetaContent(document, "name", "date")),
+		cleanWhitespace(firstMetaContent(document, "property", "og:published_time")),
+		cleanWhitespace(firstMetaContent(document, "itemprop", "datePublished")),
+		jsonLDDate,
+		cleanWhitespace(document.Find("time[datetime]").First().AttrOr("datetime", "")),
+		inferPublishedAtFromSearchItem(sourceURL, "", time.Now().UTC()),
+	)
 	document.Find("script, style, noscript, svg").Each(func(_ int, selection *goquery.Selection) {
 		selection.Remove()
 	})
 	page := agentWebExtractedPage{
 		Title:       cleanWhitespace(document.Find("title").First().Text()),
 		SiteName:    cleanWhitespace(firstMetaContent(document, "property", "og:site_name")),
-		PublishedAt: cleanWhitespace(firstMetaContent(document, "property", "article:published_time")),
+		PublishedAt: publishedAt,
 		Author:      cleanWhitespace(firstMetaContent(document, "name", "author")),
 	}
 	if page.Title == "" {
@@ -2737,6 +2848,10 @@ func formatWebSearchResultWithCacheMeta(query string, source string, statusCode 
 		builder.WriteString(firstNonEmptyString(result.PublishedAt, "发布时间未知"))
 		builder.WriteString("\nURL：")
 		builder.WriteString(result.URL)
+		if result.SourceURL != "" && isGoogleNewsArticleURL(result.URL) {
+			builder.WriteString("\n源站：")
+			builder.WriteString(result.SourceURL)
+		}
 		builder.WriteString("\nEvidence ref：url:")
 		builder.WriteString(result.URL)
 		if result.Snippet != "" {
@@ -3298,4 +3413,97 @@ func formatRecentItemsBlock(items []domain.Item) string {
 		}
 	}
 	return builder.String()
+}
+
+var defaultPaywallHosts = map[string]struct{}{
+	"ft.com":             {},
+	"wsj.com":            {},
+	"bloomberg.com":      {},
+	"economist.com":      {},
+	"nytimes.com":        {},
+	"barrons.com":        {},
+	"theinformation.com": {},
+}
+
+func isWeChatBlockedContent(text string) bool {
+	for _, marker := range []string{"环境异常", "去验证", "访问过于频繁", "请在微信客户端打开链接", "完成验证后即可继续访问"} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func classifyWebExtractBlock(rawURL string, statusCode int, body []byte, extracted agentWebExtractedPage, fetchErr error) (code string, skipJina bool) {
+	host := strings.ToLower(hostNameForURL(rawURL))
+	bodyStr := string(body)
+	lowerBody := strings.ToLower(bodyStr)
+	if host == "mp.weixin.qq.com" || strings.HasSuffix(host, ".mp.weixin.qq.com") {
+		if fetchErr != nil || isWeChatBlockedContent(bodyStr) || strings.Contains(lowerBody, "weui-msg") || isSparseWebExtract(extracted) {
+			return "wechat_captcha_blocked", true
+		}
+	}
+	isCF := strings.Contains(lowerBody, "just a moment") ||
+		strings.Contains(lowerBody, "cf-browser-verification") ||
+		strings.Contains(lowerBody, "challenge-platform") ||
+		strings.Contains(lowerBody, "attention required") ||
+		strings.Contains(lowerBody, "enable javascript and cookies to continue")
+	isPaywallHost := hostMatchesSet(host, defaultPaywallHosts)
+	isPaywallBody := strings.Contains(lowerBody, "subscribe to read") || strings.Contains(lowerBody, "subscription required")
+	if isCF {
+		if isPaywallHost || isPaywallBody {
+			return "paywall_blocked", true
+		}
+		return "anti_bot_blocked", true
+	}
+	if statusCode == http.StatusPaymentRequired || statusCode == http.StatusUnavailableForLegalReasons {
+		return "paywall_blocked", true
+	}
+	if statusCode == http.StatusForbidden {
+		if isPaywallHost || isPaywallBody {
+			return "paywall_blocked", true
+		}
+		if strings.Contains(lowerBody, "cloudflare") || strings.Contains(lowerBody, "access denied") || strings.Contains(lowerBody, "forbidden") {
+			return "anti_bot_blocked", true
+		}
+	}
+	return "", false
+}
+
+func (e agentP0CapabilityExecutor) tryKeenableFetchFallback(ctx context.Context, userID int64, targetURL string) (agentWebExtractedPage, bool) {
+	rawArgs, err := json.Marshal(map[string]any{"urls": []string{targetURL}})
+	if err != nil {
+		return agentWebExtractedPage{}, false
+	}
+	res := e.keenableTool(ctx, userID, keenableFetchCapabilityKey, string(rawArgs))
+	if !res.OK || res.StructuredContent == nil {
+		return agentWebExtractedPage{}, false
+	}
+	rawItems, ok := res.StructuredContent["results"]
+	if !ok {
+		return agentWebExtractedPage{}, false
+	}
+	items, ok := rawItems.([]map[string]any)
+	if !ok {
+		return agentWebExtractedPage{}, false
+	}
+	if len(items) == 0 {
+		return agentWebExtractedPage{}, false
+	}
+	first := items[0]
+	status, _ := first["status"].(string)
+	content, _ := first["content"].(string)
+	title, _ := first["title"].(string)
+	if !strings.EqualFold(strings.TrimSpace(status), "ok") || strings.TrimSpace(content) == "" {
+		return agentWebExtractedPage{}, false
+	}
+	if isWeChatBlockedContent(content) {
+		return agentWebExtractedPage{}, false
+	}
+	return agentWebExtractedPage{
+		Title:       cleanWhitespace(title),
+		SiteName:    hostNameForURL(targetURL),
+		Summary:     safeSummary(strings.TrimSpace(content), 2500),
+		PublishedAt: inferPublishedAtFromSearchItem(targetURL, "", time.Now().UTC()),
+	}, true
 }

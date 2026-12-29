@@ -44,3 +44,22 @@ func TestParseExplicitDateTime(t *testing.T) {
 		t.Fatalf("instant = %s, want %s", result.InstantAt, want)
 	}
 }
+
+func TestParseJapaneseAndKoreanRelativeDates(t *testing.T) {
+	location := time.FixedZone("Asia/Tokyo", 9*60*60)
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, location)
+	for _, tc := range []struct {
+		text string
+		day  int
+	}{
+		{"本日のニュース", 29},
+		{"昨日の発表", 28},
+		{"오늘 AI 뉴스", 29},
+		{"어제 발표", 28},
+	} {
+		res := Parse(tc.text, now, location)
+		if !res.HasRange() || res.StartAt.Day() != tc.day {
+			t.Fatalf("Parse(%q) = %#v, want day %d", tc.text, res, tc.day)
+		}
+	}
+}

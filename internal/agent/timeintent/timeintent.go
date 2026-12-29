@@ -94,11 +94,18 @@ func parseDate(text string, now time.Time, location *time.Location) (time.Time, 
 		days int
 	}{
 		{"前天", -2},
+		{"一昨日", -2},
 		{"昨天", -1},
+		{"昨日", -1},
 		{"今日", 0},
+		{"本日", 0},
 		{"今天", 0},
 		{"明天", 1},
+		{"明日", 1},
 		{"后天", 2},
+		{"어제", -1},
+		{"오늘", 0},
+		{"내일", 1},
 	}
 	for _, item := range relative {
 		if strings.Contains(text, item.term) {

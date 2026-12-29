@@ -195,3 +195,92 @@ func TestAgentWebExtractRejectsUnauthorizedFutureURLBeforeFetch(t *testing.T) {
 		t.Fatalf("tool result missing temporal failure: %q", result.TextContent())
 	}
 }
+
+func TestExtractAgentWebPagePublishedAtJSONLDAndMeta(t *testing.T) {
+	body := []byte(`<html><head>
+		<title>测试文章</title>
+		<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"NewsArticle","datePublished":"2026-12-29T08:30:00Z"}]}</script>
+	</head><body><article><p>` + strings.Repeat("正文内容很丰富", 40) + `</p></article></body></html>`)
+	page := extractAgentWebPage(body, "https://example.com/article")
+	if page.PublishedAt != "2026-12-29T08:30:00Z" {
+		t.Fatalf("expected JSON-LD datePublished before script removal, got %q", page.PublishedAt)
+	}
+	pageTime := extractAgentWebPage([]byte(`<html><body><time datetime="2026-12-28T12:00:00Z">昨天</time><article>content</article></body></html>`), "https://example.com/t")
+	if pageTime.PublishedAt != "2026-12-28T12:00:00Z" {
+		t.Fatalf("expected time[datetime] fallback, got %q", pageTime.PublishedAt)
+	}
+}
+
+func TestWebExtractAntiBotFastFailAndKeenableEscalation(t *testing.T) {
+	t.Run("wechat captcha skips jina and returns wechat_captcha_blocked", func(t *testing.T) {
+		exec := agentP0CapabilityExecutor{
+			jinaReaderEnabled: true,
+			jinaReaderURL:     "http://127.0.0.1:1/should-not-call",
+			webFetcher: func(_ context.Context, rawURL string) ([]byte, string, int, string, error) {
+				return []byte(`<html><body>环境异常 当前环境异常，完成验证后即可继续访问 去验证</body></html>`), rawURL, 200, "text/html", nil
+			},
+		}
+		res, err := exec.webExtractPage(context.Background(), agent.MCPCallToolInput{
+			UserID:       0,
+			Capability:   agent.Capability{Key: "web.extract_page"},
+			RawArguments: `{"url":"https://mp.weixin.qq.com/s/test-article"}`,
+		})
+		if err != nil || !res.Result.IsError || !strings.Contains(res.TextContent(), "wechat_captcha_blocked") {
+			t.Fatalf("expected wechat_captcha_blocked without jina, err=%v res=%#v text=%q", err, res.Observation, res.TextContent())
+		}
+	})
+
+	t.Run("paywall 403 skips jina and escalates to keenable_fetch", func(t *testing.T) {
+		keenableCalled := false
+		exec := agentP0CapabilityExecutor{
+			jinaReaderEnabled: true,
+			jinaReaderURL:     "http://127.0.0.1:1/should-not-call",
+			webFetcher: func(_ context.Context, rawURL string) ([]byte, string, int, string, error) {
+				return []byte(`<html><body>Just a moment... Subscribe to read</body></html>`), rawURL, 403, "text/html", errors.New("unexpected HTTP status 403")
+			},
+			keenableTool: func(_ context.Context, userID int64, capabilityKey string, _ string) ExecuteInternalToolResult {
+				keenableCalled = true
+				if userID != 1 || capabilityKey != keenableFetchCapabilityKey {
+					t.Fatalf("unexpected keenable fallback args: user=%d cap=%s", userID, capabilityKey)
+				}
+				return ExecuteInternalToolResult{
+					OK: true,
+					StructuredContent: map[string]any{
+						"results": []map[string]any{{
+							"url":     "https://www.ft.com/content/test",
+							"title":   "FT Exclusive",
+							"status":  "ok",
+							"content": strings.Repeat("Full article text from Keenable. ", 15),
+						}},
+					},
+				}
+			},
+		}
+		res, err := exec.webExtractPage(context.Background(), agent.MCPCallToolInput{
+			UserID:       1,
+			Capability:   agent.Capability{Key: "web.extract_page"},
+			RawArguments: `{"url":"https://www.ft.com/content/test"}`,
+		})
+		if err != nil || !keenableCalled || res.Result.IsError || !strings.Contains(res.TextContent(), "FT Exclusive") {
+			t.Fatalf("expected keenable escalation success, called=%v err=%v text=%q", keenableCalled, err, res.TextContent())
+		}
+	})
+
+	t.Run("paywall 403 returns paywall_blocked for guest without keenable", func(t *testing.T) {
+		exec := agentP0CapabilityExecutor{
+			jinaReaderEnabled: true,
+			jinaReaderURL:     "http://127.0.0.1:1/should-not-call",
+			webFetcher: func(_ context.Context, rawURL string) ([]byte, string, int, string, error) {
+				return []byte(`<html><body>Subscribe to read</body></html>`), rawURL, 403, "text/html", errors.New("unexpected HTTP status 403")
+			},
+		}
+		res, err := exec.webExtractPage(context.Background(), agent.MCPCallToolInput{
+			UserID:       0,
+			Capability:   agent.Capability{Key: "web.extract_page"},
+			RawArguments: `{"url":"https://www.ft.com/content/test"}`,
+		})
+		if err != nil || !res.Result.IsError || !strings.Contains(res.TextContent(), "paywall_blocked") {
+			t.Fatalf("expected paywall_blocked, err=%v text=%q", err, res.TextContent())
+		}
+	})
+}
