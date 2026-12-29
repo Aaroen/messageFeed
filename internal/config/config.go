@@ -123,6 +123,7 @@ type Config struct {
 	AgentPiWakeCmd              string
 	AgentInternalToolToken      string
 	AgentUploadDir              string
+	ChartFontPath               string
 	EdgeSnapshotURL             string
 	EdgeSnapshotToken           string
 	EdgeSnapshotInterval        time.Duration
@@ -451,6 +452,7 @@ func Load() (Config, error) {
 	cfg.AgentPiWakeCmd = envString("AGENT_PI_WAKE_CMD", cfg.AgentPiWakeCmd)
 	cfg.AgentInternalToolToken = envString("AGENT_INTERNAL_TOOL_TOKEN", cfg.AgentInternalToolToken)
 	cfg.AgentUploadDir = envString("AGENT_UPLOAD_DIR", defaultAgentUploadDir)
+	cfg.ChartFontPath = envString("CHART_FONT_PATH", "")
 	cfg.EdgeSnapshotURL = strings.TrimRight(envString("EDGE_SNAPSHOT_URL", ""), "/")
 	cfg.EdgeSnapshotToken = envString("EDGE_SNAPSHOT_TOKEN", "")
 	cfg.EdgeSnapshotInterval = envDuration("EDGE_SNAPSHOT_INTERVAL", 15*time.Minute)

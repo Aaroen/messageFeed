@@ -255,6 +255,7 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithAgentConversationSourceProvider(sourceService),
 		service.WithAgentConversationSourceManager(sourceService),
 		service.WithAgentConversationUploadDir(cfg.AgentUploadDir),
+		service.WithAgentConversationChartFontPath(cfg.ChartFontPath),
 		service.WithAgentConversationNotificationJobStore(notificationRepository),
 		service.WithAgentConversationSessionTaskLocker(taskLockRepository),
 		service.WithAgentConversationPublicBaseURL(cfg.Runtime.PublicBaseURL),

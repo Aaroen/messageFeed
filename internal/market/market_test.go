@@ -270,11 +270,11 @@ func TestResolveYahooPrevClose(t *testing.T) {
 
 	t.Run("previous close meta priority", func(t *testing.T) {
 		meta := yahooChartMeta{PreviousClose: 123, RegularMarketPreviousClose: 124, ChartPreviousClose: 110}
-		if got := resolveYahooPrevClose(meta, []int64{day(12, 17, 16)}, []*float64{float64Ptr(100)}); got != 123 {
+		if got := resolveYahooPrevClose(meta, "5d", []int64{day(12, 17, 16)}, []*float64{float64Ptr(100)}); got != 123 {
 			t.Fatalf("PreviousClose priority got %v, want 123", got)
 		}
 		meta.PreviousClose = 0
-		if got := resolveYahooPrevClose(meta, []int64{day(12, 17, 16)}, []*float64{float64Ptr(100)}); got != 124 {
+		if got := resolveYahooPrevClose(meta, "5d", []int64{day(12, 17, 16)}, []*float64{float64Ptr(100)}); got != 124 {
 			t.Fatalf("RegularMarketPreviousClose priority got %v, want 124", got)
 		}
 	})
@@ -287,7 +287,7 @@ func TestResolveYahooPrevClose(t *testing.T) {
 		}
 		timestamps := []int64{day(12, 14, 16), day(12, 15, 16), day(12, 16, 16), day(12, 17, 16), day(12, 18, 16)}
 		closes := []*float64{float64Ptr(49000), float64Ptr(49500), float64Ptr(50000), float64Ptr(50500), float64Ptr(51000)}
-		if got := resolveYahooPrevClose(meta, timestamps, closes); got != 50500 {
+		if got := resolveYahooPrevClose(meta, "5d", timestamps, closes); got != 50500 {
 			t.Fatalf("got %v, want previous trading day close 50500", got)
 		}
 	})
@@ -300,7 +300,7 @@ func TestResolveYahooPrevClose(t *testing.T) {
 		}
 		timestamps := []int64{day(12, 14, 16), day(12, 15, 16), day(12, 16, 16), day(12, 17, 16)}
 		closes := []*float64{float64Ptr(49000), float64Ptr(49500), float64Ptr(50000), float64Ptr(50500)}
-		if got := resolveYahooPrevClose(meta, timestamps, closes); got != 50500 {
+		if got := resolveYahooPrevClose(meta, "5d", timestamps, closes); got != 50500 {
 			t.Fatalf("got %v, want yesterday close 50500", got)
 		}
 	})
@@ -313,7 +313,7 @@ func TestResolveYahooPrevClose(t *testing.T) {
 		}
 		timestamps := []int64{day(12, 16, 16), day(12, 17, 16), day(12, 18, 10), day(12, 18, 15), day(12, 18, 15)}
 		closes := []*float64{float64Ptr(500), float64Ptr(505), float64Ptr(510), float64Ptr(511), nil}
-		if got := resolveYahooPrevClose(meta, timestamps, closes); got != 505 {
+		if got := resolveYahooPrevClose(meta, "5d", timestamps, closes); got != 505 {
 			t.Fatalf("got %v, want previous day close 505", got)
 		}
 	})
@@ -324,7 +324,7 @@ func TestResolveYahooPrevClose(t *testing.T) {
 			ExchangeTimezoneName: "America/New_York",
 			ChartPreviousClose:   480,
 		}
-		if got := resolveYahooPrevClose(meta, []int64{day(12, 18, 16)}, []*float64{float64Ptr(510)}); got != 480 {
+		if got := resolveYahooPrevClose(meta, "1d", []int64{day(12, 18, 16)}, []*float64{float64Ptr(510)}); got != 480 {
 			t.Fatalf("got %v, want chartPreviousClose fallback 480", got)
 		}
 	})
@@ -332,7 +332,7 @@ func TestResolveYahooPrevClose(t *testing.T) {
 	t.Run("no timestamps returns second last valid close", func(t *testing.T) {
 		meta := yahooChartMeta{ChartPreviousClose: 480}
 		closes := []*float64{float64Ptr(100), float64Ptr(101), nil, float64Ptr(102)}
-		if got := resolveYahooPrevClose(meta, nil, closes); got != 101 {
+		if got := resolveYahooPrevClose(meta, "5d", nil, closes); got != 101 {
 			t.Fatalf("got %v, want second last valid close 101", got)
 		}
 	})
@@ -347,7 +347,7 @@ func TestResolveYahooPrevClose(t *testing.T) {
 			Gmtoffset:            9 * 3600,
 			ChartPreviousClose:   480,
 		}
-		if got := resolveYahooPrevClose(meta, []int64{barTime}, []*float64{float64Ptr(505)}); got != 505 {
+		if got := resolveYahooPrevClose(meta, "5d", []int64{barTime}, []*float64{float64Ptr(505)}); got != 505 {
 			t.Fatalf("gmtoffset fallback got %v, want bar close 505", got)
 		}
 	})
@@ -433,5 +433,97 @@ func TestHyperliquidPerpQuoteCacheAndPAXG(t *testing.T) {
 	matches, err := svc.SearchSymbols(context.Background(), "标普永续", 6)
 	if err != nil || len(matches) == 0 || matches[0].Symbol != "xyz:SP500" {
 		t.Fatalf("SearchSymbols(标普永续) = %+v err=%v", matches, err)
+	}
+}
+
+func TestAliasesHSTECHEtfsAndIndexConflictProtection(t *testing.T) {
+	for _, tc := range []struct {
+		input     string
+		wantSym   string
+		wantClass string
+	}{
+		{"^HSTECH", "HSTECH.HK", "index"},
+		{"HSTECH", "HSTECH.HK", "index"},
+		{"恒生科技", "HSTECH.HK", "index"},
+		{"510300", "510300.SS", "cn"},
+		{"588000", "588000.SS", "cn"},
+		{"000300", "000300.SS", "index"},
+		{"000905", "000905.SS", "index"},
+		{"000688", "000688.SS", "index"},
+		{"000001", "000001.SZ", "cn"}, // 平安银行 must NOT be overridden to SSE index
+		{"000016", "000016.SZ", "cn"}, // 深康佳A must NOT be overridden to SSE50
+		{"上证指数", "000001.SS", "index"},
+		{"上证50", "000016.SS", "index"},
+	} {
+		sym, cls, ok := NormalizeSymbol(tc.input)
+		if !ok || sym != tc.wantSym || cls != tc.wantClass {
+			t.Fatalf("NormalizeSymbol(%q) = (%q, %q, %v), want (%q, %q, true)", tc.input, sym, cls, ok, tc.wantSym, tc.wantClass)
+		}
+	}
+	if code, _, _ := toTencentCode("^HSTECH"); code != "hkHSTECH" {
+		t.Fatalf("toTencentCode(^HSTECH) = %q", code)
+	}
+	if code, _, _ := toTencentCode("^HSI"); code != "hkHSI" {
+		t.Fatalf("toTencentCode(^HSI) = %q", code)
+	}
+}
+
+func TestYahooQuotePrefersRegularMarketChangePctAndNo5dChartPrevClose(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"chart": {
+				"result": [{
+					"meta": {
+						"symbol": "^TWII",
+						"shortName": "TAIEX",
+						"currency": "TWD",
+						"regularMarketPrice": 23000,
+						"regularMarketChange": 230,
+						"regularMarketChangePercent": 1.0101,
+						"chartPreviousClose": 22000,
+						"regularMarketTime": 1798500000
+					},
+					"timestamp": [1798500000],
+					"indicators": {"quote": [{"close": [23000]}]}
+				}]
+			}
+		}`))
+	}))
+	defer srv.Close()
+
+	svc := NewService(Options{AllowLoopback: true, YahooBaseURL: srv.URL})
+	q, err := svc.fetchYahooQuote(context.Background(), "^TWII")
+	if err != nil {
+		t.Fatalf("fetchYahooQuote: %v", err)
+	}
+	if q.ChangePct != 1.0101 || q.Change != 230 || q.PrevClose != 22770 {
+		t.Fatalf("expected upstream change/pct and derived prev_close=22770 (NOT chartPreviousClose 22000), got %+v", q)
+	}
+}
+
+func TestTencentDailyKLineHistoryAndBatch10d(t *testing.T) {
+	tcKLineSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		param := r.URL.Query().Get("param")
+		switch {
+		case strings.HasPrefix(param, "sh000300"):
+			_, _ = w.Write([]byte(`{"code":0,"msg":"","data":{"sh000300":{"day":[["2026-12-25","3918.15","3902.84","3945.18","3900.68","0"],["2026-12-28","3891.61","3899.96","3906.31","3886.80","0"],["2026-12-29","3905.00","3940.00","3950.00","3900.00","0"]]}}}`))
+		case strings.HasPrefix(param, "hkHSTECH"):
+			_, _ = w.Write([]byte(`{"code":0,"msg":"","data":{"hkHSTECH":{"day":[["2026-12-28","3608.31","3495.72","3608.31","3482.70","56988401746"],["2026-12-29","3510.00","3560.00","3570.00","3500.00","40000000000"]]}}}`))
+		default:
+			_, _ = w.Write([]byte(`{"code":1,"msg":"not found","data":{}}`))
+		}
+	}))
+	defer tcKLineSrv.Close()
+
+	svc := NewService(Options{AllowLoopback: true, TencentKLineURL: tcKLineSrv.URL})
+	res, errs := svc.GetHistories(context.Background(), []string{"000300.SS", "^HSTECH"}, "10d", "1d", 0)
+	if len(errs) != 0 || len(res) != 2 {
+		t.Fatalf("GetHistories failed: res=%+v errs=%v", res, errs)
+	}
+	if res[0].Source != "tencent_kline" || res[0].PrevClose != 3899.96 || res[0].Bars[2].Close != 3940.00 || res[0].Bars[2].High != 3950.00 || res[0].Bars[2].Low != 3900.00 {
+		t.Fatalf("unexpected sh000300 O/C/H/L mapping: %+v", res[0])
+	}
+	if res[1].Source != "tencent_kline" || res[1].PrevClose != 3495.72 || len(res[1].Bars) != 2 {
+		t.Fatalf("unexpected hkHSTECH history: %+v", res[1])
 	}
 }

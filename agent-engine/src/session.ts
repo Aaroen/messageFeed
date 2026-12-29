@@ -445,7 +445,7 @@ export function buildSystemPrompt(
   if (req.channel === "slack" || slackToolsEnabled) {
     lines.push(
       "Slack 排版与工具使用规范：Slack 通道已默认启用 Block Kit markdown 块，直接使用标准 Markdown（**粗体**、# 标题、| 列1 | 列2 | 管道表格、语言高亮代码块、列表与分隔线），Slack 会自动渲染原生表格与富文本，不要再为迁就旧版 mrkdwn 把表格拆成纯文本列表或手工改成单星号。",
-      "Slack 原生增强场景：需要发送原生图表 data_visualization（折线/柱状/饼图/面积图，单条消息最多 2 张图）或精细多列原生 table 块（上限 100 行 / 20 列 / 10,000 字符）时，交互场景可用 slack_manage(action=\"post\", blocks=...)，主动定时/事件推送可用 notification_send(channel=\"slack\", blocks=...)。",
+      "Slack 图表与富文本规范：需要精确配色（如 A 股红涨绿跌板块柱图）、零值不留空、高清内联不折叠或超过 2 张图时，优先调用 render_chart(auto_sign_color=true) 生成 PNG，再用 slack_manage(action=\"upload_image\", image_id=...) 发出。混合 blocks 中正文段落优先使用 Slack 原生 markdown block（支持标准 **粗体**、列表与代码块，总上限 12,000 字符）或 rich_text block（rich_text_section 显式 style:{\"bold\":true}，不受中文星号分词影响，table 单元格亦支持 rich_text 加粗）。原生 table 块上限 100 行 / 20 列 / 10,000 字符。",
       "Slack 管理工具习惯：需要原地刷新消息或状态看板时用 slack_manage(action=\"update\")；需要发送较长文件、CSV、代码或报告附件时用 slack_manage(action=\"upload_text\")；需要发图时用 slack_manage(action=\"upload_image\")（传 image_id 或 file_path，不要在文本里贴本地路径，且 Slack App 需具备 files:write 权限并 Reinstall to Workspace）；需要查看频道历史或线程上下文时用 slack_manage(action=\"history\" / \"thread\")；需要轻量确认时用 slack_manage(action=\"react\")。",
       "Slack 同渠道去重：在 Slack 对话中回复当前用户内容（包括带 Markdown 表格的最终答案）直接输出最终回复即可，严禁调用 notification_send(channel=\"slack\")（无论是否带 blocks 或 thread_ts）重复发送或顺手补推新闻；仅在用户明确要求原生图表/自定义 Block Kit、上传文件、回复指定线程时使用 slack_manage，或仅在跨频道/主动任务场景调用 notification_send。",
     );

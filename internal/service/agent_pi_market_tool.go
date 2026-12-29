@@ -110,8 +110,12 @@ func (s *AgentConversationService) executeMarketQuote(ctx context.Context, rawAr
 			b.WriteString(line)
 			continue
 		}
-		line := fmt.Sprintf("- **%s (%s)**: %s %s | 涨跌 %+.2f%% (%s) | 最高 %s / 最低 %s",
-			name, q.Symbol, formatMarketNumber(q.Price), q.Currency, q.ChangePct, formatSignedNumber(q.Change), formatMarketNumber(q.High), formatMarketNumber(q.Low))
+		line := fmt.Sprintf("- **%s (%s)**: %s %s | 涨跌 %+.2f%% (%s)",
+			name, q.Symbol, formatMarketNumber(q.Price), q.Currency, q.ChangePct, formatSignedNumber(q.Change))
+		if q.PrevClose > 0 {
+			line += fmt.Sprintf(" | 昨收 %s", formatMarketNumber(q.PrevClose))
+		}
+		line += fmt.Sprintf(" | 最高 %s / 最低 %s", formatMarketNumber(q.High), formatMarketNumber(q.Low))
 		if q.MarketState != "" {
 			line += fmt.Sprintf(" | 状态 %s", q.MarketState)
 		}
@@ -140,14 +144,43 @@ func (s *AgentConversationService) executeMarketQuote(ctx context.Context, rawAr
 	}, nil
 }
 
+func formatSingleMarketHistoryText(res market.HistoryResult) string {
+	var b strings.Builder
+	header := fmt.Sprintf("%s (%s) 历史行情 [%s / %s, %s, 来源 %s]",
+		firstNonEmpty(res.Name, res.Symbol), res.Symbol, res.Range, res.Interval, res.Currency, res.Source)
+	if res.PrevClose > 0 {
+		header += fmt.Sprintf(" | 昨收 %s", formatMarketNumber(res.PrevClose))
+	}
+	b.WriteString(header + "\n")
+	if res.PeriodChangePct != nil && res.PeriodHigh != nil && res.PeriodLow != nil {
+		b.WriteString(fmt.Sprintf("区间 %s ~ %s | 区间涨跌 %+.2f%% | 区间高点 %s | 区间低点 %s | 共 %d 根\n",
+			res.PeriodStart, res.PeriodEnd, *res.PeriodChangePct, formatMarketNumber(*res.PeriodHigh), formatMarketNumber(*res.PeriodLow), len(res.Bars)))
+	}
+	startIdx := 0
+	if len(res.Bars) > 15 {
+		startIdx = len(res.Bars) - 15
+	}
+	for _, bar := range res.Bars[startIdx:] {
+		volText := fmt.Sprintf("%d", bar.Volume)
+		if bar.Volume == 0 && res.AssetClass == "index" {
+			volText = "n/a"
+		}
+		b.WriteString(fmt.Sprintf("- %s: O=%s H=%s L=%s C=%s Vol=%s\n",
+			bar.Date, formatMarketNumber(bar.Open), formatMarketNumber(bar.High), formatMarketNumber(bar.Low), formatMarketNumber(bar.Close), volText))
+	}
+	return strings.TrimSpace(b.String())
+}
+
 func (s *AgentConversationService) executeMarketHistory(ctx context.Context, rawArgs string) (ExecuteInternalToolResult, error) {
 	if s.marketService == nil {
 		return s.marketUnavailableResult(PiToolMarketHistory, "market.get_history"), nil
 	}
 	var args struct {
-		Symbol   string `json:"symbol"`
-		Range    string `json:"range"`
-		Interval string `json:"interval"`
+		Symbol   string   `json:"symbol"`
+		Symbols  []string `json:"symbols"`
+		Range    string   `json:"range"`
+		Interval string   `json:"interval"`
+		Days     int      `json:"days"`
 	}
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
 		return ExecuteInternalToolResult{
@@ -155,41 +188,58 @@ func (s *AgentConversationService) executeMarketHistory(ctx context.Context, raw
 			Content: "参数解析失败: " + err.Error(), Error: err.Error(),
 		}, nil
 	}
-	if strings.TrimSpace(args.Symbol) == "" {
+	queries := make([]string, 0, len(args.Symbols)+1)
+	for _, sym := range args.Symbols {
+		if trimmed := strings.TrimSpace(sym); trimmed != "" {
+			queries = append(queries, trimmed)
+		}
+	}
+	if len(queries) == 0 && strings.TrimSpace(args.Symbol) != "" {
+		queries = append(queries, strings.TrimSpace(args.Symbol))
+	}
+	if len(queries) == 0 {
 		return ExecuteInternalToolResult{
 			OK: false, Tool: PiToolMarketHistory, Capability: "market.get_history",
-			Content: "symbol 不能为空。", Error: "symbol is required",
+			Content: "symbol 或 symbols 不能为空。", Error: "symbol is required",
 		}, nil
 	}
-
-	res, err := s.marketService.GetHistory(ctx, args.Symbol, args.Range, args.Interval)
-	if err != nil {
+	if len(queries) == 1 && len(args.Symbols) == 0 {
+		res, err := s.marketService.GetHistoryWithDays(ctx, queries[0], args.Range, args.Interval, args.Days)
+		if err != nil {
+			return ExecuteInternalToolResult{
+				OK: false, Tool: PiToolMarketHistory, Capability: "market.get_history",
+				Content: "获取历史 K 线失败: " + err.Error(), Error: err.Error(),
+			}, nil
+		}
+		return ExecuteInternalToolResult{
+			OK: true, Tool: PiToolMarketHistory, Capability: "market.get_history",
+			Content:           formatSingleMarketHistoryText(res),
+			StructuredContent: map[string]any{"history": res},
+		}, nil
+	}
+	histories, errs := s.marketService.GetHistories(ctx, queries, args.Range, args.Interval, args.Days)
+	if len(histories) == 0 {
+		errMsg := strings.Join(errs, "; ")
 		return ExecuteInternalToolResult{
 			OK: false, Tool: PiToolMarketHistory, Capability: "market.get_history",
-			Content: "获取历史 K 线失败: " + err.Error(), Error: err.Error(),
+			Content: "批量获取历史 K 线失败: " + errMsg, Error: errMsg,
 		}, nil
 	}
-
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("%s (%s) 历史行情 [%s / %s, %s, 来源 %s]\n",
-		firstNonEmpty(res.Name, res.Symbol), res.Symbol, res.Range, res.Interval, res.Currency, res.Source))
-	if res.PeriodChangePct != nil && res.PeriodHigh != nil && res.PeriodLow != nil {
-		b.WriteString(fmt.Sprintf("区间 %s ~ %s | 区间涨跌 %+.2f%% | 区间高点 %s | 区间低点 %s | 共 %d 根\n",
-			res.PeriodStart, res.PeriodEnd, *res.PeriodChangePct, formatMarketNumber(*res.PeriodHigh), formatMarketNumber(*res.PeriodLow), len(res.Bars)))
+	parts := make([]string, 0, len(histories))
+	for _, h := range histories {
+		parts = append(parts, formatSingleMarketHistoryText(h))
 	}
-	startIdx := 0
-	if len(res.Bars) > 10 {
-		startIdx = len(res.Bars) - 10
+	content := strings.Join(parts, "\n\n")
+	if len(errs) > 0 {
+		content += "\n\n部分标的查询失败：" + strings.Join(errs, "; ")
 	}
-	for _, bar := range res.Bars[startIdx:] {
-		b.WriteString(fmt.Sprintf("- %s: O=%s H=%s L=%s C=%s Vol=%d\n",
-			bar.Date, formatMarketNumber(bar.Open), formatMarketNumber(bar.High), formatMarketNumber(bar.Low), formatMarketNumber(bar.Close), bar.Volume))
-	}
-
 	return ExecuteInternalToolResult{
 		OK: true, Tool: PiToolMarketHistory, Capability: "market.get_history",
-		Content:           strings.TrimSpace(b.String()),
-		StructuredContent: map[string]any{"history": res},
+		Content: content,
+		StructuredContent: map[string]any{
+			"histories": histories,
+			"errors":    errs,
+		},
 	}, nil
 }
 

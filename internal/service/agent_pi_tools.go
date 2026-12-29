@@ -96,6 +96,7 @@ const (
 	PiToolMarketAlertManage  = "market_alert_manage"
 	PiToolEventResearchGet   = "event_research_get"
 	PiToolEventWatchManage   = "event_watch_manage"
+	PiToolRenderChart        = "render_chart"
 )
 
 type AgentProactiveRuleManager interface {
@@ -137,6 +138,7 @@ var phase1PiToolMappings = []piToolMapping{
 	{PiName: PiToolMarketAlertManage, CapabilityKey: "market.manage_alerts"},
 	{PiName: PiToolEventResearchGet, CapabilityKey: "event.research_get"},
 	{PiName: PiToolEventWatchManage, CapabilityKey: "event.watch_manage"},
+	{PiName: PiToolRenderChart, CapabilityKey: "chart.render"},
 }
 
 type ExecuteInternalToolInput struct {
@@ -223,7 +225,7 @@ func piInteractiveToolsForSearchStatus(webSearchMode string, includeProactive bo
 	if isOwner {
 		tools = append(tools, PiToolMCPManage)
 	}
-	tools = append(tools, PiToolItemFavorite, PiToolNoteExport, PiToolNotificationSend, PiToolSlackManage, PiToolEventResearchGet, PiToolEventWatchManage, PiToolMarketAlertManage)
+	tools = append(tools, PiToolItemFavorite, PiToolNoteExport, PiToolNotificationSend, PiToolSlackManage, PiToolRenderChart, PiToolEventResearchGet, PiToolEventWatchManage, PiToolMarketAlertManage)
 	return tools
 }
 
@@ -453,6 +455,11 @@ func (s *AgentConversationService) ExecuteInternalTool(ctx context.Context, inpu
 	case PiToolMarketMacro:
 		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
 			return s.executeMarketMacro(toolCtx, rawArgs)
+		})
+		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
+	case PiToolRenderChart:
+		directRes, directErr = s.recordDirectPiToolRun(toolCtx, input, capability, rawArgs, func() (ExecuteInternalToolResult, error) {
+			return s.executeRenderChart(toolCtx, input, rawArgs)
 		})
 		return normalizeToolTimeoutResult(mapping.PiName, capability.Key, toolTimeout, directRes, directErr, toolCtx, ctx)
 	case PiToolMarketAlertManage:

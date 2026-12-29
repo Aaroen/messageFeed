@@ -476,3 +476,25 @@ func TestSlackClientAuthTestAndOpenSocketMode(t *testing.T) {
 		t.Fatalf("unexpected ws url: %q", wsURL)
 	}
 }
+
+func TestNormalizeSlackBlocksConvertsMrkdwnOnly(t *testing.T) {
+	in := []map[string]any{
+		{"type": "header", "text": map[string]any{"type": "plain_text", "text": "**keep**"}},
+		{"type": "markdown", "text": "**keep commonmark**"},
+		{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": "**bold** and `**code**`"}},
+		{"type": "context", "elements": []any{map[string]any{"type": "mrkdwn", "text": "**note**"}}},
+	}
+	out := normalizeSlackBlocks(in)
+	if out[0]["text"].(map[string]any)["text"] != "**keep**" {
+		t.Fatalf("plain_text modified: %+v", out[0])
+	}
+	if out[1]["text"] != "**keep commonmark**" {
+		t.Fatalf("markdown block modified: %+v", out[1])
+	}
+	if out[2]["text"].(map[string]any)["text"] != "*bold* and `**code**`" {
+		t.Fatalf("mrkdwn conversion wrong: %+v", out[2])
+	}
+	if out[3]["elements"].([]any)[0].(map[string]any)["text"] != "*note*" {
+		t.Fatalf("context mrkdwn conversion wrong: %+v", out[3])
+	}
+}

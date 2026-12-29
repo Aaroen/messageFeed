@@ -21,6 +21,7 @@ type Options struct {
 	YahooBaseURL       string
 	YahooSearchURL     string
 	TencentBaseURL     string
+	TencentKLineURL    string
 	FinnhubBaseURL     string
 	FREDBaseURL        string
 	SECBrowseURL       string
@@ -32,22 +33,23 @@ type Options struct {
 }
 
 type Service struct {
-	finnhubAPIKey      string
-	fredAPIKey         string
-	userAgent          string
-	httpClient         *http.Client
-	yahooBaseURL       string
-	yahooSearchURL     string
-	tencentBaseURL     string
-	finnhubBaseURL     string
-	fredBaseURL        string
-	secBrowseURL       string
-	secDataURL         string
-	coinbaseBaseURL    string
-	frankfurterBaseURL string
-	hyperliquidBaseURL string
-	cache              *ttlCache
-	now                func() time.Time
+	finnhubAPIKey       string
+	fredAPIKey          string
+	userAgent           string
+	httpClient          *http.Client
+	yahooBaseURL        string
+	yahooSearchURL      string
+	tencentBaseURL      string
+	tencentKLineBaseURL string
+	finnhubBaseURL      string
+	fredBaseURL         string
+	secBrowseURL        string
+	secDataURL          string
+	coinbaseBaseURL     string
+	frankfurterBaseURL  string
+	hyperliquidBaseURL  string
+	cache               *ttlCache
+	now                 func() time.Time
 }
 
 func NewService(opts Options) *Service {
@@ -68,22 +70,23 @@ func NewService(opts Options) *Service {
 		nowFn = time.Now
 	}
 	return &Service{
-		finnhubAPIKey:      strings.TrimSpace(opts.FinnhubAPIKey),
-		fredAPIKey:         strings.TrimSpace(opts.FREDAPIKey),
-		userAgent:          ua,
-		httpClient:         client,
-		yahooBaseURL:       strings.TrimRight(firstNonEmpty(opts.YahooBaseURL, defaultYahooBaseURL), "/"),
-		yahooSearchURL:     strings.TrimRight(firstNonEmpty(opts.YahooSearchURL, defaultYahooSearchURL), "/"),
-		tencentBaseURL:     strings.TrimRight(firstNonEmpty(opts.TencentBaseURL, defaultTencentBaseURL), "/"),
-		finnhubBaseURL:     strings.TrimRight(firstNonEmpty(opts.FinnhubBaseURL, defaultFinnhubBaseURL), "/"),
-		fredBaseURL:        strings.TrimRight(firstNonEmpty(opts.FREDBaseURL, defaultFREDBaseURL), "/"),
-		secBrowseURL:       strings.TrimRight(firstNonEmpty(opts.SECBrowseURL, defaultSECBrowseURL), "/"),
-		secDataURL:         strings.TrimRight(firstNonEmpty(opts.SECDataURL, defaultSECDataURL), "/"),
-		coinbaseBaseURL:    strings.TrimRight(firstNonEmpty(opts.CoinbaseBaseURL, defaultCoinbaseBaseURL), "/"),
-		frankfurterBaseURL: strings.TrimRight(firstNonEmpty(opts.FrankfurterBaseURL, defaultFrankfurterBaseURL), "/"),
-		hyperliquidBaseURL: strings.TrimRight(firstNonEmpty(opts.HyperliquidBaseURL, defaultHyperliquidBaseURL), "/"),
-		cache:              newTTLCache(512, nowFn),
-		now:                nowFn,
+		finnhubAPIKey:       strings.TrimSpace(opts.FinnhubAPIKey),
+		fredAPIKey:          strings.TrimSpace(opts.FREDAPIKey),
+		userAgent:           ua,
+		httpClient:          client,
+		yahooBaseURL:        strings.TrimRight(firstNonEmpty(opts.YahooBaseURL, defaultYahooBaseURL), "/"),
+		yahooSearchURL:      strings.TrimRight(firstNonEmpty(opts.YahooSearchURL, defaultYahooSearchURL), "/"),
+		tencentBaseURL:      strings.TrimRight(firstNonEmpty(opts.TencentBaseURL, defaultTencentBaseURL), "/"),
+		tencentKLineBaseURL: strings.TrimRight(firstNonEmpty(opts.TencentKLineURL, defaultTencentKLineURL), "/"),
+		finnhubBaseURL:      strings.TrimRight(firstNonEmpty(opts.FinnhubBaseURL, defaultFinnhubBaseURL), "/"),
+		fredBaseURL:         strings.TrimRight(firstNonEmpty(opts.FREDBaseURL, defaultFREDBaseURL), "/"),
+		secBrowseURL:        strings.TrimRight(firstNonEmpty(opts.SECBrowseURL, defaultSECBrowseURL), "/"),
+		secDataURL:          strings.TrimRight(firstNonEmpty(opts.SECDataURL, defaultSECDataURL), "/"),
+		coinbaseBaseURL:     strings.TrimRight(firstNonEmpty(opts.CoinbaseBaseURL, defaultCoinbaseBaseURL), "/"),
+		frankfurterBaseURL:  strings.TrimRight(firstNonEmpty(opts.FrankfurterBaseURL, defaultFrankfurterBaseURL), "/"),
+		hyperliquidBaseURL:  strings.TrimRight(firstNonEmpty(opts.HyperliquidBaseURL, defaultHyperliquidBaseURL), "/"),
+		cache:               newTTLCache(512, nowFn),
+		now:                 nowFn,
 	}
 }
 
@@ -103,8 +106,8 @@ func (s *Service) resolveInputSymbol(ctx context.Context, query string) (string,
 }
 
 func (s *Service) GetQuotes(ctx context.Context, queries []string) ([]Quote, []string) {
-	if len(queries) > 10 {
-		queries = queries[:10]
+	if len(queries) > 30 {
+		queries = queries[:30]
 	}
 	type item struct {
 		idx   int
@@ -161,7 +164,7 @@ func (s *Service) getSingleQuote(ctx context.Context, rawQuery string) (Quote, e
 			q, fetchErr = s.fetchYahooQuote(ctx, symbol)
 		}
 	case "index":
-		if strings.HasPrefix(symbol, "000") || strings.HasPrefix(symbol, "399") {
+		if strings.HasPrefix(symbol, "000") || strings.HasPrefix(symbol, "399") || symbol == "^HSI" || symbol == "HSTECH.HK" {
 			q, fetchErr = s.fetchTencentQuote(ctx, symbol)
 			if fetchErr == nil {
 				break
@@ -435,7 +438,7 @@ func perpFriendlyName(symbol string) string {
 func normalizeRangeAndInterval(rangeStr, interval string) (string, string) {
 	r := strings.ToLower(strings.TrimSpace(rangeStr))
 	switch r {
-	case "1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y":
+	case "1d", "5d", "10d", "1mo", "3mo", "6mo", "1y", "2y", "5y":
 	case "":
 		r = "1mo"
 	default:
@@ -461,18 +464,133 @@ func normalizeRangeAndInterval(rangeStr, interval string) (string, string) {
 	return r, iv
 }
 
+func tencentBarCountForHistory(rangeStr string, days int) int {
+	if days > 0 {
+		return min(365, max(2, days+5))
+	}
+	switch rangeStr {
+	case "1d":
+		return 3
+	case "5d":
+		return 7
+	case "10d":
+		return 12
+	case "1mo":
+		return 25
+	case "3mo":
+		return 70
+	case "6mo":
+		return 130
+	case "1y":
+		return 255
+	case "2y", "5y":
+		return 365
+	default:
+		return 25
+	}
+}
+
+func isTencentKLineEligible(symbol string) bool {
+	u := strings.ToUpper(strings.TrimSpace(symbol))
+	return strings.HasSuffix(u, ".SS") || strings.HasSuffix(u, ".SZ") || strings.HasSuffix(u, ".HK") || u == "^HSI" || u == "^HSTECH"
+}
+
+func (s *Service) GetHistories(ctx context.Context, queries []string, rangeStr string, interval string, days int) ([]HistoryResult, []string) {
+	if len(queries) > 15 {
+		queries = queries[:15]
+	}
+	type item struct {
+		idx int
+		res HistoryResult
+		err string
+	}
+	results := make([]item, len(queries))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, raw := range queries {
+		wg.Add(1)
+		go func(idx int, q string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			h, err := s.GetHistoryWithDays(ctx, q, rangeStr, interval, days)
+			if err != nil {
+				results[idx] = item{idx: idx, err: fmt.Sprintf("%s: %v", strings.TrimSpace(q), err)}
+				return
+			}
+			results[idx] = item{idx: idx, res: h}
+		}(i, raw)
+	}
+	wg.Wait()
+	var out []HistoryResult
+	var errs []string
+	for _, r := range results {
+		if r.err != "" {
+			errs = append(errs, r.err)
+		} else if r.res.Symbol != "" {
+			out = append(out, r.res)
+		}
+	}
+	return out, errs
+}
+
 func (s *Service) GetHistory(ctx context.Context, query string, rangeStr string, interval string) (HistoryResult, error) {
-	symbol, _, err := s.resolveInputSymbol(ctx, query)
+	return s.GetHistoryWithDays(ctx, query, rangeStr, interval, 0)
+}
+
+func (s *Service) GetHistoryWithDays(ctx context.Context, query string, rangeStr string, interval string, days int) (HistoryResult, error) {
+	symbol, class, err := s.resolveInputSymbol(ctx, query)
 	if err != nil {
 		return HistoryResult{}, err
 	}
+	if days < 0 {
+		days = 0
+	}
+	if days > 365 {
+		days = 365
+	}
 	r, iv := normalizeRangeAndInterval(rangeStr, interval)
-	cacheKey := fmt.Sprintf("hist:%s:%s:%s", symbol, r, iv)
+	if days > 0 {
+		r = fmt.Sprintf("%dd", days)
+		if strings.TrimSpace(interval) == "" {
+			iv = "1d"
+		}
+	}
+	cacheKey := fmt.Sprintf("hist:%s:%s:%s:%d", symbol, r, iv, days)
 	if cached, ok := s.cache.Get(cacheKey); ok {
 		return cached.(HistoryResult), nil
 	}
 
-	resp, err := s.fetchYahooChart(ctx, symbol, r, iv)
+	if isTencentKLineEligible(symbol) && (iv == "1d" || strings.TrimSpace(interval) == "") {
+		count := tencentBarCountForHistory(r, days)
+		if tcHist, tcErr := s.fetchTencentDailyHistory(ctx, symbol, count); tcErr == nil && len(tcHist.Bars) > 0 {
+			tcHist.Range = r
+			tcHist.AssetClass = class
+			if days > 0 && len(tcHist.Bars) > days {
+				tcHist.Bars = tcHist.Bars[len(tcHist.Bars)-days:]
+				tcHist.PeriodStart = tcHist.Bars[0].Date
+				if tcHist.Bars[0].Close > 0 {
+					pct := round4(((tcHist.Bars[len(tcHist.Bars)-1].Close - tcHist.Bars[0].Close) / tcHist.Bars[0].Close) * 100)
+					tcHist.PeriodChangePct = &pct
+				}
+			}
+			s.cache.Set(cacheKey, tcHist, 5*time.Minute)
+			return tcHist, nil
+		}
+	}
+
+	var resp yahooChartResp
+	if days > 0 || r == "10d" {
+		calDays := days
+		if calDays <= 0 {
+			calDays = 10
+		}
+		nowUnix := s.now().UTC().Unix()
+		startUnix := s.now().UTC().AddDate(0, 0, -(calDays + 4)).Unix()
+		resp, err = s.fetchYahooChartPeriod(ctx, symbol, startUnix, nowUnix, iv)
+	} else {
+		resp, err = s.fetchYahooChart(ctx, symbol, r, iv)
+	}
 	if err != nil {
 		return HistoryResult{}, err
 	}
@@ -540,10 +658,18 @@ func (s *Service) GetHistory(ctx context.Context, query string, rangeStr string,
 	if len(bars) > 60 {
 		bars = bars[len(bars)-60:]
 	}
+	var prevClose float64
+	if len(bars) >= 2 {
+		prevClose = bars[len(bars)-2].Close
+	} else {
+		prevClose = resolveYahooPrevClose(res.Meta, r, res.Timestamp, q.Close)
+	}
 	out := HistoryResult{
 		Symbol:      firstNonEmpty(res.Meta.Symbol, symbol),
 		Name:        firstNonEmpty(res.Meta.ShortName, res.Meta.LongName),
+		AssetClass:  class,
 		Currency:    res.Meta.Currency,
+		PrevClose:   prevClose,
 		Range:       r,
 		Interval:    iv,
 		Source:      "yahoo",

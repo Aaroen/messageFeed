@@ -224,6 +224,13 @@ func (c *SlackClient) PostMessage(ctx context.Context, message SlackMessage) (Sl
 		Blocks:   blocks,
 	}
 	result, parsed, callErr := c.postSlackMessage(ctx, "post_message", "/chat.postMessage", "chat.postMessage", request)
+	if callErr != nil && parsed.Error == "invalid_slack_file" {
+		select {
+		case <-ctx.Done():
+		case <-time.After(500 * time.Millisecond):
+			result, parsed, callErr = c.postSlackMessage(ctx, "post_message", "/chat.postMessage", "chat.postMessage", request)
+		}
+	}
 	if callErr != nil && autoBlock && isSlackMarkdownFallbackError(parsed.Error) {
 		request.Blocks = nil
 		result, _, callErr = c.postSlackMessage(ctx, "post_message", "/chat.postMessage", "chat.postMessage", request)
@@ -246,7 +253,7 @@ func prepareSlackMessageContent(rawText string, rawBlocks []map[string]any, disa
 	}
 	text = truncateUTF8Bytes(text, SlackTextByteLimit)
 	if len(rawBlocks) > 0 {
-		return text, rawBlocks, false, nil
+		return text, normalizeSlackBlocks(rawBlocks), false, nil
 	}
 	if disableMarkdownBlock {
 		return text, nil, false, nil
@@ -532,4 +539,55 @@ func truncateUTF8Bytes(value string, limit int) string {
 		total += size
 	}
 	return string(output)
+}
+
+// normalizeSlackBlocks 仅对 type="mrkdwn" 文本节点把 **bold** 兜底转换为单星号 *bold*（跳过行内代码），
+// 不修改 markdown、plain_text、raw_text 或 rich_text 节点。
+func normalizeSlackBlocks(rawBlocks []map[string]any) []map[string]any {
+	out := make([]map[string]any, len(rawBlocks))
+	for i, blk := range rawBlocks {
+		if v, ok := normalizeSlackBlockNode(blk).(map[string]any); ok {
+			out[i] = v
+		} else {
+			out[i] = blk
+		}
+	}
+	return out
+}
+
+func normalizeSlackBlockNode(node any) any {
+	switch typed := node.(type) {
+	case map[string]any:
+		cp := make(map[string]any, len(typed))
+		typeStr, _ := typed["type"].(string)
+		for k, v := range typed {
+			if typeStr == "mrkdwn" && k == "text" {
+				if text, ok := v.(string); ok {
+					cp[k] = convertDoubleStarBoldToMrkdwn(text)
+					continue
+				}
+			}
+			cp[k] = normalizeSlackBlockNode(v)
+		}
+		return cp
+	case []any:
+		cp := make([]any, len(typed))
+		for i, v := range typed {
+			cp[i] = normalizeSlackBlockNode(v)
+		}
+		return cp
+	default:
+		return node
+	}
+}
+
+func convertDoubleStarBoldToMrkdwn(text string) string {
+	if !strings.Contains(text, "**") {
+		return text
+	}
+	parts := strings.Split(text, "`")
+	for i := 0; i < len(parts); i += 2 {
+		parts[i] = strings.ReplaceAll(parts[i], "**", "*")
+	}
+	return strings.Join(parts, "`")
 }

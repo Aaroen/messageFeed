@@ -55,6 +55,7 @@ type AgentConversationService struct {
 	sourceProvider              AgentSourceProvider
 	sourceManager               AgentSourceManager
 	uploadDir                   string
+	chartFontPath               string
 	sourceRefreshMu             sync.Mutex
 	sourceRefreshAt             map[string]time.Time
 	notificationJobs            AgentNotificationJobStore

@@ -413,3 +413,62 @@ func TestGoogleNewsTwoLevelLazyResolution(t *testing.T) {
 func ioNopCloserString(s string) io.ReadCloser {
 	return io.NopCloser(strings.NewReader(s))
 }
+
+func TestPureKanjiJapaneseLocaleAndNonNewsFiltering(t *testing.T) {
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	if got := detectSearchLanguage("半導体 輸出管理 本日 速報"); got != "ja" {
+		t.Fatalf("expected pure-kanji Japanese query -> ja, got %q", got)
+	}
+	if ddg := buildDuckDuckGoSearchURL("半導体 輸出管理 本日 速報", "ja", recencyHour); !strings.Contains(ddg, "kl=jp-jp") {
+		t.Fatalf("expected kl=jp-jp, got %q", ddg)
+	}
+	if got := detectSearchLanguage("台積電 法說會"); got != "zh-TW" {
+		t.Fatalf("expected Traditional Chinese query -> zh-TW, got %q", got)
+	}
+
+	cleaned := cleanSearchResultsWithOptions("半導体 輸出管理 速報", recencyHour, now, []agentWebSearchResult{
+		{Title: "半導体ファンド 基準価額", URL: "https://finance.yahoo.co.jp/fund/detail/12345"},
+		{Title: "東京エレクトロン の株価・株式情報", URL: "https://finance.yahoo.co.jp/quote/8035.T"},
+		{Title: "台積電存股攻略", URL: "https://vocus.cc/article/abc"},
+		{Title: "永豐金證券教學", URL: "https://news.google.com/rss/articles/CBMi1", SourceURL: "https://www.sinotrade.com.tw"},
+		{Title: "半導体輸出管理の新規則", URL: "https://finance.yahoo.co.jp/news/detail/999"},
+	})
+	if len(cleaned) != 1 || !strings.Contains(cleaned[0].URL, "/news/detail/999") {
+		t.Fatalf("expected only real news item retained, got %#v", cleaned)
+	}
+
+	// Google News < 3 valid news items triggers fallback to DuckDuckGo
+	gn := builtinSearchProviderAdapter{
+		caps: SearchProviderCapabilities{Name: "google_news_rss", IsPublic: true},
+		fn: func(_ context.Context, _ SearchProviderRequest) (SearchProviderResponse, error) {
+			return SearchProviderResponse{
+				Engine:     "google_news_rss",
+				StatusCode: 200,
+				Results: []agentWebSearchResult{
+					{Title: "Real news 1", URL: "https://nhk.or.jp/news/1"},
+					{Title: "Real news 2", URL: "https://nikkei.com/news/2"},
+					{Title: "Quote page", URL: "https://finance.yahoo.co.jp/quote/8035.T"},
+				},
+			}, nil
+		},
+	}
+	ddg := builtinSearchProviderAdapter{
+		caps: SearchProviderCapabilities{Name: "duckduckgo_html", IsPublic: true},
+		fn: func(_ context.Context, _ SearchProviderRequest) (SearchProviderResponse, error) {
+			return SearchProviderResponse{
+				Engine:     "duckduckgo_html",
+				StatusCode: 200,
+				Results: []agentWebSearchResult{
+					{Title: "DDG 1", URL: "https://reuters.com/1"},
+					{Title: "DDG 2", URL: "https://apnews.com/2"},
+					{Title: "DDG 3", URL: "https://nikkei.com/3"},
+				},
+			}, nil
+		},
+	}
+	orch := NewSearchOrchestrator()
+	res := orch.Execute(context.Background(), SearchProviderRequest{Query: "半導体 速報", Recency: recencyHour, Limit: 5, Now: now}, []SearchProvider{gn, ddg})
+	if res.Engine != "duckduckgo_html" || len(res.Results) != 3 {
+		t.Fatalf("expected Google News (<3 valid) to fall back to duckduckgo_html, got engine=%s len=%d", res.Engine, len(res.Results))
+	}
+}

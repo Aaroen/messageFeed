@@ -716,3 +716,46 @@ func TestAgentProactiveFailureRetryAndAlert(t *testing.T) {
 		t.Fatalf("expected no second alert on fresh first failure, got %+v", wechat.proactive)
 	}
 }
+
+func TestProactiveRulesManageListDetailsAndRunsAction(t *testing.T) {
+	now := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
+	store := newFakeProactiveStore(domain.AgentNotificationPreference{UserID: 1})
+	svc := NewAgentProactiveService(AgentProactiveServiceOptions{
+		Store: store,
+		Now:   func() time.Time { return now },
+	})
+	auth := CurrentAuth{Authenticated: true, User: domain.User{ID: 1}}
+	rule, err := svc.CreateRule(context.Background(), auth, CreateAgentProactiveRuleInput{
+		Name:         "Morning Brief",
+		RuleType:     "daily_digest",
+		TriggerKind:  "schedule",
+		SkillName:    "daily-digest",
+		ScheduleCron: "30 9 * * *",
+		Timezone:     "Asia/Shanghai",
+	})
+	if err != nil {
+		t.Fatalf("CreateRule: %v", err)
+	}
+	started := now.Add(-5 * time.Second)
+	completed := now
+	_, _ = store.CreateAgentProactiveRun(context.Background(), domain.AgentProactiveRun{
+		UserID:      1,
+		RuleID:      rule.ID,
+		TriggerKind: "schedule",
+		Status:      "no_push",
+		Summary:     "no noteworthy updates",
+		CreatedAt:   started,
+		CompletedAt: &completed,
+	})
+	text, _, err := svc.HandleToolCall(context.Background(), 1, `{"action":"list"}`)
+	if err != nil {
+		t.Fatalf("list HandleToolCall: %v", err)
+	}
+	if !strings.Contains(text, "耗时=5000ms") || !strings.Contains(text, "no noteworthy updates") {
+		t.Fatalf("expected duration & summary in list text, got %q", text)
+	}
+	runsText, structured, err := svc.HandleToolCall(context.Background(), 1, `{"action":"runs","limit":5}`)
+	if err != nil || !strings.Contains(runsText, "no_push") || !strings.Contains(runsText, "耗时=5000ms") {
+		t.Fatalf("unexpected runs result: err=%v text=%q structured=%+v", err, runsText, structured)
+	}
+}

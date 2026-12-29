@@ -39,9 +39,14 @@ var symbolAliases = map[string]aliasTarget{
 	"HSI":     {Symbol: "^HSI", Class: "index"},
 	"恒生指数":    {Symbol: "^HSI", Class: "index"},
 	"恒指":      {Symbol: "^HSI", Class: "index"},
-	"HSTECH":  {Symbol: "^HSTECH", Class: "index"},
-	"恒生科技":    {Symbol: "^HSTECH", Class: "index"},
-	"恒科":      {Symbol: "^HSTECH", Class: "index"},
+	"HSTECH":  {Symbol: "HSTECH.HK", Class: "index"},
+	"^HSTECH": {Symbol: "HSTECH.HK", Class: "index"},
+	"恒生科技":    {Symbol: "HSTECH.HK", Class: "index"},
+	"恒科":      {Symbol: "HSTECH.HK", Class: "index"},
+	"中证500":   {Symbol: "000905.SS", Class: "index"},
+	"科创50":    {Symbol: "000688.SS", Class: "index"},
+	"上证50":    {Symbol: "000016.SS", Class: "index"},
+	"中证1000":  {Symbol: "000852.SS", Class: "index"},
 	"上证指数":    {Symbol: "000001.SS", Class: "index"},
 	"上证":      {Symbol: "000001.SS", Class: "index"},
 	"沪指":      {Symbol: "000001.SS", Class: "index"},
@@ -243,7 +248,13 @@ func NormalizeSymbol(input string) (string, string, bool) {
 		return strings.TrimSuffix(upper, "USDT") + "-USD", "crypto", true
 	}
 	if cnCodePattern.MatchString(upper) {
-		if strings.HasPrefix(upper, "6") || strings.HasPrefix(upper, "9") {
+		// 仅对无深市个股冲突的上证核心指数裸码直转 .SS；000001(平安银行)/000016(深康佳A) 保持深市默认，需中文别名或显式 .SS/SH 区分。
+		switch upper {
+		case "000300", "000905", "000688", "000852":
+			sym := upper + ".SS"
+			return sym, "index", true
+		}
+		if strings.HasPrefix(upper, "6") || strings.HasPrefix(upper, "9") || strings.HasPrefix(upper, "5") {
 			sym := upper + ".SS"
 			return sym, ClassifySymbol(sym), true
 		}
@@ -280,7 +291,7 @@ func NormalizeSymbol(input string) (string, string, bool) {
 func ClassifySymbol(symbol string) string {
 	u := strings.ToUpper(strings.TrimSpace(symbol))
 	switch {
-	case u == "000001.SS" || u == "399001.SZ" || u == "399006.SZ" || u == "000300.SS" || strings.HasPrefix(u, "^") || u == "DX-Y.NYB":
+	case u == "000001.SS" || u == "000016.SS" || u == "000300.SS" || u == "000688.SS" || u == "000852.SS" || u == "000905.SS" || u == "399001.SZ" || u == "399006.SZ" || u == "HSTECH.HK" || strings.HasPrefix(u, "^") || u == "DX-Y.NYB":
 		return "index"
 	case strings.HasSuffix(u, ".SS") || strings.HasSuffix(u, ".SZ"):
 		return "cn"

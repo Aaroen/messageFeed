@@ -131,7 +131,7 @@ func proactivePiEnabledToolsForStatus(untrustedExternal bool, status userSearchB
 	} else {
 		tools = append(tools, PiToolWebSearch, PiToolWebExtract)
 	}
-	tools = append(tools, PiToolNotificationSend, PiToolSlackManage)
+	tools = append(tools, PiToolNotificationSend, PiToolSlackManage, PiToolRenderChart)
 	if !untrustedExternal {
 		tools = append(tools,
 			PiToolSourceRefresh,

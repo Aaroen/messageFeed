@@ -517,12 +517,13 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
     expect(prompt).toContain("标准 Markdown");
     expect(prompt).toContain("**粗体**");
     expect(prompt).toContain("| 列1 | 列2 |");
-    expect(prompt).toContain("data_visualization");
-    expect(prompt).toContain('slack_manage(action="post", blocks=...)');
-    expect(prompt).toContain('notification_send(channel="slack", blocks=...)');
+    expect(prompt).toContain("render_chart(auto_sign_color=true)");
+    expect(prompt).toContain('slack_manage(action="upload_image", image_id=...)');
+    expect(prompt).toContain("markdown block");
+    expect(prompt).toContain("rich_text block");
     expect(prompt).toContain('slack_manage(action="update")');
     expect(prompt).toContain('slack_manage(action="upload_text")');
-    expect(prompt).toContain('slack_manage(action="post")');
+    expect(prompt).toContain('notification_send(channel="slack")');
     expect(prompt).not.toContain("避免 Markdown 管道表格");
   });
 

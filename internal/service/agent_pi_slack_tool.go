@@ -61,7 +61,7 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 
 	channel := strings.TrimSpace(args.Channel)
 	if action != "channels" {
-		if action == "post" {
+		if action == "post" || action == "upload_image" || action == "upload_text" {
 			resolved, err := s.resolveSlackManageChannel(ctx, input, channel)
 			if err != nil {
 				return slackManageFailure(action, "无法解析 Slack 目标频道", err.Error()), nil

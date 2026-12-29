@@ -1068,10 +1068,10 @@ func (e agentP0CapabilityExecutor) memoryList(ctx context.Context, input agent.M
 	}
 	limit := args.Limit
 	if limit <= 0 {
-		limit = 12
+		limit = 20
 	}
-	if limit > 12 {
-		limit = 12
+	if limit > 50 {
+		limit = 50
 	}
 	offset := args.Offset
 	if offset < 0 {
@@ -1287,8 +1287,8 @@ func (e agentP0CapabilityExecutor) memoryFactRecall(ctx context.Context, input a
 	if limit <= 0 {
 		limit = 8
 	}
-	if limit > 12 {
-		limit = 12
+	if limit > 20 {
+		limit = 20
 	}
 	result, err := e.recallFactsForTool(ctx, input.UserID, input.SessionID, input.TurnID, query, limit)
 	metadata := factRecallObservationMetadata(result)

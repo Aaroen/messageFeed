@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -727,18 +729,25 @@ func (s *KeenableService) execute(
 			return gateErr
 		}
 		if !gate.Allowed {
+			until := gate.State.BackoffUntil
+			if until == nil || !until.After(now) {
+				until = gate.State.ProbeLeasedUntil
+			}
 			switch gate.State.LastErrorClass {
 			case domain.KeenableErrorClassAuthError:
 				return keenableAppError(domain.ErrorKindForbidden, "keenable_auth_error", "Keenable API Key 鉴权失败，请在设置中更新 Key", "keenable.execute", false, nil)
 			case domain.KeenableErrorClassInsufficientCredits:
-				return keenableAppError(domain.ErrorKindRateLimited, "keenable_insufficient_credits", "Keenable 额度已用完", "keenable.execute", false, nil)
+				appErr := keenableAppError(domain.ErrorKindRateLimited, "keenable_insufficient_credits", "Keenable 额度已用完", "keenable.execute", false, nil)
+				return wrapKeenableBackoffError(appErr, until, now)
 			default:
-				return keenableAppError(domain.ErrorKindRateLimited, "keenable_backoff_active", "Keenable 调用处于退避或单探活等待期", "keenable.execute", true, nil)
+				appErr := keenableAppError(domain.ErrorKindRateLimited, "keenable_backoff_active", "Keenable 调用处于退避或单探活等待期", "keenable.execute", true, nil)
+				return wrapKeenableBackoffError(appErr, until, now)
 			}
 		}
 	} else {
 		if settings.BackoffUntil != nil && now.Before(*settings.BackoffUntil) {
-			return keenableAppError(domain.ErrorKindRateLimited, "keenable_backoff_active", "Keenable 调用处于退避期", "keenable.execute", true, nil)
+			appErr := keenableAppError(domain.ErrorKindRateLimited, "keenable_backoff_active", "Keenable 调用处于退避期", "keenable.execute", true, nil)
+			return wrapKeenableBackoffError(appErr, settings.BackoffUntil, now)
 		}
 		if keenableInsufficientCreditsActive(settings, now) {
 			return keenableAppError(domain.ErrorKindRateLimited, "keenable_insufficient_credits", "Keenable 额度已用完", "keenable.execute", false, nil)
@@ -1051,4 +1060,40 @@ func sanitizeKeenableError(err error, apiKey string) string {
 
 func keenableAppError(kind domain.ErrorKind, code, message, operation string, retryable bool, err error) error {
 	return domain.NewAppError(kind, code, message, operation, retryable, err)
+}
+
+type keenableBackoffError struct {
+	AppError      *domain.AppError
+	BackoffUntil  time.Time
+	RetryAfterSec int
+}
+
+func (e *keenableBackoffError) Error() string {
+	if e == nil || e.AppError == nil {
+		return "keenable backoff active"
+	}
+	return fmt.Sprintf("%s (retry_after_seconds=%d, backoff_until=%s)", e.AppError.Message, e.RetryAfterSec, e.BackoffUntil.UTC().Format(time.RFC3339))
+}
+
+func (e *keenableBackoffError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.AppError
+}
+
+func wrapKeenableBackoffError(err error, until *time.Time, now time.Time) error {
+	var appErr *domain.AppError
+	if !errors.As(err, &appErr) {
+		return err
+	}
+	if until == nil || !until.After(now) {
+		return appErr
+	}
+	retrySec := max(1, int(math.Ceil(until.Sub(now).Seconds())))
+	return &keenableBackoffError{
+		AppError:      appErr,
+		BackoffUntil:  until.UTC(),
+		RetryAfterSec: retrySec,
+	}
 }

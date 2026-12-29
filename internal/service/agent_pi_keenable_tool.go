@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"messagefeed/internal/domain"
 	"messagefeed/internal/keenable"
@@ -252,7 +253,21 @@ func keenableToolFailure(tool, capability, content, errCode string) ExecuteInter
 
 func keenableToolErrorResult(tool, capability string, err error) ExecuteInternalToolResult {
 	content, code := keenableToolErrorMessage(err)
-	return keenableToolFailure(tool, capability, content, code)
+	res := keenableToolFailure(tool, capability, content, code)
+	var backoffErr *keenableBackoffError
+	if errors.As(err, &backoffErr) && backoffErr.RetryAfterSec > 0 {
+		untilRFC3339 := backoffErr.BackoffUntil.UTC().Format(time.RFC3339)
+		if code == "keenable_backoff_active" {
+			res.Content = fmt.Sprintf("当前用户 Keenable 调用处于退避期，剩余 %d 秒（预计至 %s 恢复）；请直接改用 web_search / web_extract。", backoffErr.RetryAfterSec, untilRFC3339)
+		} else if code == "keenable_insufficient_credits" {
+			res.Content = fmt.Sprintf("当前用户 Keenable 余额或额度已用完（冷却剩余 %d 秒，预计至 %s 自动探活）；请直接改用 web_search / web_extract。", backoffErr.RetryAfterSec, untilRFC3339)
+		}
+		res.StructuredContent = map[string]any{
+			"retry_after_seconds": backoffErr.RetryAfterSec,
+			"backoff_until":       untilRFC3339,
+		}
+	}
+	return res
 }
 
 func keenableToolErrorMessage(err error) (string, string) {

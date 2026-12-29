@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -479,5 +480,19 @@ func TestKeenableWorkersYieldDuringActiveInteractiveTurn(t *testing.T) {
 	eRes, err := enrich.RunOnce(context.Background(), RunKeenableEnrichmentOnceInput{Now: now})
 	if err != nil || eRes.UsersChecked != 0 || eRes.ItemsScanned != 0 {
 		t.Fatalf("expected enrichment to yield on active interactive turn, got res=%+v err=%v", eRes, err)
+	}
+}
+
+func TestKeenableBackoffErrorIncludesRetryAfterSeconds(t *testing.T) {
+	now := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
+	until := now.Add(420 * time.Second)
+	appErr := keenableAppError(domain.ErrorKindRateLimited, "keenable_backoff_active", "Keenable 调用处于退避期", "keenable.execute", true, nil)
+	wrapped := wrapKeenableBackoffError(appErr, &until, now)
+	res := keenableToolErrorResult(PiToolKeenableSearch, keenableSearchCapabilityKey, wrapped)
+	if !strings.Contains(res.Content, "420 秒") || !strings.Contains(res.Content, until.UTC().Format(time.RFC3339)) {
+		t.Fatalf("expected remaining seconds and RFC3339 time, got %q", res.Content)
+	}
+	if res.StructuredContent["retry_after_seconds"] != 420 || res.StructuredContent["backoff_until"] != until.UTC().Format(time.RFC3339) {
+		t.Fatalf("unexpected structured backoff fields: %+v", res.StructuredContent)
 	}
 }

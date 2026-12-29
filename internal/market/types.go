@@ -43,7 +43,9 @@ type HistoryBar struct {
 type HistoryResult struct {
 	Symbol          string       `json:"symbol"`
 	Name            string       `json:"name,omitempty"`
+	AssetClass      string       `json:"asset_class,omitempty"`
 	Currency        string       `json:"currency,omitempty"`
+	PrevClose       float64      `json:"prev_close,omitempty"`
 	Range           string       `json:"range"`
 	Interval        string       `json:"interval"`
 	Source          string       `json:"source"`

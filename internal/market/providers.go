@@ -21,6 +21,7 @@ const (
 	defaultYahooBaseURL       = "https://query1.finance.yahoo.com"
 	defaultYahooSearchURL     = "https://query2.finance.yahoo.com"
 	defaultTencentBaseURL     = "https://qt.gtimg.cn"
+	defaultTencentKLineURL    = "https://web.ifzq.gtimg.cn"
 	defaultFinnhubBaseURL     = "https://finnhub.io/api/v1"
 	defaultFREDBaseURL        = "https://api.stlouisfed.org/fred"
 	defaultSECBrowseURL       = "https://www.sec.gov"
@@ -251,6 +252,12 @@ func parseOptionalFloat(raw *string) (float64, bool) {
 
 func toTencentCode(symbol string) (string, string, string) {
 	u := strings.ToUpper(strings.TrimSpace(symbol))
+	switch u {
+	case "^HSI":
+		return "hkHSI", "HKD", "HKEX"
+	case "^HSTECH", "HSTECH.HK":
+		return "hkHSTECH", "HKD", "HKEX"
+	}
 	switch {
 	case strings.HasSuffix(u, ".SS"):
 		return "sh" + strings.TrimSuffix(u, ".SS"), "CNY", "SSE"
@@ -368,28 +375,30 @@ func parseTencentTimestamp(raw string) string {
 }
 
 type yahooChartMeta struct {
-	Currency                   string  `json:"currency"`
-	Symbol                     string  `json:"symbol"`
-	ExchangeName               string  `json:"exchangeName"`
-	FullExchangeName           string  `json:"fullExchangeName"`
-	ShortName                  string  `json:"shortName"`
-	LongName                   string  `json:"longName"`
-	InstrumentType             string  `json:"instrumentType"`
-	RegularMarketPrice         float64 `json:"regularMarketPrice"`
-	ChartPreviousClose         float64 `json:"chartPreviousClose"`
-	PreviousClose              float64 `json:"previousClose"`
-	RegularMarketPreviousClose float64 `json:"regularMarketPreviousClose"`
-	Gmtoffset                  int64   `json:"gmtoffset"`
-	ExchangeTimezoneName       string  `json:"exchangeTimezoneName"`
-	RegularMarketDayHigh       float64 `json:"regularMarketDayHigh"`
-	RegularMarketDayLow        float64 `json:"regularMarketDayLow"`
-	RegularMarketVolume        int64   `json:"regularMarketVolume"`
-	RegularMarketTime          int64   `json:"regularMarketTime"`
-	MarketState                string  `json:"marketState"`
-	PostMarketPrice            float64 `json:"postMarketPrice"`
-	PostMarketChangePct        float64 `json:"postMarketChangePercent"`
-	PreMarketPrice             float64 `json:"preMarketPrice"`
-	PreMarketChangePct         float64 `json:"preMarketChangePercent"`
+	Currency                   string   `json:"currency"`
+	Symbol                     string   `json:"symbol"`
+	ExchangeName               string   `json:"exchangeName"`
+	FullExchangeName           string   `json:"fullExchangeName"`
+	ShortName                  string   `json:"shortName"`
+	LongName                   string   `json:"longName"`
+	InstrumentType             string   `json:"instrumentType"`
+	RegularMarketPrice         float64  `json:"regularMarketPrice"`
+	RegularMarketChange        *float64 `json:"regularMarketChange"`
+	RegularMarketChangePercent *float64 `json:"regularMarketChangePercent"`
+	ChartPreviousClose         float64  `json:"chartPreviousClose"`
+	PreviousClose              float64  `json:"previousClose"`
+	RegularMarketPreviousClose float64  `json:"regularMarketPreviousClose"`
+	Gmtoffset                  int64    `json:"gmtoffset"`
+	ExchangeTimezoneName       string   `json:"exchangeTimezoneName"`
+	RegularMarketDayHigh       float64  `json:"regularMarketDayHigh"`
+	RegularMarketDayLow        float64  `json:"regularMarketDayLow"`
+	RegularMarketVolume        int64    `json:"regularMarketVolume"`
+	RegularMarketTime          int64    `json:"regularMarketTime"`
+	MarketState                string   `json:"marketState"`
+	PostMarketPrice            float64  `json:"postMarketPrice"`
+	PostMarketChangePct        float64  `json:"postMarketChangePercent"`
+	PreMarketPrice             float64  `json:"preMarketPrice"`
+	PreMarketChangePct         float64  `json:"preMarketChangePercent"`
 }
 
 type yahooChartResp struct {
@@ -445,8 +454,9 @@ func resolveYahooExchangeLocation(m yahooChartMeta) *time.Location {
 	return time.UTC
 }
 
-// resolveYahooPrevClose 按优先级确定真正的上一个交易日收盘价，避免把 5 日前收或盘前空值当成昨收。
-func resolveYahooPrevClose(m yahooChartMeta, timestamps []int64, closes []*float64) float64 {
+// resolveYahooPrevClose 按优先级确定真正的上一个交易日收盘价；
+// 多日 range（如 5d）严禁回退到 meta.chartPreviousClose，避免把窗口起点收盘价误当昨收。
+func resolveYahooPrevClose(m yahooChartMeta, rangeStr string, timestamps []int64, closes []*float64) float64 {
 	if m.PreviousClose > 0 {
 		return m.PreviousClose
 	}
@@ -484,12 +494,29 @@ func resolveYahooPrevClose(m yahooChartMeta, timestamps []int64, closes []*float
 				return valid[i].close
 			}
 		}
-		return m.ChartPreviousClose
-	}
-	if len(valid) >= 2 {
+	} else if len(valid) >= 2 {
 		return valid[len(valid)-2].close
 	}
-	return m.ChartPreviousClose
+	if strings.EqualFold(strings.TrimSpace(rangeStr), "1d") {
+		return m.ChartPreviousClose
+	}
+	return 0
+}
+
+func (s *Service) fetchYahooChartPeriod(ctx context.Context, symbol string, period1, period2 int64, interval string) (yahooChartResp, error) {
+	u := fmt.Sprintf("%s/v8/finance/chart/%s?period1=%d&period2=%d&interval=%s",
+		s.yahooBaseURL, url.PathEscape(symbol), period1, period2, url.QueryEscape(interval))
+	var out yahooChartResp
+	if err := s.doGetJSON(ctx, u, map[string]string{"User-Agent": defaultBrowserUA}, maxJSONReadBytes, &out); err != nil {
+		return yahooChartResp{}, err
+	}
+	if out.Chart.Error != nil {
+		return yahooChartResp{}, fmt.Errorf("yahoo %s: %s", out.Chart.Error.Code, out.Chart.Error.Description)
+	}
+	if len(out.Chart.Result) == 0 {
+		return yahooChartResp{}, fmt.Errorf("no yahoo chart data for %s", symbol)
+	}
+	return out, nil
 }
 
 func (s *Service) fetchYahooQuote(ctx context.Context, symbol string) (Quote, error) {
@@ -506,9 +533,26 @@ func (s *Service) fetchYahooQuote(ctx context.Context, symbol string) (Quote, er
 	if len(r.Indicators.Quote) > 0 {
 		closes = r.Indicators.Quote[0].Close
 	}
-	prevClose := resolveYahooPrevClose(m, r.Timestamp, closes)
+	prevClose := resolveYahooPrevClose(m, "5d", r.Timestamp, closes)
+	if prevClose <= 0 && m.RegularMarketChange != nil {
+		if derived := m.RegularMarketPrice - *m.RegularMarketChange; derived > 0 {
+			prevClose = round4(derived)
+		}
+	} else if prevClose <= 0 && m.RegularMarketChangePercent != nil {
+		if denom := 1 + (*m.RegularMarketChangePercent / 100); denom > 0 {
+			prevClose = round4(m.RegularMarketPrice / denom)
+		}
+	}
 	var change, changePct float64
-	if prevClose > 0 {
+	if m.RegularMarketChange != nil && m.RegularMarketChangePercent != nil {
+		change = *m.RegularMarketChange
+		changePct = *m.RegularMarketChangePercent
+	} else if m.RegularMarketChangePercent != nil {
+		changePct = *m.RegularMarketChangePercent
+		if prevClose > 0 {
+			change = m.RegularMarketPrice - prevClose
+		}
+	} else if prevClose > 0 {
 		change = m.RegularMarketPrice - prevClose
 		changePct = (change / prevClose) * 100
 	}
@@ -926,4 +970,123 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// fetchTencentDailyHistory 从腾讯 web.ifzq.gtimg.cn 获取 A 股/港股指数与个股日线 K 线。
+// 腾讯返回数组顺序为 [date, open, close, high, low, volume]（注意 close 在 high/low 之前）。
+func (s *Service) fetchTencentDailyHistory(ctx context.Context, symbol string, count int) (HistoryResult, error) {
+	tcCode, currency, _ := toTencentCode(symbol)
+	if tcCode == "" {
+		return HistoryResult{}, fmt.Errorf("unsupported tencent kline symbol: %s", symbol)
+	}
+	if count < 2 {
+		count = 5
+	}
+	if count > 365 {
+		count = 365
+	}
+	targetURL := fmt.Sprintf("%s/appstock/app/fqkline/get?param=%s,day,,,%d,qfq",
+		s.tencentKLineBaseURL, url.QueryEscape(tcCode), count)
+	var resp struct {
+		Code int                        `json:"code"`
+		Msg  string                     `json:"msg"`
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := s.doGetJSON(ctx, targetURL, map[string]string{"User-Agent": defaultBrowserUA}, maxJSONReadBytes, &resp); err != nil {
+		return HistoryResult{}, err
+	}
+	if resp.Code != 0 {
+		return HistoryResult{}, fmt.Errorf("tencent kline error code=%d msg=%s", resp.Code, resp.Msg)
+	}
+	rawNode, ok := resp.Data[tcCode]
+	if !ok || len(rawNode) == 0 {
+		return HistoryResult{}, fmt.Errorf("tencent kline missing symbol %s", tcCode)
+	}
+	var symData struct {
+		QFQDay [][]json.RawMessage `json:"qfqday"`
+		Day    [][]json.RawMessage `json:"day"`
+	}
+	if err := json.Unmarshal(rawNode, &symData); err != nil {
+		return HistoryResult{}, err
+	}
+	rows := symData.QFQDay
+	if len(rows) == 0 {
+		rows = symData.Day
+	}
+	if len(rows) == 0 {
+		return HistoryResult{}, fmt.Errorf("tencent kline empty for %s", tcCode)
+	}
+	parseCell := func(cell json.RawMessage) string {
+		var sVal string
+		if err := json.Unmarshal(cell, &sVal); err == nil {
+			return strings.TrimSpace(sVal)
+		}
+		return strings.Trim(strings.TrimSpace(string(cell)), `"`)
+	}
+	bars := make([]HistoryBar, 0, len(rows))
+	var pHigh, pLow *float64
+	for _, row := range rows {
+		if len(row) < 6 {
+			continue
+		}
+		date := parseCell(row[0])
+		openVal, okO := parseFloat(parseCell(row[1]))
+		closeVal, okC := parseFloat(parseCell(row[2]))
+		highVal, okH := parseFloat(parseCell(row[3]))
+		lowVal, okL := parseFloat(parseCell(row[4]))
+		volFloat, _ := parseFloat(parseCell(row[5]))
+		if date == "" || !okC || closeVal <= 0 {
+			continue
+		}
+		if !okO {
+			openVal = closeVal
+		}
+		if !okH {
+			highVal = closeVal
+		}
+		if !okL {
+			lowVal = closeVal
+		}
+		bars = append(bars, HistoryBar{
+			Date:   date,
+			Open:   round4(openVal),
+			High:   round4(highVal),
+			Low:    round4(lowVal),
+			Close:  round4(closeVal),
+			Volume: int64(volFloat),
+		})
+		if pHigh == nil || highVal > *pHigh {
+			v := round4(highVal)
+			pHigh = &v
+		}
+		if pLow == nil || lowVal < *pLow {
+			v := round4(lowVal)
+			pLow = &v
+		}
+	}
+	if len(bars) == 0 {
+		return HistoryResult{}, fmt.Errorf("tencent kline produced 0 valid bars for %s", tcCode)
+	}
+	var prevClose float64
+	if len(bars) >= 2 {
+		prevClose = bars[len(bars)-2].Close
+	}
+	out := HistoryResult{
+		Symbol:      symbol,
+		AssetClass:  ClassifySymbol(symbol),
+		Currency:    currency,
+		PrevClose:   prevClose,
+		Interval:    "1d",
+		Source:      "tencent_kline",
+		PeriodStart: bars[0].Date,
+		PeriodEnd:   bars[len(bars)-1].Date,
+		PeriodHigh:  pHigh,
+		PeriodLow:   pLow,
+		Bars:        bars,
+	}
+	if bars[0].Close > 0 {
+		pct := round4(((bars[len(bars)-1].Close - bars[0].Close) / bars[0].Close) * 100)
+		out.PeriodChangePct = &pct
+	}
+	return out, nil
 }

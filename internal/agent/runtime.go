@@ -187,9 +187,9 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 				},
 				"limit": map[string]any{
 					"type":        "integer",
-					"description": "返回片段或条目数量，默认 8，最大 12。",
+					"description": "返回片段或条目数量：recall 语义召回默认 8、最大 20；list 列表模式默认 20、最大 50。",
 					"minimum":     1,
-					"maximum":     12,
+					"maximum":     50,
 				},
 				"offset": map[string]any{
 					"type":        "integer",
@@ -796,7 +796,7 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 			"type": "object",
 			"properties": map[string]any{
 				"action":  map[string]any{"type": "string", "enum": []string{"quote", "search"}},
-				"symbols": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 10},
+				"symbols": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 30},
 				"query":   map[string]any{"type": "string"},
 				"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 15},
 			},
@@ -843,10 +843,12 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 			"type": "object",
 			"properties": map[string]any{
 				"symbol":   map[string]any{"type": "string"},
-				"range":    map[string]any{"type": "string", "enum": []string{"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y"}},
+				"symbols":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 15},
+				"range":    map[string]any{"type": "string", "enum": []string{"1d", "5d", "10d", "1mo", "3mo", "6mo", "1y", "2y", "5y"}},
 				"interval": map[string]any{"type": "string", "enum": []string{"5m", "15m", "1h", "1d", "1wk", "1mo"}},
+				"days":     map[string]any{"type": "integer", "minimum": 1, "maximum": 365},
 			},
-			"required": []string{"symbol"},
+			"required": []string{},
 		},
 	})
 	registry.Register(Capability{
@@ -886,6 +888,34 @@ func NewP0CapabilityRegistry() *CapabilityRegistry {
 				"targets":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 10},
 			},
 			"required": []string{},
+		},
+	})
+	registry.Register(Capability{
+		Key:         "chart.render",
+		Name:        "生成图表 PNG 图片",
+		Description: "纯 Go 服务端渲染柱状图、水平柱状图或折线图 PNG（支持自定义系列颜色、逐柱颜色、A股红涨绿跌配色与 0 值标签），保存到当前用户上传目录并返回 image_id 供 slack_manage(action=upload_image) 直接高清上传。",
+		Mode:        CapabilityModeCore,
+		Risk:        CapabilityRiskLow,
+		DataDomain:  "local_render",
+		Mutates:     true,
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"chart_type":      map[string]any{"type": "string", "enum": []string{"bar", "horizontal_bar", "line"}},
+				"title":           map[string]any{"type": "string"},
+				"subtitle":        map[string]any{"type": "string"},
+				"footnote":        map[string]any{"type": "string"},
+				"unit":            map[string]any{"type": "string"},
+				"theme":           map[string]any{"type": "string", "enum": []string{"dark", "light"}},
+				"categories":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 30},
+				"series":          map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+				"auto_sign_color": map[string]any{"type": "boolean"},
+				"color_scheme":    map[string]any{"type": "string", "enum": []string{"cn", "us"}},
+				"show_values":     map[string]any{"type": "boolean"},
+				"width":           map[string]any{"type": "integer", "minimum": 480, "maximum": 1600},
+				"height":          map[string]any{"type": "integer", "minimum": 320, "maximum": 1200},
+			},
+			"required": []string{"categories", "series"},
 		},
 	})
 	registry.Register(Capability{

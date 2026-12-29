@@ -203,6 +203,7 @@ func (o *SearchOrchestrator) executeSequential(ctx context.Context, req SearchPr
 		lastRawCount  int
 		lastTemporal  map[string]int
 		staleFallback *SearchCacheEntry
+		bestPartial   *SearchOrchestrationResult
 	)
 
 	for i, provider := range providers {
@@ -303,8 +304,29 @@ func (o *SearchOrchestrator) executeSequential(ctx context.Context, req SearchPr
 		validCount := len(valid)
 		metrics.SearchValidResultsCount.WithLabelValues(engine).Observe(float64(validCount))
 
+		engineMinValid := minValid
+		if engine == "google_news_rss" && nextEngine == "duckduckgo_html" {
+			if target := min(3, req.Limit); target > engineMinValid {
+				engineMinValid = target
+			}
+		}
 		lowYield := rawCount > 0 && (float64(validCount)/float64(rawCount) < 0.30) && validCount < req.Limit
-		if validCount < minValid || lowYield {
+		if validCount < engineMinValid || lowYield {
+			if validCount > 0 && (bestPartial == nil || validCount > len(bestPartial.Results)) {
+				partial := append([]agentWebSearchResult(nil), valid...)
+				if len(partial) > req.Limit {
+					partial = partial[:req.Limit]
+				}
+				bestPartial = &SearchOrchestrationResult{
+					Engine:         engine,
+					SourceURL:      entry.SourceURL,
+					StatusCode:     entry.StatusCode,
+					ContentType:    entry.ContentType,
+					Results:        partial,
+					TemporalCounts: temporalCounts,
+					RawCount:       rawCount,
+				}
+			}
 			status := "empty"
 			reason := "empty"
 			if rawCount > 0 {
@@ -342,6 +364,10 @@ func (o *SearchOrchestrator) executeSequential(ctx context.Context, req SearchPr
 			TemporalCounts: temporalCounts,
 			RawCount:       rawCount,
 		}
+	}
+
+	if bestPartial != nil {
+		return *bestPartial
 	}
 
 	if staleFallback != nil {
@@ -486,8 +512,17 @@ func emptyTemporalCounts() map[string]int {
 
 const traditionalChineseMarkers = "臺體國學開發經濟會業網訊機電時過與這為發對點說還從進關問題實報聞廣東門長書馬鳥魚風雲華漢語際區產價數術"
 
-// detectSearchLanguage 按 Unicode 脚本优先识别日文假名、韩文、繁体中文、简体中文与英文，
-// 避免日文含汉字时被误路由到 cn-zh。
+// japaneseShinjitaiMarkers 收录仅用于日文新字体（不含简体/繁体常用字形）的特征汉字，避免纯汉字日语查询误判为繁体中文。
+const japaneseShinjitaiMarkers = "経対単図円駅県庁渋沢桜働読薬変観験雑続転広実労売発戦鉄銭歯竜黒歩毎亜仮価抜払"
+
+var japaneseKeywordMarkers = []string{
+	"半導体", "輸出管理", "輸出規制", "本日", "速報", "為替", "日経", "株価", "決算",
+	"値上がり", "値下がり", "経済産業省", "経産省", "日銀", "円安", "円高", "東証",
+	"直近", "今週", "今月", "昨日", "一昨日", "明日", "銘柄", "上場", "株式",
+}
+
+// detectSearchLanguage 按 Unicode 脚本及日语特有词汇/新字体识别语种，
+// 避免含假名或纯汉字的日语查询误路由到 cn-zh / tw-tzh。
 func detectSearchLanguage(query string) string {
 	hasHan := false
 	hasTrad := false
@@ -506,6 +541,16 @@ func detectSearchLanguage(query string) string {
 		}
 	}
 	if hasHan {
+		for _, kw := range japaneseKeywordMarkers {
+			if strings.Contains(query, kw) {
+				return "ja"
+			}
+		}
+		for _, r := range query {
+			if strings.ContainsRune(japaneseShinjitaiMarkers, r) {
+				return "ja"
+			}
+		}
 		if hasTrad {
 			return "zh-TW"
 		}
@@ -1059,6 +1104,9 @@ func cleanSearchResultsWithOptions(query string, recency searchRecencyHint, now 
 		if isBlockedSearchResultURL(parsed) {
 			continue
 		}
+		if newsQuery && isNonNewsMarketingOrQuoteItem(item, parsed) {
+			continue
+		}
 		key := canonicalSearchURLKey(item.URL)
 		if key == "" {
 			continue
@@ -1230,4 +1278,42 @@ func (e agentP0CapabilityExecutor) builtinWebSearchProvidersForRecency(recency s
 		providers[0], providers[1] = providers[1], providers[0]
 	}
 	return providers
+}
+
+var defaultNonNewsMarketingHosts = map[string]struct{}{
+	"vocus.cc":         {},
+	"cmoney.tw":        {},
+	"sinotrade.com.tw": {},
+	"stockfeel.com.tw": {},
+	"statementdog.com": {},
+	"rich01.com":       {},
+	"mr-market.tw":     {},
+}
+
+func isNonNewsMarketingOrQuoteItem(item agentWebSearchResult, parsed *url.URL) bool {
+	host := strings.TrimPrefix(strings.ToLower(parsed.Hostname()), "www.")
+	lowerPath := strings.ToLower(parsed.Path)
+	if host == "finance.yahoo.co.jp" || strings.HasSuffix(host, ".finance.yahoo.co.jp") {
+		for _, p := range []string{"/quote", "/fund", "/funds", "/cm/", "/stocks/"} {
+			if strings.HasPrefix(lowerPath, p) {
+				return true
+			}
+		}
+	}
+	for _, marker := range []string{"の株価・株式情報", "基準価額", "ファンド詳細", "投資信託"} {
+		if strings.Contains(item.Title, marker) {
+			return true
+		}
+	}
+	if hostMatchesSet(host, defaultNonNewsMarketingHosts) {
+		return true
+	}
+	if item.SourceURL != "" && hostMatchesSet(hostNameForURL(item.SourceURL), defaultNonNewsMarketingHosts) {
+		return true
+	}
+	if (host == "moneydj.com" || strings.HasSuffix(host, ".moneydj.com")) &&
+		(strings.Contains(lowerPath, "/wiki/") || strings.Contains(lowerPath, "/fund")) {
+		return true
+	}
+	return false
 }

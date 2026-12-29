@@ -731,6 +731,7 @@ func (s *AgentProactiveService) HandleToolCall(ctx context.Context, userID int64
 		TargetChannel   string   `json:"target_channel"`
 		CooldownMinutes int      `json:"cooldown_minutes"`
 		Enabled         *bool    `json:"enabled"`
+		Limit           int      `json:"limit"`
 	}
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
 		return "", nil, fmt.Errorf("%w: invalid arguments: %v", domain.ErrInvalidInput, err)
@@ -750,7 +751,13 @@ func (s *AgentProactiveService) HandleToolCall(ctx context.Context, userID int64
 			return "", nil, err
 		}
 		if len(listed.Rules) == 0 {
-			return "当前没有配置任何主动推送规则。", map[string]any{"rules": listed.Rules}, nil
+			return "当前没有配置任何主动推送规则。", map[string]any{"rules": listed.Rules, "recent_runs": listed.RecentRuns}, nil
+		}
+		latestRunByRule := map[int64]AgentProactiveRunResponse{}
+		for _, run := range listed.RecentRuns {
+			if _, exists := latestRunByRule[run.RuleID]; !exists {
+				latestRunByRule[run.RuleID] = run
+			}
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "当前共有 %d 条主动推送规则：\n", len(listed.Rules))
@@ -759,10 +766,77 @@ func (s *AgentProactiveService) HandleToolCall(ctx context.Context, userID int64
 			if !r.Enabled {
 				state = "暂停"
 			}
-			fmt.Fprintf(&b, "- #%d 「%s」[%s | %s | skill=%s | %s] 下次=%s 最近=%s\n",
-				r.ID, r.Name, state, r.TriggerKind, r.SkillName, r.ScheduleCron, r.NextRunAt, r.LastStatus)
+			line := fmt.Sprintf("- #%d 「%s」[%s | %s | skill=%s | %s] 下次=%s 最近状态=%s",
+				r.ID, r.Name, state, r.TriggerKind, r.SkillName, r.ScheduleCron, r.NextRunAt, firstNonEmptyString(r.LastStatus, "未执行"))
+			if r.LastRunAt != "" {
+				line += " 时间=" + r.LastRunAt
+			}
+			if lastRun, ok := latestRunByRule[r.ID]; ok {
+				if durMS := proactiveRunDurationMS(lastRun); durMS > 0 {
+					line += fmt.Sprintf(" 耗时=%dms", durMS)
+				}
+				if summary := safeSummary(firstNonEmptyString(r.LastSummary, lastRun.Summary), 120); summary != "" {
+					line += " 摘要=" + summary
+				}
+				if errMsg := safeSummary(lastRun.ErrorMessage, 120); errMsg != "" {
+					line += " 错误=" + errMsg
+				}
+			} else if summary := safeSummary(r.LastSummary, 120); summary != "" {
+				line += " 摘要=" + summary
+			}
+			b.WriteString(line + "\n")
 		}
-		return b.String(), map[string]any{"rules": listed.Rules}, nil
+		return b.String(), map[string]any{"rules": listed.Rules, "recent_runs": listed.RecentRuns}, nil
+
+	case "runs":
+		listed, err := s.ListRules(ctx, auth)
+		if err != nil {
+			return "", nil, err
+		}
+		ruleNames := map[int64]string{}
+		for _, r := range listed.Rules {
+			ruleNames[r.ID] = r.Name
+		}
+		limit := args.Limit
+		if limit <= 0 {
+			limit = 10
+		}
+		if limit > 30 {
+			limit = 30
+		}
+		filtered := make([]AgentProactiveRunResponse, 0, min(limit, len(listed.RecentRuns)))
+		for _, run := range listed.RecentRuns {
+			if args.RuleID > 0 && run.RuleID != args.RuleID {
+				continue
+			}
+			filtered = append(filtered, run)
+			if len(filtered) >= limit {
+				break
+			}
+		}
+		if len(filtered) == 0 {
+			return "暂无匹配的主动规则执行记录。", map[string]any{"runs": filtered}, nil
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "最近 %d 条主动规则执行明细：\n", len(filtered))
+		for _, run := range filtered {
+			line := fmt.Sprintf("- run#%d 规则#%d「%s」[%s | %s] 开始=%s",
+				run.ID, run.RuleID, firstNonEmptyString(ruleNames[run.RuleID], "未知规则"), run.TriggerKind, run.Status, run.CreatedAt)
+			if durMS := proactiveRunDurationMS(run); durMS > 0 {
+				line += fmt.Sprintf(" 耗时=%dms", durMS)
+			}
+			if run.TurnID > 0 {
+				line += fmt.Sprintf(" turn=%d", run.TurnID)
+			}
+			if summary := safeSummary(run.Summary, 160); summary != "" {
+				line += " 摘要=" + summary
+			}
+			if errMsg := safeSummary(run.ErrorMessage, 160); errMsg != "" {
+				line += " 错误=" + errMsg
+			}
+			b.WriteString(line + "\n")
+		}
+		return b.String(), map[string]any{"runs": filtered}, nil
 
 	case "create":
 		created, err := s.CreateRule(ctx, auth, CreateAgentProactiveRuleInput{
@@ -1106,4 +1180,16 @@ func agentProactiveRunResponse(run domain.AgentProactiveRun) AgentProactiveRunRe
 		CreatedAt:    formatOptionalTime(&run.CreatedAt),
 		CompletedAt:  formatOptionalTime(run.CompletedAt),
 	}
+}
+
+func proactiveRunDurationMS(run AgentProactiveRunResponse) int64 {
+	if run.CreatedAt == "" || run.CompletedAt == "" {
+		return 0
+	}
+	start, err1 := time.Parse(time.RFC3339, run.CreatedAt)
+	end, err2 := time.Parse(time.RFC3339, run.CompletedAt)
+	if err1 != nil || err2 != nil || !end.After(start) {
+		return 0
+	}
+	return end.Sub(start).Milliseconds()
 }

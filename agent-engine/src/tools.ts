@@ -37,6 +37,7 @@ export const PHASE_TOOL_ALLOWLIST = [
   "note_export_markdown",
   "notification_send",
   "slack_manage",
+  "render_chart",
   "market_quote",
   "market_history",
   "market_fundamentals",
@@ -68,7 +69,7 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
     parameters: Type.Object({
       query: Type.Optional(Type.String({ description: "关键词过滤，多个词用空格分隔。" })),
       hours: Type.Optional(Type.Integer({ description: "回溯小时数，例如 24 或 72。" })),
-      limit: Type.Optional(Type.Integer({ description: "返回条数上限，最大 50，建议 5-20。" })),
+      limit: Type.Optional(Type.Integer({ description: "返回条数上限，最大 50（默认 20）。" })),
       offset: Type.Optional(Type.Integer({ description: "分页偏移量，默认 0。" })),
       source_name: Type.Optional(Type.String({ description: "按订阅源名称过滤。" })),
       category: Type.Optional(Type.String({ description: "按订阅分类标签过滤。" })),
@@ -142,7 +143,7 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
         ], { description: "操作类型，默认 recall。" }),
       ),
       query: Type.Optional(Type.String({ description: "检索问题或关键词；list 时作为可选过滤条件。" })),
-      limit: Type.Optional(Type.Integer({ description: "召回数量上限，默认 6，最大 12。" })),
+      limit: Type.Optional(Type.Integer({ description: "返回条数上限：recall 语义召回默认 8、最大 20；list 列表模式默认 20、最大 50。" })),
       offset: Type.Optional(Type.Integer({ description: "list 时的分页偏移量。" })),
       memory_id: Type.Optional(Type.Integer({ description: "delete 时必填的长期记忆条目 ID。" })),
       memory_kind: Type.Optional(Type.String({ description: "save 时的记忆类别，默认 preference。" })),
@@ -209,12 +210,14 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
     parameters: Type.Object({
       action: Type.Union([
         Type.Literal("list"),
+        Type.Literal("runs"),
         Type.Literal("create"),
         Type.Literal("update"),
         Type.Literal("toggle"),
         Type.Literal("delete"),
         Type.Literal("run_now"),
-      ], { description: "操作类型。" }),
+      ], { description: "操作类型（list 含最近执行摘要与耗时；runs 查询执行明细）。" }),
+      limit: Type.Optional(Type.Integer({ description: "runs 返回条数上限，默认 10，最大 30。" })),
       rule_id: Type.Optional(Type.Integer({ description: "规则 ID（update/toggle/delete/run_now 时必填）。" })),
       name: Type.Optional(Type.String({ description: "规则名称，例如 每日 AI 日报。" })),
       rule_type: Type.Optional(
@@ -497,7 +500,7 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
       ),
       symbols: Type.Optional(
         Type.Array(Type.String(), {
-          description: "要批量查询的代码或中文名称列表（最多 10 个），例如 [\"NVDA\", \"0700.HK\", \"茅台\", \"^GSPC\", \"黄金\"]。",
+          description: "要批量查询的代码或中文名称列表（最多 30 个），例如 [\"NVDA\", \"0700.HK\", \"茅台\", \"^GSPC\", \"黄金\"]。",
         }),
       ),
       query: Type.Optional(Type.String({ description: "单个代码/名称或 search 关键词。" })),
@@ -510,11 +513,14 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
     description: "查询股票、指数、黄金/原油或加密货币在指定时间窗与周期的历史 K 线及区间涨跌幅。",
     promptSnippet: "Fetch historical OHLCV bars and period return for a financial symbol.",
     parameters: Type.Object({
-      symbol: Type.String({ description: "股票代码或常见中文名称（必填），例如 NVDA、0700.HK、600519.SS、^GSPC、BTC-USD。" }),
+      symbol: Type.Optional(Type.String({ description: "单个股票/指数代码或中文名称，例如 NVDA、0700.HK、000300.SS、HSTECH.HK、^GSPC。" })),
+      symbols: Type.Optional(Type.Array(Type.String(), { description: "批量查询代码列表（最多 15 个，并发抓取）。" })),
+      days: Type.Optional(Type.Integer({ description: "自定义回溯天数（1-365），优先于 range。" })),
       range: Type.Optional(
         Type.Union([
           Type.Literal("1d"),
           Type.Literal("5d"),
+          Type.Literal("10d"),
           Type.Literal("1mo"),
           Type.Literal("3mo"),
           Type.Literal("6mo"),
@@ -533,6 +539,43 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
           Type.Literal("1mo"),
         ], { description: "K 线周期，留空时按 range 自动匹配（日内 15m/1h，多日 1d/1wk）。" }),
       ),
+    }),
+  },
+  render_chart: {
+    name: "render_chart",
+    label: "渲染图表 PNG",
+    description:
+      "纯 Go 服务端生成柱状图、水平柱状图或折线图 PNG（支持 series.color、bar_colors、A股红涨绿跌 auto_sign_color 与 0 值标签），保存到用户上传目录并返回 image_id；生成后调用 slack_manage(action=\"upload_image\", image_id=...) 直接高清上传到 Slack。",
+    promptSnippet:
+      "Render a PNG chart (bar, horizontal_bar, line) with custom or CN/US sign colors and value labels, returning image_id for slack_manage(upload_image).",
+    parameters: Type.Object({
+      chart_type: Type.Optional(
+        Type.Union([
+          Type.Literal("bar"),
+          Type.Literal("horizontal_bar"),
+          Type.Literal("line"),
+        ], { description: "图表类型，默认 bar。" }),
+      ),
+      title: Type.Optional(Type.String({ description: "图表标题。" })),
+      subtitle: Type.Optional(Type.String({ description: "副标题（例如时间口径/基准）。" })),
+      footnote: Type.Optional(Type.String({ description: "底部脚注（例如数据来源）。" })),
+      unit: Type.Optional(Type.String({ description: "数值单位，如 %。" })),
+      theme: Type.Optional(Type.Union([Type.Literal("dark"), Type.Literal("light")], { description: "配色主题，默认 dark。" })),
+      categories: Type.Array(Type.String(), { description: "类目标签列表（1-30 个）。" }),
+      series: Type.Array(
+        Type.Object({
+          name: Type.String(),
+          values: Type.Array(Type.Number()),
+          color: Type.Optional(Type.String()),
+          bar_colors: Type.Optional(Type.Array(Type.String())),
+        }),
+        { description: "数据系列列表（values 长度须等于 categories）。" },
+      ),
+      auto_sign_color: Type.Optional(Type.Boolean({ description: "是否按正负值自动着红绿色（A 股板块图推荐 true）。" })),
+      color_scheme: Type.Optional(Type.Union([Type.Literal("cn"), Type.Literal("us")], { description: "cn=红涨绿跌（默认），us=绿涨红跌。" })),
+      show_values: Type.Optional(Type.Boolean({ description: "是否直接标注数值（默认 true，含 0.00%）。" })),
+      width: Type.Optional(Type.Integer({ description: "宽度像素，默认 960（480-1600）。" })),
+      height: Type.Optional(Type.Integer({ description: "高度像素，默认 540（320-1200）。" })),
     }),
   },
   market_fundamentals: {
