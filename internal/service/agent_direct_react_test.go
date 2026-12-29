@@ -324,7 +324,7 @@ func TestDirectReActKeenablePriorityAndExecutorPerUser(t *testing.T) {
 	if stringIndex(unconfiguredTools, "web__search") < 0 || stringIndex(unconfiguredTools, "web__extract_page") < 0 {
 		t.Fatalf("unconfigured user must retain web tools: %#v", unconfiguredTools)
 	}
-	if len(unconfiguredReqs[0].Messages) == 0 || !strings.Contains(unconfiguredReqs[0].Messages[0].Content, "当前默认搜索后端：web_search（DuckDuckGo / Bing HTML）") {
+	if len(unconfiguredReqs[0].Messages) == 0 || !strings.Contains(unconfiguredReqs[0].Messages[0].Content, "当前默认搜索后端：web_search（DuckDuckGo / Google News RSS）") {
 		t.Fatalf("user 2 system prompt missing web search status context: %#v", unconfiguredReqs[0].Messages)
 	}
 }

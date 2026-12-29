@@ -39,10 +39,11 @@ type KeenableEnrichmentFetcher interface {
 }
 
 type KeenableEnrichmentService struct {
-	store      KeenableEnrichmentStore
-	fetcher    KeenableEnrichmentFetcher
-	taskLocker KeenableTaskLocker
-	now        func() time.Time
+	store                    KeenableEnrichmentStore
+	fetcher                  KeenableEnrichmentFetcher
+	taskLocker               KeenableTaskLocker
+	now                      func() time.Time
+	hasActiveInteractiveTurn func() bool
 }
 
 type KeenableEnrichmentServiceOption func(*KeenableEnrichmentService)
@@ -58,6 +59,18 @@ func WithKeenableEnrichmentNow(now func() time.Time) KeenableEnrichmentServiceOp
 func WithKeenableEnrichmentTaskLocker(locker KeenableTaskLocker) KeenableEnrichmentServiceOption {
 	return func(service *KeenableEnrichmentService) {
 		service.taskLocker = locker
+	}
+}
+
+func WithKeenableEnrichmentActiveTurnChecker(fn func() bool) KeenableEnrichmentServiceOption {
+	return func(service *KeenableEnrichmentService) {
+		service.hasActiveInteractiveTurn = fn
+	}
+}
+
+func (s *KeenableEnrichmentService) SetActiveTurnChecker(fn func() bool) {
+	if s != nil {
+		s.hasActiveInteractiveTurn = fn
 	}
 }
 
@@ -98,6 +111,9 @@ type RunKeenableEnrichmentOnceResult struct {
 func (s *KeenableEnrichmentService) RunOnce(ctx context.Context, input RunKeenableEnrichmentOnceInput) (RunKeenableEnrichmentOnceResult, error) {
 	if s == nil || s.store == nil || s.fetcher == nil {
 		return RunKeenableEnrichmentOnceResult{}, errors.New("keenable enrichment service is not configured")
+	}
+	if s.hasActiveInteractiveTurn != nil && s.hasActiveInteractiveTurn() {
+		return RunKeenableEnrichmentOnceResult{}, nil
 	}
 	if s.taskLocker == nil {
 		return s.runOnceUnlocked(ctx, input)
@@ -144,6 +160,9 @@ func (s *KeenableEnrichmentService) runOnceUnlocked(ctx context.Context, input R
 	}
 	result := RunKeenableEnrichmentOnceResult{UsersChecked: len(users)}
 	for _, settings := range users {
+		if s.hasActiveInteractiveTurn != nil && s.hasActiveInteractiveTurn() {
+			break
+		}
 		if settings.UserID < 1 || !settings.Enabled || !settings.EnrichmentEnabled || strings.TrimSpace(settings.APIKeyCiphertext) == "" {
 			result.UsersSkipped++
 			continue

@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	keenableDiscoveryDefaultUserLimit = 100
-	keenableDiscoveryLockName         = "keenable_discovery"
-	keenableDiscoveryLockTTL          = 115 * time.Second
-	keenableDiscoverySnippetMaxRunes  = 2000
+	keenableDiscoveryDefaultUserLimit    = 5
+	keenableDiscoveryDefaultKeywordLimit = 3
+	keenableDiscoveryLockName            = "keenable_discovery"
+	keenableDiscoveryLockTTL             = 115 * time.Second
+	keenableDiscoverySnippetMaxRunes     = 2000
 )
 
 type KeenableDiscoveryStore interface {
@@ -40,23 +41,27 @@ type KeenableDiscoverySearcher interface {
 }
 
 type KeenableDiscoveryServiceOptions struct {
-	Store      KeenableDiscoveryStore
-	Sources    KeenableDiscoverySourceRepository
-	Items      KeenableDiscoveryItemRepository
-	Events     ItemEventStore
-	Searcher   KeenableDiscoverySearcher
-	TaskLocker KeenableTaskLocker
-	Now        func() time.Time
+	Store                    KeenableDiscoveryStore
+	Sources                  KeenableDiscoverySourceRepository
+	Items                    KeenableDiscoveryItemRepository
+	Events                   ItemEventStore
+	Searcher                 KeenableDiscoverySearcher
+	TaskLocker               KeenableTaskLocker
+	Now                      func() time.Time
+	HasActiveInteractiveTurn func() bool
+	MaxKeywordsPerTick       int
 }
 
 type KeenableDiscoveryService struct {
-	store      KeenableDiscoveryStore
-	sources    KeenableDiscoverySourceRepository
-	items      KeenableDiscoveryItemRepository
-	events     ItemEventStore
-	searcher   KeenableDiscoverySearcher
-	taskLocker KeenableTaskLocker
-	now        func() time.Time
+	store                    KeenableDiscoveryStore
+	sources                  KeenableDiscoverySourceRepository
+	items                    KeenableDiscoveryItemRepository
+	events                   ItemEventStore
+	searcher                 KeenableDiscoverySearcher
+	taskLocker               KeenableTaskLocker
+	now                      func() time.Time
+	hasActiveInteractiveTurn func() bool
+	maxKeywordsPerTick       int
 }
 
 func NewKeenableDiscoveryService(options KeenableDiscoveryServiceOptions) *KeenableDiscoveryService {
@@ -64,14 +69,26 @@ func NewKeenableDiscoveryService(options KeenableDiscoveryServiceOptions) *Keena
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	maxKW := options.MaxKeywordsPerTick
+	if maxKW <= 0 {
+		maxKW = keenableDiscoveryDefaultKeywordLimit
+	}
 	return &KeenableDiscoveryService{
-		store:      options.Store,
-		sources:    options.Sources,
-		items:      options.Items,
-		events:     options.Events,
-		searcher:   options.Searcher,
-		taskLocker: options.TaskLocker,
-		now:        nowFn,
+		store:                    options.Store,
+		sources:                  options.Sources,
+		items:                    options.Items,
+		events:                   options.Events,
+		searcher:                 options.Searcher,
+		taskLocker:               options.TaskLocker,
+		now:                      nowFn,
+		hasActiveInteractiveTurn: options.HasActiveInteractiveTurn,
+		maxKeywordsPerTick:       maxKW,
+	}
+}
+
+func (s *KeenableDiscoveryService) SetActiveTurnChecker(fn func() bool) {
+	if s != nil {
+		s.hasActiveInteractiveTurn = fn
 	}
 }
 
@@ -92,6 +109,9 @@ type RunKeenableDiscoveryOnceResult struct {
 func (s *KeenableDiscoveryService) RunOnce(ctx context.Context, input RunKeenableDiscoveryOnceInput) (RunKeenableDiscoveryOnceResult, error) {
 	if s == nil || s.store == nil || s.sources == nil || s.items == nil || s.searcher == nil {
 		return RunKeenableDiscoveryOnceResult{}, fmt.Errorf("keenable discovery service is not configured")
+	}
+	if s.hasActiveInteractiveTurn != nil && s.hasActiveInteractiveTurn() {
+		return RunKeenableDiscoveryOnceResult{}, nil
 	}
 	if s.taskLocker == nil {
 		return s.runOnceUnlocked(ctx, input)
@@ -159,7 +179,15 @@ func (s *KeenableDiscoveryService) runOnceUnlocked(ctx context.Context, input Ru
 		isInitialSync := settings.LastDiscoveryAt == nil
 		seenURLs := map[string]struct{}{}
 		userStopped := false
+		keywordLimit := s.maxKeywordsPerTick
+		if keywordLimit > 0 && len(keywords) > keywordLimit {
+			keywords = keywords[:keywordLimit]
+		}
 		for _, keyword := range keywords {
+			if s.hasActiveInteractiveTurn != nil && s.hasActiveInteractiveTurn() {
+				userStopped = true
+				break
+			}
 			result.Searches++
 			response, searchErr := s.searcher.SearchForUser(ctx, settings.UserID, domain.KeenableCallSourceDiscovery, keenable.SearchRequest{
 				Query:          keyword,

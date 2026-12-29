@@ -241,9 +241,11 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		service.WithAgentConversationLLM(agentLLMRuntime),
 		service.WithAgentConversationOwnerChecker(ownerChecker),
 		service.WithAgentConversationFirecrawl(cfg.FirecrawlAPIKey),
-		service.WithAgentConversationSearXNG(cfg.SearXNGURL),
+		service.WithAgentConversationSearXNG(cfg.SearXNGURL, cfg.SearXNGTimeout),
 		service.WithAgentConversationTavily(cfg.TavilyAPIKey),
 		service.WithAgentConversationJinaReader(cfg.JinaReaderEnabled),
+		service.WithAgentConversationWebSearchBingHTML(cfg.WebSearchBingHTMLEnabled),
+		service.WithAgentConversationWebSearchBingNewsRSS(cfg.WebSearchBingNewsRSSEnabled),
 		service.WithAgentConversationDirectReAct(cfg.AgentDirectReAct),
 		service.WithAgentConversationPiEngine(cfg.AgentEngine, agentPiClient, agentLLMRuntime),
 		service.WithAgentConversationXConnector(xConnector),
@@ -280,6 +282,12 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 		conversationOpts = append(conversationOpts, service.WithAgentConversationPersistentQueue(true))
 	}
 	agentConversationService := service.NewAgentConversationService(agentRepository, conversationOpts...)
+	if result.workers.keenableEnrichment != nil {
+		result.workers.keenableEnrichment.SetActiveTurnChecker(agentConversationService.HasActiveInteractiveTurn)
+	}
+	if result.workers.keenableDiscovery != nil {
+		result.workers.keenableDiscovery.SetActiveTurnChecker(agentConversationService.HasActiveInteractiveTurn)
+	}
 	agentEventWatchRepo := repository.NewAgentEventWatchRepository(database)
 	agentEventWatchService := service.NewAgentEventWatchService(service.AgentEventWatchServiceOptions{
 		Store:           agentEventWatchRepo,
@@ -299,6 +307,8 @@ func buildDependencies(cfg config.Config, plan RolePlan, database *gorm.DB, logg
 			FirecrawlConfigured: strings.TrimSpace(cfg.FirecrawlAPIKey) != "",
 			TavilyConfigured:    strings.TrimSpace(cfg.TavilyAPIKey) != "",
 			JinaReaderEnabled:   cfg.JinaReaderEnabled,
+			BingHTMLEnabled:     cfg.WebSearchBingHTMLEnabled,
+			BingNewsRSSEnabled:  cfg.WebSearchBingNewsRSSEnabled,
 		},
 	})
 	agentConversationService.SetEventWatchService(agentEventWatchService)

@@ -19,7 +19,7 @@ search:
     - json
 engines:
   - name: bing
-    disabled: false
+    disabled: true
   - name: startpage
     disabled: false
   - name: wikipedia
@@ -33,9 +33,9 @@ engines:
   - name: google cse
     disabled: true
   - name: duckduckgo
-    disabled: true
+    disabled: false
   - name: brave
-    disabled: true
+    disabled: false
   - name: qwant
     disabled: true
   - name: baidu

@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"math"
+	"math/rand/v2"
 	"time"
 
 	"messagefeed/internal/domain"
@@ -44,16 +46,48 @@ type keenableUserSettingsModel struct {
 func (keenableUserSettingsModel) TableName() string { return "keenable_user_settings" }
 
 type keenableDailyUsageModel struct {
-	UserID          int64     `gorm:"column:user_id;primaryKey"`
-	UsageDate       time.Time `gorm:"column:usage_date;primaryKey"`
-	TotalCalls      int       `gorm:"column:total_calls;not null"`
-	SearchCalls     int       `gorm:"column:search_calls;not null"`
-	FetchCalls      int       `gorm:"column:fetch_calls;not null"`
-	EnrichmentCalls int       `gorm:"column:enrichment_calls;not null"`
-	DiscoveryCalls  int       `gorm:"column:discovery_calls;not null"`
-	AgentCalls      int       `gorm:"column:agent_calls;not null"`
-	CreditsSpent    float64   `gorm:"column:credits_spent;not null"`
-	UpdatedAt       time.Time `gorm:"column:updated_at;not null"`
+	UserID           int64     `gorm:"column:user_id;primaryKey"`
+	UsageDate        time.Time `gorm:"column:usage_date;primaryKey"`
+	TotalCalls       int       `gorm:"column:total_calls;not null"`
+	SearchCalls      int       `gorm:"column:search_calls;not null"`
+	FetchCalls       int       `gorm:"column:fetch_calls;not null"`
+	EnrichmentCalls  int       `gorm:"column:enrichment_calls;not null"`
+	DiscoveryCalls   int       `gorm:"column:discovery_calls;not null"`
+	AgentCalls       int       `gorm:"column:agent_calls;not null"`
+	InteractiveCalls int       `gorm:"column:interactive_calls;not null"`
+	BackgroundCalls  int       `gorm:"column:background_calls;not null"`
+	CreditsSpent     float64   `gorm:"column:credits_spent;not null"`
+	UpdatedAt        time.Time `gorm:"column:updated_at;not null"`
+}
+
+type keenableCircuitStateModel struct {
+	UserID              int64      `gorm:"column:user_id;primaryKey"`
+	Pool                string     `gorm:"column:pool;primaryKey"`
+	State               string     `gorm:"column:state;not null"`
+	ConsecutiveFailures int        `gorm:"column:consecutive_failures;not null"`
+	WindowStartedAt     *time.Time `gorm:"column:window_started_at"`
+	BackoffUntil        *time.Time `gorm:"column:backoff_until"`
+	ProbeLeasedUntil    *time.Time `gorm:"column:probe_leased_until"`
+	LastErrorClass      string     `gorm:"column:last_error_class;not null"`
+	LastError           string     `gorm:"column:last_error;not null"`
+	UpdatedAt           time.Time  `gorm:"column:updated_at;not null"`
+}
+
+func (keenableCircuitStateModel) TableName() string { return "keenable_circuit_states" }
+
+func (m keenableCircuitStateModel) toDomain() domain.KeenableCircuitState {
+	return domain.KeenableCircuitState{
+		UserID:              m.UserID,
+		Pool:                domain.KeenablePool(m.Pool),
+		State:               domain.KeenableCircuitStateName(m.State),
+		ConsecutiveFailures: m.ConsecutiveFailures,
+		WindowStartedAt:     m.WindowStartedAt,
+		BackoffUntil:        m.BackoffUntil,
+		ProbeLeasedUntil:    m.ProbeLeasedUntil,
+		LastErrorClass:      domain.KeenableErrorClass(m.LastErrorClass),
+		LastError:           m.LastError,
+		UpdatedAt:           m.UpdatedAt,
+	}
 }
 
 func (keenableDailyUsageModel) TableName() string { return "keenable_daily_usage" }
@@ -118,16 +152,18 @@ func (m keenableUserSettingsModel) toDomain() domain.KeenableUserSettings {
 
 func (m keenableDailyUsageModel) toDomain() domain.KeenableDailyUsage {
 	return domain.KeenableDailyUsage{
-		UserID:          m.UserID,
-		UsageDate:       m.UsageDate,
-		TotalCalls:      m.TotalCalls,
-		SearchCalls:     m.SearchCalls,
-		FetchCalls:      m.FetchCalls,
-		EnrichmentCalls: m.EnrichmentCalls,
-		DiscoveryCalls:  m.DiscoveryCalls,
-		AgentCalls:      m.AgentCalls,
-		CreditsSpent:    m.CreditsSpent,
-		UpdatedAt:       m.UpdatedAt,
+		UserID:           m.UserID,
+		UsageDate:        m.UsageDate,
+		TotalCalls:       m.TotalCalls,
+		SearchCalls:      m.SearchCalls,
+		FetchCalls:       m.FetchCalls,
+		EnrichmentCalls:  m.EnrichmentCalls,
+		DiscoveryCalls:   m.DiscoveryCalls,
+		AgentCalls:       m.AgentCalls,
+		InteractiveCalls: m.InteractiveCalls,
+		BackgroundCalls:  m.BackgroundCalls,
+		CreditsSpent:     m.CreditsSpent,
+		UpdatedAt:        m.UpdatedAt,
 	}
 }
 
@@ -619,4 +655,500 @@ func normalizeKeenableUsageDate(value time.Time) time.Time {
 
 func keenableUsageDateParam(value time.Time) string {
 	return normalizeKeenableUsageDate(value).Format("2006-01-02")
+}
+
+const (
+	keenableCircuitFailureWindow    = 5 * time.Minute
+	keenableCircuitOpenBaseCooldown = 4 * time.Minute
+	keenableCircuitExtendedCooldown = 15 * time.Minute
+	keenableCircuitCreditsCooldown  = time.Hour
+	keenableCircuitRateLimitBase    = 30 * time.Second
+	keenableCircuitRateLimitMax     = 30 * time.Minute
+	keenableCircuitOpenThreshold    = 3
+)
+
+// keenableAllPoolsOrdered 统一按字典序锁定双池行，避免并发账号级状态变更产生行锁死锁。
+var keenableAllPoolsOrdered = []domain.KeenablePool{
+	domain.KeenablePoolBackground,
+	domain.KeenablePoolInteractive,
+}
+
+func jitterKeenableDuration(base time.Duration) time.Duration {
+	if base <= 0 {
+		return 0
+	}
+	factor := 0.75 + rand.Float64()*0.50
+	return time.Duration(float64(base) * factor)
+}
+
+func keenableRateLimitBackoff(failures int, retryAfter time.Duration) time.Duration {
+	if retryAfter > 0 {
+		return retryAfter
+	}
+	if failures < 1 {
+		failures = 1
+	}
+	delay := keenableCircuitRateLimitBase
+	for i := 1; i < failures && delay < keenableCircuitRateLimitMax; i++ {
+		delay *= 2
+	}
+	if delay > keenableCircuitRateLimitMax {
+		delay = keenableCircuitRateLimitMax
+	}
+	return jitterKeenableDuration(delay)
+}
+
+func (r *KeenableRepository) ensureCircuitRowTx(tx *gorm.DB, userID int64, pool domain.KeenablePool, now time.Time) (keenableCircuitStateModel, error) {
+	if err := tx.Exec(
+		`INSERT INTO keenable_circuit_states (user_id, pool, state, consecutive_failures, last_error_class, last_error, updated_at)
+		 VALUES (?, ?, ?, 0, '', '', ?)
+		 ON CONFLICT (user_id, pool) DO NOTHING`,
+		userID, string(pool), string(domain.KeenableCircuitClosed), now,
+	).Error; err != nil {
+		return keenableCircuitStateModel{}, err
+	}
+	var model keenableCircuitStateModel
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("user_id = ? AND pool = ?", userID, string(pool)).
+		First(&model).Error; err != nil {
+		return keenableCircuitStateModel{}, err
+	}
+	return model, nil
+}
+
+func (r *KeenableRepository) ListKeenableCircuitStates(ctx context.Context, userID int64) ([]domain.KeenableCircuitState, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.keenable.circuit.list", "select", "keenable_circuit_states")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	var models []keenableCircuitStateModel
+	if err := r.db.WithContext(ctx).
+		Where("user_id = ?", userID).
+		Order("pool ASC").
+		Find(&models).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return nil, opErr
+	}
+	states := make([]domain.KeenableCircuitState, 0, len(models))
+	for _, m := range models {
+		states = append(states, m.toDomain())
+	}
+	return states, nil
+}
+
+func (r *KeenableRepository) AcquireKeenableCircuitGate(ctx context.Context, userID int64, pool domain.KeenablePool, now time.Time, probeLeaseDuration time.Duration) (domain.KeenableCircuitGateResult, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.keenable.circuit.acquire", "update", "keenable_circuit_states")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if !pool.Valid() {
+		opErr = domain.ErrInvalidInput
+		return domain.KeenableCircuitGateResult{}, opErr
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	if probeLeaseDuration <= 0 {
+		probeLeaseDuration = 30 * time.Second
+	}
+	var gate domain.KeenableCircuitGateResult
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		model, err := r.ensureCircuitRowTx(tx, userID, pool, now)
+		if err != nil {
+			return err
+		}
+		if model.LastErrorClass == string(domain.KeenableErrorClassAuthError) {
+			gate = domain.KeenableCircuitGateResult{Allowed: false, State: model.toDomain()}
+			return nil
+		}
+		switch domain.KeenableCircuitStateName(model.State) {
+		case domain.KeenableCircuitClosed, "":
+			gate = domain.KeenableCircuitGateResult{Allowed: true, Probe: false, State: model.toDomain()}
+			return nil
+		case domain.KeenableCircuitOpen, domain.KeenableCircuitOpenExtended:
+			if model.BackoffUntil != nil && now.Before(*model.BackoffUntil) {
+				gate = domain.KeenableCircuitGateResult{Allowed: false, State: model.toDomain()}
+				return nil
+			}
+			nextState := domain.KeenableCircuitHalfOpen
+			if domain.KeenableCircuitStateName(model.State) == domain.KeenableCircuitOpenExtended {
+				nextState = domain.KeenableCircuitHalfOpenExtended
+			}
+			leaseUntil := now.Add(probeLeaseDuration)
+			if err := tx.Model(&keenableCircuitStateModel{}).
+				Where("user_id = ? AND pool = ?", userID, string(pool)).
+				Updates(map[string]any{
+					"state":              string(nextState),
+					"probe_leased_until": leaseUntil,
+					"updated_at":         now,
+				}).Error; err != nil {
+				return err
+			}
+			model.State = string(nextState)
+			model.ProbeLeasedUntil = &leaseUntil
+			model.UpdatedAt = now
+			gate = domain.KeenableCircuitGateResult{Allowed: true, Probe: true, State: model.toDomain()}
+			return nil
+		case domain.KeenableCircuitHalfOpen, domain.KeenableCircuitHalfOpenExtended:
+			if model.ProbeLeasedUntil != nil && now.Before(*model.ProbeLeasedUntil) {
+				gate = domain.KeenableCircuitGateResult{Allowed: false, State: model.toDomain()}
+				return nil
+			}
+			leaseUntil := now.Add(probeLeaseDuration)
+			if err := tx.Model(&keenableCircuitStateModel{}).
+				Where("user_id = ? AND pool = ?", userID, string(pool)).
+				Updates(map[string]any{
+					"probe_leased_until": leaseUntil,
+					"updated_at":         now,
+				}).Error; err != nil {
+				return err
+			}
+			model.ProbeLeasedUntil = &leaseUntil
+			model.UpdatedAt = now
+			gate = domain.KeenableCircuitGateResult{Allowed: true, Probe: true, State: model.toDomain()}
+			return nil
+		default:
+			gate = domain.KeenableCircuitGateResult{Allowed: true, State: model.toDomain()}
+			return nil
+		}
+	})
+	if err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.KeenableCircuitGateResult{}, opErr
+	}
+	return gate, nil
+}
+
+func (r *KeenableRepository) RecordKeenableCircuitSuccess(ctx context.Context, userID int64, pool domain.KeenablePool, now time.Time) error {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.keenable.circuit.success", "update", "keenable_circuit_states")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if !pool.Valid() {
+		opErr = domain.ErrInvalidInput
+		return opErr
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, targetPool := range keenableAllPoolsOrdered {
+			if _, err := r.ensureCircuitRowTx(tx, userID, targetPool, now); err != nil {
+				return err
+			}
+		}
+		reset := map[string]any{
+			"state":                string(domain.KeenableCircuitClosed),
+			"consecutive_failures": 0,
+			"window_started_at":    nil,
+			"backoff_until":        nil,
+			"probe_leased_until":   nil,
+			"last_error_class":     "",
+			"last_error":           "",
+			"updated_at":           now,
+		}
+		if err := tx.Model(&keenableCircuitStateModel{}).
+			Where("user_id = ? AND pool = ?", userID, string(pool)).
+			Updates(reset).Error; err != nil {
+			return err
+		}
+		// 若账号级错误（余额耗尽或鉴权失败）已恢复，同步解除另一池的账号级阻断。
+		if err := tx.Model(&keenableCircuitStateModel{}).
+			Where("user_id = ? AND last_error_class IN ?", userID, []string{
+				string(domain.KeenableErrorClassInsufficientCredits),
+				string(domain.KeenableErrorClassAuthError),
+			}).
+			Updates(reset).Error; err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		opErr = mapRepositoryError(err)
+		return opErr
+	}
+	return nil
+}
+
+func (r *KeenableRepository) RecordKeenableCircuitFailure(ctx context.Context, userID int64, pool domain.KeenablePool, input domain.KeenableCircuitFailureInput) error {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.keenable.circuit.failure", "update", "keenable_circuit_states")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if !pool.Valid() {
+		opErr = domain.ErrInvalidInput
+		return opErr
+	}
+	now := input.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		switch input.ErrorClass {
+		case domain.KeenableErrorClassAuthError:
+			for _, targetPool := range keenableAllPoolsOrdered {
+				if _, err := r.ensureCircuitRowTx(tx, userID, targetPool, now); err != nil {
+					return err
+				}
+				if err := tx.Model(&keenableCircuitStateModel{}).
+					Where("user_id = ? AND pool = ?", userID, string(targetPool)).
+					Updates(map[string]any{
+						"state":              string(domain.KeenableCircuitOpenExtended),
+						"backoff_until":      nil,
+						"probe_leased_until": nil,
+						"last_error_class":   string(domain.KeenableErrorClassAuthError),
+						"last_error":         input.LastError,
+						"updated_at":         now,
+					}).Error; err != nil {
+					return err
+				}
+			}
+			return tx.Model(&keenableUserSettingsModel{}).
+				Where("user_id = ?", userID).
+				Updates(map[string]any{"last_error": input.LastError, "updated_at": now}).Error
+
+		case domain.KeenableErrorClassInsufficientCredits:
+			backoffUntil := now.Add(keenableCircuitCreditsCooldown)
+			for _, targetPool := range keenableAllPoolsOrdered {
+				if _, err := r.ensureCircuitRowTx(tx, userID, targetPool, now); err != nil {
+					return err
+				}
+				if err := tx.Model(&keenableCircuitStateModel{}).
+					Where("user_id = ? AND pool = ?", userID, string(targetPool)).
+					Updates(map[string]any{
+						"state":              string(domain.KeenableCircuitOpen),
+						"backoff_until":      backoffUntil,
+						"probe_leased_until": nil,
+						"last_error_class":   string(domain.KeenableErrorClassInsufficientCredits),
+						"last_error":         input.LastError,
+						"updated_at":         now,
+					}).Error; err != nil {
+					return err
+				}
+			}
+			return tx.Model(&keenableUserSettingsModel{}).
+				Where("user_id = ?", userID).
+				Updates(map[string]any{
+					"credits_remaining":  0.0,
+					"credits_updated_at": now,
+					"last_error":         "insufficient credits",
+					"updated_at":         now,
+				}).Error
+
+		case domain.KeenableErrorClassRateLimit:
+			model, err := r.ensureCircuitRowTx(tx, userID, pool, now)
+			if err != nil {
+				return err
+			}
+			failures := model.ConsecutiveFailures + 1
+			delay := keenableRateLimitBackoff(failures, input.RetryAfter)
+			nextState := domain.KeenableCircuitOpen
+			if model.State == string(domain.KeenableCircuitHalfOpen) || model.State == string(domain.KeenableCircuitHalfOpenExtended) {
+				nextState = domain.KeenableCircuitOpenExtended
+				if delay < keenableCircuitExtendedCooldown {
+					delay = keenableCircuitExtendedCooldown
+				}
+			}
+			backoffUntil := now.Add(delay)
+			if err := tx.Model(&keenableCircuitStateModel{}).
+				Where("user_id = ? AND pool = ?", userID, string(pool)).
+				Updates(map[string]any{
+					"state":                string(nextState),
+					"consecutive_failures": failures,
+					"backoff_until":        backoffUntil,
+					"probe_leased_until":   nil,
+					"last_error_class":     string(domain.KeenableErrorClassRateLimit),
+					"last_error":           input.LastError,
+					"updated_at":           now,
+				}).Error; err != nil {
+				return err
+			}
+			return tx.Model(&keenableUserSettingsModel{}).
+				Where("user_id = ?", userID).
+				Updates(map[string]any{
+					"last_error": input.LastError,
+					"updated_at": now,
+				}).Error
+
+		default: // server_error / timeout / network
+			model, err := r.ensureCircuitRowTx(tx, userID, pool, now)
+			if err != nil {
+				return err
+			}
+			if model.State == string(domain.KeenableCircuitHalfOpen) || model.State == string(domain.KeenableCircuitHalfOpenExtended) {
+				backoffUntil := now.Add(keenableCircuitExtendedCooldown)
+				return tx.Model(&keenableCircuitStateModel{}).
+					Where("user_id = ? AND pool = ?", userID, string(pool)).
+					Updates(map[string]any{
+						"state":                string(domain.KeenableCircuitOpenExtended),
+						"consecutive_failures": model.ConsecutiveFailures + 1,
+						"backoff_until":        backoffUntil,
+						"probe_leased_until":   nil,
+						"last_error_class":     string(domain.KeenableErrorClassServerError),
+						"last_error":           input.LastError,
+						"updated_at":           now,
+					}).Error
+			}
+			windowStart := now
+			failures := 1
+			if model.WindowStartedAt != nil && now.Sub(*model.WindowStartedAt) <= keenableCircuitFailureWindow {
+				windowStart = *model.WindowStartedAt
+				failures = model.ConsecutiveFailures + 1
+			}
+			updates := map[string]any{
+				"consecutive_failures": failures,
+				"window_started_at":    windowStart,
+				"probe_leased_until":   nil,
+				"last_error_class":     string(domain.KeenableErrorClassServerError),
+				"last_error":           input.LastError,
+				"updated_at":           now,
+			}
+			if failures >= keenableCircuitOpenThreshold {
+				updates["state"] = string(domain.KeenableCircuitOpen)
+				updates["backoff_until"] = now.Add(jitterKeenableDuration(keenableCircuitOpenBaseCooldown))
+			}
+			return tx.Model(&keenableCircuitStateModel{}).
+				Where("user_id = ? AND pool = ?", userID, string(pool)).
+				Updates(updates).Error
+		}
+	})
+	if err != nil {
+		opErr = mapRepositoryError(err)
+		return opErr
+	}
+	return nil
+}
+
+func (r *KeenableRepository) ResetKeenableCircuitStates(ctx context.Context, userID int64, now time.Time) error {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.keenable.circuit.reset", "update", "keenable_circuit_states")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	if err := r.db.WithContext(ctx).Model(&keenableCircuitStateModel{}).
+		Where("user_id = ?", userID).
+		Updates(map[string]any{
+			"state":                string(domain.KeenableCircuitClosed),
+			"consecutive_failures": 0,
+			"window_started_at":    nil,
+			"backoff_until":        nil,
+			"probe_leased_until":   nil,
+			"last_error_class":     "",
+			"last_error":           "",
+			"updated_at":           now,
+		}).Error; err != nil {
+		opErr = mapRepositoryError(err)
+		return opErr
+	}
+	return nil
+}
+
+func (r *KeenableRepository) ConsumeKeenableDailyCallForPool(
+	ctx context.Context,
+	userID int64,
+	usageDate time.Time,
+	kind domain.KeenableCallKind,
+	pool domain.KeenablePool,
+	dailyCallLimit int,
+	enrichmentDailyLimit int,
+	backgroundMaxRatio float64,
+) (domain.KeenableDailyUsage, bool, error) {
+	ctx, finish := traceRepositoryOperation(ctx, "repository.keenable.usage.consume_pool", "update", "keenable_daily_usage")
+	var opErr error
+	defer func() { finish(opErr) }()
+
+	if !kind.Valid() || !pool.Valid() {
+		opErr = domain.ErrInvalidInput
+		return domain.KeenableDailyUsage{}, false, opErr
+	}
+	if backgroundMaxRatio <= 0 || backgroundMaxRatio > 1 {
+		backgroundMaxRatio = 0.60
+	}
+	date := normalizeKeenableUsageDate(usageDate)
+	now := time.Now().UTC()
+	var result domain.KeenableDailyUsage
+	allowed := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(
+			`INSERT INTO keenable_daily_usage (user_id, usage_date, updated_at) VALUES (?, ?, ?)
+			 ON CONFLICT (user_id, usage_date) DO NOTHING`,
+			userID, keenableUsageDateParam(date), now,
+		).Error; err != nil {
+			return err
+		}
+		var model keenableDailyUsageModel
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("user_id = ? AND usage_date = ?", userID, keenableUsageDateParam(date)).
+			First(&model).Error; err != nil {
+			return err
+		}
+		if model.TotalCalls >= dailyCallLimit {
+			result = model.toDomain()
+			return nil
+		}
+		if kind == domain.KeenableCallKindEnrichment && model.EnrichmentCalls >= enrichmentDailyLimit {
+			result = model.toDomain()
+			return nil
+		}
+		if pool == domain.KeenablePoolBackground {
+			bgCap := int(math.Floor(float64(dailyCallLimit) * backgroundMaxRatio))
+			if model.BackgroundCalls >= bgCap {
+				result = model.toDomain()
+				return nil
+			}
+		}
+		column := keenableUsageKindColumn(kind)
+		poolColumn := "interactive_calls"
+		if pool == domain.KeenablePoolBackground {
+			poolColumn = "background_calls"
+		}
+		updates := map[string]any{
+			"total_calls": gorm.Expr("total_calls + 1"),
+			column:        gorm.Expr(column + " + 1"),
+			poolColumn:    gorm.Expr(poolColumn + " + 1"),
+			"updated_at":  now,
+		}
+		if err := tx.Model(&keenableDailyUsageModel{}).
+			Where("user_id = ? AND usage_date = ?", userID, keenableUsageDateParam(date)).
+			Updates(updates).Error; err != nil {
+			return err
+		}
+		model.TotalCalls++
+		switch kind {
+		case domain.KeenableCallKindSearch:
+			model.SearchCalls++
+		case domain.KeenableCallKindFetch:
+			model.FetchCalls++
+		case domain.KeenableCallKindEnrichment:
+			model.EnrichmentCalls++
+		case domain.KeenableCallKindDiscovery:
+			model.DiscoveryCalls++
+		case domain.KeenableCallKindAgent:
+			model.AgentCalls++
+		}
+		if pool == domain.KeenablePoolBackground {
+			model.BackgroundCalls++
+		} else {
+			model.InteractiveCalls++
+		}
+		model.UpdatedAt = now
+		result = model.toDomain()
+		allowed = true
+		return nil
+	})
+	if err != nil {
+		opErr = mapRepositoryError(err)
+		return domain.KeenableDailyUsage{}, false, opErr
+	}
+	return result, allowed, nil
 }

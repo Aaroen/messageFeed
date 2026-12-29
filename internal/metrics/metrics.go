@@ -578,3 +578,40 @@ var LLMTokensTotal = promauto.NewCounterVec(
 	},
 	[]string{"provider", "model", "token_type"},
 )
+
+// SearchRequestsTotal 记录联网搜索请求次数，按引擎与状态（ok、soft_block、http_error、empty）分类。
+var SearchRequestsTotal = promauto.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: "messagefeed_search_requests_total",
+		Help: "联网搜索请求总数，按引擎和状态分类",
+	},
+	[]string{"engine", "status"},
+)
+
+// SearchFallbackTotal 记录搜索引擎回退次数，按来源引擎、目标引擎与原因分类。
+var SearchFallbackTotal = promauto.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: "messagefeed_search_fallback_total",
+		Help: "搜索引擎回退总数，按来源、目标与原因分类",
+	},
+	[]string{"from", "to", "reason"},
+)
+
+// SearchValidResultsCount 记录各引擎经清洗和时效过滤后的有效结果条数分布。
+var SearchValidResultsCount = promauto.NewHistogramVec(
+	prometheus.HistogramOpts{
+		Name:    "messagefeed_search_valid_results_count",
+		Help:    "各搜索引擎清洗与时效过滤后的有效结果数量分布",
+		Buckets: []float64{0, 1, 2, 3, 5, 8, 12, 20},
+	},
+	[]string{"engine"},
+)
+
+// SearchCacheHitsTotal 记录搜索结果缓存命中与未命中次数，按提供方与层级（fresh、stale、miss）分类。
+var SearchCacheHitsTotal = promauto.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: "messagefeed_search_cache_hits_total",
+		Help: "搜索结果缓存访问总数，按提供方和层级分类",
+	},
+	[]string{"provider", "layer"},
+)

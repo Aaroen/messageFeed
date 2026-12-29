@@ -312,22 +312,25 @@ func conversationHistoryPlanHasContent(plan agent.PlanHistoryQueryPlan) bool {
 }
 
 type agentP0CapabilityExecutor struct {
-	repository        AgentConversationRepository
-	recentItems       AgentRecentItemsProvider
-	sourceProvider    AgentSourceProvider
-	notificationJobs  AgentNotificationJobStore
-	scheduledTasks    AgentScheduleEvalRepository
-	webFetcher        agentWebFetcher
-	keenableTool      func(ctx context.Context, userID int64, capabilityKey string, rawArgs string) ExecuteInternalToolResult
-	firecrawl         *firecrawlMCP
-	searXNG           *searxngSearchProvider
-	tavily            *tavilySearchProvider
-	jinaReaderEnabled bool
-	jinaReaderURL     string
-	xConnector        *XConnector
-	xApprovalURL      func(string) string
-	factRetriever     *agentFactRetriever
-	now               func() time.Time
+	repository                  AgentConversationRepository
+	recentItems                 AgentRecentItemsProvider
+	sourceProvider              AgentSourceProvider
+	notificationJobs            AgentNotificationJobStore
+	scheduledTasks              AgentScheduleEvalRepository
+	webFetcher                  agentWebFetcher
+	keenableTool                func(ctx context.Context, userID int64, capabilityKey string, rawArgs string) ExecuteInternalToolResult
+	firecrawl                   *firecrawlMCP
+	searXNG                     *searxngSearchProvider
+	tavily                      *tavilySearchProvider
+	jinaReaderEnabled           bool
+	jinaReaderURL               string
+	webSearchBingHTMLEnabled    bool
+	webSearchBingNewsRSSEnabled bool
+	searchCache                 SearchCacheStore
+	xConnector                  *XConnector
+	xApprovalURL                func(string) string
+	factRetriever               *agentFactRetriever
+	now                         func() time.Time
 }
 
 type agentWebFetcher func(ctx context.Context, rawURL string) ([]byte, string, int, string, error)
@@ -1755,74 +1758,39 @@ func (e agentP0CapabilityExecutor) runWebSearch(ctx context.Context, capabilityK
 		observation.Summary = "web search query temporal validation failed: " + temporal.Status
 		return formatAgentToolTemporalValidationFailure("web.search", query, temporal), observation, 0, nil
 	}
-	endpoint := "https://duckduckgo.com/html/?" + url.Values{"q": []string{query}}.Encode()
-	body, finalURL, statusCode, contentType, err := e.fetchWebURL(ctx, endpoint)
-	results := []agentWebSearchResult{}
-	if err == nil && !isDuckDuckGoSearchChallenge(body, statusCode) {
-		results = parseDuckDuckGoResults(body, limit)
-	}
-	if len(results) == 0 {
-		for _, webEndpoint := range webHTMLSearchEndpoints(query) {
-			webBody, webFinalURL, webStatusCode, webContentType, webErr := e.fetchWebURL(ctx, webEndpoint)
-			if webErr != nil {
-				err = webErr
-				continue
-			}
-			webResults := parseBingResults(webBody, limit)
-			if len(webResults) == 0 {
-				finalURL = webFinalURL
-				statusCode = webStatusCode
-				contentType = webContentType
-				continue
-			}
-			results = webResults
-			finalURL = webFinalURL
-			statusCode = webStatusCode
-			contentType = webContentType
-			err = nil
-			break
-		}
-	}
-	if len(results) == 0 {
-		for _, rssEndpoint := range newsRSSSearchEndpoints(query) {
-			rssBody, rssFinalURL, rssStatusCode, rssContentType, rssErr := e.fetchWebURL(ctx, rssEndpoint)
-			if rssErr != nil {
-				err = rssErr
-				continue
-			}
-			rssResults := parseRSSSearchResults(rssBody, limit)
-			if len(rssResults) == 0 {
-				finalURL = rssFinalURL
-				statusCode = rssStatusCode
-				contentType = rssContentType
-				continue
-			}
-			results = rssResults
-			finalURL = rssFinalURL
-			statusCode = rssStatusCode
-			contentType = rssContentType
-			err = nil
-			break
-		}
-	}
-	if err != nil && len(results) == 0 && finalURL == "" {
+	lang := detectSearchLanguage(query)
+	recency := detectSearchRecency(query, userMessage, now)
+	candidateCap := max(limit*3, 24)
+	providers := e.builtinWebSearchProviders()
+	orchestrator := NewSearchOrchestrator(
+		WithSearchOrchestratorMode(SearchProviderModeSequential),
+		WithSearchOrchestratorCache(e.searchCache),
+	)
+	res := orchestrator.Execute(ctx, SearchProviderRequest{
+		Query:        query,
+		UserMessage:  userMessage,
+		Language:     lang,
+		Recency:      recency,
+		Limit:        limit,
+		CandidateCap: candidateCap,
+		Now:          now,
+	}, providers)
+	if res.Err != nil && len(res.Results) == 0 && res.SourceURL == "" {
 		observation.Status = "failed"
-		observation.Summary = safeSummary(err.Error(), 300)
-		return "web.search 执行失败：" + err.Error(), observation, 0, nil
+		observation.Summary = safeSummary(res.Err.Error(), 300)
+		return "web.search 执行失败：" + res.Err.Error(), observation, 0, nil
 	}
-	rawCount := len(results)
-	results, temporalCounts := filterAgentWebSearchResultsByTemporalEvidence(query, userMessage, now, results)
 	observation.Status = "succeeded"
-	observation.Summary = fmt.Sprintf("loaded %d web search results after temporal filter", len(results))
-	if len(results) == 0 {
+	observation.Summary = fmt.Sprintf("loaded %d web search results after cleaning and temporal filter", len(res.Results))
+	if len(res.Results) == 0 {
 		observation.Status = "empty"
-		if rawCount == 0 {
+		if res.RawCount == 0 {
 			observation.Summary = "no web search result parsed"
 		} else {
-			observation.Summary = "no current web search result remained after temporal filter"
+			observation.Summary = "no current web search result remained after cleaning and temporal filter"
 		}
 	}
-	return formatWebSearchResult(query, finalURL, statusCode, contentType, now, results, temporalCounts), observation, len(results), nil
+	return formatWebSearchResultWithCacheMeta(query, res.SourceURL, res.StatusCode, res.ContentType, now, res.Results, res.TemporalCounts, res.CacheHit, res.Stale, res.CachedAt), observation, len(res.Results), nil
 }
 
 func (e agentP0CapabilityExecutor) webFetchPage(ctx context.Context, input agent.MCPCallToolInput) (agent.MCPCallToolResult, error) {
@@ -2478,26 +2446,6 @@ func parseDuckDuckGoResults(body []byte, limit int) []agentWebSearchResult {
 		results = append(results, agentWebSearchResult{Title: title, URL: href, Snippet: cleanWhitespace(snippet), Source: hostNameForURL(href)})
 		return true
 	})
-	if len(results) > 0 {
-		return results
-	}
-	document.Find("a[href]").EachWithBreak(func(_ int, selection *goquery.Selection) bool {
-		if len(results) >= limit {
-			return false
-		}
-		title := strings.TrimSpace(selection.Text())
-		href, _ := selection.Attr("href")
-		href = normalizeDuckDuckGoResultURL(href)
-		if title == "" || href == "" || strings.HasPrefix(href, "#") {
-			return true
-		}
-		parsed, err := url.Parse(href)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			return true
-		}
-		results = append(results, agentWebSearchResult{Title: title, URL: href, Source: hostNameForURL(href)})
-		return true
-	})
 	return results
 }
 
@@ -2539,32 +2487,6 @@ func parseBingResults(body []byte, limit int) []agentWebSearchResult {
 
 func normalizeWebSearchQuery(value string) string {
 	return safeSummary(cleanWhitespace(value), 160)
-}
-
-func newsRSSSearchEndpoints(query string) []string {
-	values := url.Values{
-		"q":    []string{query},
-		"hl":   []string{"zh-CN"},
-		"gl":   []string{"CN"},
-		"ceid": []string{"CN:zh-Hans"},
-	}
-	googleNews := "https://news.google.com/rss/search?" + values.Encode()
-	bingNews := "https://www.bing.com/news/search?" + url.Values{
-		"q":       []string{query},
-		"format":  []string{"rss"},
-		"setlang": []string{"zh-Hans"},
-		"mkt":     []string{"zh-CN"},
-	}.Encode()
-	return []string{googleNews, bingNews}
-}
-
-func webHTMLSearchEndpoints(query string) []string {
-	bingWeb := "https://www.bing.com/search?" + url.Values{
-		"q":       []string{query},
-		"setlang": []string{"zh-Hans"},
-		"mkt":     []string{"zh-CN"},
-	}.Encode()
-	return []string{bingWeb}
 }
 
 func isDuckDuckGoSearchChallenge(body []byte, statusCode int) bool {
@@ -2774,6 +2696,10 @@ func extractAgentWebLinks(document *goquery.Document, sourceURL string, limit in
 }
 
 func formatWebSearchResult(query string, source string, statusCode int, contentType string, fetchedAt time.Time, results []agentWebSearchResult, temporalCounts map[string]int) string {
+	return formatWebSearchResultWithCacheMeta(query, source, statusCode, contentType, fetchedAt, results, temporalCounts, false, false, time.Time{})
+}
+
+func formatWebSearchResultWithCacheMeta(query string, source string, statusCode int, contentType string, fetchedAt time.Time, results []agentWebSearchResult, temporalCounts map[string]int, cacheHit bool, stale bool, cachedAt time.Time) string {
 	var builder strings.Builder
 	builder.WriteString("工具：web.search\n查询：")
 	builder.WriteString(query)
@@ -2781,6 +2707,13 @@ func formatWebSearchResult(query string, source string, statusCode int, contentT
 	builder.WriteString(source)
 	builder.WriteString("\n抓取时间：")
 	builder.WriteString(fetchedAt.UTC().Format(time.RFC3339))
+	if cacheHit && !cachedAt.IsZero() {
+		builder.WriteString("\n缓存时间：")
+		builder.WriteString(cachedAt.UTC().Format(time.RFC3339))
+		if stale {
+			builder.WriteString("\n陈旧兜底提示：上游搜索暂时受限，以下为陈旧缓存副本。")
+		}
+	}
 	builder.WriteString("\nHTTP 状态：")
 	builder.WriteString(strconv.Itoa(statusCode))
 	builder.WriteString("\n内容类型：")

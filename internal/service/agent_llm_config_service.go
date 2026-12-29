@@ -99,7 +99,10 @@ func WithAgentLLMConfigRecommendations(provider GuestRecommendationProvider) Age
 func WithAgentLLMConfigWebTools(cfg GuestWebToolsConfig) AgentLLMConfigServiceOption {
 	return func(service *AgentLLMConfigService) {
 		exec := &agentP0CapabilityExecutor{
-			jinaReaderEnabled: cfg.JinaReaderEnabled,
+			jinaReaderEnabled:           cfg.JinaReaderEnabled,
+			webSearchBingHTMLEnabled:    false,
+			webSearchBingNewsRSSEnabled: true,
+			searchCache:                 NewInMemorySearchCache(256),
 		}
 		if trimmed := strings.TrimRight(strings.TrimSpace(cfg.SearXNGURL), "/"); trimmed != "" {
 			exec.searXNG = newSearXNGSearchProvider(trimmed)

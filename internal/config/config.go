@@ -96,38 +96,41 @@ const (
 // Config 汇总应用启动所需的基础配置。
 // 第一阶段只从环境变量读取配置，后续可以在该结构上扩展配置文件加载与合并逻辑。
 type Config struct {
-	HTTP                   HTTPConfig
-	Worker                 WorkerConfig
-	Runtime                RuntimeConfig
-	Migrations             MigrationConfig
-	Log                    LogConfig
-	Database               DatabaseConfig
-	Observability          ObservabilityConfig
-	Auth                   AuthConfig
-	Slack                  SlackConfig
-	WeChat                 WeChatConfig
-	Market                 MarketConfig
-	LLM                    LLMConfig
-	Embedding              EmbeddingConfig
-	FirecrawlAPIKey        string
-	SearXNGURL             string
-	TavilyAPIKey           string
-	JinaReaderEnabled      bool
-	AgentDirectReAct       bool
-	AgentEngine            string
-	AgentPiBaseURL         string
-	AgentPiTimeout         time.Duration
-	AgentPiWakeCmd         string
-	AgentInternalToolToken string
-	AgentUploadDir         string
-	EdgeSnapshotURL        string
-	EdgeSnapshotToken      string
-	EdgeSnapshotInterval   time.Duration
-	EdgeSnapshotLimit      int
-	WeChatRSSBindings      string
-	XBrowserBindings       string
-	XBridgeBindings        string
-	XBridgeWriteTokens     string
+	HTTP                        HTTPConfig
+	Worker                      WorkerConfig
+	Runtime                     RuntimeConfig
+	Migrations                  MigrationConfig
+	Log                         LogConfig
+	Database                    DatabaseConfig
+	Observability               ObservabilityConfig
+	Auth                        AuthConfig
+	Slack                       SlackConfig
+	WeChat                      WeChatConfig
+	Market                      MarketConfig
+	LLM                         LLMConfig
+	Embedding                   EmbeddingConfig
+	FirecrawlAPIKey             string
+	SearXNGURL                  string
+	SearXNGTimeout              time.Duration
+	TavilyAPIKey                string
+	JinaReaderEnabled           bool
+	WebSearchBingHTMLEnabled    bool
+	WebSearchBingNewsRSSEnabled bool
+	AgentDirectReAct            bool
+	AgentEngine                 string
+	AgentPiBaseURL              string
+	AgentPiTimeout              time.Duration
+	AgentPiWakeCmd              string
+	AgentInternalToolToken      string
+	AgentUploadDir              string
+	EdgeSnapshotURL             string
+	EdgeSnapshotToken           string
+	EdgeSnapshotInterval        time.Duration
+	EdgeSnapshotLimit           int
+	WeChatRSSBindings           string
+	XBrowserBindings            string
+	XBridgeBindings             string
+	XBridgeWriteTokens          string
 }
 
 // HTTPConfig 保存 HTTP 服务相关配置。
@@ -436,8 +439,11 @@ func Load() (Config, error) {
 	cfg.LLM.SharedDailyTokenLimit = envInt64("AGENT_LLM_SHARED_DAILY_TOKEN_LIMIT", cfg.LLM.SharedDailyTokenLimit)
 	cfg.FirecrawlAPIKey = envString("FIRECRAWL_API_KEY", "")
 	cfg.SearXNGURL = strings.TrimRight(envString("SEARXNG_BASE_URL", ""), "/")
+	cfg.SearXNGTimeout = envDuration("SEARXNG_TIMEOUT", 12*time.Second)
 	cfg.TavilyAPIKey = envString("TAVILY_API_KEY", "")
 	cfg.JinaReaderEnabled = envBool("JINA_READER_ENABLED", true)
+	cfg.WebSearchBingHTMLEnabled = envBool("WEB_SEARCH_BING_HTML_ENABLED", false)
+	cfg.WebSearchBingNewsRSSEnabled = envBool("WEB_SEARCH_BING_NEWS_RSS_ENABLED", true)
 	cfg.AgentDirectReAct = envBool("AGENT_DIRECT_REACT", true)
 	cfg.AgentEngine = strings.ToLower(envString("AGENT_ENGINE", cfg.AgentEngine))
 	cfg.AgentPiBaseURL = strings.TrimRight(envString("AGENT_PI_BASE_URL", cfg.AgentPiBaseURL), "/")

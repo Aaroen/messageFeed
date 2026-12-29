@@ -855,8 +855,9 @@ func realAgentFlowService(repository *fakeAgentConversationRepository, client *l
 			if strings.Contains(rawURL, "duckduckgo.com") {
 				return []byte(`<html><body><div class="anomaly-modal">challenge</div></body></html>`), rawURL, 202, "text/html; charset=utf-8", nil
 			}
-			body := `<html><body><ol><li class="b_algo"><h2><a href="https://example.com/hk-market-20260627">港股最新消息：2026年6月27日恒指震荡，科技股分化</a></h2><div class="b_caption"><p>2026年6月27日港股市场关注恒指、科技股成交和南向资金变化。</p></div></li></ol></body></html>`
-			return []byte(body), rawURL, 200, "text/html; charset=utf-8", nil
+			pubDate := now.UTC().Format(time.RFC1123Z)
+			body := fmt.Sprintf(`<rss version="2.0"><channel><item><title>港股最新消息：2026年6月27日恒指震荡，科技股分化</title><link>https://example.com/hk-market-20260627-1</link><description>2026年6月27日港股市场关注恒指、科技股成交和南向资金变化。</description><pubDate>%s</pubDate></item><item><title>港股午后速递：科技股成交活跃</title><link>https://example.com/hk-market-20260627-2</link><description>2026年6月27日港股恒指维持震荡。</description><pubDate>%s</pubDate></item></channel></rss>`, pubDate, pubDate)
+			return []byte(body), rawURL, 200, "application/rss+xml; charset=utf-8", nil
 		}),
 		WithAgentConversationNow(func() time.Time { return now }),
 		WithAgentConversationInlineProcessing(true),

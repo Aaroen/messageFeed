@@ -66,7 +66,8 @@ func (s *AgentConversationService) executeKeenableSearch(ctx context.Context, in
 	if s == nil || s.keenableService == nil {
 		return keenableToolFailure(tool, capability, keenableToolUnavailableMessage(), "keenable_unavailable"), nil
 	}
-	response, err := s.keenableService.SearchForUser(ctx, input.UserID, domain.KeenableCallSourceAgent, keenable.SearchRequest{
+	pool := keenablePoolForInternalTool(input)
+	response, err := s.keenableService.SearchForUser(WithKeenablePool(ctx, pool), input.UserID, domain.KeenableCallSourceAgent, keenable.SearchRequest{
 		Query:            query,
 		Mode:             mode,
 		MaxResults:       args.MaxResults,
@@ -105,7 +106,8 @@ func (s *AgentConversationService) executeKeenableFetch(ctx context.Context, inp
 	if args.MaxChars > 0 {
 		request.Content = &keenable.FetchContent{MaxChars: args.MaxChars}
 	}
-	response, err := s.keenableService.FetchForUser(ctx, input.UserID, domain.KeenableCallSourceAgent, request)
+	pool := keenablePoolForInternalTool(input)
+	response, err := s.keenableService.FetchForUser(WithKeenablePool(ctx, pool), input.UserID, domain.KeenableCallSourceAgent, request)
 	if err != nil {
 		return keenableToolErrorResult(tool, capability, err), nil
 	}
@@ -294,4 +296,13 @@ func keenableToolErrorMessage(err error) (string, string) {
 		return "Keenable 请求参数或 URL 无效（仅支持公网 http/https 地址），请检查后重试" + fallback, "keenable_invalid_request"
 	}
 	return "Keenable 调用失败，请稍后重试" + fallback, "keenable_error"
+}
+
+func keenablePoolForInternalTool(input ExecuteInternalToolInput) domain.KeenablePool {
+	switch strings.ToLower(strings.TrimSpace(input.Provider)) {
+	case "event_research", "proactive", "scheduled_task", "background":
+		return domain.KeenablePoolBackground
+	default:
+		return domain.KeenablePoolInteractive
+	}
 }

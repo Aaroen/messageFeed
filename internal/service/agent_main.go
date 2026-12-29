@@ -33,83 +33,106 @@ const (
 )
 
 type AgentConversationService struct {
-	repository               AgentConversationRepository
-	llmClient                AgentConversationLLM
-	embeddingClient          llm.EmbeddingClient
-	embeddingModel           string
-	marketService            *market.Service
-	sender                   AgentConversationSender
-	slackSender              AgentSlackSender
-	wechatILinkSender        AgentWeChatILinkSender
-	deliveryRouter           *ProactiveDeliveryRouter
-	wechatBurstMu            sync.Mutex
-	wechatPending            map[string]*wechatPendingConversation
-	wechatSuperseded         map[int64]bool
-	slackDefaultChannel      string
-	slackChannelResolver     func(ctx context.Context, userID int64) (string, error)
-	slackAllowedUsers        map[string]struct{}
-	webhookHTTPClient        *http.Client
-	resolver                 AgentExternalAccountResolver
-	userCtx                  AgentUserContextProvider
-	recentItems              AgentRecentItemsProvider
-	sourceProvider           AgentSourceProvider
-	sourceManager            AgentSourceManager
-	uploadDir                string
-	sourceRefreshMu          sync.Mutex
-	sourceRefreshAt          map[string]time.Time
-	notificationJobs         AgentNotificationJobStore
-	scheduledTasks           AgentScheduleEvalRepository
-	sessionTaskLocker        AgentSessionTaskLocker
-	webFetcher               agentWebFetcher
-	keenableService          AgentKeenableToolService
-	firecrawl                *firecrawlMCP
-	searXNG                  *searxngSearchProvider
-	tavily                   *tavilySearchProvider
-	jinaReaderEnabled        bool
-	directReAct              bool
-	agentEngine              string
-	piClient                 *AgentPiClient
-	llmRuntime               *AgentLLMRuntime
-	proactiveService         AgentProactiveRuleManager
-	eventWatchService        AgentEventWatchToolManager
-	marketAlertService       AgentMarketAlertManager
-	xConnector               *XConnector
-	contextBuilder           *agent.DefaultContextBuilder
-	turnRunner               *agent.TurnRunner
-	runManager               *agent.RunManager
-	planner                  *agent.Planner
-	capabilityRegistry       *agent.CapabilityRegistry
-	policyEngine             *agent.PolicyEngine
-	now                      func() time.Time
-	ownerChecker             func(ctx context.Context, userID int64) (bool, error)
-	publicBaseURL            string
-	processInline            bool
-	persistentQueue          bool
-	workerID                 string
-	processTimeout           time.Duration
-	notificationTimeout      time.Duration
-	progressNotifyInterval   time.Duration
-	proactiveNotifyMu        sync.Mutex
-	proactiveNotify          map[int64]proactiveNotificationRecord
-	proactiveChannel         map[int64]string
-	lockMu                   sync.Mutex
-	sessionLocks             map[int64]*sync.Mutex
-	activeProcessMu          sync.Mutex
-	activeByTurnID           map[int64]*agentActiveProcess
-	activeByPlanID           map[int64]*agentActiveProcess
-	derivedParentByTurnID    map[int64]domain.AgentPlan
-	activeInteractiveTurns   atomic.Int32
-	maintenanceMu            sync.Mutex
-	lastDailyMaintenanceDate string
-	lastMemoryConsolidate    map[int64]time.Time
+	repository                  AgentConversationRepository
+	llmClient                   AgentConversationLLM
+	embeddingClient             llm.EmbeddingClient
+	embeddingModel              string
+	marketService               *market.Service
+	sender                      AgentConversationSender
+	slackSender                 AgentSlackSender
+	wechatILinkSender           AgentWeChatILinkSender
+	deliveryRouter              *ProactiveDeliveryRouter
+	wechatBurstMu               sync.Mutex
+	wechatPending               map[string]*wechatPendingConversation
+	wechatSuperseded            map[int64]bool
+	slackDefaultChannel         string
+	slackChannelResolver        func(ctx context.Context, userID int64) (string, error)
+	slackAllowedUsers           map[string]struct{}
+	webhookHTTPClient           *http.Client
+	resolver                    AgentExternalAccountResolver
+	userCtx                     AgentUserContextProvider
+	recentItems                 AgentRecentItemsProvider
+	sourceProvider              AgentSourceProvider
+	sourceManager               AgentSourceManager
+	uploadDir                   string
+	sourceRefreshMu             sync.Mutex
+	sourceRefreshAt             map[string]time.Time
+	notificationJobs            AgentNotificationJobStore
+	scheduledTasks              AgentScheduleEvalRepository
+	sessionTaskLocker           AgentSessionTaskLocker
+	webFetcher                  agentWebFetcher
+	keenableService             AgentKeenableToolService
+	firecrawl                   *firecrawlMCP
+	searXNG                     *searxngSearchProvider
+	tavily                      *tavilySearchProvider
+	jinaReaderEnabled           bool
+	webSearchBingHTMLEnabled    bool
+	webSearchBingNewsRSSEnabled bool
+	searchCache                 SearchCacheStore
+	directReAct                 bool
+	agentEngine                 string
+	piClient                    *AgentPiClient
+	llmRuntime                  *AgentLLMRuntime
+	proactiveService            AgentProactiveRuleManager
+	eventWatchService           AgentEventWatchToolManager
+	marketAlertService          AgentMarketAlertManager
+	xConnector                  *XConnector
+	contextBuilder              *agent.DefaultContextBuilder
+	turnRunner                  *agent.TurnRunner
+	runManager                  *agent.RunManager
+	planner                     *agent.Planner
+	capabilityRegistry          *agent.CapabilityRegistry
+	policyEngine                *agent.PolicyEngine
+	now                         func() time.Time
+	ownerChecker                func(ctx context.Context, userID int64) (bool, error)
+	publicBaseURL               string
+	processInline               bool
+	persistentQueue             bool
+	workerID                    string
+	processTimeout              time.Duration
+	notificationTimeout         time.Duration
+	progressNotifyInterval      time.Duration
+	proactiveNotifyMu           sync.Mutex
+	proactiveNotify             map[int64]proactiveNotificationRecord
+	proactiveChannel            map[int64]string
+	lockMu                      sync.Mutex
+	sessionLocks                map[int64]*sync.Mutex
+	activeProcessMu             sync.Mutex
+	activeByTurnID              map[int64]*agentActiveProcess
+	activeByPlanID              map[int64]*agentActiveProcess
+	derivedParentByTurnID       map[int64]domain.AgentPlan
+	activeInteractiveTurns      atomic.Int32
+	maintenanceMu               sync.Mutex
+	lastDailyMaintenanceDate    string
+	lastMemoryConsolidate       map[int64]time.Time
 }
 
 type AgentConversationServiceOption func(*AgentConversationService)
 
-func WithAgentConversationSearXNG(baseURL string) AgentConversationServiceOption {
+func WithAgentConversationSearXNG(baseURL string, timeout ...time.Duration) AgentConversationServiceOption {
 	return func(service *AgentConversationService) {
 		if trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/"); trimmed != "" {
-			service.searXNG = newSearXNGSearchProvider(trimmed)
+			service.searXNG = newSearXNGSearchProvider(trimmed, timeout...)
+		}
+	}
+}
+
+func WithAgentConversationWebSearchBingHTML(enabled bool) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.webSearchBingHTMLEnabled = enabled
+	}
+}
+
+func WithAgentConversationWebSearchBingNewsRSS(enabled bool) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		service.webSearchBingNewsRSSEnabled = enabled
+	}
+}
+
+func WithAgentConversationSearchCache(cache SearchCacheStore) AgentConversationServiceOption {
+	return func(service *AgentConversationService) {
+		if cache != nil {
+			service.searchCache = cache
 		}
 	}
 }
@@ -322,17 +345,20 @@ func WithAgentConversationPublicBaseURL(publicBaseURL string) AgentConversationS
 
 func NewAgentConversationService(repository AgentConversationRepository, options ...AgentConversationServiceOption) *AgentConversationService {
 	service := &AgentConversationService{
-		repository:             repository,
-		capabilityRegistry:     agent.NewP0CapabilityRegistry(),
-		policyEngine:           agent.NewPolicyEngine(),
-		now:                    time.Now,
-		processTimeout:         defaultAgentProcessTimeout,
-		notificationTimeout:    defaultAgentNotificationTimeout,
-		progressNotifyInterval: defaultAgentProgressNotifyInterval,
-		sessionLocks:           map[int64]*sync.Mutex{},
-		activeByTurnID:         map[int64]*agentActiveProcess{},
-		activeByPlanID:         map[int64]*agentActiveProcess{},
-		derivedParentByTurnID:  map[int64]domain.AgentPlan{},
+		repository:                  repository,
+		capabilityRegistry:          agent.NewP0CapabilityRegistry(),
+		policyEngine:                agent.NewPolicyEngine(),
+		now:                         time.Now,
+		processTimeout:              defaultAgentProcessTimeout,
+		notificationTimeout:         defaultAgentNotificationTimeout,
+		progressNotifyInterval:      defaultAgentProgressNotifyInterval,
+		webSearchBingHTMLEnabled:    false,
+		webSearchBingNewsRSSEnabled: true,
+		searchCache:                 NewInMemorySearchCache(defaultSearchCacheMaxEntries),
+		sessionLocks:                map[int64]*sync.Mutex{},
+		activeByTurnID:              map[int64]*agentActiveProcess{},
+		activeByPlanID:              map[int64]*agentActiveProcess{},
+		derivedParentByTurnID:       map[int64]domain.AgentPlan{},
 	}
 	for _, option := range options {
 		option(service)
@@ -414,21 +440,24 @@ func (s *AgentConversationService) rebuildTurnRunner() {
 func (s *AgentConversationService) agentCapabilityExecutor() agentRunRecordingExecutor {
 	return agentRunRecordingExecutor{
 		base: agentP0CapabilityExecutor{
-			repository:        s.repository,
-			recentItems:       s.recentItems,
-			sourceProvider:    s.sourceProvider,
-			notificationJobs:  s.notificationJobs,
-			scheduledTasks:    s.scheduledTasks,
-			webFetcher:        s.webFetcher,
-			keenableTool:      s.executeKeenableCapability,
-			firecrawl:         s.firecrawl,
-			searXNG:           s.searXNG,
-			tavily:            s.tavily,
-			jinaReaderEnabled: s.jinaReaderEnabled,
-			xConnector:        s.xConnector,
-			xApprovalURL:      s.agentApprovalURL,
-			factRetriever:     newAgentFactRetriever(s.repository, s.embeddingClient, s.embeddingModel, s.now),
-			now:               s.now,
+			repository:                  s.repository,
+			recentItems:                 s.recentItems,
+			sourceProvider:              s.sourceProvider,
+			notificationJobs:            s.notificationJobs,
+			scheduledTasks:              s.scheduledTasks,
+			webFetcher:                  s.webFetcher,
+			keenableTool:                s.executeKeenableCapability,
+			firecrawl:                   s.firecrawl,
+			searXNG:                     s.searXNG,
+			tavily:                      s.tavily,
+			jinaReaderEnabled:           s.jinaReaderEnabled,
+			webSearchBingHTMLEnabled:    s.webSearchBingHTMLEnabled,
+			webSearchBingNewsRSSEnabled: s.webSearchBingNewsRSSEnabled,
+			searchCache:                 s.searchCache,
+			xConnector:                  s.xConnector,
+			xApprovalURL:                s.agentApprovalURL,
+			factRetriever:               newAgentFactRetriever(s.repository, s.embeddingClient, s.embeddingModel, s.now),
+			now:                         s.now,
 		},
 		runManager: s.runManager,
 		now:        s.now,

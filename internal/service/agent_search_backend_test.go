@@ -48,7 +48,7 @@ func TestResolveUserSearchBackendStatusPerUserIsolation(t *testing.T) {
 		"当前联网模式：auto（自动联网）",
 		"当前默认搜索后端：Keenable（已启用，今日已用 2/100，剩余额度 12.50）",
 		"当前默认正文提取后端：Keenable（keenable_fetch）",
-		"回退后端：web_search（SearXNG → DuckDuckGo / Bing HTML 回退）；web_extract（直接抓取 + Jina Reader）",
+		"回退后端：web_search（SearXNG → DuckDuckGo / Google News RSS 回退）；web_extract（直接抓取 + Jina Reader）",
 		"优先于 web_search / web_extract",
 	} {
 		if !strings.Contains(enabled.Context, want) {
@@ -69,7 +69,7 @@ func TestResolveUserSearchBackendStatusPerUserIsolation(t *testing.T) {
 		t.Fatalf("user 2 must remain unconfigured: %+v", unconfigured)
 	}
 	for _, want := range []string{
-		"当前默认搜索后端：web_search（SearXNG → DuckDuckGo / Bing HTML 回退）",
+		"当前默认搜索后端：web_search（SearXNG → DuckDuckGo / Google News RSS 回退）",
 		"未配置 API Key",
 		"未注册 keenable_search / keenable_fetch",
 	} {
@@ -159,9 +159,9 @@ func TestResolveUserSearchBackendStatusRestrictedFallback(t *testing.T) {
 				t.Fatalf("restriction reason = %q, want %q", status.KeenableRestrictionReason, tc.wantReason)
 			}
 			for _, want := range []string{
-				"当前默认搜索后端：web_search（DuckDuckGo / Bing HTML）",
+				"当前默认搜索后端：web_search（DuckDuckGo / Google News RSS）",
 				"已配置但当前受限",
-				"自动回退 web_search（DuckDuckGo / Bing HTML）",
+				"自动回退 web_search（DuckDuckGo / Google News RSS）",
 			} {
 				if !strings.Contains(status.Context, want) {
 					t.Fatalf("restricted context missing %q:\n%s", want, status.Context)
@@ -269,7 +269,7 @@ func TestPiTurnRequestCarriesSearchBackendStatusPerUser(t *testing.T) {
 	}
 
 	user2 := capture(t, 2, "auto")
-	if !strings.Contains(user2.SearchBackendContext, "当前默认搜索后端：web_search（DuckDuckGo / Bing HTML）") ||
+	if !strings.Contains(user2.SearchBackendContext, "当前默认搜索后端：web_search（DuckDuckGo / Google News RSS）") ||
 		!strings.Contains(user2.SearchBackendContext, "未配置 API Key") {
 		t.Fatalf("user 2 search backend context = %q", user2.SearchBackendContext)
 	}

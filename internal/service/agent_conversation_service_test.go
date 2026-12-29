@@ -962,9 +962,10 @@ func TestAgentConversationServiceFailsWeChatSearchWhenLLMReturnsEmpty(t *testing
 				body := `<html><body><div class="anomaly-modal">challenge</div></body></html>`
 				return []byte(body), rawURL, 202, "text/html; charset=utf-8", nil
 			}
-			if strings.Contains(rawURL, "bing.com/search") {
-				body := `<html><body><ol><li class="b_algo"><h2><a href="https://example.com/hk-market-close">港股收盘：恒指下跌，科技股走弱</a></h2><div class="b_caption"><p>恒生指数下跌，市场关注美元与资金流向。</p></div></li></ol></body></html>`
-				return []byte(body), rawURL, 200, "text/html; charset=utf-8", nil
+			if strings.Contains(rawURL, "news.google.com/rss/search") {
+				pubDate := now.UTC().Format(time.RFC1123Z)
+				body := fmt.Sprintf(`<rss version="2.0"><channel><item><title>港股收盘：恒指下跌，科技股走弱</title><link>https://example.com/hk-market-close-1</link><description>恒生指数下跌，市场关注美元与资金流向。</description><pubDate>%s</pubDate></item><item><title>最新港股追踪：南向资金回流观察</title><link>https://example.com/hk-market-close-2</link><description>港股科技股成交放大。</description><pubDate>%s</pubDate></item></channel></rss>`, pubDate, pubDate)
+				return []byte(body), rawURL, 200, "application/rss+xml; charset=utf-8", nil
 			}
 			return nil, rawURL, 404, "text/plain", errors.New("unexpected test url")
 		}),

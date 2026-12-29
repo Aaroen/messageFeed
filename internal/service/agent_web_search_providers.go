@@ -15,6 +15,7 @@ import (
 
 	"messagefeed/internal/agent"
 	"messagefeed/internal/domain"
+	"messagefeed/internal/metrics"
 )
 
 const (
@@ -29,16 +30,26 @@ type searxngSearchProvider struct {
 	httpClient *http.Client
 }
 
-func newSearXNGSearchProvider(baseURL string) *searxngSearchProvider {
+const defaultSearXNGTimeout = 12 * time.Second
+
+func newSearXNGSearchProvider(baseURL string, timeout ...time.Duration) *searxngSearchProvider {
+	reqTimeout := defaultSearXNGTimeout
+	if len(timeout) > 0 && timeout[0] > 0 {
+		reqTimeout = timeout[0]
+	}
+	headerTimeout := reqTimeout - time.Second
+	if headerTimeout < 2*time.Second {
+		headerTimeout = reqTimeout
+	}
 	transport := &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: 1500 * time.Millisecond}).DialContext,
-		TLSHandshakeTimeout:   2 * time.Second,
-		ResponseHeaderTimeout: 4 * time.Second,
+		DialContext:           (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   3 * time.Second,
+		ResponseHeaderTimeout: headerTimeout,
 	}
 	return &searxngSearchProvider{
 		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		httpClient: &http.Client{
-			Timeout:   5 * time.Second,
+			Timeout:   reqTimeout,
 			Transport: transport,
 		},
 	}
@@ -260,13 +271,24 @@ func (e agentP0CapabilityExecutor) executeConfiguredSearchProvider(
 ) (agent.MCPCallToolResult, bool) {
 	now := e.currentTime()
 	results, err := searchFn(ctx)
-	if err != nil || len(results) == 0 {
+	if err != nil {
+		metrics.SearchRequestsTotal.WithLabelValues(providerName, "http_error").Inc()
+		metrics.SearchValidResultsCount.WithLabelValues(providerName).Observe(0)
 		return agent.MCPCallToolResult{}, false
 	}
-	filtered, temporalCounts := filterAgentWebSearchResultsByTemporalEvidence(query, userMessage, now, results)
+	rawCount := len(results)
+	cleaned := cleanSearchResults(query, results)
+	filtered, temporalCounts := filterAgentWebSearchResultsByTemporalEvidence(query, userMessage, now, cleaned)
+	metrics.SearchValidResultsCount.WithLabelValues(providerName).Observe(float64(len(filtered)))
 	if len(filtered) == 0 {
+		status := "empty"
+		if rawCount > 0 {
+			status = "soft_block"
+		}
+		metrics.SearchRequestsTotal.WithLabelValues(providerName, status).Inc()
 		return agent.MCPCallToolResult{}, false
 	}
+	metrics.SearchRequestsTotal.WithLabelValues(providerName, "ok").Inc()
 	observation := agent.CapabilityObservation{
 		Capability: capabilityKey,
 		Decision:   string(agent.PolicyDecisionAllow),

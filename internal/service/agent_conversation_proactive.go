@@ -217,7 +217,7 @@ func (s *AgentConversationService) RunProactivePrimaryTurn(ctx context.Context, 
 		if strings.TrimSpace(directLLM.BaseURL) == "" && strings.EqualFold(directLLM.Provider, "openai") {
 			directLLM.BaseURL = "https://api.openai.com/v1"
 		}
-		searchBackendStatus := s.resolveUserSearchBackendStatus(ctx, input.UserID, "auto")
+		searchBackendStatus := s.resolveUserSearchBackendStatusForPool(ctx, input.UserID, "auto", domain.KeenablePoolBackground)
 		piRes, piErr := s.piClient.StreamTurn(ctx, AgentPiTurnRequest{
 			SessionKey:           session.ChannelSessionKey,
 			SessionID:            session.ID,

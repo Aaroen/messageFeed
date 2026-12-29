@@ -81,7 +81,8 @@ func TestAgentWebSearchFiltersFutureAndStaleEvidence(t *testing.T) {
 	body := []byte(`<html><body>
 <div class="result"><a class="result__a" href="https://news.example.com/20250630/future.html">港股收盘 2025-06-30</a><div class="result__snippet">旧年份结果</div></div>
 <div class="result"><a class="result__a" href="https://news.example.com/20260630/future.html">港股收盘 2026-06-30</a><div class="result__snippet">未来结果</div></div>
-<div class="result"><a class="result__a" href="https://news.example.com/20260629/current.html">港股午评 2026-06-29</a><div class="result__snippet">当前交易日结果</div></div>
+<div class="result"><a class="result__a" href="https://news.example.com/20260629/current.html">港股午评 2026-06-29</a><div class="result__snippet">亚太股市早盘当前交易日结果</div></div>
+<div class="result"><a class="result__a" href="https://news.example.com/20260629/current-2.html">亚太股市早盘快讯 2026-06-29</a><div class="result__snippet">亚太股市早盘走势观察</div></div>
 </body></html>`)
 	executor := agentP0CapabilityExecutor{
 		now: func() time.Time { return now },
@@ -100,7 +101,7 @@ func TestAgentWebSearchFiltersFutureAndStaleEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runWebSearch() error = %v", err)
 	}
-	if observation.Status != "succeeded" || count != 1 {
+	if observation.Status != "succeeded" || count != 2 {
 		t.Fatalf("observation = %#v count = %d", observation, count)
 	}
 	if strings.Contains(content, "20250630") || strings.Contains(content, "20260630") {
