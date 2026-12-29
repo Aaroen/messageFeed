@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { canonicalToolCallKey, extractUrls, ResearchGuardController } from "./research_guard.ts";
-import { appendPiSessionEntry } from "./session.ts";
+import { appendPiSessionEntry, runPiTurn } from "./session.ts";
 import { createAgentPiServer } from "./server.ts";
 import { createAllowedTools } from "./tools.ts";
 
@@ -136,8 +136,13 @@ describe("appendPiSessionEntry and /v1/sessions/append", () => {
       expect(raw).toContain("[事件研究简报] 测试突发");
 
       const reloaded = SessionManager.continueRecent(sessionDir, sessionDir);
-      const custom = reloaded.getEntries().find((e) => e.type === "custom_message");
+      const custom = reloaded.getEntries().find((e) => e.type === "custom");
       expect(custom).toBeTruthy();
+      expect((custom as { customType?: string }).customType).toBe("event_research_brief");
+      expect(reloaded.getEntries().some((e) => e.type === "custom_message")).toBe(false);
+      const ctxMessages = reloaded.buildSessionContext().messages as Array<{ role?: string; content?: unknown }>;
+      expect(ctxMessages.some((m) => m.role === "custom")).toBe(false);
+      expect(ctxMessages.some((m) => m.role === "user" && JSON.stringify(m.content).includes("测试突发"))).toBe(false);
 
       // Verify HTTP endpoint authentication and validation
       const srv = createAgentPiServer({
@@ -176,3 +181,94 @@ describe("appendPiSessionEntry and /v1/sessions/append", () => {
   });
 });
 
+
+
+describe("legacy and new event_research_brief isolation in runPiTurn", () => {
+  test("strips legacy custom_message briefs from outbound user turns and surfaces read-only archive", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mf-brief-isolation-"));
+    const capturedRequests: Array<{ messages: Array<{ role?: string; content?: unknown }> }> = [];
+    const fakeLLM = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        if (req.url.endsWith("/v1/chat/completions")) {
+          const body = (await req.json()) as { messages: Array<{ role?: string; content?: unknown }> };
+          capturedRequests.push(body);
+          const sse = [
+            `data: ${JSON.stringify({ id: "chatcmpl-1", object: "chat.completion.chunk", created: 1, model: "test-model", choices: [{ index: 0, delta: { role: "assistant", content: "测试完成" }, finish_reason: null }] })}`,
+            `data: ${JSON.stringify({ id: "chatcmpl-1", object: "chat.completion.chunk", created: 1, model: "test-model", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}`,
+            "data: [DONE]",
+            "",
+          ].join("\n\n");
+          return new Response(sse, { headers: { "Content-Type": "text/event-stream" } });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    try {
+      const opts = {
+        sessionsDir: join(root, "sessions"),
+        agentDir: join(root, "agent"),
+        skillsDirs: [],
+        extensionsDirs: [],
+        extensionsEnabled: false,
+        mcpEnabled: false,
+        defaultToolExecuteUrl: "http://127.0.0.1:9999",
+        defaultInternalToken: "secret",
+      };
+      const sessionDir = join(opts.sessionsDir, "primary_user_1");
+      const mgr = SessionManager.create(sessionDir, sessionDir);
+      mgr.appendMessage({ role: "user", content: [{ type: "text", text: "你好" }], timestamp: Date.now() - 60_000 });
+      mgr.appendMessage({ role: "assistant", content: [{ type: "text", text: "你好！" }], timestamp: Date.now() - 59_000 });
+      // Legacy custom_message that previously leaked as role="user"
+      mgr.appendCustomMessageEntry("event_research_brief", "[事件研究简报] 旧版遗留推送 MAGI-2", true);
+      // New custom entry
+      await appendPiSessionEntry(
+        {
+          session_key: "primary:user:1",
+          custom_type: "event_research_brief",
+          content: "[系统已主动推送 · 仅归档参考，非用户发言]\n[事件研究简报] 新版推送 MTT S6000",
+        },
+        opts,
+      );
+
+      await runPiTurn(
+        {
+          session_key: "primary:user:1",
+          user_id: 1,
+          session_id: 1,
+          turn_id: 2,
+          channel: "slack",
+          message: "帮我测试搜索",
+          enabled_tools: [],
+          llm: {
+            provider: "openai",
+            base_url: `http://127.0.0.1:${fakeLLM.port}/v1`,
+            api_key: "sk-test",
+            model: "test-model",
+          },
+        },
+        opts,
+        () => {},
+      );
+
+      expect(capturedRequests.length).toBe(1);
+      const messages = capturedRequests[0]!.messages;
+      const userMessages = messages.filter((m) => m.role === "user");
+      const userSerialized = JSON.stringify(userMessages);
+      expect(userSerialized).toContain("帮我测试搜索");
+      expect(userSerialized).not.toContain("旧版遗留推送");
+      expect(userSerialized).not.toContain("新版推送");
+      expect(userSerialized).not.toContain("MAGI-2");
+      expect(userSerialized).not.toContain("S6000");
+
+      const systemSerialized = JSON.stringify(messages.filter((m) => m.role === "system"));
+      expect(systemSerialized).toContain("<already_pushed_events>");
+      expect(systemSerialized).toContain("旧版遗留推送");
+      expect(systemSerialized).toContain("新版推送");
+      expect(systemSerialized).toContain("不是用户发送的消息");
+    } finally {
+      fakeLLM.stop(true);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

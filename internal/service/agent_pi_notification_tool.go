@@ -147,7 +147,7 @@ func (s *AgentConversationService) sendDirectSlackNotification(
 			OK:         true,
 			Tool:       PiToolNotificationSend,
 			Capability: "notification.send_message",
-			Content:    "当前对话本身就在 Slack 中，系统会自动把你的本轮最终回复发到当前 Slack 对话，无需再调用 notification_send 重复推送；请直接将完整结果作为最终回复输出。如需发送原生图表或自定义 Block Kit，请传入 blocks 或使用 slack_manage。",
+			Content:    "当前对话本身就在 Slack 中，系统会自动把你的本轮最终回复发到当前 Slack 对话，严禁再调用 notification_send（无论是否传入 blocks 或 thread_ts）重复发送或补推内容；请直接将完整结果作为最终回复输出。仅当用户明确要求发送原生图表、自定义 Block Kit 或回复指定线程时，才使用 slack_manage(action=\"post\")。",
 			StructuredContent: map[string]any{
 				"channel":              "slack",
 				"skipped_same_channel": true,
@@ -289,9 +289,6 @@ func (s *AgentConversationService) sendDirectSlackNotification(
 
 func isInteractiveSlackSameChannel(input ExecuteInternalToolInput, args notificationSendArgs) bool {
 	if !strings.EqualFold(strings.TrimSpace(input.Provider), domain.AgentProviderSlack) || isProactiveProvider(input.Provider) {
-		return false
-	}
-	if len(args.Blocks) > 0 || strings.TrimSpace(args.ThreadTS) != "" {
 		return false
 	}
 	target := strings.TrimSpace(args.Target)

@@ -8,6 +8,7 @@ import {
   SessionManager,
   SettingsManager,
   type AgentSessionEvent,
+  type ExtensionFactory,
   type Skill,
 } from "@earendil-works/pi-coding-agent";
 import { loadGeneratedMcpConfig, writeTurnMcpConfig } from "./mcp.ts";
@@ -318,7 +319,113 @@ export function resolvePromptText(req: { message?: string; images?: PiTurnImageI
   return toPiImages(req.images).length > 0 ? EMPTY_MESSAGE_WITH_IMAGES_PROMPT : "";
 }
 
-export function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolean, skills: readonly Skill[]): string {
+const EVENT_RESEARCH_BRIEF_CUSTOM_TYPE = "event_research_brief";
+const PUSHED_EVENT_PREFIXES = ["[事件研究简报]", "[系统已主动推送"];
+
+function extractMessageText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((item): item is { type?: string; text?: string } => Boolean(item && typeof item === "object"))
+    .filter((item) => item.type === "text" && typeof item.text === "string")
+    .map((item) => item.text ?? "")
+    .join("\n");
+}
+
+function isPushedEventBriefText(text: string): boolean {
+  const trimmed = text.trimStart();
+  return PUSHED_EVENT_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+function isPushedEventBriefCustomMessage(message: unknown): boolean {
+  if (!message || typeof message !== "object") return false;
+  const candidate = message as { role?: unknown; customType?: unknown; content?: unknown };
+  if (candidate.role !== "custom") return false;
+  if (candidate.customType === EVENT_RESEARCH_BRIEF_CUSTOM_TYPE) return true;
+  return isPushedEventBriefText(extractMessageText(candidate.content));
+}
+
+// 运行态兜底：将历史 JSONL 中遗留的 event_research_brief custom_message 从 LLM 对话上下文剔除，
+// 防止 Pi SDK 的 convertToLlm() 把后台推送简报误转为 role="user" 消息。
+export function createEventBriefContextGuardExtension(): ExtensionFactory {
+  return (pi) => {
+    pi.on("context", async (event) => {
+      const filtered = event.messages.filter((message) => !isPushedEventBriefCustomMessage(message));
+      if (filtered.length === event.messages.length) {
+        return undefined;
+      }
+      return { messages: filtered };
+    });
+  };
+}
+
+export function collectRecentPushedEventBriefs(
+  sessionManager: { getBranch?: () => readonly unknown[]; getEntries?: () => readonly unknown[] },
+  nowMs: number = Date.now(),
+  maxItems: number = 6,
+  maxAgeMs: number = 24 * 60 * 60 * 1000,
+  maxTotalChars: number = 1600,
+): string[] {
+  const rawEntries = typeof sessionManager.getBranch === "function"
+    ? sessionManager.getBranch()
+    : typeof sessionManager.getEntries === "function"
+      ? sessionManager.getEntries()
+      : [];
+  const cutoffMs = nowMs - maxAgeMs;
+  const collected: string[] = [];
+  for (const raw of rawEntries) {
+    if (!raw || typeof raw !== "object") continue;
+    const entry = raw as {
+      type?: unknown;
+      customType?: unknown;
+      timestamp?: unknown;
+      content?: unknown;
+      data?: { content?: unknown; appended_at?: unknown } | null;
+    };
+    let text = "";
+    if (entry.type === "custom" && entry.customType === EVENT_RESEARCH_BRIEF_CUSTOM_TYPE) {
+      text = extractMessageText(entry.data?.content);
+    } else if (entry.type === "custom_message" && entry.customType === EVENT_RESEARCH_BRIEF_CUSTOM_TYPE) {
+      text = extractMessageText(entry.content);
+    } else {
+      continue;
+    }
+    const rawTs = typeof entry.timestamp === "string"
+      ? entry.timestamp
+      : typeof entry.data?.appended_at === "string"
+        ? entry.data.appended_at
+        : "";
+    if (rawTs) {
+      const parsedMs = Date.parse(rawTs);
+      if (Number.isFinite(parsedMs) && parsedMs < cutoffMs) {
+        continue;
+      }
+    }
+    const normalized = text.replace(/\s+/g, " ").trim();
+    if (!normalized) continue;
+    const clipped = normalized.length > 220 ? normalized.slice(0, 217) + "..." : normalized;
+    collected.push(clipped);
+  }
+  const recent = collected.slice(-Math.max(0, maxItems));
+  const bounded: string[] = [];
+  let usedChars = 0;
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const item = recent[i]!;
+    if (bounded.length > 0 && usedChars + item.length > maxTotalChars) {
+      break;
+    }
+    bounded.push(item.length > maxTotalChars ? item.slice(0, maxTotalChars - 3) + "..." : item);
+    usedChars += item.length;
+  }
+  return bounded.reverse();
+}
+
+export function buildSystemPrompt(
+  req: PiTurnRequest,
+  includeHistorySeed: boolean,
+  skills: readonly Skill[],
+  pushedEventBriefs: readonly string[] = [],
+): string {
   const lines = [
     "你是 messageFeed 个人资讯与知识助手（Pi 引擎运行态）。",
     "回答准则：简洁、准确、诚实、引用真实查到的条目与来源；无法获取的信息明确说明原因，不要编造。",
@@ -331,7 +438,7 @@ export function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolea
     "主动推送规则修改请使用 proactive_rules_manage 的 update 动作，而不是删除后重建，以保留运行历史。",
     "行情监控规则：当用户希望监控股票、指数、外汇或加密货币的价格或涨跌幅阈值（如“涨跌破 2% 提醒我”、“破 10 万提醒”）时，优先使用 market_alert_manage 创建确定性 30 秒边缘触发规则（默认 direct_push 为 0-token 直推，需要分析时选 wake_agent，支持 step_pct 阶梯提醒），不要用定时 LLM cron 轮询行情。",
     `当前入口渠道：${req.channel || "web"}（会话键：${req.session_key}）。`,
-    "同渠道去重：当当前入口渠道已经是 wechat_ilink（个人微信对话）或 slack（Slack 对话）时，回复当前用户请直接输出最终内容，不要额外调用 notification_send(channel=\"wechat_ilink\")、notification_send(channel=\"slack\") 或 slack_manage(action=\"post\")，否则会导致重复发送；notification_send 与 slack_manage 仅用于主动定时/事件任务推送、跨频道推送或需要额外 Slack 能力的场景。",
+    "同渠道去重与防误重推：当当前入口渠道已经是 wechat_ilink（个人微信对话）、slack（Slack 对话）或 web（网页对话）时，回复当前用户请直接输出最终内容，严禁调用 notification_send 向当前会话主动补推新闻或重推已推送简报（即使传入 blocks 也不允许）；notification_send 仅用于主动定时/事件任务或跨频道推送；交互会话中的原生图表/table/线程消息仅在用户明确要求时使用 slack_manage(action=\"post\")。",
   ];
   const slackToolsEnabled = Array.isArray(req.enabled_tools)
     && (req.enabled_tools.includes("slack_manage") || req.enabled_tools.includes("notification_send"));
@@ -340,7 +447,7 @@ export function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolea
       "Slack 排版与工具使用规范：Slack 通道已默认启用 Block Kit markdown 块，直接使用标准 Markdown（**粗体**、# 标题、| 列1 | 列2 | 管道表格、语言高亮代码块、列表与分隔线），Slack 会自动渲染原生表格与富文本，不要再为迁就旧版 mrkdwn 把表格拆成纯文本列表或手工改成单星号。",
       "Slack 原生增强场景：需要发送原生图表 data_visualization（折线/柱状/饼图/面积图，单条消息最多 2 张图）或精细多列原生 table 块（上限 100 行 / 20 列 / 10,000 字符）时，交互场景可用 slack_manage(action=\"post\", blocks=...)，主动定时/事件推送可用 notification_send(channel=\"slack\", blocks=...)。",
       "Slack 管理工具习惯：需要原地刷新消息或状态看板时用 slack_manage(action=\"update\")；需要发送较长文件、CSV、代码或报告附件时用 slack_manage(action=\"upload_text\")；需要发图时用 slack_manage(action=\"upload_image\")（传 image_id 或 file_path，不要在文本里贴本地路径，且 Slack App 需具备 files:write 权限并 Reinstall to Workspace）；需要查看频道历史或线程上下文时用 slack_manage(action=\"history\" / \"thread\")；需要轻量确认时用 slack_manage(action=\"react\")。",
-      "Slack 同渠道去重：在 Slack 对话中回复当前用户普通内容（包括带 Markdown 表格的最终答案）直接输出最终回复即可，不要额外调用 notification_send(channel=\"slack\") 或 slack_manage(action=\"post\") 导致重复发送；仅在需要发送原生图表/自定义 Block Kit、上传文件、回复指定线程、跨频道推送或主动任务时调用这些工具。",
+      "Slack 同渠道去重：在 Slack 对话中回复当前用户内容（包括带 Markdown 表格的最终答案）直接输出最终回复即可，严禁调用 notification_send(channel=\"slack\")（无论是否带 blocks 或 thread_ts）重复发送或顺手补推新闻；仅在用户明确要求原生图表/自定义 Block Kit、上传文件、回复指定线程时使用 slack_manage，或仅在跨频道/主动任务场景调用 notification_send。",
     );
   }
   if (skills.length > 0) {
@@ -368,6 +475,14 @@ export function buildSystemPrompt(req: PiTurnRequest, includeHistorySeed: boolea
   if (isResearchTurn) {
     lines.push(
       "\n<research_mode>\n本次为完全隔离的后台事件核实会话（只读核实，禁止修改记忆、规则或发送外部通知）。\n你的最终回复必须且只能是一个合法 JSON 对象，字段严格遵循 event-research 技能说明；严禁输出 JSON 之外的多余解释，严禁编造任何未出现在本轮工具或触发事件中的 URL 或数字。\n</research_mode>",
+    );
+  }
+  if (!isResearchTurn && pushedEventBriefs.length > 0) {
+    const renderedBriefs = pushedEventBriefs.map((item) => `- ${item}`).join("\n");
+    lines.push(
+      "\n<already_pushed_events>\n以下条目均已由后台主动引擎核实并推送给用户，**不是用户发送的消息**。除非用户在最新一条消息中明确点名追问其中某条，否则严禁主动回复、总结、处理、复述或再次调用推送工具发送它们；若用户明确追问某条细节，可结合此归档或调用 `event_research_get` 直接在当前对话中回答：\n" +
+        renderedBriefs +
+        "\n</already_pushed_events>",
     );
   }
   if (req.search_backend_context && req.search_backend_context.trim()) {
@@ -620,19 +735,22 @@ export async function runPiTurn(
         : allowedTools
     ).map((tool) => wrapToolWithTimeout(tool, resolveToolTimeoutMs(tool.name, researchGuard?.perToolTimeoutMs)));
 
-    const resolvedSystemPrompt = buildSystemPrompt(req, isFreshPiSession, resources.skills);
+    const pushedEventBriefs = collectRecentPushedEventBriefs(sessionManager);
+    const resolvedSystemPrompt = buildSystemPrompt(req, isFreshPiSession, resources.skills, pushedEventBriefs);
     const configuredContextWindow = req.llm.context_window && req.llm.context_window > 0 ? req.llm.context_window : 128000;
     const settingsManager = SettingsManager.inMemory();
     const isolatedMcpConfigPath = mcpTurnDir ? join(mcpTurnDir, "mcp.json") : "";
+    const extensionFactories: ExtensionFactory[] = [createEventBriefContextGuardExtension()];
+    if (useMcpExtension) {
+      extensionFactories.push(createMcpExtension({ loadConfig: () => loadGeneratedMcpConfig(isolatedMcpConfigPath) }));
+    }
     const resourceLoader = new DefaultResourceLoader({
       cwd: sessionDir,
       agentDir: mcpTurnDir ?? runtimeOpts.agentDir,
       settingsManager,
       noExtensions: runtimeOpts.extensionsEnabled === false && !useMcpExtension,
       disabledBuiltinExtensions: useMcpExtension ? [] : ["mcp"],
-      extensionFactories: useMcpExtension
-        ? [createMcpExtension({ loadConfig: () => loadGeneratedMcpConfig(isolatedMcpConfigPath) })]
-        : [],
+      extensionFactories,
       additionalExtensionPaths: resources.extensionPaths,
       noSkills: false,
       additionalSkillPaths: resources.skillDirs,
@@ -659,7 +777,7 @@ export async function runPiTurn(
       sessionManager,
       settingsManager,
     });
-    if (useMcpExtension && typeof session.bindExtensions === "function") {
+    if (typeof session.bindExtensions === "function") {
       await session.bindExtensions({});
     }
     activeSessionRef = session;
@@ -1025,11 +1143,14 @@ export async function appendPiSessionEntry(
       return { status: "skipped", reason: "no_existing_session" };
     }
     const sessionManager = SessionManager.continueRecent(sessionDir, sessionDir);
-    const entryId = sessionManager.appendCustomMessageEntry(
-      (req.custom_type || "").trim() || "event_research_brief",
-      content,
-      req.display !== false,
-      req.details,
+    const entryId = sessionManager.appendCustomEntry(
+      (req.custom_type || "").trim() || EVENT_RESEARCH_BRIEF_CUSTOM_TYPE,
+      {
+        content,
+        display: req.display !== false,
+        details: req.details,
+        appended_at: new Date().toISOString(),
+      },
     );
     return {
       status: "appended",

@@ -286,19 +286,24 @@ func TestExecuteNotificationSendSlackBlocksAndSameChannelGuard(t *testing.T) {
 		if len(sender.snapshot()) != 0 {
 			t.Fatalf("same-channel interaction must not send duplicate: %+v", sender.snapshot())
 		}
-		if res.StructuredContent["skipped_same_channel"] != true || !strings.Contains(res.Content, "无需") {
+		if res.StructuredContent["skipped_same_channel"] != true || !strings.Contains(res.Content, "严禁") {
 			t.Fatalf("unexpected same-channel result: %+v", res)
 		}
 	})
 
-	t.Run("same-channel guard allows blocks, thread replies, and other channels", func(t *testing.T) {
+	t.Run("same-channel guard blocks blocks and thread replies but allows other channels and proactive", func(t *testing.T) {
 		for _, tc := range []struct {
-			name string
-			args string
+			name     string
+			provider string
+			args     string
+			wantSent int
 		}{
-			{name: "blocks", args: `{"channel":"slack","blocks":[{"type":"table"}]}`},
-			{name: "thread", args: `{"channel":"slack","message":"thread reply","thread_ts":"170.1"}`},
-			{name: "other channel", args: `{"channel":"slack","message":"cross channel","target":"C_OTHER"}`},
+			{name: "interactive slack blocks same channel", provider: domain.AgentProviderSlack, args: `{"channel":"slack","blocks":[{"type":"table"}]}`, wantSent: 0},
+			{name: "interactive slack explicit same channel blocks", provider: domain.AgentProviderSlack, args: `{"channel":"slack","target":"D_CURRENT","blocks":[{"type":"table"}]}`, wantSent: 0},
+			{name: "interactive slack thread same channel", provider: domain.AgentProviderSlack, args: `{"channel":"slack","message":"thread reply","thread_ts":"170.1"}`, wantSent: 0},
+			{name: "interactive slack other channel", provider: domain.AgentProviderSlack, args: `{"channel":"slack","message":"cross channel","target":"C_OTHER"}`, wantSent: 1},
+			{name: "proactive slack blocks", provider: "proactive", args: `{"channel":"slack","blocks":[{"type":"table"}]}`, wantSent: 1},
+			{name: "web slack blocks", provider: domain.AgentProviderWeb, args: `{"channel":"slack","blocks":[{"type":"table"}]}`, wantSent: 1},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				sender := &fakeSlackSender{}
@@ -309,13 +314,16 @@ func TestExecuteNotificationSendSlackBlocksAndSameChannelGuard(t *testing.T) {
 				)
 				res, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
 					UserID:    1,
-					Provider:  domain.AgentProviderSlack,
+					Provider:  tc.provider,
 					ChatID:    "D_CURRENT",
 					Tool:      PiToolNotificationSend,
 					Arguments: json.RawMessage(tc.args),
 				})
-				if err != nil || !res.OK || len(sender.snapshot()) != 1 {
-					t.Fatalf("expected delivery bypassing guard, err=%v res=%+v sent=%+v", err, res, sender.snapshot())
+				if err != nil || !res.OK || len(sender.snapshot()) != tc.wantSent {
+					t.Fatalf("unexpected result for %s: err=%v res=%+v sent=%+v wantSent=%d", tc.name, err, res, sender.snapshot(), tc.wantSent)
+				}
+				if tc.wantSent == 0 && res.StructuredContent["skipped_same_channel"] != true {
+					t.Fatalf("expected skipped_same_channel=true for %s, got %+v", tc.name, res.StructuredContent)
 				}
 			})
 		}

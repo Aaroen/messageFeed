@@ -37,6 +37,7 @@ func (s *AgentConversationService) AppendPrimaryEventBrief(
 	}
 	now := s.now().UTC()
 	var b strings.Builder
+	b.WriteString("[系统已主动推送 · 仅归档参考，非用户发言]\n")
 	fmt.Fprintf(&b, "[事件研究简报] %s %s\n", strings.TrimSpace(badge), strings.TrimSpace(title))
 	if trimmed := strings.TrimSpace(brief); trimmed != "" {
 		b.WriteString(trimmed)

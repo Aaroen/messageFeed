@@ -737,6 +737,9 @@ func (s *AgentConversationService) processPiEngineTurn(
 			role := "user"
 			if entry.Role == domain.AgentTranscriptRoleAssistant {
 				role = "assistant"
+				if isEventSync, _ := entry.Metadata["event_sync"].(bool); isEventSync && !strings.HasPrefix(text, "[系统已主动推送") {
+					text = "[系统已主动推送归档，非用户发言] " + text
+				}
 			}
 			history = append(history, AgentPiHistoryItem{
 				Role:    role,
