@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -283,14 +284,23 @@ func TestSlackClientUploadFileFlowAndHostValidation(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/files.getUploadURLExternal":
-			var body map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body["filename"] == "bad.txt" {
+			if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
+				t.Errorf("getUploadURLExternal Content-Type = %q, want application/x-www-form-urlencoded", ct)
+			}
+			if err := r.ParseForm(); err != nil {
+				t.Errorf("getUploadURLExternal ParseForm: %v", err)
+			}
+			gotName := r.FormValue("filename")
+			gotLen := r.FormValue("length")
+			if gotName == "bad.txt" {
+				if gotLen != strconv.Itoa(len("bad")) {
+					t.Errorf("unexpected bad.txt length = %q, want %d", gotLen, len("bad"))
+				}
 				_, _ = w.Write([]byte(`{"ok":true,"upload_url":"https://evil.example.com/upload","file_id":"F_BAD"}`))
 				return
 			}
-			if body["filename"] != "report.csv" || body["length"] != float64(len(content)) {
-				t.Errorf("unexpected upload start body: %#v", body)
+			if gotName != "report.csv" || gotLen != strconv.Itoa(len(content)) {
+				t.Errorf("unexpected upload start form: filename=%q length=%q", gotName, gotLen)
 			}
 			_, _ = w.Write([]byte(`{"ok":true,"upload_url":"` + server.URL + `/upload/123","file_id":"F123"}`))
 		case "/upload/123":
@@ -302,6 +312,9 @@ func TestSlackClientUploadFileFlowAndHostValidation(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 		case "/files.completeUploadExternal":
 			completeHits.Add(1)
+			if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+				t.Errorf("completeUploadExternal Content-Type = %q, want application/json", ct)
+			}
 			_ = json.NewDecoder(r.Body).Decode(&completeBody)
 			_, _ = w.Write([]byte(`{"ok":true,"files":[{"id":"F123","title":"Report","name":"report.csv"}],"channel":"C123","ts":"1700000001.000100"}`))
 		default:

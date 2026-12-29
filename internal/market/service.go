@@ -105,36 +105,110 @@ func (s *Service) resolveInputSymbol(ctx context.Context, query string) (string,
 	return sym, ClassifySymbol(sym), nil
 }
 
-func (s *Service) GetQuotes(ctx context.Context, queries []string) ([]Quote, []string) {
-	if len(queries) > 30 {
-		queries = queries[:30]
+type resolvedMarketTarget struct {
+	raw    string
+	symbol string
+	class  string
+}
+
+func (s *Service) resolveAndDedupeQueries(ctx context.Context, queries []string, maxCount int) ([]resolvedMarketTarget, []string) {
+	trimmed := make([]string, 0, len(queries))
+	for _, raw := range queries {
+		q := strings.TrimSpace(raw)
+		if q == "" {
+			continue
+		}
+		trimmed = append(trimmed, q)
+		if maxCount > 0 && len(trimmed) >= maxCount {
+			break
+		}
 	}
+	type resolveItem struct {
+		symbol string
+		class  string
+		err    string
+	}
+	resolved := make([]resolveItem, len(trimmed))
+	var needSearch []int
+	for i, q := range trimmed {
+		if sym, cls, ok := NormalizeSymbol(q); ok {
+			resolved[i] = resolveItem{symbol: sym, class: cls}
+		} else {
+			needSearch = append(needSearch, i)
+		}
+	}
+	if len(needSearch) > 0 {
+		sem := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		for _, idx := range needSearch {
+			wg.Add(1)
+			go func(slot int, q string) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				sym, cls, err := s.resolveInputSymbol(ctx, q)
+				if err != nil {
+					resolved[slot] = resolveItem{err: fmt.Sprintf("%s: %v", q, err)}
+					return
+				}
+				resolved[slot] = resolveItem{symbol: sym, class: cls}
+			}(idx, trimmed[idx])
+		}
+		wg.Wait()
+	}
+	seen := make(map[string]struct{}, len(trimmed))
+	targets := make([]resolvedMarketTarget, 0, len(trimmed))
+	var errs []string
+	for i, r := range resolved {
+		if r.err != "" {
+			errs = append(errs, r.err)
+			continue
+		}
+		key := strings.ToUpper(strings.TrimSpace(r.symbol))
+		if key == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		targets = append(targets, resolvedMarketTarget{
+			raw:    trimmed[i],
+			symbol: r.symbol,
+			class:  r.class,
+		})
+	}
+	return targets, errs
+}
+
+func (s *Service) GetQuotes(ctx context.Context, queries []string) ([]Quote, []string) {
+	targets, resolveErrs := s.resolveAndDedupeQueries(ctx, queries, 30)
 	type item struct {
 		idx   int
 		quote Quote
 		err   string
 	}
-	results := make([]item, len(queries))
+	results := make([]item, len(targets))
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
-	for i, raw := range queries {
+	for i, target := range targets {
 		wg.Add(1)
-		go func(idx int, q string) {
+		go func(idx int, tgt resolvedMarketTarget) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			quote, err := s.getSingleQuote(ctx, q)
+			quote, err := s.getSingleQuoteResolved(ctx, tgt.symbol, tgt.class)
 			if err != nil {
-				results[idx] = item{idx: idx, err: fmt.Sprintf("%s: %v", strings.TrimSpace(q), err)}
+				results[idx] = item{idx: idx, err: fmt.Sprintf("%s: %v", tgt.raw, err)}
 				return
 			}
 			results[idx] = item{idx: idx, quote: quote}
-		}(i, raw)
+		}(i, target)
 	}
 	wg.Wait()
 
 	var quotes []Quote
-	var errs []string
+	errs := append([]string(nil), resolveErrs...)
 	for _, r := range results {
 		if r.err != "" {
 			errs = append(errs, r.err)
@@ -145,11 +219,7 @@ func (s *Service) GetQuotes(ctx context.Context, queries []string) ([]Quote, []s
 	return quotes, errs
 }
 
-func (s *Service) getSingleQuote(ctx context.Context, rawQuery string) (Quote, error) {
-	symbol, class, err := s.resolveInputSymbol(ctx, rawQuery)
-	if err != nil {
-		return Quote{}, err
-	}
+func (s *Service) getSingleQuoteResolved(ctx context.Context, symbol, class string) (Quote, error) {
 	cacheKey := "quote:" + symbol
 	if cached, ok := s.cache.Get(cacheKey); ok {
 		return cached.(Quote), nil
@@ -164,7 +234,7 @@ func (s *Service) getSingleQuote(ctx context.Context, rawQuery string) (Quote, e
 			q, fetchErr = s.fetchYahooQuote(ctx, symbol)
 		}
 	case "index":
-		if strings.HasPrefix(symbol, "000") || strings.HasPrefix(symbol, "399") || symbol == "^HSI" || symbol == "HSTECH.HK" {
+		if strings.HasPrefix(symbol, "000") || strings.HasPrefix(symbol, "399") || symbol == "^HSI" || symbol == "HSTECH.HK" || symbol == "^HSCE" {
 			q, fetchErr = s.fetchTencentQuote(ctx, symbol)
 			if fetchErr == nil {
 				break
@@ -492,38 +562,36 @@ func tencentBarCountForHistory(rangeStr string, days int) int {
 
 func isTencentKLineEligible(symbol string) bool {
 	u := strings.ToUpper(strings.TrimSpace(symbol))
-	return strings.HasSuffix(u, ".SS") || strings.HasSuffix(u, ".SZ") || strings.HasSuffix(u, ".HK") || u == "^HSI" || u == "^HSTECH"
+	return strings.HasSuffix(u, ".SS") || strings.HasSuffix(u, ".SZ") || strings.HasSuffix(u, ".HK") || u == "^HSI" || u == "^HSTECH" || u == "^HSCE"
 }
 
 func (s *Service) GetHistories(ctx context.Context, queries []string, rangeStr string, interval string, days int) ([]HistoryResult, []string) {
-	if len(queries) > 15 {
-		queries = queries[:15]
-	}
+	targets, resolveErrs := s.resolveAndDedupeQueries(ctx, queries, 15)
 	type item struct {
 		idx int
 		res HistoryResult
 		err string
 	}
-	results := make([]item, len(queries))
+	results := make([]item, len(targets))
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
-	for i, raw := range queries {
+	for i, target := range targets {
 		wg.Add(1)
-		go func(idx int, q string) {
+		go func(idx int, tgt resolvedMarketTarget) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			h, err := s.GetHistoryWithDays(ctx, q, rangeStr, interval, days)
+			h, err := s.getHistoryResolved(ctx, tgt.symbol, tgt.class, rangeStr, interval, days)
 			if err != nil {
-				results[idx] = item{idx: idx, err: fmt.Sprintf("%s: %v", strings.TrimSpace(q), err)}
+				results[idx] = item{idx: idx, err: fmt.Sprintf("%s: %v", tgt.raw, err)}
 				return
 			}
 			results[idx] = item{idx: idx, res: h}
-		}(i, raw)
+		}(i, target)
 	}
 	wg.Wait()
 	var out []HistoryResult
-	var errs []string
+	errs := append([]string(nil), resolveErrs...)
 	for _, r := range results {
 		if r.err != "" {
 			errs = append(errs, r.err)
@@ -543,6 +611,10 @@ func (s *Service) GetHistoryWithDays(ctx context.Context, query string, rangeStr
 	if err != nil {
 		return HistoryResult{}, err
 	}
+	return s.getHistoryResolved(ctx, symbol, class, rangeStr, interval, days)
+}
+
+func (s *Service) getHistoryResolved(ctx context.Context, symbol, class string, rangeStr string, interval string, days int) (HistoryResult, error) {
 	if days < 0 {
 		days = 0
 	}
@@ -580,6 +652,7 @@ func (s *Service) GetHistoryWithDays(ctx context.Context, query string, rangeStr
 	}
 
 	var resp yahooChartResp
+	var err error
 	if days > 0 || r == "10d" {
 		calDays := days
 		if calDays <= 0 {

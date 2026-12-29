@@ -257,6 +257,8 @@ func toTencentCode(symbol string) (string, string, string) {
 		return "hkHSI", "HKD", "HKEX"
 	case "^HSTECH", "HSTECH.HK":
 		return "hkHSTECH", "HKD", "HKEX"
+	case "^HSCE", "HSCEI", "^HSCEI", "HSCE.HK":
+		return "hkHSCEI", "HKD", "HKEX"
 	}
 	switch {
 	case strings.HasSuffix(u, ".SS"):

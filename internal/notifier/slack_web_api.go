@@ -288,10 +288,10 @@ func (c *SlackClient) UploadFile(ctx context.Context, upload SlackFileUpload) (S
 	threadTS := strings.TrimSpace(upload.ThreadTS)
 	initialComment := strings.TrimSpace(upload.InitialComment)
 
-	rawBody, _, callErr := c.callSlackAPI(ctx, "upload_file", http.MethodPost, "/files.getUploadURLExternal", nil, map[string]any{
-		"filename": filename,
-		"length":   len(upload.Content),
-	})
+	uploadForm := url.Values{}
+	uploadForm.Set("filename", filename)
+	uploadForm.Set("length", strconv.Itoa(len(upload.Content)))
+	rawBody, _, callErr := c.callSlackAPI(ctx, "upload_file", http.MethodPost, "/files.getUploadURLExternal", nil, uploadForm)
 	if callErr != nil {
 		opErr = callErr
 		return SlackFileUploadResult{}, opErr

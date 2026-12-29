@@ -302,22 +302,28 @@ func (c *SlackClient) callSlackAPI(ctx context.Context, operation, method, path 
 		endpoint += "?" + query.Encode()
 	}
 	var body io.Reader
+	contentType := "application/json; charset=utf-8"
 	if method == http.MethodPost {
-		if payload == nil {
-			payload = map[string]any{}
+		if form, ok := payload.(url.Values); ok {
+			body = strings.NewReader(form.Encode())
+			contentType = "application/x-www-form-urlencoded"
+		} else {
+			if payload == nil {
+				payload = map[string]any{}
+			}
+			rawPayload, err := json.Marshal(payload)
+			if err != nil {
+				return "", 0, err
+			}
+			body = bytes.NewReader(rawPayload)
 		}
-		rawPayload, err := json.Marshal(payload)
-		if err != nil {
-			return "", 0, err
-		}
-		body = bytes.NewReader(rawPayload)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
 		return "", 0, err
 	}
 	if method == http.MethodPost {
-		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+		req.Header.Set("Content-Type", contentType)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.botToken)
 	resp, err := c.httpClient.Do(req)

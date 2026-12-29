@@ -527,3 +527,176 @@ func TestTencentDailyKLineHistoryAndBatch10d(t *testing.T) {
 		t.Fatalf("unexpected hkHSTECH history: %+v", res[1])
 	}
 }
+
+func TestHKIndicesTencentFirstYahooFallback(t *testing.T) {
+	encodeGBK := func(txt string) []byte {
+		b, err := io.ReadAll(transform.NewReader(strings.NewReader(txt), simplifiedchinese.GBK.NewEncoder()))
+		if err != nil {
+			t.Fatalf("encodeGBK: %v", err)
+		}
+		return b
+	}
+	var tcFail atomic.Bool
+	var tcHits, yhHits atomic.Int32
+	tcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tcHits.Add(1)
+		if tcFail.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		q := strings.TrimPrefix(r.URL.Path, "/q=")
+		var name, code, price, prev string
+		switch q {
+		case "hkHSI":
+			name, code, price, prev = "恒生指数", "HSI", "22496.09", "22383.55"
+		case "hkHSTECH":
+			name, code, price, prev = "恒生科技指数", "HSTECH", "3512.56", "3495.72"
+		case "hkHSCEI":
+			name, code, price, prev = "国企指数", "HSCEI", "7646.54", "7609.85"
+		default:
+			_, _ = w.Write([]byte(`v_pv_none_match="1";`))
+			return
+		}
+		fields := make([]string, 46)
+		fields[1], fields[2], fields[3], fields[4], fields[5] = name, code, price, prev, prev
+		fields[6], fields[30], fields[31], fields[32], fields[33], fields[34], fields[37] = "1000", "2026/12/29 16:08:28", "10", "0.50", price, prev, "5000"
+		_, _ = w.Write(encodeGBK(`v_` + q + `="` + strings.Join(fields, "~") + `";`))
+	}))
+	defer tcSrv.Close()
+
+	tcKLineSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		param := r.URL.Query().Get("param")
+		for _, code := range []string{"hkHSI", "hkHSTECH", "hkHSCEI"} {
+			if strings.HasPrefix(param, code+",") {
+				_, _ = w.Write([]byte(`{"code":0,"msg":"","data":{"` + code + `":{"day":[["2026-12-28","100","101","102","99","1000"],["2026-12-29","101","102","103","100","1200"]]}}}`))
+				return
+			}
+		}
+		_, _ = w.Write([]byte(`{"code":1,"msg":"not found","data":{}}`))
+	}))
+	defer tcKLineSrv.Close()
+
+	yhSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		yhHits.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"chart": map[string]any{
+				"result": []map[string]any{{
+					"meta": map[string]any{
+						"currency": "HKD", "symbol": "^HSCE", "exchangeName": "HKG",
+						"shortName": "HSCEI", "regularMarketPrice": 7650.0, "previousClose": 7609.85,
+						"regularMarketTime": 1798531200, "marketState": "CLOSED",
+					},
+					"timestamp":  []int64{1798444800, 1798531200},
+					"indicators": map[string]any{"quote": []map[string]any{{"close": []float64{7609.85, 7650.0}}}},
+				}},
+			},
+		})
+	}))
+	defer yhSrv.Close()
+
+	svc := NewService(Options{
+		AllowLoopback:   true,
+		TencentBaseURL:  tcSrv.URL,
+		TencentKLineURL: tcKLineSrv.URL,
+		YahooBaseURL:    yhSrv.URL,
+	})
+
+	quotes, errs := svc.GetQuotes(context.Background(), []string{"^HSI", "HSTECH.HK", "恒生国企"})
+	if len(errs) != 0 || len(quotes) != 3 {
+		t.Fatalf("GetQuotes HK indices failed: quotes=%+v errs=%v", quotes, errs)
+	}
+	wantSyms := []string{"^HSI", "HSTECH.HK", "^HSCE"}
+	for i, want := range wantSyms {
+		if quotes[i].Symbol != want || quotes[i].Source != "tencent" {
+			t.Fatalf("quote[%d] = (%s, %s), want (%s, tencent)", i, quotes[i].Symbol, quotes[i].Source, want)
+		}
+	}
+	if yhHits.Load() != 0 {
+		t.Fatalf("expected 0 Yahoo hits when Tencent succeeds, got %d", yhHits.Load())
+	}
+
+	hists, hErrs := svc.GetHistories(context.Background(), []string{"^HSI", "HSTECH.HK", "国企指数"}, "5d", "1d", 0)
+	if len(hErrs) != 0 || len(hists) != 3 {
+		t.Fatalf("GetHistories HK indices failed: hists=%+v errs=%v", hists, hErrs)
+	}
+	for i, h := range hists {
+		if h.Source != "tencent_kline" {
+			t.Fatalf("history[%d] source = %s, want tencent_kline", i, h.Source)
+		}
+	}
+
+	tcFail.Store(true)
+	// Use a fresh service so the cached ^HSCE quote from Tencent is not returned.
+	fbSvc := NewService(Options{
+		AllowLoopback:   true,
+		TencentBaseURL:  tcSrv.URL,
+		TencentKLineURL: tcKLineSrv.URL,
+		YahooBaseURL:    yhSrv.URL,
+	})
+	fallbackQuotes, fbErrs := fbSvc.GetQuotes(context.Background(), []string{"HSCEI"})
+	if len(fbErrs) != 0 || len(fallbackQuotes) != 1 || fallbackQuotes[0].Source != "yahoo" || fallbackQuotes[0].Symbol != "^HSCE" {
+		t.Fatalf("expected Yahoo fallback for ^HSCE, got quotes=%+v errs=%v", fallbackQuotes, fbErrs)
+	}
+	if yhHits.Load() != 1 || tcHits.Load() != 4 {
+		t.Fatalf("unexpected hits: tc=%d yh=%d", tcHits.Load(), yhHits.Load())
+	}
+}
+
+func TestGetQuotesAndHistoriesDeduplicateAfterNormalization(t *testing.T) {
+	var tcQuoteHits, tcKLineHits atomic.Int32
+	tcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tcQuoteHits.Add(1)
+		q := strings.TrimPrefix(r.URL.Path, "/q=")
+		fields := make([]string, 46)
+		if q == "hkHSTECH" {
+			fields[1], fields[2], fields[3], fields[4], fields[5] = "HSTECH", "HSTECH", "3512.56", "3495.72", "3500"
+		} else {
+			fields[1], fields[2], fields[3], fields[4], fields[5] = "HSI", "HSI", "22496.09", "22383.55", "22400"
+		}
+		fields[6], fields[30], fields[31], fields[32], fields[33], fields[34], fields[37] = "100", "2026/12/29 16:08:28", "10", "0.50", fields[3], fields[4], "500"
+		_, _ = w.Write([]byte(`v_` + q + `="` + strings.Join(fields, "~") + `";`))
+	}))
+	defer tcSrv.Close()
+
+	tcKLineSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tcKLineHits.Add(1)
+		param := r.URL.Query().Get("param")
+		code := "hkHSTECH"
+		if strings.HasPrefix(param, "hkHSI,") {
+			code = "hkHSI"
+		}
+		_, _ = w.Write([]byte(`{"code":0,"msg":"","data":{"` + code + `":{"day":[["2026-12-28","100","101","102","99","1000"],["2026-12-29","101","102","103","100","1200"]]}}}`))
+	}))
+	defer tcKLineSrv.Close()
+
+	svc := NewService(Options{
+		AllowLoopback:   true,
+		TencentBaseURL:  tcSrv.URL,
+		TencentKLineURL: tcKLineSrv.URL,
+	})
+
+	quotes, qErrs := svc.GetQuotes(context.Background(), []string{"^HSTECH", "恒生科技", "HSTECH.HK"})
+	if len(qErrs) != 0 || len(quotes) != 1 || quotes[0].Symbol != "HSTECH.HK" {
+		t.Fatalf("expected 1 deduped HSTECH.HK quote, got quotes=%+v errs=%v", quotes, qErrs)
+	}
+	if tcQuoteHits.Load() != 1 {
+		t.Fatalf("expected 1 upstream quote fetch, got %d", tcQuoteHits.Load())
+	}
+
+	hists, hErrs := svc.GetHistories(context.Background(), []string{"^HSTECH", "恒生科技"}, "5d", "1d", 0)
+	if len(hErrs) != 0 || len(hists) != 1 || hists[0].Symbol != "HSTECH.HK" {
+		t.Fatalf("expected 1 deduped HSTECH.HK history, got hists=%+v errs=%v", hists, hErrs)
+	}
+	if tcKLineHits.Load() != 1 {
+		t.Fatalf("expected 1 upstream history fetch, got %d", tcKLineHits.Load())
+	}
+
+	// Preserve first-seen order when mixed with another symbol.
+	mixed, mErrs := svc.GetQuotes(context.Background(), []string{"恒指", "^HSTECH", "HSI", "恒生科技"})
+	if len(mErrs) != 0 || len(mixed) != 2 || mixed[0].Symbol != "^HSI" || mixed[1].Symbol != "HSTECH.HK" {
+		t.Fatalf("expected first-seen order [^HSI, HSTECH.HK], got %+v errs=%v", mixed, mErrs)
+	}
+	if tcQuoteHits.Load() != 2 {
+		t.Fatalf("expected only 1 additional upstream fetch for ^HSI (total 2), got %d", tcQuoteHits.Load())
+	}
+}

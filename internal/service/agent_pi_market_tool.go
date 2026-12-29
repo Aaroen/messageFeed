@@ -127,7 +127,7 @@ func (s *AgentConversationService) executeMarketQuote(ctx context.Context, rawAr
 		if q.PERatio != nil {
 			line += fmt.Sprintf(" | PE %.2f", *q.PERatio)
 		}
-		line += fmt.Sprintf(" | 时间 %s (%s, %s)\n", q.AsOf, q.Source, delayTag)
+		line += fmt.Sprintf(" | 来源 %s | 时间 %s (%s)\n", q.Source, q.AsOf, delayTag)
 		b.WriteString(line)
 	}
 	if len(errs) > 0 {

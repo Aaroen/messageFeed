@@ -78,7 +78,7 @@ func TestExecuteInternalMarketTools(t *testing.T) {
 	qRes, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
 		UserID: 1, Tool: PiToolMarketQuote, Arguments: json.RawMessage(`{"symbols":["NVDA"]}`),
 	})
-	if err != nil || !qRes.OK || !strings.Contains(qRes.Content, "182.5") {
+	if err != nil || !qRes.OK || !strings.Contains(qRes.Content, "182.5") || !strings.Contains(qRes.Content, "来源 ") {
 		t.Fatalf("market_quote failed: res=%+v err=%v", qRes, err)
 	}
 
