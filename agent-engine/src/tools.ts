@@ -546,7 +546,7 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
     name: "render_chart",
     label: "渲染图表 PNG",
     description:
-      "纯 Go 服务端生成高清出版级柱状图、水平柱状图或折线图 PNG（支持 series.color、bar_colors、A股红涨绿跌 auto_sign_color、中性灰 0.00% 刻度、副标签 sub_labels、排序 sort 与摘要栏 show_summary），保存到用户上传目录并返回 image_id、visual_audit 与图像预览供你目视自检；确认无误后再调用 slack_manage(action=\"upload_image\", image_id=...) 上传到 Slack。",
+      "纯 Go 服务端生成出版级极简风格柱状图、水平柱状图或折线图 PNG（默认浅色研报纸感，也支持纯黑终端风 dark；板块/多标的涨跌排行推荐 horizontal_bar + sort=\"desc\"），保存到用户上传目录并返回 image_id、visual_audit 与图像预览供你目视自检；确认无误后再调用 slack_manage(action=\"upload_image\", image_id=...) 上传到 Slack。",
     promptSnippet:
       "Render a HiDPI PNG chart (bar, horizontal_bar, line) with sub_labels, sort, summary strip, CN/US sign colors, visual_audit and image preview for self-inspection before slack_manage(upload_image).",
     parameters: Type.Object({
@@ -555,13 +555,13 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
           Type.Literal("bar"),
           Type.Literal("horizontal_bar"),
           Type.Literal("line"),
-        ], { description: "图表类型，默认 bar。" }),
+        ], { description: "图表类型，默认 bar；板块或多标的涨跌排行推荐 horizontal_bar。" }),
       ),
       title: Type.Optional(Type.String({ description: "图表标题。" })),
       subtitle: Type.Optional(Type.String({ description: "副标题（例如时间口径/基准）。" })),
       footnote: Type.Optional(Type.String({ description: "底部脚注（例如数据来源）。" })),
       unit: Type.Optional(Type.String({ description: "数值单位，如 %。" })),
-      theme: Type.Optional(Type.Union([Type.Literal("dark"), Type.Literal("light")], { description: "配色主题，默认 dark。" })),
+      theme: Type.Optional(Type.Union([Type.Literal("light"), Type.Literal("dark")], { description: "配色主题：light=研报浅色纸感（默认），dark=纯中性暗黑终端风。" })),
       categories: Type.Array(Type.String(), { description: "类目标签列表（1-30 个）。" }),
       sub_labels: Type.Optional(Type.Array(Type.String(), { description: "可选二级标签（长度须等于 categories，如现价/代码/时间）。" })),
       series: Type.Array(
@@ -580,8 +580,8 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
       show_summary: Type.Optional(Type.Boolean({ description: "是否展示顶部 KPI 摘要条（单系列柱图默认 true）。" })),
       summary_text: Type.Optional(Type.String({ description: "可选自定义顶部摘要文案。" })),
       inspect: Type.Optional(Type.Boolean({ description: "是否把生成的 PNG 附带在工具结果中供目视自检（默认 true）。" })),
-      width: Type.Optional(Type.Integer({ description: "宽度像素，默认 1440（640-2000）。" })),
-      height: Type.Optional(Type.Integer({ description: "高度像素，默认 860（400-1800；horizontal_bar 留空按行数自适应 720-1600）。" })),
+      width: Type.Optional(Type.Integer({ description: "宽度像素，默认 1280（640-2000）。" })),
+      height: Type.Optional(Type.Integer({ description: "高度像素，默认 720（400-1800；horizontal_bar 留空按行数自适应 520-1400）。" })),
     }),
   },
   market_fundamentals: {

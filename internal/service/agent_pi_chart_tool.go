@@ -119,7 +119,7 @@ func (s *AgentConversationService) executeRenderChart(ctx context.Context, input
 			Name:     displayName,
 		}}
 		content = fmt.Sprintf(
-			"图表已生成并保存：image_id=%s（%dx%d PNG，%d 字节，字体=%s）。\n%s\n图片已附带在本次工具结果中供你直接目视检查。调用 slack_manage(action=\"upload_image\", image_id=\"%s\", title=\"%s\") 上传前，请逐项核查：1) 标题/副标题/脚注无遮挡或裁切；2) 数字、中文与 %% 清晰无方块；3) 红涨绿跌（或所选配色）与数值正负及 visual_audit 一致，0.00%% 为中性灰；4) 坐标轴与标签无重叠、整体信息密度充足清晰。若发现任何瑕疵，请调整参数（如 sort、sub_labels、show_summary、chart_type、width/height）重新调用 render_chart 修正（最多 2 轮），确认无误后再上传。",
+			"图表已生成并保存：image_id=%s（%dx%d PNG，%d 字节，字体=%s）。\n%s\n图片已附带在本次工具结果中供你直接目视检查。调用 slack_manage(action=\"upload_image\", image_id=\"%s\", title=\"%s\") 上传前，请逐项核查：1) 标题/副标题/脚注简洁无重复、无遮挡或裁切；2) 中英数字字重统一协调、清晰无方块；3) 浅色纸感或纯黑终端留白干净无多余装饰；4) 红涨绿跌（或所选配色）与数值正负及 visual_audit 一致，0.00%% 为中性灰；5) 坐标轴、图例与直接标注无重叠。若发现瑕疵，请调整参数（如 horizontal_bar、sort、sub_labels、show_summary、theme、width/height）重新调用 render_chart 修正（最多 2 轮），确认无误后再上传。",
 			imageID, rendered.Width, rendered.Height, len(rendered.PNG), rendered.FontSource, auditSummary, imageID, strings.TrimSpace(req.Title),
 		)
 	} else {

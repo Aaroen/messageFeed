@@ -18,11 +18,11 @@ func TestRenderPNGBarHorizontalAndLine(t *testing.T) {
 		wantH int
 	}{
 		{
-			name: "vertical_bar_auto_sign_cn_zero",
+			name: "vertical_bar_light_default_cn_zero",
 			req: RenderRequest{
 				ChartType:     "bar",
 				Title:         "A-Share Sectors",
-				Subtitle:      "Test zero bar label",
+				Subtitle:      "2026-12-31 close",
 				Footnote:      "Source: test",
 				Unit:          "%",
 				AutoSignColor: true,
@@ -39,7 +39,7 @@ func TestRenderPNGBarHorizontalAndLine(t *testing.T) {
 			req: RenderRequest{
 				ChartType:     "horizontal_bar",
 				Title:         "US Sectors",
-				Theme:         "light",
+				Theme:         "dark",
 				Unit:          "%",
 				AutoSignColor: true,
 				ColorScheme:   "us",
@@ -47,7 +47,7 @@ func TestRenderPNGBarHorizontalAndLine(t *testing.T) {
 				Series:        []Series{{Name: "Chg", Values: []float64{1.05, 0.44, -0.67}}},
 			},
 			wantW: DefaultWidth,
-			wantH: 720,
+			wantH: 520,
 		},
 		{
 			name: "horizontal_bar_auto_height_scaled",
@@ -61,17 +61,17 @@ func TestRenderPNGBarHorizontalAndLine(t *testing.T) {
 				Series:        []Series{{Name: "Chg", Values: []float64{3.1, 2.5, 1.9, 1.2, 0.8, 0.2, 0, -0.3, -0.7, -1.1, -1.5, -2.2}}},
 			},
 			wantW: DefaultWidth,
-			wantH: 320 + 12*64,
+			wantH: 220 + 12*56,
 		},
 		{
-			name: "line_multi_series",
+			name: "line_multi_series_direct_labels",
 			req: RenderRequest{
 				ChartType:  "line",
 				Title:      "Index Trend",
 				Categories: []string{"12-23", "12-24", "12-25", "12-28", "12-29"},
 				Series: []Series{
-					{Name: "CSI300", Values: []float64{3929, 3930, 3902, 3900, 3945}, Color: "#EF4444"},
-					{Name: "HSTECH", Values: []float64{3592, 3621, 3600, 3495, 3550}, Color: "#3B82F6"},
+					{Name: "CSI300", Values: []float64{3929, 3930, 3902, 3900, 3945}},
+					{Name: "HSTECH", Values: []float64{3592, 3621, 3600, 3495, 3550}},
 				},
 			},
 			wantW: DefaultWidth,
@@ -101,6 +101,7 @@ func TestRenderPNGBarHorizontalAndLine(t *testing.T) {
 }
 
 func TestRenderPNGSortNeutralZeroAndVisualAudit(t *testing.T) {
+	// Default theme is light editorial paper palette
 	res, err := RenderPNG(RenderRequest{
 		ChartType:     "horizontal_bar",
 		Title:         "A股板块涨跌",
@@ -119,26 +120,44 @@ func TestRenderPNGSortNeutralZeroAndVisualAudit(t *testing.T) {
 	if audit.ColorScheme != "cn" || audit.PositiveCount != 2 || audit.ZeroCount != 1 || audit.NegativeCount != 1 {
 		t.Fatalf("unexpected audit counts: %+v", audit)
 	}
-	if len(audit.Bars) != 4 {
-		t.Fatalf("expected 4 bars in audit, got %d", len(audit.Bars))
-	}
-	wantOrder := []struct {
+	wantLight := []struct {
 		cat   string
 		color string
 		hex   string
 	}{
-		{"半导体", "red", "#F04438"},
-		{"券商", "red", "#F04438"},
-		{"医疗", "neutral_gray", "#64748B"},
-		{"银行", "green", "#17B26A"},
+		{"半导体", "red", "#C83E37"},
+		{"券商", "red", "#C83E37"},
+		{"医疗", "neutral_gray", "#94A3B8"},
+		{"银行", "green", "#1B835A"},
 	}
-	for i, want := range wantOrder {
+	for i, want := range wantLight {
 		got := audit.Bars[i]
 		if got.Category != want.cat || got.ColorName != want.color || got.ColorHex != want.hex {
-			t.Fatalf("bar[%d] got %+v, want cat=%s color=%s hex=%s", i, got, want.cat, want.color, want.hex)
+			t.Fatalf("light bar[%d] got %+v, want cat=%s color=%s hex=%s", i, got, want.cat, want.color, want.hex)
 		}
 	}
 
+	// Explicit dark theme uses Obsidian terminal palette
+	darkRes, err := RenderPNG(RenderRequest{
+		ChartType:     "horizontal_bar",
+		Theme:         "dark",
+		Unit:          "%",
+		AutoSignColor: true,
+		ColorScheme:   "cn",
+		Sort:          "desc",
+		Categories:    []string{"Up", "Flat", "Down"},
+		Series:        []Series{{Name: "Chg", Values: []float64{1.2, 0.0, -0.5}}},
+	})
+	if err != nil {
+		t.Fatalf("RenderPNG dark: %v", err)
+	}
+	if darkRes.VisualAudit.Bars[0].ColorHex != "#D94E45" ||
+		darkRes.VisualAudit.Bars[1].ColorHex != "#636366" ||
+		darkRes.VisualAudit.Bars[2].ColorHex != "#26A170" {
+		t.Fatalf("unexpected dark palette bars: %+v", darkRes.VisualAudit.Bars)
+	}
+
+	// US scheme flips red/green semantics
 	usRes, err := RenderPNG(RenderRequest{
 		ChartType:     "bar",
 		Unit:          "%",
@@ -156,6 +175,18 @@ func TestRenderPNGSortNeutralZeroAndVisualAudit(t *testing.T) {
 	}
 	if usRes.VisualAudit.Bars[1].ColorName != "neutral_gray" || usRes.VisualAudit.Bars[2].ColorName != "green" {
 		t.Fatalf("unexpected US flat/up colors: %+v", usRes.VisualAudit.Bars)
+	}
+
+	// Legend omits 持平 when ZeroCount == 0
+	pal := resolveTheme("light")
+	reqNoZero := RenderRequest{ChartType: "bar", AutoSignColor: true, ColorScheme: "cn", Series: []Series{{Name: "Chg", Values: []float64{1.0, -1.0}}}}
+	itemsNoZero := buildHeaderLegendItems(pal, reqNoZero, ChartVisualAudit{PositiveCount: 1, NegativeCount: 1, ZeroCount: 0})
+	if len(itemsNoZero) != 2 {
+		t.Fatalf("expected 2 legend items (omitting flat), got %+v", itemsNoZero)
+	}
+	itemsWithZero := buildHeaderLegendItems(pal, reqNoZero, ChartVisualAudit{PositiveCount: 1, NegativeCount: 1, ZeroCount: 1})
+	if len(itemsWithZero) != 3 {
+		t.Fatalf("expected 3 legend items (including flat), got %+v", itemsWithZero)
 	}
 
 	// Validation rejects mismatched sub_labels and invalid sort
@@ -183,23 +214,14 @@ func TestNiceAxisTicksAndZeroFormatting(t *testing.T) {
 		t.Fatalf("expected 0.00%% for -0.0, got %q", got)
 	}
 	lo, hi, ticks, step := niceAxisRangeAndTicks(-1.7, 2.96, true, 5)
-	if lo > -1.7 || hi < 2.96 || step <= 0 || len(ticks) < 3 || len(ticks) > 10 {
-		t.Fatalf("bad nice ticks: lo=%v hi=%v step=%v ticks=%v", lo, hi, step, ticks)
-	}
-	foundZero := false
-	for _, tv := range ticks {
-		if tv == 0 {
-			foundZero = true
-		}
-	}
-	if !foundZero {
-		t.Fatalf("expected 0 tick in %v", ticks)
+	if lo != -2 || hi != 3 || step != 1 || len(ticks) != 6 {
+		t.Fatalf("expected tight ticks [-2..3] step 1, got lo=%v hi=%v step=%v ticks=%v", lo, hi, step, ticks)
 	}
 }
 
 func TestCompositeFaceResolvesASCIIAndCJK(t *testing.T) {
-	bundle := loadFontBundle("")
-	face, closeFn := makeFaceFromBundle(bundle, 14)
+	fonts := loadFontSet("")
+	face, closeFn := makeFaceFromBundle(fonts.regular, 14)
 	defer closeFn()
 	for _, r := range []rune{'0', '9', '%', '.', '+', '-', 'A', '中'} {
 		adv, ok := face.GlyphAdvance(r)

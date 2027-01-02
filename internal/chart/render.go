@@ -25,8 +25,8 @@ import (
 )
 
 const (
-	DefaultWidth  = 1440
-	DefaultHeight = 860
+	DefaultWidth  = 1280
+	DefaultHeight = 720
 	MinWidth      = 640
 	MaxWidth      = 2000
 	MinHeight     = 400
@@ -36,11 +36,20 @@ const (
 	zeroEps       = 1e-9
 )
 
-var defaultCandidateFontPaths = []string{
+var defaultRegularCandidateFontPaths = []string{
+	"/opt/messagefeed/assets/fonts/NotoSansSC-Regular.otf",
 	"/opt/messagefeed/assets/fonts/cjk.ttf",
-	"/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
 	"/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
-	"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+	"/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+}
+
+var defaultMediumCandidateFontPaths = []string{
+	"/opt/messagefeed/assets/fonts/NotoSansSC-Medium.otf",
+}
+
+var defaultBoldCandidateFontPaths = []string{
+	"/opt/messagefeed/assets/fonts/NotoSansSC-Bold.otf",
+	"/opt/messagefeed/assets/fonts/cjk-bold.ttf",
 }
 
 var defaultLatinCandidateFontPaths = []string{
@@ -55,13 +64,22 @@ var defaultBoldLatinCandidateFontPaths = []string{
 	"/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
 }
 
-var defaultSeriesPalette = []string{
-	"#3B82F6", // blue
-	"#F59E0B", // amber
-	"#A855F7", // purple
-	"#06B6D4", // cyan
-	"#EC4899", // pink
-	"#84CC16", // lime
+var lightSeriesPalette = []string{
+	"#1F5A8A", // editorial slate blue
+	"#C83E37", // muted vermilion
+	"#1B835A", // deep pine green
+	"#C2781F", // ochre amber
+	"#6D4C9E", // dusty plum
+	"#5A6772", // cool graphite
+}
+
+var darkSeriesPalette = []string{
+	"#5B9BD5", // muted sky steel
+	"#D94E45", // restrained crimson
+	"#26A170", // calm terminal green
+	"#D99B43", // warm brass
+	"#9C7FD1", // soft iris
+	"#9CA3AF", // neutral silver
 }
 
 type Series struct {
@@ -77,7 +95,7 @@ type RenderRequest struct {
 	Subtitle      string   `json:"subtitle,omitempty"`
 	Footnote      string   `json:"footnote,omitempty"`
 	Unit          string   `json:"unit,omitempty"`
-	Theme         string   `json:"theme,omitempty"`
+	Theme         string   `json:"theme,omitempty"` // "light" (default) or "dark"
 	Categories    []string `json:"categories"`
 	SubLabels     []string `json:"sub_labels,omitempty"`
 	Series        []Series `json:"series"`
@@ -116,84 +134,63 @@ type RenderResult struct {
 }
 
 type themePalette struct {
-	bg        color.RGBA
-	panel     color.RGBA
-	border    color.RGBA
-	grid      color.RGBA
-	axis      color.RGBA
-	zeroAxis  color.RGBA
-	rowAlt    color.RGBA
-	summaryBg color.RGBA
-	text      color.RGBA
-	subText   color.RGBA
-	muted     color.RGBA
-	redUp     color.RGBA
-	greenDown color.RGBA
-	neutral   color.RGBA
-	accent    color.RGBA
-	isLight   bool
+	bg            color.RGBA
+	ink           color.RGBA
+	subInk        color.RGBA
+	muted         color.RGBA
+	faint         color.RGBA
+	rule          color.RGBA
+	topMark       color.RGBA
+	grid          color.RGBA
+	zeroAxis      color.RGBA
+	redUp         color.RGBA
+	greenDown     color.RGBA
+	neutral       color.RGBA
+	seriesPalette []string
+	isDark        bool
 }
 
-func resolveTheme(theme string, autoSign bool, colorScheme string) themePalette {
-	isUS := strings.EqualFold(strings.TrimSpace(colorScheme), "us")
-	if strings.EqualFold(strings.TrimSpace(theme), "light") {
-		p := themePalette{
-			bg:        color.RGBA{241, 245, 249, 255},
-			panel:     color.RGBA{255, 255, 255, 255},
-			border:    color.RGBA{203, 213, 225, 255},
-			grid:      color.RGBA{226, 232, 240, 255},
-			axis:      color.RGBA{148, 163, 184, 255},
-			zeroAxis:  color.RGBA{71, 85, 105, 255},
-			rowAlt:    color.RGBA{248, 250, 252, 255},
-			summaryBg: color.RGBA{248, 250, 252, 255},
-			text:      color.RGBA{15, 23, 42, 255},
-			subText:   color.RGBA{51, 65, 85, 255},
-			muted:     color.RGBA{100, 116, 139, 255},
-			redUp:     color.RGBA{220, 38, 38, 255},
-			greenDown: color.RGBA{22, 163, 74, 255},
-			neutral:   color.RGBA{100, 116, 139, 255},
-			accent:    color.RGBA{59, 130, 246, 255},
-			isLight:   true,
-		}
-		if autoSign {
-			if isUS {
-				p.accent = p.greenDown
-			} else {
-				p.accent = p.redUp
-			}
-		}
-		return p
-	}
-	p := themePalette{
-		bg:        color.RGBA{11, 13, 17, 255},
-		panel:     color.RGBA{19, 22, 28, 255},
-		border:    color.RGBA{38, 43, 54, 255},
-		grid:      color.RGBA{34, 39, 49, 255},
-		axis:      color.RGBA{71, 85, 105, 255},
-		zeroAxis:  color.RGBA{148, 163, 184, 255},
-		rowAlt:    color.RGBA{24, 28, 36, 255},
-		summaryBg: color.RGBA{25, 30, 40, 255},
-		text:      color.RGBA{248, 250, 252, 255},
-		subText:   color.RGBA{203, 213, 225, 255},
-		muted:     color.RGBA{148, 163, 184, 255},
-		redUp:     color.RGBA{240, 68, 56, 255},
-		greenDown: color.RGBA{23, 178, 106, 255},
-		neutral:   color.RGBA{100, 116, 139, 255},
-		accent:    color.RGBA{59, 130, 246, 255},
-		isLight:   false,
-	}
-	if autoSign {
-		if isUS {
-			p.accent = p.greenDown
-		} else {
-			p.accent = p.redUp
+// resolveTheme defaults to Editorial Paper (light) unless "dark" is explicitly requested.
+func resolveTheme(theme string) themePalette {
+	if strings.EqualFold(strings.TrimSpace(theme), "dark") {
+		return themePalette{
+			bg:            color.RGBA{17, 17, 19, 255},    // #111113
+			ink:           color.RGBA{242, 242, 242, 255}, // #F2F2F2
+			subInk:        color.RGBA{212, 212, 216, 255}, // #D4D4D8
+			muted:         color.RGBA{142, 142, 147, 255}, // #8E8E93
+			faint:         color.RGBA{99, 99, 102, 255},   // #636366
+			rule:          color.RGBA{36, 36, 39, 255},    // #242427
+			topMark:       color.RGBA{242, 242, 242, 255}, // #F2F2F2
+			grid:          color.RGBA{32, 32, 35, 255},    // #202023
+			zeroAxis:      color.RGBA{142, 142, 147, 255}, // #8E8E93
+			redUp:         color.RGBA{217, 78, 69, 255},   // #D94E45
+			greenDown:     color.RGBA{38, 161, 112, 255},  // #26A170
+			neutral:       color.RGBA{99, 99, 102, 255},   // #636366
+			seriesPalette: darkSeriesPalette,
+			isDark:        true,
 		}
 	}
-	return p
+	return themePalette{
+		bg:            color.RGBA{250, 250, 248, 255}, // #FAFAF8
+		ink:           color.RGBA{20, 20, 20, 255},    // #141414
+		subInk:        color.RGBA{46, 46, 50, 255},    // #2E2E32
+		muted:         color.RGBA{107, 114, 128, 255}, // #6B7280
+		faint:         color.RGBA{156, 163, 175, 255}, // #9CA3AF
+		rule:          color.RGBA{229, 227, 220, 255}, // #E5E3DC
+		topMark:       color.RGBA{20, 20, 20, 255},    // #141414
+		grid:          color.RGBA{234, 232, 225, 255}, // #EAE8E1
+		zeroAxis:      color.RGBA{46, 46, 50, 255},    // #2E2E32
+		redUp:         color.RGBA{200, 62, 55, 255},   // #C83E37
+		greenDown:     color.RGBA{27, 131, 90, 255},   // #1B835A
+		neutral:       color.RGBA{148, 163, 184, 255}, // #94A3B8
+		seriesPalette: lightSeriesPalette,
+		isDark:        false,
+	}
 }
 
 type cachedFont struct {
 	font   *opentype.Font
+	file   *os.File // kept open for ParseReaderAt-backed fonts to avoid heap bloat
 	source string
 }
 
@@ -203,6 +200,13 @@ type fontBundle struct {
 	cjk         *opentype.Font
 	cjkSource   string
 	sourceLabel string
+}
+
+type fontSet struct {
+	regular fontBundle
+	medium  fontBundle
+	bold    fontBundle
+	label   string
 }
 
 var (
@@ -223,7 +227,8 @@ func fontHasRune(f *opentype.Font, r rune) bool {
 
 func loadFirstValidFont(candidates []string) (*opentype.Font, string) {
 	for _, path := range candidates {
-		if strings.HasSuffix(strings.ToLower(path), ".ttc") {
+		path = strings.TrimSpace(path)
+		if path == "" {
 			continue
 		}
 		fontCacheMu.Lock()
@@ -235,22 +240,34 @@ func loadFirstValidFont(candidates []string) (*opentype.Font, string) {
 			}
 			continue
 		}
-		raw, err := os.ReadFile(path)
-		if err != nil || len(raw) == 0 {
-			fontCacheMu.Lock()
-			fontCache[path] = cachedFont{}
-			fontCacheMu.Unlock()
-			continue
-		}
-		parsed, err := opentype.Parse(raw)
+		f, err := os.Open(path)
 		if err != nil {
 			fontCacheMu.Lock()
 			fontCache[path] = cachedFont{}
 			fontCacheMu.Unlock()
 			continue
 		}
+		lower := strings.ToLower(path)
+		var parsed *opentype.Font
+		if strings.HasSuffix(lower, ".ttc") || strings.HasSuffix(lower, ".otc") {
+			col, cErr := opentype.ParseCollectionReaderAt(f)
+			if cErr == nil && col.NumFonts() > 0 {
+				parsed, err = col.Font(0)
+			} else {
+				err = cErr
+			}
+		} else {
+			parsed, err = opentype.ParseReaderAt(f)
+		}
+		if err != nil || parsed == nil {
+			_ = f.Close()
+			fontCacheMu.Lock()
+			fontCache[path] = cachedFont{}
+			fontCacheMu.Unlock()
+			continue
+		}
 		fontCacheMu.Lock()
-		fontCache[path] = cachedFont{font: parsed, source: path}
+		fontCache[path] = cachedFont{font: parsed, file: f, source: path}
 		fontCacheMu.Unlock()
 		return parsed, path
 	}
@@ -269,11 +286,11 @@ func warnFontOnce(key, msg string, attrs ...any) {
 }
 
 func loadFontBundle(explicitPath string) fontBundle {
-	cjkCandidates := make([]string, 0, len(defaultCandidateFontPaths)+1)
+	cjkCandidates := make([]string, 0, len(defaultRegularCandidateFontPaths)+1)
 	if trimmed := strings.TrimSpace(explicitPath); trimmed != "" {
 		cjkCandidates = append(cjkCandidates, trimmed)
 	}
-	cjkCandidates = append(cjkCandidates, defaultCandidateFontPaths...)
+	cjkCandidates = append(cjkCandidates, defaultRegularCandidateFontPaths...)
 	primary, primarySrc := loadFirstValidFont(cjkCandidates)
 
 	if primary != nil && fontHasRune(primary, '0') && fontHasRune(primary, '%') && fontHasRune(primary, '中') {
@@ -293,7 +310,6 @@ func loadFontBundle(explicitPath string) fontBundle {
 		cjk:         primary,
 		cjkSource:   primarySrc,
 	}
-	// If primary happens to cover ASCII only, keep it as latin fallback.
 	if b.latin == nil && primary != nil && fontHasRune(primary, '0') && fontHasRune(primary, '%') {
 		b.latin = primary
 		b.latinSource = primarySrc
@@ -327,23 +343,60 @@ func loadFontBundle(explicitPath string) fontBundle {
 	return b
 }
 
-func loadBoldFontBundle(regular fontBundle) fontBundle {
-	boldLatin, boldSrc := loadFirstValidFont(defaultBoldLatinCandidateFontPaths)
-	if boldLatin == nil {
-		return regular
+func loadFontSet(explicitPath string) fontSet {
+	regular := loadFontBundle(explicitPath)
+	unifiedCJK := regular.latin != nil && regular.latin == regular.cjk
+
+	medium := regular
+	if mf, mSrc := loadFirstValidFont(defaultMediumCandidateFontPaths); mf != nil && fontHasRune(mf, '0') && fontHasRune(mf, '中') {
+		medium = fontBundle{
+			latin:       mf,
+			latinSource: mSrc,
+			cjk:         mf,
+			cjkSource:   mSrc,
+			sourceLabel: filepath.Base(mSrc),
+		}
 	}
-	b := fontBundle{
-		latin:       boldLatin,
-		latinSource: boldSrc,
-		cjk:         regular.cjk,
-		cjkSource:   regular.cjkSource,
+
+	bold := regular
+	if bf, bSrc := loadFirstValidFont(defaultBoldCandidateFontPaths); bf != nil && fontHasRune(bf, '0') && fontHasRune(bf, '中') {
+		bold = fontBundle{
+			latin:       bf,
+			latinSource: bSrc,
+			cjk:         bf,
+			cjkSource:   bSrc,
+			sourceLabel: filepath.Base(bSrc),
+		}
+	} else if !unifiedCJK {
+		// Only fall back to DejaVu Bold when no unified CJK+Latin font is available,
+		// preventing mismatched heavy Latin glyphs next to light CJK fallback glyphs.
+		if bl, blSrc := loadFirstValidFont(defaultBoldLatinCandidateFontPaths); bl != nil {
+			bold = fontBundle{
+				latin:       bl,
+				latinSource: blSrc,
+				cjk:         regular.cjk,
+				cjkSource:   regular.cjkSource,
+				sourceLabel: filepath.Base(blSrc),
+			}
+			if regular.cjkSource != "" {
+				bold.sourceLabel += "+" + filepath.Base(regular.cjkSource)
+			}
+		}
 	}
-	if b.cjk != nil {
-		b.sourceLabel = filepath.Base(boldSrc) + "+" + filepath.Base(b.cjkSource)
-	} else {
-		b.sourceLabel = filepath.Base(boldSrc)
+
+	parts := []string{regular.sourceLabel}
+	if medium.sourceLabel != regular.sourceLabel {
+		parts = append(parts, medium.sourceLabel)
 	}
-	return b
+	if bold.sourceLabel != regular.sourceLabel && bold.sourceLabel != medium.sourceLabel {
+		parts = append(parts, bold.sourceLabel)
+	}
+	return fontSet{
+		regular: regular,
+		medium:  medium,
+		bold:    bold,
+		label:   strings.Join(parts, "+"),
+	}
 }
 
 type compositeFace struct {
@@ -427,7 +480,7 @@ func (c *compositeFace) Metrics() font.Metrics {
 }
 
 func makeFaceFromBundle(bundle fontBundle, size float64) (font.Face, func()) {
-	opts := &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingFull}
+	opts := &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingNone}
 	if bundle.latin != nil && bundle.latin == bundle.cjk {
 		if f, err := opentype.NewFace(bundle.latin, opts); err == nil {
 			return f, func() { _ = f.Close() }
@@ -500,16 +553,16 @@ func classifyColorName(c color.RGBA, pal themePalette) string {
 	case pal.neutral:
 		return "neutral_gray"
 	}
-	if c.R >= 180 && c.G < 110 && c.B < 110 {
+	if c.R >= 165 && c.G < 115 && c.B < 115 {
 		return "red"
 	}
-	if c.G >= 140 && c.R < 100 && c.B < 140 {
+	if c.G >= 120 && c.R < 95 && c.B < 135 {
 		return "green"
 	}
 	if math.Abs(float64(c.R)-float64(c.G)) <= 24 && math.Abs(float64(c.G)-float64(c.B)) <= 28 {
 		return "neutral_gray"
 	}
-	if c.B >= 170 && c.R < 100 {
+	if c.B >= 130 && c.R < 100 {
 		return "blue"
 	}
 	return colorHex(c)
@@ -561,7 +614,11 @@ func validateRequest(req *RenderRequest) error {
 	}
 	if req.Height <= 0 {
 		if req.ChartType == "horizontal_bar" {
-			req.Height = max(720, min(1600, 320+len(req.Categories)*64))
+			if len(req.SubLabels) > 0 {
+				req.Height = max(560, min(1500, 240+len(req.Categories)*72))
+			} else {
+				req.Height = max(520, min(1400, 220+len(req.Categories)*56))
+			}
 		} else {
 			req.Height = DefaultHeight
 		}
@@ -569,10 +626,7 @@ func validateRequest(req *RenderRequest) error {
 	req.Width = max(MinWidth, min(MaxWidth, req.Width))
 	req.Height = max(MinHeight, min(MaxHeight, req.Height))
 	req.ColorScheme = strings.ToLower(strings.TrimSpace(req.ColorScheme))
-	if req.ColorScheme == "" {
-		req.ColorScheme = "cn"
-	}
-	if req.ColorScheme != "cn" && req.ColorScheme != "us" {
+	if req.ColorScheme == "" || (req.ColorScheme != "cn" && req.ColorScheme != "us") {
 		req.ColorScheme = "cn"
 	}
 	return nil
@@ -634,6 +688,35 @@ func sortRequestData(req *RenderRequest) {
 	req.Series = newSeries
 }
 
+func signColor(pal themePalette, scheme string, val float64) color.RGBA {
+	if math.Abs(val) <= zeroEps {
+		return pal.neutral
+	}
+	isUS := strings.EqualFold(strings.TrimSpace(scheme), "us")
+	if val > 0 {
+		if isUS {
+			return pal.greenDown
+		}
+		return pal.redUp
+	}
+	if isUS {
+		return pal.redUp
+	}
+	return pal.greenDown
+}
+
+func resolveBarColor(pal themePalette, req RenderRequest, seriesIdx int, catIdx int, val float64) color.RGBA {
+	s := req.Series[seriesIdx]
+	if catIdx < len(s.BarColors) && strings.TrimSpace(s.BarColors[catIdx]) != "" {
+		return parseHexColor(s.BarColors[catIdx], pal.redUp)
+	}
+	if req.AutoSignColor {
+		return signColor(pal, req.ColorScheme, val)
+	}
+	fallback := parseHexColor(pal.seriesPalette[seriesIdx%len(pal.seriesPalette)], pal.ink)
+	return parseHexColor(s.Color, fallback)
+}
+
 func buildVisualAudit(pal themePalette, req RenderRequest) ChartVisualAudit {
 	audit := ChartVisualAudit{
 		ColorScheme: req.ColorScheme,
@@ -679,35 +762,6 @@ func buildVisualAudit(pal themePalette, req RenderRequest) ChartVisualAudit {
 		}
 	}
 	return audit
-}
-
-func signColor(pal themePalette, scheme string, val float64) color.RGBA {
-	if math.Abs(val) <= zeroEps {
-		return pal.neutral
-	}
-	isUS := strings.EqualFold(strings.TrimSpace(scheme), "us")
-	if val > 0 {
-		if isUS {
-			return pal.greenDown
-		}
-		return pal.redUp
-	}
-	if isUS {
-		return pal.redUp
-	}
-	return pal.greenDown
-}
-
-func resolveBarColor(pal themePalette, req RenderRequest, seriesIdx int, catIdx int, val float64) color.RGBA {
-	s := req.Series[seriesIdx]
-	if catIdx < len(s.BarColors) && strings.TrimSpace(s.BarColors[catIdx]) != "" {
-		return parseHexColor(s.BarColors[catIdx], pal.redUp)
-	}
-	if req.AutoSignColor {
-		return signColor(pal, req.ColorScheme, val)
-	}
-	fallback := parseHexColor(defaultSeriesPalette[seriesIdx%len(defaultSeriesPalette)], pal.redUp)
-	return parseHexColor(s.Color, fallback)
 }
 
 func formatChartValue(v float64, unit string) string {
@@ -757,68 +811,7 @@ func formatAxisTick(v, step float64, unit string) string {
 	return fmt.Sprintf("%.*f%s", decimals, v, u)
 }
 
-func niceAxisRangeAndTicks(rawMin, rawMax float64, includeZero bool, targetTicks int) (float64, float64, []float64, float64) {
-	if includeZero {
-		if rawMin > 0 {
-			rawMin = 0
-		}
-		if rawMax < 0 {
-			rawMax = 0
-		}
-	}
-	if targetTicks < 3 {
-		targetTicks = 4
-	}
-	span := rawMax - rawMin
-	if span <= zeroEps {
-		base := math.Max(1, math.Abs(rawMax)*0.25)
-		rawMin -= base
-		rawMax += base
-		span = rawMax - rawMin
-	}
-	rough := span / float64(targetTicks)
-	exp := math.Floor(math.Log10(rough))
-	mag := math.Pow(10, exp)
-	candidates := []float64{0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10}
-	step := mag
-	for _, c := range candidates {
-		cand := c * mag
-		lo := math.Floor(rawMin/cand) * cand
-		hi := math.Ceil(rawMax/cand) * cand
-		count := int(math.Round((hi - lo) / cand))
-		if cand >= rough*0.8 && count >= 3 && count <= 8 {
-			step = cand
-			break
-		}
-		if cand >= rough {
-			step = cand
-			break
-		}
-	}
-	lo := math.Floor(rawMin/step) * step
-	hi := math.Ceil(rawMax/step) * step
-	// Avoid degenerate zero-margin ticks when raw values sit right on edge.
-	if math.Abs(hi-rawMax) < step*0.18 && (rawMax > 0 || !includeZero) {
-		hi += step
-	}
-	if math.Abs(rawMin-lo) < step*0.18 && (rawMin < 0 || !includeZero) {
-		lo -= step
-	}
-	var ticks []float64
-	for i := 0; i <= 16; i++ {
-		val := lo + float64(i)*step
-		if math.Abs(val) < step*1e-6 {
-			val = 0
-		}
-		ticks = append(ticks, val)
-		if val >= hi-step*1e-6 {
-			break
-		}
-	}
-	return lo, hi, ticks, step
-}
-
-func computeValueBounds(series []Series, includeZero bool) (float64, float64) {
+func computeRawValueRange(series []Series, includeZero bool) (float64, float64) {
 	minV, maxV := math.Inf(1), math.Inf(-1)
 	for _, s := range series {
 		for _, v := range s.Values {
@@ -841,12 +834,63 @@ func computeValueBounds(series []Series, includeZero bool) (float64, float64) {
 			maxV = 0
 		}
 	}
-	span := maxV - minV
-	if span <= zeroEps {
-		pad := math.Max(1, math.Abs(maxV)*0.25)
-		return minV - pad, maxV + pad
+	return minV, maxV
+}
+
+// niceAxisRangeAndTicks picks compact editorial ticks without forcing extra empty outer bands.
+// Pixel-space margins handle direct value labels so bars never look drowned in dead space.
+func niceAxisRangeAndTicks(rawMin, rawMax float64, includeZero bool, targetTicks int) (float64, float64, []float64, float64) {
+	if includeZero {
+		if rawMin > 0 {
+			rawMin = 0
+		}
+		if rawMax < 0 {
+			rawMax = 0
+		}
 	}
-	return minV - span*0.08, maxV + span*0.14
+	if targetTicks < 3 {
+		targetTicks = 4
+	}
+	span := rawMax - rawMin
+	if span <= zeroEps {
+		base := math.Max(1, math.Abs(rawMax)*0.2)
+		rawMin -= base
+		rawMax += base
+		span = rawMax - rawMin
+	}
+	rough := span / float64(targetTicks)
+	exp := math.Floor(math.Log10(rough))
+	mag := math.Pow(10, exp)
+	candidates := []float64{0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10}
+	step := mag
+	for _, c := range candidates {
+		cand := c * mag
+		lo := math.Floor(rawMin/cand) * cand
+		hi := math.Ceil(rawMax/cand) * cand
+		count := int(math.Round((hi - lo) / cand))
+		if cand >= rough*0.85 && count >= 3 && count <= 7 {
+			step = cand
+			break
+		}
+		if cand >= rough {
+			step = cand
+			break
+		}
+	}
+	lo := math.Floor(rawMin/step) * step
+	hi := math.Ceil(rawMax/step) * step
+	var ticks []float64
+	for i := 0; i <= 16; i++ {
+		val := lo + float64(i)*step
+		if math.Abs(val) < step*1e-6 {
+			val = 0
+		}
+		ticks = append(ticks, val)
+		if val >= hi-step*1e-6 {
+			break
+		}
+	}
+	return lo, hi, ticks, step
 }
 
 func RenderPNG(req RenderRequest) (RenderResult, error) {
@@ -854,7 +898,7 @@ func RenderPNG(req RenderRequest) (RenderResult, error) {
 		return RenderResult{}, err
 	}
 	sortRequestData(&req)
-	pal := resolveTheme(req.Theme, req.AutoSignColor, req.ColorScheme)
+	pal := resolveTheme(req.Theme)
 	audit := buildVisualAudit(pal, req)
 
 	showValues := true
@@ -866,57 +910,58 @@ func RenderPNG(req RenderRequest) (RenderResult, error) {
 		showSummary = *req.ShowSummary
 	}
 
-	regularBundle := loadFontBundle(req.FontPath)
-	boldBundle := loadBoldFontBundle(regularBundle)
-	fontSrc := regularBundle.sourceLabel
-	if boldBundle.latinSource != "" && boldBundle.latinSource != regularBundle.latinSource {
-		fontSrc = filepath.Base(boldBundle.latinSource) + "+" + regularBundle.sourceLabel
-	}
+	fonts := loadFontSet(req.FontPath)
+	scale := math.Max(1.0, math.Min(1.6, float64(req.Width)/960.0))
 
-	scale := math.Max(1.0, math.Min(1.75, float64(req.Width)/960.0))
-	titleFace, closeTitle := makeFaceFromBundle(boldBundle, 24*scale)
+	titleFace, closeTitle := makeFaceFromBundle(fonts.bold, 25*scale)
 	defer closeTitle()
-	subFace, closeSub := makeFaceFromBundle(regularBundle, 13*scale)
+	subFace, closeSub := makeFaceFromBundle(fonts.regular, 13*scale)
 	defer closeSub()
-	summaryFace, closeSummary := makeFaceFromBundle(regularBundle, 12.2*scale)
-	defer closeSummary()
-	summaryBoldFace, closeSummaryBold := makeFaceFromBundle(boldBundle, 12.5*scale)
-	defer closeSummaryBold()
-	labelFace, closeLabel := makeFaceFromBundle(regularBundle, 12.8*scale)
+	summaryLabelFace, closeSummaryLabel := makeFaceFromBundle(fonts.regular, 12*scale)
+	defer closeSummaryLabel()
+	summaryValFace, closeSummaryVal := makeFaceFromBundle(fonts.medium, 12.5*scale)
+	defer closeSummaryVal()
+	legendFace, closeLegend := makeFaceFromBundle(fonts.regular, 11.8*scale)
+	defer closeLegend()
+	labelFace, closeLabel := makeFaceFromBundle(fonts.medium, 12.8*scale)
 	defer closeLabel()
-	subLabelFace, closeSubLabel := makeFaceFromBundle(regularBundle, 10.5*scale)
+	subLabelFace, closeSubLabel := makeFaceFromBundle(fonts.regular, 10.6*scale)
 	defer closeSubLabel()
-	valFace, closeVal := makeFaceFromBundle(boldBundle, 12*scale)
+	valFace, closeVal := makeFaceFromBundle(fonts.medium, 12*scale)
 	defer closeVal()
-	tickFace, closeTick := makeFaceFromBundle(regularBundle, 11.2*scale)
+	tickFace, closeTick := makeFaceFromBundle(fonts.regular, 11.2*scale)
 	defer closeTick()
-	footFace, closeFoot := makeFaceFromBundle(regularBundle, 10.8*scale)
+	footFace, closeFoot := makeFaceFromBundle(fonts.regular, 10.5*scale)
 	defer closeFoot()
 
 	img := image.NewRGBA(image.Rect(0, 0, req.Width, req.Height))
 	draw.Draw(img, img.Bounds(), &image.Uniform{pal.bg}, image.Point{}, draw.Src)
 
-	outerPad := int(math.Round(20 * scale))
-	cardX0, cardY0 := outerPad, outerPad
-	cardX1, cardY1 := req.Width-outerPad, req.Height-outerPad
-	cardR := float32(16 * scale)
-	fillRoundedRectAA(img, float32(cardX0), float32(cardY0), float32(cardX1), float32(cardY1), cardR, pal.panel)
-	drawTopAccentStrip(img, cardX0, cardY0, cardX1, int(math.Round(5*scale)), cardR, pal.accent)
-	strokeRoundedRectAA(img, float32(cardX0), float32(cardY0), float32(cardX1), float32(cardY1), cardR, 1.2, pal.border)
+	padX := int(math.Round(52 * scale))
+	padTop := int(math.Round(42 * scale))
+	padBottom := int(math.Round(34 * scale))
+	contentLeft := padX
+	contentRight := req.Width - padX
 
-	innerPad := int(math.Round(30 * scale))
-	contentLeft := cardX0 + innerPad
-	contentRight := cardX1 - innerPad
+	// Editorial masthead hairline + short sharp top-left accent mark
+	ruleY := padTop - int(math.Round(16*scale))
+	drawHLine(img, contentLeft, contentRight, ruleY, pal.rule)
+	markW := int(math.Round(44 * scale))
+	markH := max(2, int(math.Round(3*scale)))
+	drawRect(img, contentLeft, ruleY-markH, contentLeft+markW, ruleY, pal.topMark)
 
-	// Right-aligned header legend
-	legendW := measureHeaderLegend(pal, req, labelFace, scale)
-	headerY := cardY0 + int(math.Round(38*scale))
-	drawHeaderLegend(img, pal, req, labelFace, contentRight, headerY-int(math.Round(4*scale)), scale)
+	// Right-aligned smart legend for single-series auto-sign bars (omits zero-count categories)
+	headerLegendItems := buildHeaderLegendItems(pal, req, audit)
+	headerLegendW := measureInlineLegend(headerLegendItems, legendFace, scale)
+	titleBaselineY := padTop + int(math.Round(20*scale))
+	if len(headerLegendItems) > 0 {
+		drawInlineLegend(img, headerLegendItems, legendFace, pal.muted, contentRight-headerLegendW, titleBaselineY-int(math.Round(2*scale)), scale)
+	}
 
-	titleMaxW := max(200, contentRight-contentLeft-legendW-int(math.Round(20*scale)))
-	cursorY := headerY
+	titleMaxW := max(200, contentRight-contentLeft-headerLegendW-int(math.Round(24*scale)))
+	cursorY := titleBaselineY
 	if title := strings.TrimSpace(req.Title); title != "" {
-		drawTextLeft(img, titleFace, pal.text, contentLeft, cursorY, truncateToWidth(titleFace, title, titleMaxW))
+		drawTextLeft(img, titleFace, pal.ink, contentLeft, cursorY, truncateToWidth(titleFace, title, titleMaxW))
 		cursorY += int(math.Round(24 * scale))
 	}
 	if sub := strings.TrimSpace(req.Subtitle); sub != "" {
@@ -924,60 +969,46 @@ func RenderPNG(req RenderRequest) (RenderResult, error) {
 		cursorY += int(math.Round(20 * scale))
 	}
 
-	// Optional summary KPI strip
+	// Frameless typographic summary band between two 1px hairlines
 	if showSummary {
-		stripH := int(math.Round(36 * scale))
-		stripY0 := cursorY + int(math.Round(4*scale))
-		stripY1 := stripY0 + stripH
-		fillRoundedRectAA(img, float32(contentLeft), float32(stripY0), float32(contentRight), float32(stripY1), float32(8*scale), pal.summaryBg)
-		strokeRoundedRectAA(img, float32(contentLeft), float32(stripY0), float32(contentRight), float32(stripY1), float32(8*scale), 1.0, pal.border)
-		baseY := stripY0 + stripH/2 + int(math.Round(4.5*scale))
-		drawSummaryStrip(img, pal, req, audit, summaryFace, summaryBoldFace, contentLeft+int(math.Round(14*scale)), contentRight-int(math.Round(14*scale)), baseY, scale)
-		cursorY = stripY1 + int(math.Round(14*scale))
+		topRuleY := cursorY + int(math.Round(4*scale))
+		drawHLine(img, contentLeft, contentRight, topRuleY, pal.rule)
+		stripH := int(math.Round(38 * scale))
+		textBaseY := topRuleY + stripH/2 + int(math.Round(4.5*scale))
+		drawSummaryRow(img, pal, req, audit, summaryLabelFace, summaryValFace, contentLeft, contentRight, textBaseY, scale)
+		botRuleY := topRuleY + stripH
+		drawHLine(img, contentLeft, contentRight, botRuleY, pal.rule)
+		cursorY = botRuleY + int(math.Round(22*scale))
 	} else {
 		cursorY += int(math.Round(10 * scale))
 	}
 
-	// Footer reserve with subtle divider line
-	footerH := int(math.Round(34 * scale))
-	hasFoot := strings.TrimSpace(req.Footnote) != "" || req.AutoSignColor
-	if hasFoot {
-		footerH = int(math.Round(42 * scale))
-	}
-	footerLineY := cardY1 - footerH
-	if hasFoot {
-		drawHLine(img, contentLeft, contentRight, footerLineY, pal.grid)
-		footBaseY := footerLineY + int(math.Round(25*scale))
-		schemeTag := ""
-		if req.AutoSignColor {
-			if req.ColorScheme == "us" {
-				schemeTag = "US · 绿涨红跌"
-			} else {
-				schemeTag = "CN · 红涨绿跌"
-			}
-		}
-		tagW := 0
-		if schemeTag != "" {
-			tagW = measureText(footFace, schemeTag)
-			drawTextRight(img, footFace, pal.muted, contentRight, footBaseY, schemeTag)
-		}
-		if foot := strings.TrimSpace(req.Footnote); foot != "" {
-			maxFootW := max(120, contentRight-contentLeft-tagW-int(math.Round(20*scale)))
-			drawTextLeft(img, footFace, pal.muted, contentLeft, footBaseY, truncateToWidth(footFace, foot, maxFootW))
-		}
+	// Flush-left inline legend for multi-series bars, or line charts with > 4 series
+	inlineSeriesItems := buildSeriesInlineLegendItems(pal, req)
+	if len(inlineSeriesItems) > 0 {
+		drawInlineLegend(img, inlineSeriesItems, legendFace, pal.subInk, contentLeft, cursorY, scale)
+		cursorY += int(math.Round(24 * scale))
 	}
 
-	plotTop := cursorY + int(math.Round(10*scale))
-	plotBottom := footerLineY - int(math.Round(18*scale))
+	// Minimal footer with clean whitespace (no bottom rule, no redundant scheme stamp)
+	footText := strings.TrimSpace(req.Footnote)
+	footerReserve := int(math.Round(14 * scale))
+	if footText != "" {
+		footerReserve = int(math.Round(32 * scale))
+		drawTextLeft(img, footFace, pal.muted, contentLeft, req.Height-padBottom+int(math.Round(4*scale)), truncateToWidth(footFace, footText, contentRight-contentLeft))
+	}
 
-	rawMin, rawMax := computeValueBounds(req.Series, req.ChartType != "line")
+	plotTop := cursorY
+	plotBottom := req.Height - padBottom - footerReserve
+
+	rawMin, rawMax := computeRawValueRange(req.Series, req.ChartType != "line")
 	axisMin, axisMax, ticks, step := niceAxisRangeAndTicks(rawMin, rawMax, req.ChartType != "line", 5)
 
 	switch req.ChartType {
 	case "horizontal_bar":
 		renderHorizontalBars(img, pal, req, contentLeft, plotTop, contentRight, plotBottom, axisMin, axisMax, ticks, step, showValues, scale, labelFace, subLabelFace, valFace, tickFace)
 	case "line":
-		renderLines(img, pal, req, contentLeft, plotTop, contentRight, plotBottom, axisMin, axisMax, ticks, step, showValues, scale, labelFace, subLabelFace, valFace, tickFace)
+		renderLines(img, pal, req, contentLeft, plotTop, contentRight, plotBottom, axisMin, axisMax, ticks, step, showValues, scale, labelFace, subLabelFace, valFace, tickFace, legendFace)
 	default:
 		renderVerticalBars(img, pal, req, contentLeft, plotTop, contentRight, plotBottom, axisMin, axisMax, ticks, step, showValues, scale, labelFace, subLabelFace, valFace, tickFace)
 	}
@@ -990,7 +1021,7 @@ func RenderPNG(req RenderRequest) (RenderResult, error) {
 		PNG:         buf.Bytes(),
 		Width:       req.Width,
 		Height:      req.Height,
-		FontSource:  fontSrc,
+		FontSource:  fonts.label,
 		VisualAudit: audit,
 	}, nil
 }
@@ -1000,78 +1031,90 @@ type legendItem struct {
 	c     color.RGBA
 }
 
-func buildLegendItems(pal themePalette, req RenderRequest) []legendItem {
-	if len(req.Series) == 1 && req.AutoSignColor && (req.ChartType == "bar" || req.ChartType == "horizontal_bar") {
-		if req.ColorScheme == "us" {
-			return []legendItem{
-				{label: "上涨", c: pal.greenDown},
-				{label: "下跌", c: pal.redUp},
-				{label: "持平", c: pal.neutral},
-			}
-		}
-		return []legendItem{
-			{label: "上涨", c: pal.redUp},
-			{label: "下跌", c: pal.greenDown},
-			{label: "持平", c: pal.neutral},
-		}
+// buildHeaderLegendItems builds smart non-redundant legend items for single-series auto-sign bars,
+// omitting any state (such as 持平) whose count is 0.
+func buildHeaderLegendItems(pal themePalette, req RenderRequest, audit ChartVisualAudit) []legendItem {
+	if len(req.Series) != 1 || !req.AutoSignColor || (req.ChartType != "bar" && req.ChartType != "horizontal_bar") {
+		return nil
 	}
-	if len(req.Series) > 1 {
-		items := make([]legendItem, 0, len(req.Series))
-		for idx, s := range req.Series {
-			c := parseHexColor(s.Color, parseHexColor(defaultSeriesPalette[idx%len(defaultSeriesPalette)], pal.text))
-			name := strings.TrimSpace(s.Name)
-			if name == "" {
-				name = fmt.Sprintf("Series %d", idx+1)
-			}
-			items = append(items, legendItem{label: name, c: c})
-		}
-		return items
+	upColor := pal.redUp
+	downColor := pal.greenDown
+	if strings.EqualFold(strings.TrimSpace(req.ColorScheme), "us") {
+		upColor = pal.greenDown
+		downColor = pal.redUp
 	}
-	return nil
+	var items []legendItem
+	if audit.PositiveCount > 0 {
+		items = append(items, legendItem{label: "上涨", c: upColor})
+	}
+	if audit.NegativeCount > 0 {
+		items = append(items, legendItem{label: "下跌", c: downColor})
+	}
+	if audit.ZeroCount > 0 {
+		items = append(items, legendItem{label: "持平", c: pal.neutral})
+	}
+	return items
 }
 
-func measureHeaderLegend(pal themePalette, req RenderRequest, face font.Face, scale float64) int {
-	items := buildLegendItems(pal, req)
+func buildSeriesInlineLegendItems(pal themePalette, req RenderRequest) []legendItem {
+	if len(req.Series) <= 1 {
+		return nil
+	}
+	// Line charts with <= 4 series use direct right-end labels instead of a separate legend.
+	if req.ChartType == "line" && len(req.Series) <= 4 {
+		return nil
+	}
+	items := make([]legendItem, 0, len(req.Series))
+	for idx, s := range req.Series {
+		fallback := parseHexColor(pal.seriesPalette[idx%len(pal.seriesPalette)], pal.ink)
+		c := parseHexColor(s.Color, fallback)
+		name := strings.TrimSpace(s.Name)
+		if name == "" {
+			name = fmt.Sprintf("Series %d", idx+1)
+		}
+		items = append(items, legendItem{label: name, c: c})
+	}
+	return items
+}
+
+func measureInlineLegend(items []legendItem, face font.Face, scale float64) int {
 	if len(items) == 0 {
 		return 0
 	}
-	swatch := int(math.Round(10 * scale))
-	gap := int(math.Round(16 * scale))
+	sq := max(7, int(math.Round(9*scale)))
+	textGap := int(math.Round(6 * scale))
+	itemGap := int(math.Round(18 * scale))
 	total := 0
 	for i, it := range items {
-		total += swatch + int(math.Round(6*scale)) + measureText(face, it.label)
+		total += sq + textGap + measureText(face, it.label)
 		if i < len(items)-1 {
-			total += gap
+			total += itemGap
 		}
 	}
 	return total
 }
 
-func drawHeaderLegend(img *image.RGBA, pal themePalette, req RenderRequest, face font.Face, rightX, baseY int, scale float64) {
-	items := buildLegendItems(pal, req)
-	if len(items) == 0 {
-		return
-	}
-	swatch := int(math.Round(10 * scale))
-	gap := int(math.Round(16 * scale))
-	x := rightX - measureHeaderLegend(pal, req, face, scale)
+func drawInlineLegend(img *image.RGBA, items []legendItem, face font.Face, textColor color.RGBA, x, baseY int, scale float64) {
+	sq := max(7, int(math.Round(9*scale)))
+	textGap := int(math.Round(6 * scale))
+	itemGap := int(math.Round(18 * scale))
 	for _, it := range items {
-		fillRoundedRectAA(img, float32(x), float32(baseY-swatch+1), float32(x+swatch), float32(baseY+1), float32(2.5*scale), it.c)
-		x += swatch + int(math.Round(6*scale))
-		drawTextLeft(img, face, pal.subText, x, baseY+1, it.label)
-		x += measureText(face, it.label) + gap
+		drawRect(img, x, baseY-sq+1, x+sq, baseY+1, it.c)
+		x += sq + textGap
+		drawTextLeft(img, face, textColor, x, baseY+1, it.label)
+		x += measureText(face, it.label) + itemGap
 	}
 }
 
-type styledSpan struct {
+type summarySpan struct {
 	text string
 	c    color.RGBA
 	bold bool
 }
 
-func drawSummaryStrip(img *image.RGBA, pal themePalette, req RenderRequest, audit ChartVisualAudit, regFace, boldFace font.Face, leftX, rightX, baseY int, scale float64) {
+func drawSummaryRow(img *image.RGBA, pal themePalette, req RenderRequest, audit ChartVisualAudit, labelFace, valFace font.Face, leftX, rightX, baseY int, scale float64) {
 	if custom := strings.TrimSpace(req.SummaryText); custom != "" {
-		drawTextLeft(img, regFace, pal.subText, leftX, baseY, truncateToWidth(regFace, custom, max(100, rightX-leftX)))
+		drawTextLeft(img, labelFace, pal.subInk, leftX, baseY, truncateToWidth(labelFace, custom, max(100, rightX-leftX)))
 		return
 	}
 	if len(req.Series) == 0 || len(req.Series[0].Values) == 0 {
@@ -1090,49 +1133,75 @@ func drawSummaryStrip(img *image.RGBA, pal themePalette, req RenderRequest, audi
 		}
 	}
 	avg := sum / float64(len(vals))
-	maxColor := pal.subText
-	minColor := pal.subText
-	avgColor := pal.text
+	maxColor, minColor, avgColor := pal.ink, pal.ink, pal.ink
+	maxTitle, minTitle := "最高 ", "最低 "
 	if req.AutoSignColor {
+		maxTitle, minTitle = "领涨 ", "领跌 "
 		maxColor = signColor(pal, req.ColorScheme, vals[maxIdx])
 		minColor = signColor(pal, req.ColorScheme, vals[minIdx])
 		avgColor = signColor(pal, req.ColorScheme, avg)
 	}
 
-	maxTitle := "最高: "
-	minTitle := "最低: "
-	if req.AutoSignColor {
-		maxTitle = "领涨: "
-		minTitle = "领跌: "
+	var distParts []string
+	if audit.PositiveCount > 0 {
+		distParts = append(distParts, fmt.Sprintf("%d 涨", audit.PositiveCount))
 	}
-	spans := []styledSpan{
-		{text: maxTitle, c: pal.muted},
-		{text: req.Categories[maxIdx] + " " + formatChartValue(vals[maxIdx], req.Unit), c: maxColor, bold: true},
-		{text: "   |   ", c: pal.border},
-		{text: minTitle, c: pal.muted},
-		{text: req.Categories[minIdx] + " " + formatChartValue(vals[minIdx], req.Unit), c: minColor, bold: true},
-		{text: "   |   ", c: pal.border},
-		{text: "分布: ", c: pal.muted},
-		{text: fmt.Sprintf("涨 %d / 平 %d / 跌 %d", audit.PositiveCount, audit.ZeroCount, audit.NegativeCount), c: pal.subText, bold: true},
-		{text: "   |   ", c: pal.border},
-		{text: "均值: ", c: pal.muted},
-		{text: formatChartValue(avg, req.Unit), c: avgColor, bold: true},
+	if audit.ZeroCount > 0 {
+		distParts = append(distParts, fmt.Sprintf("%d 平", audit.ZeroCount))
 	}
-	maxW := rightX - leftX
+	if audit.NegativeCount > 0 {
+		distParts = append(distParts, fmt.Sprintf("%d 跌", audit.NegativeCount))
+	}
+	distText := strings.Join(distParts, " · ")
+	if distText == "" {
+		distText = "—"
+	}
+
+	gap := int(math.Round(28 * scale))
+	groups := [][]summarySpan{
+		{
+			{text: maxTitle, c: pal.muted},
+			{text: req.Categories[maxIdx] + " ", c: pal.ink, bold: true},
+			{text: formatChartValue(vals[maxIdx], req.Unit), c: maxColor, bold: true},
+		},
+		{
+			{text: minTitle, c: pal.muted},
+			{text: req.Categories[minIdx] + " ", c: pal.ink, bold: true},
+			{text: formatChartValue(vals[minIdx], req.Unit), c: minColor, bold: true},
+		},
+		{
+			{text: "分布 ", c: pal.muted},
+			{text: distText, c: pal.subInk, bold: true},
+		},
+		{
+			{text: "均值 ", c: pal.muted},
+			{text: formatChartValue(avg, req.Unit), c: avgColor, bold: true},
+		},
+	}
+
 	x := leftX
-	for _, sp := range spans {
-		f := regFace
-		if sp.bold {
-			f = boldFace
+	for gi, g := range groups {
+		gw := 0
+		for _, sp := range g {
+			f := labelFace
+			if sp.bold {
+				f = valFace
+			}
+			gw += measureText(f, sp.text)
 		}
-		w := measureText(f, sp.text)
-		if x+w > leftX+maxW {
+		if gi > 0 && x+gw > rightX {
 			break
 		}
-		drawTextLeft(img, f, sp.c, x, baseY, sp.text)
-		x += w
+		for _, sp := range g {
+			f := labelFace
+			if sp.bold {
+				f = valFace
+			}
+			drawTextLeft(img, f, sp.c, x, baseY, sp.text)
+			x += measureText(f, sp.text)
+		}
+		x += gap
 	}
-	_ = scale
 }
 
 func renderVerticalBars(img *image.RGBA, pal themePalette, req RenderRequest, contentLeft, top, contentRight, bottom int, axisMin, axisMax float64, ticks []float64, step float64, showValues bool, scale float64, labelFace, subLabelFace, valFace, tickFace font.Face) {
@@ -1142,21 +1211,20 @@ func renderVerticalBars(img *image.RGBA, pal themePalette, req RenderRequest, co
 			maxTickW = w
 		}
 	}
-	left := contentLeft + maxTickW + int(math.Round(14*scale))
-	right := contentRight - int(math.Round(8*scale))
+	left := contentLeft + maxTickW + int(math.Round(16*scale))
+	right := contentRight
 
 	hasSub := len(req.SubLabels) == len(req.Categories)
 	labelReserve := int(math.Round(30 * scale))
 	if hasSub {
-		labelReserve += int(math.Round(16 * scale))
+		labelReserve += int(math.Round(17 * scale))
 	}
 	plotTop := top
 	plotBottom := bottom - labelReserve
 	if showValues {
-		// Reserve vertical space so bar labels above positive / below negative bars never collide with edges.
-		plotTop += int(math.Round(14 * scale))
+		plotTop += int(math.Round(24 * scale))
 		if axisMin < 0 {
-			plotBottom -= int(math.Round(14 * scale))
+			plotBottom -= int(math.Round(24 * scale))
 		}
 	}
 	plotH := max(1, plotBottom-plotTop)
@@ -1170,8 +1238,8 @@ func renderVerticalBars(img *image.RGBA, pal themePalette, req RenderRequest, co
 		if math.Abs(tv) <= zeroEps {
 			continue
 		}
-		drawDashedHLine(img, left, right, y, int(math.Round(6*scale)), int(math.Round(5*scale)), pal.grid)
-		drawTextRight(img, tickFace, pal.muted, left-int(math.Round(10*scale)), y+int(math.Round(4*scale)), formatAxisTick(tv, step, req.Unit))
+		drawHLine(img, left, right, y, pal.grid)
+		drawTextRight(img, tickFace, pal.muted, left-int(math.Round(12*scale)), y+int(math.Round(4*scale)), formatAxisTick(tv, step, req.Unit))
 	}
 
 	zeroY := yFor(0)
@@ -1182,31 +1250,29 @@ func renderVerticalBars(img *image.RGBA, pal themePalette, req RenderRequest, co
 		zeroY = plotBottom
 	}
 	if axisMin <= 0 && axisMax >= 0 {
-		drawTextRight(img, tickFace, pal.subText, left-int(math.Round(10*scale)), zeroY+int(math.Round(4*scale)), formatAxisTick(0, step, req.Unit))
+		drawTextRight(img, tickFace, pal.subInk, left-int(math.Round(12*scale)), zeroY+int(math.Round(4*scale)), formatAxisTick(0, step, req.Unit))
 	}
 	drawRect(img, left, zeroY-1, right, zeroY+1, pal.zeroAxis)
 
 	nCat := len(req.Categories)
 	nSer := len(req.Series)
 	groupW := float64(plotW) / float64(nCat)
-	innerW := groupW * 0.64
+	innerW := groupW * 0.50
 	barW := innerW / float64(nSer)
 	minBarW := 6.0 * scale
-	maxBarW := 72.0 * scale
+	maxBarW := 58.0 * scale
 	if barW < minBarW {
 		barW = minBarW
 	}
 	if barW > maxBarW {
 		barW = maxBarW
 	}
-	gap := 2.0 * scale
+	gap := 3.0 * scale
 	if nSer == 1 {
 		gap = 0
 	}
 	totalGroupBarsW := barW*float64(nSer) + gap*float64(max(0, nSer-1))
-	barR := float32(math.Min(6.0*scale, barW/3.0))
 
-	// Determine whether category labels need staggering to stay legible
 	maxCatW := 0
 	for _, cat := range req.Categories {
 		if w := measureText(labelFace, cat); w > maxCatW {
@@ -1220,48 +1286,51 @@ func renderVerticalBars(img *image.RGBA, pal themePalette, req RenderRequest, co
 		startX := groupCenter - totalGroupBarsW/2
 		for si := 0; si < nSer; si++ {
 			val := req.Series[si].Values[ci]
-			bx0 := float32(startX + float64(si)*(barW+gap))
-			bx1 := float32(bx0) + float32(barW)
+			bx0 := int(math.Round(startX + float64(si)*(barW+gap)))
+			bx1 := int(math.Round(startX + float64(si)*(barW+gap) + barW))
+			if bx1 <= bx0 {
+				bx1 = bx0 + 2
+			}
 			valY := yFor(val)
 			c := resolveBarColor(pal, req, si, ci, val)
 			isZero := req.AutoSignColor && math.Abs(val) <= zeroEps
 			if isZero {
-				halfTick := int(math.Round(1.5 * scale))
-				fillRoundedRectAA(img, bx0, float32(zeroY-halfTick), bx1, float32(zeroY+halfTick), float32(1.5*scale), pal.neutral)
+				halfTick := max(1, int(math.Round(1.5*scale)))
+				drawRect(img, bx0, zeroY-halfTick, bx1, zeroY+halfTick, pal.neutral)
 			} else if val > 0 {
-				if zeroY-valY < 3 {
-					valY = zeroY - 3
+				if zeroY-valY < 2 {
+					valY = zeroY - 2
 				}
-				fillBarRoundedAA(img, bx0, float32(valY), bx1, float32(zeroY-1), barR, true, false, c)
+				drawRect(img, bx0, valY, bx1, zeroY-1, c)
 			} else {
-				if valY-zeroY < 3 {
-					valY = zeroY + 3
+				if valY-zeroY < 2 {
+					valY = zeroY + 2
 				}
-				fillBarRoundedAA(img, bx0, float32(zeroY+1), bx1, float32(valY), barR, false, true, c)
+				drawRect(img, bx0, zeroY+1, bx1, valY, c)
 			}
 			if showValues {
 				lbl := formatChartValue(val, req.Unit)
-				cx := int(math.Round(float64(bx0+bx1) / 2))
-				lblColor := pal.text
+				cx := (bx0 + bx1) / 2
+				lblColor := pal.ink
 				if isZero {
 					lblColor = pal.muted
 				}
 				if val >= 0 || isZero {
 					drawTextCenter(img, valFace, lblColor, cx, valY-int(math.Round(8*scale)), lbl)
 				} else {
-					drawTextCenter(img, valFace, lblColor, cx, valY+int(math.Round(15*scale)), lbl)
+					drawTextCenter(img, valFace, lblColor, cx, valY+int(math.Round(16*scale)), lbl)
 				}
 			}
 		}
 		catY := bottom - labelReserve + int(math.Round(22*scale))
 		if stagger && ci%2 == 1 {
-			catY += int(math.Round(14 * scale))
+			catY += int(math.Round(15 * scale))
 		}
 		maxLabelW := int(math.Round(groupW * 1.15))
 		if stagger {
 			maxLabelW = int(math.Round(groupW * 1.8))
 		}
-		drawTextCenter(img, labelFace, pal.subText, int(math.Round(groupCenter)), catY, truncateToWidth(labelFace, cat, max(40, maxLabelW)))
+		drawTextCenter(img, labelFace, pal.ink, int(math.Round(groupCenter)), catY, truncateToWidth(labelFace, cat, max(40, maxLabelW)))
 		if hasSub && strings.TrimSpace(req.SubLabels[ci]) != "" {
 			drawTextCenter(img, subLabelFace, pal.muted, int(math.Round(groupCenter)), catY+int(math.Round(16*scale)), truncateToWidth(subLabelFace, req.SubLabels[ci], max(40, maxLabelW)))
 		}
@@ -1281,34 +1350,40 @@ func renderHorizontalBars(img *image.RGBA, pal themePalette, req RenderRequest, 
 			}
 		}
 	}
-	maxValW := 0
+	maxPosValW, maxNegValW := 0, 0
 	if showValues {
 		for _, s := range req.Series {
 			for _, v := range s.Values {
-				if w := measureText(valFace, formatChartValue(v, req.Unit)); w > maxValW {
-					maxValW = w
+				w := measureText(valFace, formatChartValue(v, req.Unit))
+				if v < -zeroEps {
+					if w > maxNegValW {
+						maxNegValW = w
+					}
+				} else if w > maxPosValW {
+					maxPosValW = w
 				}
 			}
 		}
 	}
 
-	left := min(contentLeft+int(float64(contentRight-contentLeft)*0.40), contentLeft+max(int(math.Round(80*scale)), maxCatW+int(math.Round(18*scale))))
-	rightPad := int(math.Round(24 * scale))
-	if showValues {
-		rightPad = maxValW + int(math.Round(22*scale))
+	// Flush-left category column starting at contentLeft (Datawrapper / FT ranking table layout)
+	catColW := min(int(float64(contentRight-contentLeft)*0.34), max(int(math.Round(72*scale)), maxCatW))
+	leftPlotPad := int(math.Round(24 * scale))
+	if showValues && maxNegValW > 0 {
+		leftPlotPad += maxNegValW + int(math.Round(12*scale))
 	}
-	leftPlotPad := 0
-	if showValues && axisMin < 0 {
-		leftPlotPad = maxValW + int(math.Round(16*scale))
+	rightPad := int(math.Round(12 * scale))
+	if showValues && maxPosValW > 0 {
+		rightPad = maxPosValW + int(math.Round(18*scale))
 	}
+	plotLeft := contentLeft + catColW + leftPlotPad
 	right := contentRight - rightPad
-	plotLeft := left + leftPlotPad
-	if right-plotLeft < 160 {
-		plotLeft = left
-		right = contentRight - int(math.Round(16*scale))
+	if right-plotLeft < 200 {
+		plotLeft = contentLeft + catColW + int(math.Round(18*scale))
+		right = contentRight - int(math.Round(12*scale))
 	}
 	plotTop := top
-	plotBottom := bottom - int(math.Round(26*scale))
+	plotBottom := bottom - int(math.Round(28*scale))
 	plotW := max(1, right-plotLeft)
 	plotH := max(1, plotBottom-plotTop)
 
@@ -1316,26 +1391,13 @@ func renderHorizontalBars(img *image.RGBA, pal themePalette, req RenderRequest, 
 		return plotLeft + int(math.Round(((v-axisMin)/(axisMax-axisMin))*float64(plotW)))
 	}
 
-	nCat := len(req.Categories)
-	nSer := len(req.Series)
-	rowH := float64(plotH) / float64(nCat)
-
-	// Alternating row bands across label + plot for effortless horizontal scanning
-	for ci := 0; ci < nCat; ci++ {
-		if ci%2 == 0 {
-			ry0 := plotTop + int(math.Round(float64(ci)*rowH))
-			ry1 := plotTop + int(math.Round(float64(ci+1)*rowH))
-			fillRoundedRectAA(img, float32(contentLeft), float32(ry0+1), float32(contentRight), float32(ry1-1), float32(6*scale), pal.rowAlt)
-		}
-	}
-
 	for _, tv := range ticks {
 		x := xFor(tv)
 		if math.Abs(tv) <= zeroEps {
 			continue
 		}
-		drawDashedVLine(img, x, plotTop, plotBottom, int(math.Round(6*scale)), int(math.Round(5*scale)), pal.grid)
-		drawTextCenter(img, tickFace, pal.muted, x, plotBottom+int(math.Round(18*scale)), formatAxisTick(tv, step, req.Unit))
+		drawVLine(img, x, plotTop, plotBottom, pal.grid)
+		drawTextCenter(img, tickFace, pal.muted, x, plotBottom+int(math.Round(20*scale)), formatAxisTick(tv, step, req.Unit))
 	}
 	zeroX := xFor(0)
 	if zeroX < plotLeft {
@@ -1345,89 +1407,155 @@ func renderHorizontalBars(img *image.RGBA, pal themePalette, req RenderRequest, 
 		zeroX = right
 	}
 	if axisMin <= 0 && axisMax >= 0 {
-		drawTextCenter(img, tickFace, pal.subText, zeroX, plotBottom+int(math.Round(18*scale)), formatAxisTick(0, step, req.Unit))
+		drawTextCenter(img, tickFace, pal.subInk, zeroX, plotBottom+int(math.Round(20*scale)), formatAxisTick(0, step, req.Unit))
 	}
 	drawRect(img, zeroX-1, plotTop, zeroX+1, plotBottom, pal.zeroAxis)
 
-	barH := (rowH * 0.62) / float64(nSer)
+	nCat := len(req.Categories)
+	nSer := len(req.Series)
+	rowH := float64(plotH) / float64(nCat)
+	barH := (rowH * 0.54) / float64(nSer)
 	minBarH := 8.0 * scale
-	maxBarH := 34.0 * scale
+	maxBarH := 32.0 * scale
 	if barH < minBarH {
 		barH = minBarH
 	}
 	if barH > maxBarH {
 		barH = maxBarH
 	}
-	gap := 2.0 * scale
+	gap := 3.0 * scale
 	if nSer == 1 {
 		gap = 0
 	}
 	totalH := barH*float64(nSer) + gap*float64(max(0, nSer-1))
-	barR := float32(math.Min(6.0*scale, barH/3.0))
-	labelMaxW := max(50, left-contentLeft-int(math.Round(18*scale)))
 
 	for ci, cat := range req.Categories {
 		rowCenter := float64(plotTop) + rowH*(float64(ci)+0.5)
+		// Subtle horizontal baseline separator only on dense tables? Keep pure whitespace per FT/Datawrapper!
 		if hasSub && strings.TrimSpace(req.SubLabels[ci]) != "" {
-			drawTextRight(img, labelFace, pal.text, left-int(math.Round(14*scale)), int(math.Round(rowCenter))-int(math.Round(2*scale)), truncateToWidth(labelFace, cat, labelMaxW))
-			drawTextRight(img, subLabelFace, pal.muted, left-int(math.Round(14*scale)), int(math.Round(rowCenter))+int(math.Round(13*scale)), truncateToWidth(subLabelFace, req.SubLabels[ci], labelMaxW))
+			drawTextLeft(img, labelFace, pal.ink, contentLeft, int(math.Round(rowCenter))-int(math.Round(3*scale)), truncateToWidth(labelFace, cat, catColW))
+			drawTextLeft(img, subLabelFace, pal.muted, contentLeft, int(math.Round(rowCenter))+int(math.Round(13*scale)), truncateToWidth(subLabelFace, req.SubLabels[ci], catColW))
 		} else {
-			drawTextRight(img, labelFace, pal.text, left-int(math.Round(14*scale)), int(math.Round(rowCenter))+int(math.Round(4*scale)), truncateToWidth(labelFace, cat, labelMaxW))
+			drawTextLeft(img, labelFace, pal.ink, contentLeft, int(math.Round(rowCenter))+int(math.Round(4.5*scale)), truncateToWidth(labelFace, cat, catColW))
 		}
 		startY := rowCenter - totalH/2
 		for si := 0; si < nSer; si++ {
 			val := req.Series[si].Values[ci]
-			by0 := float32(startY + float64(si)*(barH+gap))
-			by1 := by0 + float32(barH)
+			by0 := int(math.Round(startY + float64(si)*(barH+gap)))
+			by1 := int(math.Round(startY + float64(si)*(barH+gap) + barH))
+			if by1 <= by0 {
+				by1 = by0 + 2
+			}
 			valX := xFor(val)
 			c := resolveBarColor(pal, req, si, ci, val)
 			isZero := req.AutoSignColor && math.Abs(val) <= zeroEps
 			if isZero {
-				halfTick := int(math.Round(1.5 * scale))
-				fillRoundedRectAA(img, float32(zeroX-halfTick), by0, float32(zeroX+halfTick), by1, float32(1.5*scale), pal.neutral)
+				halfTick := max(1, int(math.Round(1.5*scale)))
+				drawRect(img, zeroX-halfTick, by0, zeroX+halfTick, by1, pal.neutral)
 			} else if val > 0 {
-				if valX-zeroX < 3 {
-					valX = zeroX + 3
+				if valX-zeroX < 2 {
+					valX = zeroX + 2
 				}
-				fillHBarRoundedAA(img, float32(zeroX+1), by0, float32(valX), by1, barR, false, true, c)
+				drawRect(img, zeroX+1, by0, valX, by1, c)
 			} else {
-				if zeroX-valX < 3 {
-					valX = zeroX - 3
+				if zeroX-valX < 2 {
+					valX = zeroX - 2
 				}
-				fillHBarRoundedAA(img, float32(valX), by0, float32(zeroX-1), by1, barR, true, false, c)
+				drawRect(img, valX, by0, zeroX-1, by1, c)
 			}
 			if showValues {
 				lbl := formatChartValue(val, req.Unit)
-				cy := int(math.Round(float64(by0+by1)/2)) + int(math.Round(4.5*scale))
-				lblColor := pal.text
+				cy := (by0+by1)/2 + int(math.Round(4.5*scale))
+				lblColor := pal.ink
 				if isZero {
 					lblColor = pal.muted
 				}
 				if val >= 0 || isZero {
-					drawTextLeft(img, valFace, lblColor, valX+int(math.Round(8*scale)), cy, lbl)
+					drawTextLeft(img, valFace, lblColor, valX+int(math.Round(9*scale)), cy, lbl)
 				} else {
-					drawTextRight(img, valFace, lblColor, valX-int(math.Round(8*scale)), cy, lbl)
+					drawTextRight(img, valFace, lblColor, valX-int(math.Round(9*scale)), cy, lbl)
 				}
 			}
 		}
 	}
 }
 
-func renderLines(img *image.RGBA, pal themePalette, req RenderRequest, contentLeft, top, contentRight, bottom int, axisMin, axisMax float64, ticks []float64, step float64, showValues bool, scale float64, labelFace, subLabelFace, valFace, tickFace font.Face) {
+type lineEndLabel struct {
+	seriesIdx int
+	name      string
+	valText   string
+	color     color.RGBA
+	y         float64
+}
+
+func resolveEndLabelCollisions(labels []lineEndLabel, minY, maxY, minGap float64) {
+	if len(labels) <= 1 {
+		return
+	}
+	sort.SliceStable(labels, func(i, j int) bool {
+		return labels[i].y < labels[j].y
+	})
+	// Forward push down
+	for i := 1; i < len(labels); i++ {
+		if labels[i].y-labels[i-1].y < minGap {
+			labels[i].y = labels[i-1].y + minGap
+		}
+	}
+	// Pull up if overflowing bottom
+	if overflow := labels[len(labels)-1].y - maxY; overflow > 0 {
+		labels[len(labels)-1].y -= overflow
+		for i := len(labels) - 2; i >= 0; i-- {
+			if labels[i+1].y-labels[i].y < minGap {
+				labels[i].y = labels[i+1].y - minGap
+			}
+		}
+	}
+	// Clamp top if needed
+	if labels[0].y < minY {
+		labels[0].y = minY
+		for i := 1; i < len(labels); i++ {
+			if labels[i].y-labels[i-1].y < minGap {
+				labels[i].y = labels[i-1].y + minGap
+			}
+		}
+	}
+}
+
+func renderLines(img *image.RGBA, pal themePalette, req RenderRequest, contentLeft, top, contentRight, bottom int, axisMin, axisMax float64, ticks []float64, step float64, showValues bool, scale float64, labelFace, subLabelFace, valFace, tickFace, legendFace font.Face) {
 	maxTickW := 0
 	for _, tv := range ticks {
 		if w := measureText(tickFace, formatAxisTick(tv, step, req.Unit)); w > maxTickW {
 			maxTickW = w
 		}
 	}
-	left := contentLeft + maxTickW + int(math.Round(14*scale))
-	right := contentRight - int(math.Round(18*scale))
+	left := contentLeft + maxTickW + int(math.Round(16*scale))
+	nCat := len(req.Categories)
+	useDirectEndLabels := len(req.Series) <= 4 && nCat >= 1
+
+	rightReserve := int(math.Round(16 * scale))
+	if useDirectEndLabels {
+		maxEndW := 0
+		for si, s := range req.Series {
+			name := strings.TrimSpace(s.Name)
+			if name == "" {
+				name = fmt.Sprintf("Series %d", si+1)
+			}
+			valText := formatChartValue(s.Values[nCat-1], req.Unit)
+			w := measureText(legendFace, name) + int(math.Round(8*scale)) + measureText(valFace, valText)
+			if w > maxEndW {
+				maxEndW = w
+			}
+		}
+		rightReserve = min(int(float64(contentRight-left)*0.30), maxEndW+int(math.Round(18*scale)))
+	}
+	right := contentRight - rightReserve
+
 	hasSub := len(req.SubLabels) == len(req.Categories)
 	labelReserve := int(math.Round(30 * scale))
 	if hasSub {
-		labelReserve += int(math.Round(16 * scale))
+		labelReserve += int(math.Round(17 * scale))
 	}
-	plotTop := top + int(math.Round(10*scale))
+	plotTop := top + int(math.Round(18*scale))
 	plotBottom := bottom - labelReserve
 	plotW := max(1, right-left)
 	plotH := max(1, plotBottom-plotTop)
@@ -1438,12 +1566,11 @@ func renderLines(img *image.RGBA, pal themePalette, req RenderRequest, contentLe
 
 	for _, tv := range ticks {
 		y := yFor(tv)
-		drawDashedHLine(img, left, right, y, int(math.Round(6*scale)), int(math.Round(5*scale)), pal.grid)
-		drawTextRight(img, tickFace, pal.muted, left-int(math.Round(10*scale)), y+int(math.Round(4*scale)), formatAxisTick(tv, step, req.Unit))
+		drawHLine(img, left, right, y, pal.grid)
+		drawTextRight(img, tickFace, pal.muted, left-int(math.Round(12*scale)), y+int(math.Round(4*scale)), formatAxisTick(tv, step, req.Unit))
 	}
 	drawRect(img, left, plotBottom-1, right, plotBottom+1, pal.zeroAxis)
 
-	nCat := len(req.Categories)
 	xFor := func(ci int) int {
 		if nCat <= 1 {
 			return (left + right) / 2
@@ -1454,48 +1581,65 @@ func renderLines(img *image.RGBA, pal themePalette, req RenderRequest, contentLe
 	for ci, cat := range req.Categories {
 		if ci%xStep == 0 || ci == nCat-1 {
 			cx := xFor(ci)
-			drawTextCenter(img, labelFace, pal.subText, cx, plotBottom+int(math.Round(22*scale)), cat)
+			drawTextCenter(img, labelFace, pal.subInk, cx, plotBottom+int(math.Round(22*scale)), cat)
 			if hasSub && strings.TrimSpace(req.SubLabels[ci]) != "" {
 				drawTextCenter(img, subLabelFace, pal.muted, cx, plotBottom+int(math.Round(38*scale)), req.SubLabels[ci])
 			}
 		}
 	}
 
-	strokeW := float32(3.5 * scale)
-	if strokeW > 5.0 {
-		strokeW = 5.0
-	}
-	outerR := float32(5.5 * scale)
-	innerR := float32(3.2 * scale)
+	strokeW := float32(2.5 * scale)
+	dotR := float32(3.2 * scale)
+	drawDots := nCat <= 12
+	drawInlineVals := showValues && nCat <= 10 && len(req.Series) <= 2
 
+	endLabels := make([]lineEndLabel, 0, len(req.Series))
 	for si, s := range req.Series {
-		c := parseHexColor(s.Color, parseHexColor(defaultSeriesPalette[si%len(defaultSeriesPalette)], pal.redUp))
-		if nCat > 1 && si == 0 {
-			alpha := uint8(30)
-			if len(req.Series) > 1 {
-				alpha = 18
-			}
-			fillColor := color.NRGBA{R: c.R, G: c.G, B: c.B, A: alpha}
-			pts := make([]image.Point, nCat)
-			for ci, val := range s.Values {
-				pts[ci] = image.Pt(xFor(ci), yFor(val))
-			}
-			fillAreaUnderLine(img, pts, plotBottom, fillColor)
-		}
+		fallback := parseHexColor(pal.seriesPalette[si%len(pal.seriesPalette)], pal.ink)
+		c := parseHexColor(s.Color, fallback)
 		for ci := 0; ci < nCat-1; ci++ {
 			drawThickLine(img, float32(xFor(ci)), float32(yFor(s.Values[ci])), float32(xFor(ci+1)), float32(yFor(s.Values[ci+1])), strokeW, c)
 		}
 		for ci, val := range s.Values {
 			px, py := xFor(ci), yFor(val)
-			fillCircleAA(img, float32(px), float32(py), outerR, pal.panel)
-			fillCircleAA(img, float32(px), float32(py), innerR, c)
-			if showValues && (nCat <= 12 || ci == 0 || ci == nCat-1 || ci%xStep == 0) {
+			if drawDots || ci == nCat-1 {
+				fillCircleAA(img, float32(px), float32(py), dotR, c)
+			}
+			// Omit final inline value when direct end-label already shows it
+			if drawInlineVals && !(useDirectEndLabels && ci == nCat-1) {
 				dy := -int(math.Round(11 * scale))
-				if si%2 == 1 {
+				if si == 1 {
 					dy = int(math.Round(19 * scale))
 				}
-				drawTextCenter(img, valFace, pal.text, px, py+dy, formatChartValue(val, req.Unit))
+				drawTextCenter(img, valFace, pal.ink, px, py+dy, formatChartValue(val, req.Unit))
 			}
+		}
+		if useDirectEndLabels {
+			name := strings.TrimSpace(s.Name)
+			if name == "" {
+				name = fmt.Sprintf("Series %d", si+1)
+			}
+			endLabels = append(endLabels, lineEndLabel{
+				seriesIdx: si,
+				name:      name,
+				valText:   formatChartValue(s.Values[nCat-1], req.Unit),
+				color:     c,
+				y:         float64(yFor(s.Values[nCat-1])),
+			})
+		}
+	}
+
+	if useDirectEndLabels && len(endLabels) > 0 {
+		resolveEndLabelCollisions(endLabels, float64(plotTop), float64(plotBottom), 18*scale)
+		lx := right + int(math.Round(12*scale))
+		maxAvail := max(60, contentRight-lx)
+		for _, el := range endLabels {
+			by := int(math.Round(el.y)) + int(math.Round(4*scale))
+			valW := measureText(valFace, el.valText)
+			nameText := truncateToWidth(legendFace, el.name, max(30, maxAvail-valW-int(math.Round(8*scale))))
+			drawTextLeft(img, legendFace, el.color, lx, by, nameText)
+			nx := lx + measureText(legendFace, nameText) + int(math.Round(8*scale))
+			drawTextLeft(img, valFace, pal.ink, nx, by, el.valText)
 		}
 	}
 }
@@ -1529,156 +1673,22 @@ func drawHLine(img *image.RGBA, x0, x1, y int, c color.RGBA) {
 	drawRect(img, x0, y, x1, y+1, c)
 }
 
-func drawDashedHLine(img *image.RGBA, x0, x1, y, dash, gap int, c color.RGBA) {
-	if dash <= 0 {
-		dash = 6
-	}
-	if gap <= 0 {
-		gap = 4
-	}
-	for x := x0; x < x1; x += dash + gap {
-		end := min(x+dash, x1)
-		drawRect(img, x, y, end, y+1, c)
-	}
+func drawVLine(img *image.RGBA, x, y0, y1 int, c color.RGBA) {
+	drawRect(img, x, y0, x+1, y1, c)
 }
 
-func drawDashedVLine(img *image.RGBA, x, y0, y1, dash, gap int, c color.RGBA) {
-	if dash <= 0 {
-		dash = 6
-	}
-	if gap <= 0 {
-		gap = 4
-	}
-	for y := y0; y < y1; y += dash + gap {
-		end := min(y+dash, y1)
-		drawRect(img, x, y, x+1, end, c)
-	}
-}
-
-func roundedRectPath(rast *vector.Rasterizer, x0, y0, x1, y1, rTL, rTR, rBR, rBL float32) {
-	w := x1 - x0
-	h := y1 - y0
-	maxR := float32(math.Min(float64(w), float64(h)) / 2)
-	clampR := func(r float32) float32 {
-		if r < 0 {
-			return 0
-		}
-		if r > maxR {
-			return maxR
-		}
-		return r
-	}
-	rTL, rTR, rBR, rBL = clampR(rTL), clampR(rTR), clampR(rBR), clampR(rBL)
+func roundedRectPath(rast *vector.Rasterizer, x0, y0, x1, y1, r float32) {
 	const k = float32(0.55228475)
-	rast.MoveTo(x0+rTL, y0)
-	rast.LineTo(x1-rTR, y0)
-	if rTR > 0 {
-		rast.CubeTo(x1-rTR*(1-k), y0, x1, y0+rTR*(1-k), x1, y0+rTR)
-	}
-	rast.LineTo(x1, y1-rBR)
-	if rBR > 0 {
-		rast.CubeTo(x1, y1-rBR*(1-k), x1-rBR*(1-k), y1, x1-rBR, y1)
-	}
-	rast.LineTo(x0+rBL, y1)
-	if rBL > 0 {
-		rast.CubeTo(x0+rBL*(1-k), y1, x0, y1-rBL*(1-k), x0, y1-rBL)
-	}
-	rast.LineTo(x0, y0+rTL)
-	if rTL > 0 {
-		rast.CubeTo(x0, y0+rTL*(1-k), x0+rTL*(1-k), y0, x0+rTL, y0)
-	}
+	rast.MoveTo(x0+r, y0)
+	rast.LineTo(x1-r, y0)
+	rast.CubeTo(x1-r*(1-k), y0, x1, y0+r*(1-k), x1, y0+r)
+	rast.LineTo(x1, y1-r)
+	rast.CubeTo(x1, y1-r*(1-k), x1-r*(1-k), y1, x1-r, y1)
+	rast.LineTo(x0+r, y1)
+	rast.CubeTo(x0+r*(1-k), y1, x0, y1-r*(1-k), x0, y1-r)
+	rast.LineTo(x0, y0+r)
+	rast.CubeTo(x0, y0+r*(1-k), x0+r*(1-k), y0, x0+r, y0)
 	rast.ClosePath()
-}
-
-func fillRoundedRectAA(img *image.RGBA, x0, y0, x1, y1, r float32, c color.RGBA) {
-	if x1 <= x0 || y1 <= y0 {
-		return
-	}
-	rast := vector.NewRasterizer(img.Bounds().Dx(), img.Bounds().Dy())
-	roundedRectPath(rast, x0, y0, x1, y1, r, r, r, r)
-	rast.Draw(img, img.Bounds(), &image.Uniform{c}, image.Point{})
-}
-
-func strokeRoundedRectAA(img *image.RGBA, x0, y0, x1, y1, r, width float32, c color.RGBA) {
-	if x1 <= x0 || y1 <= y0 || width <= 0 {
-		return
-	}
-	rast := vector.NewRasterizer(img.Bounds().Dx(), img.Bounds().Dy())
-	roundedRectPath(rast, x0, y0, x1, y1, r, r, r, r)
-	// Inner cutout (counter-clockwise via EvenOdd? vector.Rasterizer uses nonzero; draw outer+inner difference into alpha mask)
-	inner := vector.NewRasterizer(img.Bounds().Dx(), img.Bounds().Dy())
-	ir := r - width
-	if ir < 0 {
-		ir = 0
-	}
-	roundedRectPath(inner, x0+width, y0+width, x1-width, y1-width, ir, ir, ir, ir)
-	b := img.Bounds()
-	outerMask := image.NewAlpha(b)
-	innerMask := image.NewAlpha(b)
-	rast.Draw(outerMask, b, image.Opaque, image.Point{})
-	inner.Draw(innerMask, b, image.Opaque, image.Point{})
-	for y := max(b.Min.Y, int(math.Floor(float64(y0-1)))); y < min(b.Max.Y, int(math.Ceil(float64(y1+1)))); y++ {
-		for x := max(b.Min.X, int(math.Floor(float64(x0-1)))); x < min(b.Max.X, int(math.Ceil(float64(x1+1)))); x++ {
-			oa := int(outerMask.AlphaAt(x, y).A)
-			ia := int(innerMask.AlphaAt(x, y).A)
-			da := oa - ia
-			if da <= 0 {
-				continue
-			}
-			blendPixel(img, x, y, c, uint8(da))
-		}
-	}
-}
-
-func drawTopAccentStrip(img *image.RGBA, x0, y0, x1, height int, cardR float32, c color.RGBA) {
-	if height <= 0 {
-		return
-	}
-	b := img.Bounds()
-	cardMask := image.NewAlpha(b)
-	rast := vector.NewRasterizer(b.Dx(), b.Dy())
-	roundedRectPath(rast, float32(x0), float32(y0), float32(x1), float32(y0+int(cardR)*2+height), cardR, cardR, cardR, cardR)
-	rast.Draw(cardMask, b, image.Opaque, image.Point{})
-	for y := max(b.Min.Y, y0); y < min(b.Max.Y, y0+height); y++ {
-		for x := max(b.Min.X, x0); x < min(b.Max.X, x1); x++ {
-			a := cardMask.AlphaAt(x, y).A
-			if a > 0 {
-				blendPixel(img, x, y, c, a)
-			}
-		}
-	}
-}
-
-func fillBarRoundedAA(img *image.RGBA, x0, y0, x1, y1, r float32, roundTop, roundBottom bool, c color.RGBA) {
-	if x1 <= x0 || y1 <= y0 {
-		return
-	}
-	var rTL, rTR, rBR, rBL float32
-	if roundTop {
-		rTL, rTR = r, r
-	}
-	if roundBottom {
-		rBR, rBL = r, r
-	}
-	rast := vector.NewRasterizer(img.Bounds().Dx(), img.Bounds().Dy())
-	roundedRectPath(rast, x0, y0, x1, y1, rTL, rTR, rBR, rBL)
-	rast.Draw(img, img.Bounds(), &image.Uniform{c}, image.Point{})
-}
-
-func fillHBarRoundedAA(img *image.RGBA, x0, y0, x1, y1, r float32, roundLeft, roundRight bool, c color.RGBA) {
-	if x1 <= x0 || y1 <= y0 {
-		return
-	}
-	var rTL, rTR, rBR, rBL float32
-	if roundLeft {
-		rTL, rBL = r, r
-	}
-	if roundRight {
-		rTR, rBR = r, r
-	}
-	rast := vector.NewRasterizer(img.Bounds().Dx(), img.Bounds().Dy())
-	roundedRectPath(rast, x0, y0, x1, y1, rTL, rTR, rBR, rBL)
-	rast.Draw(img, img.Bounds(), &image.Uniform{c}, image.Point{})
 }
 
 func fillCircleAA(img *image.RGBA, cx, cy, r float32, c color.RGBA) {
@@ -1686,34 +1696,8 @@ func fillCircleAA(img *image.RGBA, cx, cy, r float32, c color.RGBA) {
 		return
 	}
 	rast := vector.NewRasterizer(img.Bounds().Dx(), img.Bounds().Dy())
-	roundedRectPath(rast, cx-r, cy-r, cx+r, cy+r, r, r, r, r)
+	roundedRectPath(rast, cx-r, cy-r, cx+r, cy+r, r)
 	rast.Draw(img, img.Bounds(), &image.Uniform{c}, image.Point{})
-}
-
-func fillAreaUnderLine(img *image.RGBA, pts []image.Point, baseY int, c color.NRGBA) {
-	if len(pts) < 2 {
-		return
-	}
-	rast := vector.NewRasterizer(img.Bounds().Dx(), img.Bounds().Dy())
-	rast.MoveTo(float32(pts[0].X), float32(baseY))
-	for _, p := range pts {
-		rast.LineTo(float32(p.X), float32(p.Y))
-	}
-	rast.LineTo(float32(pts[len(pts)-1].X), float32(baseY))
-	rast.ClosePath()
-	rast.Draw(img, img.Bounds(), &image.Uniform{c}, image.Point{})
-}
-
-func blendPixel(img *image.RGBA, x, y int, c color.RGBA, coverage uint8) {
-	dst := img.RGBAAt(x, y)
-	alpha := (float64(c.A) / 255.0) * (float64(coverage) / 255.0)
-	inv := 1.0 - alpha
-	img.SetRGBA(x, y, color.RGBA{
-		R: uint8(math.Round(float64(c.R)*alpha + float64(dst.R)*inv)),
-		G: uint8(math.Round(float64(c.G)*alpha + float64(dst.G)*inv)),
-		B: uint8(math.Round(float64(c.B)*alpha + float64(dst.B)*inv)),
-		A: 255,
-	})
 }
 
 func drawThickLine(img *image.RGBA, x0, y0, x1, y1, thickness float32, c color.RGBA) {
