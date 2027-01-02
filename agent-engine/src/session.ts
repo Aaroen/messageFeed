@@ -345,16 +345,62 @@ function isPushedEventBriefCustomMessage(message: unknown): boolean {
   return isPushedEventBriefText(extractMessageText(candidate.content));
 }
 
-// 运行态兜底：将历史 JSONL 中遗留的 event_research_brief custom_message 从 LLM 对话上下文剔除，
-// 防止 Pi SDK 的 convertToLlm() 把后台推送简报误转为 role="user" 消息。
+const PRUNED_TOOL_IMAGE_PLACEHOLDER = "[历史工具图片已略去以节省上下文]";
+
+function stripImagesFromToolResult(message: unknown): { message: unknown; changed: boolean } {
+  if (!message || typeof message !== "object") return { message, changed: false };
+  const candidate = message as { role?: unknown; content?: unknown };
+  if (candidate.role !== "toolResult" || !Array.isArray(candidate.content)) {
+    return { message, changed: false };
+  }
+  const hasImage = candidate.content.some(
+    (part) => part && typeof part === "object" && (part as { type?: unknown }).type === "image",
+  );
+  if (!hasImage) {
+    return { message, changed: false };
+  }
+  const kept = candidate.content.filter(
+    (part) => !(part && typeof part === "object" && (part as { type?: unknown }).type === "image"),
+  );
+  const nextContent = kept.length > 0
+    ? kept
+    : [{ type: "text", text: PRUNED_TOOL_IMAGE_PLACEHOLDER }];
+  return {
+    message: { ...candidate, content: nextContent },
+    changed: true,
+  };
+}
+
+// 运行态兜底：
+// 1) 将历史 JSONL 中遗留的 event_research_brief custom_message 从 LLM 对话上下文剔除，
+//    防止 Pi SDK 的 convertToLlm() 把后台推送简报误转为 role="user" 消息。
+// 2) 仅保留当前轮（最后一条真实 user 消息之后）toolResult 中的图片块，
+//    将历史轮次 toolResult 图片剔除以避免 base64 PNG 跨轮膨胀。
 export function createEventBriefContextGuardExtension(): ExtensionFactory {
   return (pi) => {
     pi.on("context", async (event) => {
       const filtered = event.messages.filter((message) => !isPushedEventBriefCustomMessage(message));
-      if (filtered.length === event.messages.length) {
+      let changed = filtered.length !== event.messages.length;
+      let lastUserIndex = -1;
+      for (let i = filtered.length - 1; i >= 0; i -= 1) {
+        const candidate = filtered[i] as { role?: unknown } | null | undefined;
+        if (candidate && candidate.role === "user") {
+          lastUserIndex = i;
+          break;
+        }
+      }
+      const nextMessages = lastUserIndex >= 0
+        ? filtered.map((message, index) => {
+            if (index >= lastUserIndex) return message;
+            const stripped = stripImagesFromToolResult(message);
+            if (stripped.changed) changed = true;
+            return stripped.message as typeof message;
+          })
+        : filtered;
+      if (!changed) {
         return undefined;
       }
-      return { messages: filtered };
+      return { messages: nextMessages };
     });
   };
 }
@@ -445,7 +491,7 @@ export function buildSystemPrompt(
   if (req.channel === "slack" || slackToolsEnabled) {
     lines.push(
       "Slack 排版与工具使用规范：Slack 通道已默认启用 Block Kit markdown 块，直接使用标准 Markdown（**粗体**、# 标题、| 列1 | 列2 | 管道表格、语言高亮代码块、列表与分隔线），Slack 会自动渲染原生表格与富文本，不要再为迁就旧版 mrkdwn 把表格拆成纯文本列表或手工改成单星号。",
-      "Slack 图表与富文本规范：需要精确配色（如 A 股红涨绿跌板块柱图）、零值不留空、高清内联不折叠或超过 2 张图时，优先调用 render_chart(auto_sign_color=true) 生成 PNG，再用 slack_manage(action=\"upload_image\", image_id=...) 发出。混合 blocks 中正文段落优先使用 Slack 原生 markdown block（支持标准 **粗体**、列表与代码块，总上限 12,000 字符）或 rich_text block（rich_text_section 显式 style:{\"bold\":true}，不受中文星号分词影响，table 单元格亦支持 rich_text 加粗）。原生 table 块上限 100 行 / 20 列 / 10,000 字符。",
+      "Slack 图表与富文本规范：需要精确配色（如 A 股红涨绿跌板块柱图）、零值不留空、高清内联不折叠或超过 2 张图时，优先调用 render_chart(auto_sign_color=true) 生成高清 PNG。render_chart 默认返回图片预览与 visual_audit 供你直接目视自检，上传前务必核查文字无裁切/无方块、红涨绿跌与数值正负及 visual_audit 一致、0.00% 为中性灰且排版清晰；若发现问题请调整参数（如 sort、sub_labels、show_summary、chart_type、width/height）重新调用 render_chart 修正（最多 2 轮），确认无误后再用 slack_manage(action=\"upload_image\", image_id=...) 发出。混合 blocks 中正文段落优先使用 Slack 原生 markdown block（支持标准 **粗体**、列表与代码块，总上限 12,000 字符）或 rich_text block（rich_text_section 显式 style:{\"bold\":true}，不受中文星号分词影响，table 单元格亦支持 rich_text 加粗）。原生 table 块上限 100 行 / 20 列 / 10,000 字符。",
       "Slack 管理工具习惯：需要原地刷新消息或状态看板时用 slack_manage(action=\"update\")；需要发送较长文件、CSV、代码或报告附件时用 slack_manage(action=\"upload_text\")；需要发图时用 slack_manage(action=\"upload_image\")（传 image_id 或 file_path，不要在文本里贴本地路径，且 Slack App 需具备 files:write 权限并 Reinstall to Workspace）；需要查看频道历史或线程上下文时用 slack_manage(action=\"history\" / \"thread\")；需要轻量确认时用 slack_manage(action=\"react\")。",
       "Slack 同渠道去重：在 Slack 对话中回复当前用户内容（包括带 Markdown 表格的最终答案）直接输出最终回复即可，严禁调用 notification_send(channel=\"slack\")（无论是否带 blocks 或 thread_ts）重复发送或顺手补推新闻；仅在用户明确要求原生图表/自定义 Block Kit、上传文件、回复指定线程时使用 slack_manage，或仅在跨频道/主动任务场景调用 notification_send。",
     );

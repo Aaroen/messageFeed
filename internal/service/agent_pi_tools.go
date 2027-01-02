@@ -159,12 +159,13 @@ type ExecuteInternalToolInput struct {
 }
 
 type ExecuteInternalToolResult struct {
-	OK                bool           `json:"ok"`
-	Tool              string         `json:"tool"`
-	Capability        string         `json:"capability"`
-	Content           string         `json:"content"`
-	StructuredContent map[string]any `json:"structured_content,omitempty"`
-	Error             string         `json:"error,omitempty"`
+	OK                bool                     `json:"ok"`
+	Tool              string                   `json:"tool"`
+	Capability        string                   `json:"capability"`
+	Content           string                   `json:"content"`
+	StructuredContent map[string]any           `json:"structured_content,omitempty"`
+	Images            []domain.AgentImageInput `json:"images,omitempty"`
+	Error             string                   `json:"error,omitempty"`
 }
 
 func resolvePhase1PiToolCapability(toolName string) (piToolMapping, bool) {

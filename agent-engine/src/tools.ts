@@ -546,9 +546,9 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
     name: "render_chart",
     label: "渲染图表 PNG",
     description:
-      "纯 Go 服务端生成柱状图、水平柱状图或折线图 PNG（支持 series.color、bar_colors、A股红涨绿跌 auto_sign_color 与 0 值标签），保存到用户上传目录并返回 image_id；生成后调用 slack_manage(action=\"upload_image\", image_id=...) 直接高清上传到 Slack。",
+      "纯 Go 服务端生成高清出版级柱状图、水平柱状图或折线图 PNG（支持 series.color、bar_colors、A股红涨绿跌 auto_sign_color、中性灰 0.00% 刻度、副标签 sub_labels、排序 sort 与摘要栏 show_summary），保存到用户上传目录并返回 image_id、visual_audit 与图像预览供你目视自检；确认无误后再调用 slack_manage(action=\"upload_image\", image_id=...) 上传到 Slack。",
     promptSnippet:
-      "Render a PNG chart (bar, horizontal_bar, line) with custom or CN/US sign colors and value labels, returning image_id for slack_manage(upload_image).",
+      "Render a HiDPI PNG chart (bar, horizontal_bar, line) with sub_labels, sort, summary strip, CN/US sign colors, visual_audit and image preview for self-inspection before slack_manage(upload_image).",
     parameters: Type.Object({
       chart_type: Type.Optional(
         Type.Union([
@@ -563,6 +563,7 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
       unit: Type.Optional(Type.String({ description: "数值单位，如 %。" })),
       theme: Type.Optional(Type.Union([Type.Literal("dark"), Type.Literal("light")], { description: "配色主题，默认 dark。" })),
       categories: Type.Array(Type.String(), { description: "类目标签列表（1-30 个）。" }),
+      sub_labels: Type.Optional(Type.Array(Type.String(), { description: "可选二级标签（长度须等于 categories，如现价/代码/时间）。" })),
       series: Type.Array(
         Type.Object({
           name: Type.String(),
@@ -572,11 +573,15 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
         }),
         { description: "数据系列列表（values 长度须等于 categories）。" },
       ),
-      auto_sign_color: Type.Optional(Type.Boolean({ description: "是否按正负值自动着红绿色（A 股板块图推荐 true）。" })),
+      auto_sign_color: Type.Optional(Type.Boolean({ description: "是否按正负值自动着红绿色（A 股板块图推荐 true；0.00% 自动用中性灰）。" })),
       color_scheme: Type.Optional(Type.Union([Type.Literal("cn"), Type.Literal("us")], { description: "cn=红涨绿跌（默认），us=绿涨红跌。" })),
+      sort: Type.Optional(Type.Union([Type.Literal("none"), Type.Literal("desc"), Type.Literal("asc")], { description: "按首个系列数值排序（默认 none）。" })),
       show_values: Type.Optional(Type.Boolean({ description: "是否直接标注数值（默认 true，含 0.00%）。" })),
-      width: Type.Optional(Type.Integer({ description: "宽度像素，默认 960（480-1600）。" })),
-      height: Type.Optional(Type.Integer({ description: "高度像素，默认 540（320-1200）。" })),
+      show_summary: Type.Optional(Type.Boolean({ description: "是否展示顶部 KPI 摘要条（单系列柱图默认 true）。" })),
+      summary_text: Type.Optional(Type.String({ description: "可选自定义顶部摘要文案。" })),
+      inspect: Type.Optional(Type.Boolean({ description: "是否把生成的 PNG 附带在工具结果中供目视自检（默认 true）。" })),
+      width: Type.Optional(Type.Integer({ description: "宽度像素，默认 1440（640-2000）。" })),
+      height: Type.Optional(Type.Integer({ description: "高度像素，默认 860（400-1800；horizontal_bar 留空按行数自适应 720-1600）。" })),
     }),
   },
   market_fundamentals: {
@@ -702,6 +707,12 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
   },
 };
 
+export interface InternalToolImage {
+  data: string;
+  mime_type: string;
+  name?: string;
+}
+
 export interface InternalToolEnvelope {
   code?: number;
   message?: string;
@@ -711,6 +722,7 @@ export interface InternalToolEnvelope {
     capability?: string;
     content?: string;
     structured_content?: Record<string, unknown>;
+    images?: InternalToolImage[];
     error?: string;
   };
   ok?: boolean;
@@ -718,7 +730,33 @@ export interface InternalToolEnvelope {
   capability?: string;
   content?: string;
   structured_content?: Record<string, unknown>;
+  images?: InternalToolImage[];
   error?: string;
+}
+
+const MAX_TOOL_IMAGES = 4;
+const MAX_TOOL_IMAGE_BYTES = 5 * 1024 * 1024;
+
+function normalizeToolImages(raw: unknown): Array<{ type: "image"; data: string; mimeType: string }> {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const out: Array<{ type: "image"; data: string; mimeType: string }> = [];
+  for (const item of raw) {
+    if (out.length >= MAX_TOOL_IMAGES) break;
+    if (!item || typeof item !== "object") continue;
+    const rec = item as { data?: unknown; mime_type?: unknown; mimeType?: unknown };
+    const data = typeof rec.data === "string" ? rec.data.trim() : "";
+    if (!data) continue;
+    const approxBytes = Math.floor((data.length * 3) / 4);
+    if (approxBytes > MAX_TOOL_IMAGE_BYTES) continue;
+    const rawMime = typeof rec.mime_type === "string"
+      ? rec.mime_type.trim()
+      : typeof rec.mimeType === "string"
+        ? rec.mimeType.trim()
+        : "";
+    const mimeType = rawMime && rawMime.toLowerCase().startsWith("image/") ? rawMime : "image/png";
+    out.push({ type: "image", data, mimeType });
+  }
+  return out;
 }
 
 export const DEFAULT_TOOL_TIMEOUT_MS = 30_000;
@@ -799,7 +837,13 @@ export async function invokeGoInternalTool(
   params: Record<string, unknown>,
   signal?: AbortSignal,
   timeoutMs?: number,
-): Promise<{ text: string; ok: boolean; capability: string; error?: string }> {
+): Promise<{
+  text: string;
+  ok: boolean;
+  capability: string;
+  error?: string;
+  images?: Array<{ type: "image"; data: string; mimeType: string }>;
+}> {
   const fetchImpl = ctx.fetchFn ?? fetch;
   const fallbackTimeout = signal && !timeoutMs ? undefined : (timeoutMs ?? resolveToolTimeoutMs(toolName));
   const combined = fallbackTimeout ? combineAbortSignals(signal, fallbackTimeout) : { signal, cleanup: () => {} };
@@ -844,6 +888,10 @@ export async function invokeGoInternalTool(
     const capability = payload?.capability ?? toolName;
     const error = payload?.error;
     const content = (payload?.content ?? "").trim() || (error ? `工具返回错误: ${error}` : "未返回文本结果。");
+    const images = normalizeToolImages(payload?.images);
+    if (images.length > 0) {
+      return { text: content, ok, capability, error, images };
+    }
     return { text: content, ok, capability, error };
   } finally {
     combined.cleanup();
@@ -965,8 +1013,15 @@ export function createAllowedTools(
               text += after.appendNotice;
             }
           }
+          const toolContent: Array<
+            | { type: "text"; text: string }
+            | { type: "image"; data: string; mimeType: string }
+          > = [{ type: "text", text }];
+          if (res.images && res.images.length > 0) {
+            toolContent.push(...res.images);
+          }
           return {
-            content: [{ type: "text", text }],
+            content: toolContent,
             details: {
               ok: res.ok,
               capability: res.capability,

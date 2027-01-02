@@ -7,7 +7,7 @@ import { loadMcpConfigSummary } from "./mcp.ts";
 import { WebDAVNoteAdapter } from "./notes.ts";
 import { discoverAgentResources, readRegisteredSkillContent } from "./resources.ts";
 import { createAgentPiServer } from "./server.ts";
-import { buildSystemPrompt, compactPiSession, DEFAULT_PI_USER_AGENT, EMPTY_MESSAGE_WITH_IMAGES_PROMPT, resolvePromptText, runPiTurn, toPiImages } from "./session.ts";
+import { buildSystemPrompt, compactPiSession, createEventBriefContextGuardExtension, DEFAULT_PI_USER_AGENT, EMPTY_MESSAGE_WITH_IMAGES_PROMPT, resolvePromptText, runPiTurn, toPiImages } from "./session.ts";
 import { PHASE_TOOL_ALLOWLIST, createAllowedTools, createSkillReadTool, invokeGoInternalTool } from "./tools.ts";
 
 describe("phase1/2 tool allowlist and proxy", () => {
@@ -775,5 +775,115 @@ describe("phase4 mcp config and webdav adapter reservation", () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  test("createAllowedTools forwards Go tool images as multimodal content blocks", async () => {
+    const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const oversizedB64 = "A".repeat(7_200_000);
+    const mockFetch = (async () => Response.json({
+      code: 0,
+      message: "ok",
+      data: {
+        ok: true,
+        tool: "render_chart",
+        capability: "chart.render",
+        content: "图表已生成 visual_audit: scheme=cn",
+        images: [
+          { data: pngB64, mime_type: "image/png", name: "chart.png" },
+          { data: "", mime_type: "image/png" },
+          { data: oversizedB64, mime_type: "image/png" },
+        ],
+      },
+    })) as typeof fetch;
+
+    const [renderTool] = createAllowedTools(
+      {
+        userId: 1,
+        sessionId: 1,
+        turnId: 1,
+        controllerRunId: 1,
+        channel: "slack",
+        message: "draw chart",
+        toolExecuteUrl: "http://127.0.0.1:60001/internal/agent-tools/execute",
+        internalToken: "tok",
+        fetchFn: mockFetch,
+      },
+      ["render_chart"],
+    );
+    expect(renderTool).toBeDefined();
+    const res = await renderTool!.execute("call_chart", {
+      categories: ["半导体"],
+      series: [{ name: "涨跌", values: [1.5] }],
+    }, undefined, undefined, undefined as never);
+    expect(res.isError).toBe(false);
+    expect(res.content).toEqual([
+      { type: "text", text: "图表已生成 visual_audit: scheme=cn" },
+      { type: "image", data: pngB64, mimeType: "image/png" },
+    ]);
+  });
+
+  test("createEventBriefContextGuardExtension prunes only historical toolResult images", async () => {
+    let contextHandler: ((event: { messages: unknown[] }) => Promise<{ messages: unknown[] } | undefined>) | undefined;
+    const ext = createEventBriefContextGuardExtension();
+    ext({
+      on(eventName: string, handler: (event: { messages: unknown[] }) => Promise<{ messages: unknown[] } | undefined>) {
+        if (eventName === "context") contextHandler = handler;
+      },
+    } as never);
+    expect(contextHandler).toBeDefined();
+
+    const messages = [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "old user with image" },
+          { type: "image", data: "USER_IMG", mimeType: "image/png" },
+        ],
+      },
+      {
+        role: "toolResult",
+        toolCallId: "t1",
+        content: [
+          { type: "text", text: "old chart summary" },
+          { type: "image", data: "OLD_TOOL_IMG", mimeType: "image/png" },
+        ],
+      },
+      {
+        role: "toolResult",
+        toolCallId: "t2",
+        content: [{ type: "image", data: "OLD_IMAGE_ONLY", mimeType: "image/png" }],
+      },
+      {
+        role: "user",
+        content: "current user message",
+      },
+      {
+        role: "toolResult",
+        toolCallId: "t3",
+        content: [
+          { type: "text", text: "current chart summary" },
+          { type: "image", data: "CURRENT_TOOL_IMG", mimeType: "image/png" },
+        ],
+      },
+    ];
+
+    const out = await contextHandler!({ messages });
+    expect(out).toBeDefined();
+    const next = out!.messages as Array<{ role: string; content: unknown }>;
+    expect(next).toHaveLength(5);
+    // User image untouched
+    expect(next[0]!.content).toEqual([
+      { type: "text", text: "old user with image" },
+      { type: "image", data: "USER_IMG", mimeType: "image/png" },
+    ]);
+    // Historical toolResult image stripped, text preserved
+    expect(next[1]!.content).toEqual([{ type: "text", text: "old chart summary" }]);
+    // Image-only historical toolResult keeps placeholder text
+    expect(next[2]!.content).toEqual([{ type: "text", text: "[历史工具图片已略去以节省上下文]" }]);
+    // Current turn toolResult image preserved
+    expect(next[4]!.content).toEqual([
+      { type: "text", text: "current chart summary" },
+      { type: "image", data: "CURRENT_TOOL_IMG", mimeType: "image/png" },
+    ]);
   });
 });

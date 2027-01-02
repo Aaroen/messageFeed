@@ -1,7 +1,9 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -34,6 +36,8 @@ func TestExecuteRenderChartAndUploadImageEndToEnd(t *testing.T) {
 			"unit":"%",
 			"auto_sign_color":true,
 			"color_scheme":"cn",
+			"sort":"desc",
+			"sub_labels":["512480","512010","512800"],
 			"categories":["Semi","Med","Bank"],
 			"series":[{"name":"Pct","values":[1.25,0.0,-0.88]}]
 		}`),
@@ -44,6 +48,46 @@ func TestExecuteRenderChartAndUploadImageEndToEnd(t *testing.T) {
 	imageID, _ := res.StructuredContent["image_id"].(string)
 	if imageID == "" || !strings.HasSuffix(imageID, ".png") {
 		t.Fatalf("unexpected image_id: %q", imageID)
+	}
+	if len(res.Images) != 1 || res.Images[0].MimeType != "image/png" {
+		t.Fatalf("expected 1 PNG image attached by default for visual inspection, got %d", len(res.Images))
+	}
+	decoded, decErr := base64.StdEncoding.DecodeString(res.Images[0].Data)
+	if decErr != nil || !bytes.HasPrefix(decoded, []byte{0x89, 0x50, 0x4e, 0x47}) {
+		t.Fatalf("attached image is not valid PNG: err=%v len=%d", decErr, len(decoded))
+	}
+	if attached, _ := res.StructuredContent["inspect_attached"].(bool); !attached {
+		t.Fatalf("expected inspect_attached=true, got %+v", res.StructuredContent)
+	}
+	if res.StructuredContent["visual_audit"] == nil || !strings.Contains(res.Content, "visual_audit:") || !strings.Contains(res.Content, "neutral_gray") {
+		t.Fatalf("expected visual_audit in StructuredContent and Content, got content=%q sc=%+v", res.Content, res.StructuredContent)
+	}
+
+	// inspect=false skips attaching base64 PNG while preserving visual_audit
+	noInspectRes, err := svc.ExecuteInternalTool(context.Background(), ExecuteInternalToolInput{
+		UserID: 1,
+		Tool:   PiToolRenderChart,
+		Arguments: json.RawMessage(`{
+			"chart_type":"bar",
+			"title":"No Inspect",
+			"unit":"%",
+			"auto_sign_color":true,
+			"inspect":false,
+			"categories":["Semi","Bank"],
+			"series":[{"name":"Pct","values":[1.0,-1.0]}]
+		}`),
+	})
+	if err != nil || !noInspectRes.OK {
+		t.Fatalf("render_chart inspect=false failed: err=%v res=%+v", err, noInspectRes)
+	}
+	if len(noInspectRes.Images) != 0 {
+		t.Fatalf("expected 0 attached images when inspect=false, got %d", len(noInspectRes.Images))
+	}
+	if attached, _ := noInspectRes.StructuredContent["inspect_attached"].(bool); attached {
+		t.Fatalf("expected inspect_attached=false")
+	}
+	if noInspectRes.StructuredContent["visual_audit"] == nil {
+		t.Fatalf("expected visual_audit even when inspect=false")
 	}
 
 	uploadArgs, _ := json.Marshal(map[string]any{
