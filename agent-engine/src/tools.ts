@@ -573,15 +573,38 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
         }),
         { description: "数据系列列表（values 长度须等于 categories）。" },
       ),
-      auto_sign_color: Type.Optional(Type.Boolean({ description: "是否按正负值自动着红绿色（A 股板块图推荐 true；0.00% 自动用中性灰）。" })),
-      color_scheme: Type.Optional(Type.Union([Type.Literal("cn"), Type.Literal("us")], { description: "cn=红涨绿跌（默认），us=绿涨红跌。" })),
-      sort: Type.Optional(Type.Union([Type.Literal("none"), Type.Literal("desc"), Type.Literal("asc")], { description: "按首个系列数值排序（默认 none）。" })),
+      auto_sign_color: Type.Optional(Type.Boolean({ description: "仅 bar/horizontal_bar 适用：按正负值自动着红绿色（A 股板块图推荐 true；0.00% 自动用中性灰）。" })),
+      color_scheme: Type.Optional(Type.Union([Type.Literal("cn"), Type.Literal("us")], { description: "仅 bar/horizontal_bar 配合 auto_sign_color：cn=红涨绿跌（默认），us=绿涨红跌。" })),
+      sort: Type.Optional(Type.Union([Type.Literal("none"), Type.Literal("desc"), Type.Literal("asc")], { description: "仅 bar/horizontal_bar 适用：按首个系列数值排序（默认 none）。" })),
       show_values: Type.Optional(Type.Boolean({ description: "是否直接标注数值（默认 true，含 0.00%）。" })),
-      show_summary: Type.Optional(Type.Boolean({ description: "是否展示顶部 KPI 摘要条（单系列柱图默认 true）。" })),
+      show_summary: Type.Optional(Type.Boolean({ description: "仅单系列 bar/horizontal_bar 默认 true：是否展示顶部摘要栏。" })),
       summary_text: Type.Optional(Type.String({ description: "可选自定义顶部摘要文案。" })),
+      reference_lines: Type.Optional(
+        Type.Array(
+          Type.Object({
+            value: Type.Number({ description: "参考线数值（自动纳入坐标轴范围）。" }),
+            label: Type.Optional(Type.String({ description: "可选参考线标签，如 MA20 3915 或 均值 +0.79%。" })),
+            color: Type.Optional(Type.String({ description: "可选十六进制颜色。" })),
+            dashed: Type.Optional(Type.Boolean({ description: "是否虚线，默认 true。" })),
+          }),
+          { description: "可选参考线（bar/line 画水平线，horizontal_bar 画垂直线，最多 6 条）。" },
+        ),
+      ),
+      annotations: Type.Optional(
+        Type.Array(
+          Type.Object({
+            category: Type.Optional(Type.String({ description: "精确匹配的类目名（与 category_index 二选一）。" })),
+            category_index: Type.Optional(Type.Integer({ description: "0-based 类目索引（与 category 二选一）。" })),
+            series_index: Type.Optional(Type.Integer({ description: "系列索引，默认 0。" })),
+            label: Type.String({ description: "简短标注文本，如 政策出台 / 领涨。" }),
+            color: Type.Optional(Type.String({ description: "可选十六进制颜色。" })),
+          }),
+          { description: "可选数据点或柱条标注（最多 8 条；sort 后自动随数据重排）。" },
+        ),
+      ),
       inspect: Type.Optional(Type.Boolean({ description: "是否把生成的 PNG 附带在工具结果中供目视自检（默认 true）。" })),
       width: Type.Optional(Type.Integer({ description: "宽度像素，默认 1280（640-2000）。" })),
-      height: Type.Optional(Type.Integer({ description: "高度像素，默认 720（400-1800；horizontal_bar 留空按行数自适应 520-1400）。" })),
+      height: Type.Optional(Type.Integer({ description: "高度像素，默认 720（400-1800；horizontal_bar 留空按行数自适应，含 sub_labels 560-1500，无 520-1400）。" })),
     }),
   },
   market_fundamentals: {

@@ -50,7 +50,7 @@ func TestRenderPNGBarHorizontalAndLine(t *testing.T) {
 			wantH: 520,
 		},
 		{
-			name: "horizontal_bar_auto_height_scaled",
+			name: "horizontal_bar_auto_height_scaled_with_sublabels",
 			req: RenderRequest{
 				ChartType:     "horizontal_bar",
 				Title:         "12 Sectors",
@@ -58,10 +58,11 @@ func TestRenderPNGBarHorizontalAndLine(t *testing.T) {
 				AutoSignColor: true,
 				ColorScheme:   "cn",
 				Categories:    []string{"S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "S11", "S12"},
+				SubLabels:     []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"},
 				Series:        []Series{{Name: "Chg", Values: []float64{3.1, 2.5, 1.9, 1.2, 0.8, 0.2, 0, -0.3, -0.7, -1.1, -1.5, -2.2}}},
 			},
 			wantW: DefaultWidth,
-			wantH: 220 + 12*56,
+			wantH: 240 + 12*72,
 		},
 		{
 			name: "line_multi_series_direct_labels",
@@ -101,7 +102,6 @@ func TestRenderPNGBarHorizontalAndLine(t *testing.T) {
 }
 
 func TestRenderPNGSortNeutralZeroAndVisualAudit(t *testing.T) {
-	// Default theme is light editorial paper palette
 	res, err := RenderPNG(RenderRequest{
 		ChartType:     "horizontal_bar",
 		Title:         "A股板块涨跌",
@@ -137,7 +137,6 @@ func TestRenderPNGSortNeutralZeroAndVisualAudit(t *testing.T) {
 		}
 	}
 
-	// Explicit dark theme uses Obsidian terminal palette
 	darkRes, err := RenderPNG(RenderRequest{
 		ChartType:     "horizontal_bar",
 		Theme:         "dark",
@@ -157,7 +156,6 @@ func TestRenderPNGSortNeutralZeroAndVisualAudit(t *testing.T) {
 		t.Fatalf("unexpected dark palette bars: %+v", darkRes.VisualAudit.Bars)
 	}
 
-	// US scheme flips red/green semantics
 	usRes, err := RenderPNG(RenderRequest{
 		ChartType:     "bar",
 		Unit:          "%",
@@ -177,7 +175,6 @@ func TestRenderPNGSortNeutralZeroAndVisualAudit(t *testing.T) {
 		t.Fatalf("unexpected US flat/up colors: %+v", usRes.VisualAudit.Bars)
 	}
 
-	// Legend omits 持平 when ZeroCount == 0
 	pal := resolveTheme("light")
 	reqNoZero := RenderRequest{ChartType: "bar", AutoSignColor: true, ColorScheme: "cn", Series: []Series{{Name: "Chg", Values: []float64{1.0, -1.0}}}}
 	itemsNoZero := buildHeaderLegendItems(pal, reqNoZero, ChartVisualAudit{PositiveCount: 1, NegativeCount: 1, ZeroCount: 0})
@@ -189,7 +186,6 @@ func TestRenderPNGSortNeutralZeroAndVisualAudit(t *testing.T) {
 		t.Fatalf("expected 3 legend items (including flat), got %+v", itemsWithZero)
 	}
 
-	// Validation rejects mismatched sub_labels and invalid sort
 	if _, err := RenderPNG(RenderRequest{
 		Categories: []string{"A", "B"},
 		SubLabels:  []string{"only-one"},
@@ -203,6 +199,153 @@ func TestRenderPNGSortNeutralZeroAndVisualAudit(t *testing.T) {
 		Series:     []Series{{Name: "S", Values: []float64{1, 2}}},
 	}); err == nil || !strings.Contains(err.Error(), "sort") {
 		t.Fatalf("expected sort validation error, got %v", err)
+	}
+}
+
+func TestRenderPNGReferenceLinesAndAnnotations(t *testing.T) {
+	idx2 := 2
+	// Reference line expands axis bounds cleanly beyond series range
+	minV, maxV := computeRawValueRange(
+		[]Series{{Name: "CSI300", Values: []float64{3900, 3920, 3945}}},
+		[]ReferenceLine{{Value: 4050, Label: "目标位 4050"}},
+		false,
+	)
+	if minV != 3900 || maxV != 4050 {
+		t.Fatalf("expected reference line to expand bounds to [3900,4050], got [%v,%v]", minV, maxV)
+	}
+
+	// Sort remaps resolved annotation CategoryIndex accurately
+	sortReq := RenderRequest{
+		ChartType:  "horizontal_bar",
+		Sort:       "desc",
+		Categories: []string{"银行", "半导体", "医疗"},
+		Series:     []Series{{Name: "涨跌", Values: []float64{-1.2, 2.8, 0.5}}},
+		Annotations: []Annotation{
+			{Category: "半导体", Label: "领涨"},
+			{CategoryIndex: &idx2, Label: "温和"},
+		},
+	}
+	if err := validateRequest(&sortReq); err != nil {
+		t.Fatalf("validateRequest: %v", err)
+	}
+	sortRequestData(&sortReq)
+	if sortReq.Categories[0] != "半导体" || *sortReq.Annotations[0].CategoryIndex != 0 {
+		tags := []int{-1, -1}
+		for i, a := range sortReq.Annotations {
+			if a.CategoryIndex != nil {
+				tags[i] = *a.CategoryIndex
+			}
+		}
+		t.Fatalf("expected annotation 0 remapped to 半导体(0), got cats=%v idxs=%v", sortReq.Categories, tags)
+	}
+	if sortReq.Categories[1] != "医疗" || *sortReq.Annotations[1].CategoryIndex != 1 {
+		t.Fatalf("expected annotation 1 remapped to 医疗(1), got cats=%v idx=%d", sortReq.Categories, *sortReq.Annotations[1].CategoryIndex)
+	}
+
+	// Render line chart with reference line + annotations
+	lineRes, err := RenderPNG(RenderRequest{
+		ChartType:      "line",
+		Title:          "沪深300走势",
+		Categories:     []string{"12-23", "12-24", "12-25", "12-28", "12-31"},
+		Series:         []Series{{Name: "沪深300", Values: []float64{3929, 3930, 3902, 3900, 3945}}},
+		ReferenceLines: []ReferenceLine{{Value: 3915, Label: "MA20 3915"}},
+		Annotations: []Annotation{
+			{Category: "12-25", Label: "政策发布"},
+			{Category: "12-31", Label: "年末拉升"},
+		},
+	})
+	if err != nil || len(lineRes.PNG) == 0 {
+		t.Fatalf("line chart with ref/ann failed: err=%v len=%d", err, len(lineRes.PNG))
+	}
+
+	// Render bar and horizontal_bar with reference line + annotations
+	hbarRes, err := RenderPNG(RenderRequest{
+		ChartType:      "horizontal_bar",
+		Title:          "板块排行",
+		Unit:           "%",
+		AutoSignColor:  true,
+		Sort:           "desc",
+		Categories:     []string{"医疗", "半导体", "银行"},
+		Series:         []Series{{Name: "涨跌", Values: []float64{2.96, 1.40, -1.70}}},
+		ReferenceLines: []ReferenceLine{{Value: 0.89, Label: "均值 +0.89%"}},
+		Annotations:    []Annotation{{Category: "医疗", Label: "领涨"}},
+	})
+	if err != nil || len(hbarRes.PNG) == 0 {
+		t.Fatalf("hbar chart with ref/ann failed: err=%v len=%d", err, len(hbarRes.PNG))
+	}
+
+	solid := false
+	barRes, err := RenderPNG(RenderRequest{
+		ChartType:      "bar",
+		Unit:           "%",
+		AutoSignColor:  true,
+		Categories:     []string{"A", "B", "C"},
+		Series:         []Series{{Name: "Chg", Values: []float64{2.0, 0.5, -1.0}}},
+		ReferenceLines: []ReferenceLine{{Value: 1.5, Label: "阈值", Dashed: &solid}},
+		Annotations:    []Annotation{{Category: "A", Label: "新高"}},
+	})
+	if err != nil || len(barRes.PNG) == 0 {
+		t.Fatalf("bar chart with ref/ann failed: err=%v len=%d", err, len(barRes.PNG))
+	}
+
+	// Validation errors
+	badIdx := 9
+	for _, tc := range []struct {
+		name string
+		req  RenderRequest
+		want string
+	}{
+		{
+			name: "unknown_category",
+			req: RenderRequest{
+				Categories:  []string{"A", "B"},
+				Series:      []Series{{Name: "S", Values: []float64{1, 2}}},
+				Annotations: []Annotation{{Category: "MISSING", Label: "x"}},
+			},
+			want: "not found",
+		},
+		{
+			name: "out_of_range_index",
+			req: RenderRequest{
+				Categories:  []string{"A", "B"},
+				Series:      []Series{{Name: "S", Values: []float64{1, 2}}},
+				Annotations: []Annotation{{CategoryIndex: &badIdx, Label: "x"}},
+			},
+			want: "category_index",
+		},
+		{
+			name: "empty_annotation_label",
+			req: RenderRequest{
+				Categories:  []string{"A", "B"},
+				Series:      []Series{{Name: "S", Values: []float64{1, 2}}},
+				Annotations: []Annotation{{Category: "A", Label: "  "}},
+			},
+			want: "label is required",
+		},
+		{
+			name: "too_many_reference_lines",
+			req: RenderRequest{
+				Categories:     []string{"A"},
+				Series:         []Series{{Name: "S", Values: []float64{1}}},
+				ReferenceLines: make([]ReferenceLine, MaxReferenceLines+1),
+			},
+			want: "reference_lines",
+		},
+		{
+			name: "too_many_annotations",
+			req: RenderRequest{
+				Categories:  []string{"A"},
+				Series:      []Series{{Name: "S", Values: []float64{1}}},
+				Annotations: make([]Annotation, MaxAnnotations+1),
+			},
+			want: "annotations",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := RenderPNG(tc.req); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
 	}
 }
 
