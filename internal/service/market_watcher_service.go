@@ -163,14 +163,59 @@ type MarketAlertEvaluation struct {
 }
 
 // EvaluateMarketAlertRule 是纯函数，按边缘穿越、迟滞防抖、交易日阶梯档位与冷却规则判断是否触发。
+func marketAlertExchangeLocation(symbol string) *time.Location {
+	u := strings.ToUpper(strings.TrimSpace(symbol))
+	switch {
+	case strings.HasSuffix(u, ".SS"), strings.HasSuffix(u, ".SZ"), strings.HasSuffix(u, ".HK"),
+		u == "^HSI", u == "^HSCE", u == "HSTECH.HK", u == "^TWII":
+		if loc, err := time.LoadLocation("Asia/Shanghai"); err == nil {
+			return loc
+		}
+		return time.FixedZone("CST", 8*3600)
+	case u == "^N225", u == "^KS11":
+		if loc, err := time.LoadLocation("Asia/Tokyo"); err == nil {
+			return loc
+		}
+		return time.FixedZone("JST", 9*3600)
+	case strings.HasPrefix(u, "^"):
+		if loc, err := time.LoadLocation("America/New_York"); err == nil {
+			return loc
+		}
+		return time.UTC
+	default:
+		return time.UTC
+	}
+}
+
 func EvaluateMarketAlertRule(rule domain.MarketAlertRule, quote market.Quote, now time.Time) MarketAlertEvaluation {
 	now = now.UTC()
 	tradingDay := now.Format("2006-01-02")
+	asOfRaw := strings.TrimSpace(quote.AsOf)
+	var asOfTime time.Time
+	hasAsOf := false
+	if asOfRaw != "" {
+		if parsed, err := time.Parse(time.RFC3339, asOfRaw); err == nil {
+			asOfTime = parsed.UTC()
+			hasAsOf = true
+			tradingDay = asOfTime.In(marketAlertExchangeLocation(firstNonEmpty(quote.Symbol, rule.Symbol))).Format("2006-01-02")
+		}
+	}
 	isChangePct := rule.ConditionType == domain.MarketAlertConditionChangePctAbsGTE ||
 		rule.ConditionType == domain.MarketAlertConditionChangePctGTE ||
 		rule.ConditionType == domain.MarketAlertConditionChangePctLTE
 	if quote.Price <= 0 || (isChangePct && quote.PrevClose <= 0) {
 		return MarketAlertEvaluation{Reason: "incomplete_quote", TradingDay: tradingDay, State: rule.LastState}
+	}
+	if hasAsOf {
+		state := rule.LastState
+		isStale := (state.LastTriggeredQuoteAsOf != "" && state.LastTriggeredQuoteAsOf == asOfRaw) ||
+			(quote.AssetClass != "crypto" && quote.AssetClass != "perp" && now.Sub(asOfTime) > 18*time.Hour)
+		if isStale {
+			evaluatedAt := now
+			state.LastQuoteAsOf = asOfRaw
+			state.LastEvaluatedAt = &evaluatedAt
+			return MarketAlertEvaluation{Reason: "skipped_stale", TradingDay: tradingDay, State: state}
+		}
 	}
 	state := rule.LastState
 	if state.TradingDay != tradingDay {
@@ -250,6 +295,9 @@ func EvaluateMarketAlertRule(rule domain.MarketAlertRule, quote market.Quote, no
 				reason = "triggered"
 				state.Active = true
 				state.Level = level
+				if hasAsOf {
+					state.LastTriggeredQuoteAsOf = asOfRaw
+				}
 			}
 		} else {
 			reason = "already_active"
@@ -258,6 +306,9 @@ func EvaluateMarketAlertRule(rule domain.MarketAlertRule, quote market.Quote, no
 
 	state.LastPrice = quote.Price
 	state.LastChangePct = quote.ChangePct
+	if hasAsOf {
+		state.LastQuoteAsOf = asOfRaw
+	}
 	evaluatedAt := now
 	state.LastEvaluatedAt = &evaluatedAt
 

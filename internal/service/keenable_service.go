@@ -835,7 +835,7 @@ func (s *KeenableService) recordKeenableCallError(
 			return
 		}
 		switch apiErr.Kind {
-		case keenable.ErrorKindInvalidRequest:
+		case keenable.ErrorKindInvalidRequest, keenable.ErrorKindTargetBlocked:
 			return
 		case keenable.ErrorKindInsufficientCredits:
 			if err := circuitStore.RecordKeenableCircuitFailure(ctx, userID, pool, domain.KeenableCircuitFailureInput{

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -18,20 +19,22 @@ import (
 )
 
 const (
-	defaultYahooBaseURL       = "https://query1.finance.yahoo.com"
-	defaultYahooSearchURL     = "https://query2.finance.yahoo.com"
-	defaultTencentBaseURL     = "https://qt.gtimg.cn"
-	defaultTencentKLineURL    = "https://web.ifzq.gtimg.cn"
-	defaultFinnhubBaseURL     = "https://finnhub.io/api/v1"
-	defaultFREDBaseURL        = "https://api.stlouisfed.org/fred"
-	defaultSECBrowseURL       = "https://www.sec.gov"
-	defaultSECDataURL         = "https://data.sec.gov"
-	defaultCoinbaseBaseURL    = "https://api.coinbase.com"
-	defaultFrankfurterBaseURL = "https://api.frankfurter.dev"
-	defaultHyperliquidBaseURL = "https://api.hyperliquid.xyz"
-	defaultBrowserUA          = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-	maxJSONReadBytes          = 4 << 20
-	maxSECCompanyFactsBytes   = 16 << 20
+	defaultYahooBaseURL        = "https://query1.finance.yahoo.com"
+	defaultYahooSearchURL      = "https://query2.finance.yahoo.com"
+	defaultTencentBaseURL      = "https://qt.gtimg.cn"
+	defaultTencentKLineURL     = "https://web.ifzq.gtimg.cn"
+	defaultFinnhubBaseURL      = "https://finnhub.io/api/v1"
+	defaultFREDBaseURL         = "https://api.stlouisfed.org/fred"
+	defaultSECBrowseURL        = "https://www.sec.gov"
+	defaultSECDataURL          = "https://data.sec.gov"
+	defaultCoinbaseBaseURL     = "https://api.coinbase.com"
+	defaultCoinbaseExchangeURL = "https://api.exchange.coinbase.com"
+	defaultTWSEBaseURL         = "https://openapi.twse.com.tw"
+	defaultFrankfurterBaseURL  = "https://api.frankfurter.dev"
+	defaultHyperliquidBaseURL  = "https://api.hyperliquid.xyz"
+	defaultBrowserUA           = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	maxJSONReadBytes           = 4 << 20
+	maxSECCompanyFactsBytes    = 16 << 20
 )
 
 func (s *Service) sanitizeErr(err error) error {
@@ -336,26 +339,44 @@ func (s *Service) fetchTencentQuote(ctx context.Context, symbol string) (Quote, 
 
 	asOf := parseTencentTimestamp(parts[30])
 	assetClass := ClassifySymbol(symbol)
+	marketState := ""
+	note := ""
+	if high == 0 && low == 0 && change == 0 {
+		marketState = "PRE_OPEN"
+		note = "盘前竞价阶段，尚未产出当日成交高低点"
+	} else if tParsed, pErr := time.Parse(time.RFC3339, asOf); pErr == nil {
+		shLoc, _ := time.LoadLocation("Asia/Shanghai")
+		if shLoc == nil {
+			shLoc = time.FixedZone("CST", 8*3600)
+		}
+		local := tParsed.In(shLoc)
+		if local.Hour() == 9 && local.Minute() < 30 && high == 0 && low == 0 {
+			marketState = "PRE_OPEN"
+			note = "盘前竞价阶段，尚未产出当日成交高低点"
+		}
+	}
 	return Quote{
-		Symbol:     symbol,
-		Name:       strings.TrimSpace(parts[1]),
-		AssetClass: assetClass,
-		Exchange:   exchange,
-		Currency:   currency,
-		Price:      price,
-		PrevClose:  prevClose,
-		Open:       openPrice,
-		High:       high,
-		Low:        low,
-		Change:     round4(change),
-		ChangePct:  round4(changePct),
-		Volume:     int64(volFloat),
-		Turnover:   turnover,
-		MarketCap:  mcapPtr,
-		PERatio:    pePtr,
-		AsOf:       asOf,
-		Source:     "tencent",
-		IsDelayed:  false,
+		Symbol:      symbol,
+		Name:        strings.TrimSpace(parts[1]),
+		AssetClass:  assetClass,
+		Exchange:    exchange,
+		Currency:    currency,
+		Price:       price,
+		PrevClose:   prevClose,
+		Open:        openPrice,
+		High:        high,
+		Low:         low,
+		Change:      round4(change),
+		ChangePct:   round4(changePct),
+		Volume:      int64(volFloat),
+		Turnover:    turnover,
+		MarketCap:   mcapPtr,
+		PERatio:     pePtr,
+		MarketState: marketState,
+		AsOf:        asOf,
+		Source:      "tencent",
+		IsDelayed:   false,
+		Note:        note,
 	}, nil
 }
 
@@ -536,19 +557,35 @@ func (s *Service) fetchYahooQuote(ctx context.Context, symbol string) (Quote, er
 		closes = r.Indicators.Quote[0].Close
 	}
 	prevClose := resolveYahooPrevClose(m, "5d", r.Timestamp, closes)
-	if prevClose <= 0 && m.RegularMarketChange != nil {
+	// Enforce a single consistent baseline between prevClose, change, and changePct.
+	if m.RegularMarketChangePercent != nil && m.RegularMarketPrice > 0 {
+		if denom := 1 + (*m.RegularMarketChangePercent / 100); denom > 0 {
+			derivedPrev := round4(m.RegularMarketPrice / denom)
+			if m.RegularMarketChange != nil {
+				exactPrev := round4(m.RegularMarketPrice - *m.RegularMarketChange)
+				if exactPrev > 0 && derivedPrev > 0 && math.Abs(exactPrev-derivedPrev)/derivedPrev <= 0.0015 {
+					derivedPrev = exactPrev
+				}
+			}
+			if derivedPrev > 0 && (prevClose <= 0 || math.Abs(prevClose-derivedPrev)/derivedPrev > 0.0015) {
+				prevClose = derivedPrev
+			}
+		}
+	} else if prevClose <= 0 && m.RegularMarketChange != nil {
 		if derived := m.RegularMarketPrice - *m.RegularMarketChange; derived > 0 {
 			prevClose = round4(derived)
-		}
-	} else if prevClose <= 0 && m.RegularMarketChangePercent != nil {
-		if denom := 1 + (*m.RegularMarketChangePercent / 100); denom > 0 {
-			prevClose = round4(m.RegularMarketPrice / denom)
 		}
 	}
 	var change, changePct float64
 	if m.RegularMarketChange != nil && m.RegularMarketChangePercent != nil {
 		change = *m.RegularMarketChange
 		changePct = *m.RegularMarketChangePercent
+		if prevClose > 0 {
+			consistentChange := m.RegularMarketPrice - prevClose
+			if (change > 0 && changePct < 0) || (change < 0 && changePct > 0) || (math.Abs(consistentChange-change)/math.Max(math.Abs(change), 1) > 0.05) {
+				change = consistentChange
+			}
+		}
 	} else if m.RegularMarketChangePercent != nil {
 		changePct = *m.RegularMarketChangePercent
 		if prevClose > 0 {
@@ -1073,6 +1110,13 @@ func (s *Service) fetchTencentDailyHistory(ctx context.Context, symbol string, c
 	if len(bars) >= 2 {
 		prevClose = bars[len(bars)-2].Close
 	}
+	volUnit := "股"
+	switch {
+	case strings.HasPrefix(tcCode, "sh") || strings.HasPrefix(tcCode, "sz"):
+		volUnit = "手"
+	case tcCode == "hkHSI" || tcCode == "hkHSTECH" || tcCode == "hkHSCEI":
+		volUnit = "港元成交额"
+	}
 	out := HistoryResult{
 		Symbol:      symbol,
 		AssetClass:  ClassifySymbol(symbol),
@@ -1080,6 +1124,7 @@ func (s *Service) fetchTencentDailyHistory(ctx context.Context, symbol string, c
 		PrevClose:   prevClose,
 		Interval:    "1d",
 		Source:      "tencent_kline",
+		VolumeUnit:  volUnit,
 		PeriodStart: bars[0].Date,
 		PeriodEnd:   bars[len(bars)-1].Date,
 		PeriodHigh:  pHigh,
@@ -1091,4 +1136,132 @@ func (s *Service) fetchTencentDailyHistory(ctx context.Context, symbol string, c
 		out.PeriodChangePct = &pct
 	}
 	return out, nil
+}
+
+func (s *Service) fetchCoinbaseStats(ctx context.Context, symbol string) (Quote, error) {
+	pair := strings.ToUpper(strings.TrimSpace(symbol))
+	if !strings.Contains(pair, "-") {
+		pair += "-USD"
+	}
+	u := fmt.Sprintf("%s/products/%s/stats", s.coinbaseExchangeURL, url.PathEscape(pair))
+	var out struct {
+		Open   string `json:"open"`
+		High   string `json:"high"`
+		Low    string `json:"low"`
+		Last   string `json:"last"`
+		Volume string `json:"volume"`
+	}
+	if err := s.doGetJSON(ctx, u, map[string]string{"User-Agent": s.userAgent}, 128<<10, &out); err != nil {
+		return Quote{}, err
+	}
+	price, ok := parseFloat(out.Last)
+	if !ok || price <= 0 {
+		return Quote{}, fmt.Errorf("coinbase stats returned invalid last price for %s", pair)
+	}
+	openVal, _ := parseFloat(out.Open)
+	highVal, _ := parseFloat(out.High)
+	lowVal, _ := parseFloat(out.Low)
+	volVal, _ := parseFloat(out.Volume)
+	var change, changePct float64
+	if openVal > 0 {
+		change = price - openVal
+		changePct = (change / openVal) * 100
+	}
+	base := strings.SplitN(pair, "-", 2)[0]
+	return Quote{
+		Symbol:      pair,
+		Name:        base,
+		AssetClass:  "crypto",
+		Exchange:    "Coinbase",
+		Currency:    "USD",
+		Price:       price,
+		PrevClose:   openVal,
+		Open:        openVal,
+		High:        highVal,
+		Low:         lowVal,
+		Change:      round4(change),
+		ChangePct:   round4(changePct),
+		Volume:      int64(volVal),
+		MarketState: "24/7",
+		AsOf:        s.now().UTC().Format(time.RFC3339),
+		Source:      "coinbase_24h",
+		IsDelayed:   false,
+	}, nil
+}
+
+func (s *Service) fetchTWSEWeightedIndex(ctx context.Context) (Quote, HistoryBar, error) {
+	u := s.twseBaseURL + "/v1/indicesReport/MI_INDEX"
+	var rows []map[string]string
+	if err := s.doGetJSON(ctx, u, map[string]string{"User-Agent": s.userAgent}, 2<<20, &rows); err != nil {
+		return Quote{}, HistoryBar{}, err
+	}
+	var target map[string]string
+	for _, row := range rows {
+		if strings.TrimSpace(row["指數"]) == "發行量加權股價指數" {
+			target = row
+			break
+		}
+	}
+	if target == nil {
+		return Quote{}, HistoryBar{}, fmt.Errorf("twse MI_INDEX missing weighted index row")
+	}
+	cleanNum := func(raw string) (float64, bool) {
+		return parseFloat(strings.ReplaceAll(strings.TrimSpace(raw), ",", ""))
+	}
+	closeVal, ok := cleanNum(target["收盤指數"])
+	if !ok || closeVal <= 0 {
+		return Quote{}, HistoryBar{}, fmt.Errorf("twse invalid close value: %q", target["收盤指數"])
+	}
+	rocDate := strings.TrimSpace(target["日期"])
+	if len(rocDate) < 6 {
+		return Quote{}, HistoryBar{}, fmt.Errorf("twse invalid date: %q", rocDate)
+	}
+	rocYear, err := strconv.Atoi(rocDate[:len(rocDate)-4])
+	if err != nil {
+		return Quote{}, HistoryBar{}, fmt.Errorf("twse invalid roc year: %q", rocDate)
+	}
+	monthStr := rocDate[len(rocDate)-4 : len(rocDate)-2]
+	dayStr := rocDate[len(rocDate)-2:]
+	dateStr := fmt.Sprintf("%04d-%s-%s", rocYear+1911, monthStr, dayStr)
+	tpeLoc, _ := time.LoadLocation("Asia/Taipei")
+	if tpeLoc == nil {
+		tpeLoc = time.FixedZone("CST", 8*3600)
+	}
+	closeTime, err := time.ParseInLocation("2006-01-02 15:04:05", dateStr+" 13:30:00", tpeLoc)
+	if err != nil {
+		closeTime = s.now().UTC()
+	}
+	absDiff, _ := cleanNum(target["漲跌點數"])
+	signedDiff := absDiff
+	if strings.Contains(target["漲跌"], "-") {
+		signedDiff = -absDiff
+	}
+	pct, pctOK := cleanNum(target["漲跌百分比"])
+	prevClose := round4(closeVal - signedDiff)
+	if !pctOK && prevClose > 0 {
+		pct = round4((signedDiff / prevClose) * 100)
+	}
+	q := Quote{
+		Symbol:      "^TWII",
+		Name:        "台湾加权指数",
+		AssetClass:  "index",
+		Exchange:    "TWSE",
+		Currency:    "TWD",
+		Price:       round4(closeVal),
+		PrevClose:   prevClose,
+		Change:      round4(signedDiff),
+		ChangePct:   round4(pct),
+		MarketState: "CLOSED",
+		AsOf:        closeTime.UTC().Format(time.RFC3339),
+		Source:      "twse",
+		IsDelayed:   false,
+	}
+	bar := HistoryBar{
+		Date:  dateStr,
+		Open:  round4(closeVal),
+		High:  round4(closeVal),
+		Low:   round4(closeVal),
+		Close: round4(closeVal),
+	}
+	return q, bar, nil
 }

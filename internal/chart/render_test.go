@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"image/png"
 	"testing"
+
+	"golang.org/x/image/font/basicfont"
 )
 
 func TestRenderPNGBarHorizontalAndLine(t *testing.T) {
@@ -70,5 +72,40 @@ func TestRenderPNGBarHorizontalAndLine(t *testing.T) {
 				t.Fatalf("decoded size mismatch: %v", img.Bounds())
 			}
 		})
+	}
+}
+
+func TestCompositeFaceResolvesASCIIAndCJK(t *testing.T) {
+	bundle := loadFontBundle("")
+	face, closeFn := makeFaceFromBundle(bundle, 14)
+	defer closeFn()
+	for _, r := range []rune{'0', '9', '%', '.', '+', '-', 'A', '中'} {
+		adv, ok := face.GlyphAdvance(r)
+		if r <= 0x7E && (!ok || adv <= 0) {
+			t.Fatalf("expected positive glyph advance for ASCII %q, got ok=%v adv=%v", r, ok, adv)
+		}
+	}
+	// Verify compositeFace picks secondary when primary is nil (CJK fallback) and basicfont for ASCII.
+	cf := &compositeFace{
+		primary:     basicfont.Face7x13,
+		primaryFont: nil,
+	}
+	if got := cf.pick('0'); got != basicfont.Face7x13 {
+		t.Fatalf("expected basicfont for ASCII '0'")
+	}
+	res, err := RenderPNG(RenderRequest{
+		ChartType:     "bar",
+		Title:         "板块涨跌 2027-01-02",
+		Unit:          "%",
+		AutoSignColor: true,
+		ColorScheme:   "cn",
+		Categories:    []string{"半导体", "银行", "医疗"},
+		Series:        []Series{{Name: "涨跌", Values: []float64{1.25, 0.0, -0.88}}},
+	})
+	if err != nil || len(res.PNG) == 0 {
+		t.Fatalf("RenderPNG mixed CJK+digits failed: err=%v len=%d", err, len(res.PNG))
+	}
+	if res.FontSource == "" {
+		t.Fatalf("expected non-empty FontSource")
 	}
 }

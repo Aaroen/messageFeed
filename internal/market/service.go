@@ -13,23 +13,25 @@ import (
 )
 
 type Options struct {
-	FinnhubAPIKey      string
-	FREDAPIKey         string
-	UserAgent          string
-	HTTPClient         *http.Client
-	AllowLoopback      bool
-	YahooBaseURL       string
-	YahooSearchURL     string
-	TencentBaseURL     string
-	TencentKLineURL    string
-	FinnhubBaseURL     string
-	FREDBaseURL        string
-	SECBrowseURL       string
-	SECDataURL         string
-	CoinbaseBaseURL    string
-	FrankfurterBaseURL string
-	HyperliquidBaseURL string
-	Now                func() time.Time
+	FinnhubAPIKey           string
+	FREDAPIKey              string
+	UserAgent               string
+	HTTPClient              *http.Client
+	AllowLoopback           bool
+	YahooBaseURL            string
+	YahooSearchURL          string
+	TencentBaseURL          string
+	TencentKLineURL         string
+	FinnhubBaseURL          string
+	FREDBaseURL             string
+	SECBrowseURL            string
+	SECDataURL              string
+	CoinbaseBaseURL         string
+	CoinbaseExchangeBaseURL string
+	TWSEBaseURL             string
+	FrankfurterBaseURL      string
+	HyperliquidBaseURL      string
+	Now                     func() time.Time
 }
 
 type Service struct {
@@ -46,6 +48,8 @@ type Service struct {
 	secBrowseURL        string
 	secDataURL          string
 	coinbaseBaseURL     string
+	coinbaseExchangeURL string
+	twseBaseURL         string
 	frankfurterBaseURL  string
 	hyperliquidBaseURL  string
 	cache               *ttlCache
@@ -83,6 +87,8 @@ func NewService(opts Options) *Service {
 		secBrowseURL:        strings.TrimRight(firstNonEmpty(opts.SECBrowseURL, defaultSECBrowseURL), "/"),
 		secDataURL:          strings.TrimRight(firstNonEmpty(opts.SECDataURL, defaultSECDataURL), "/"),
 		coinbaseBaseURL:     strings.TrimRight(firstNonEmpty(opts.CoinbaseBaseURL, defaultCoinbaseBaseURL), "/"),
+		coinbaseExchangeURL: strings.TrimRight(firstNonEmpty(opts.CoinbaseExchangeBaseURL, defaultCoinbaseExchangeURL), "/"),
+		twseBaseURL:         strings.TrimRight(firstNonEmpty(opts.TWSEBaseURL, defaultTWSEBaseURL), "/"),
 		frankfurterBaseURL:  strings.TrimRight(firstNonEmpty(opts.FrankfurterBaseURL, defaultFrankfurterBaseURL), "/"),
 		hyperliquidBaseURL:  strings.TrimRight(firstNonEmpty(opts.HyperliquidBaseURL, defaultHyperliquidBaseURL), "/"),
 		cache:               newTTLCache(512, nowFn),
@@ -181,7 +187,76 @@ func (s *Service) resolveAndDedupeQueries(ctx context.Context, queries []string,
 	return targets, errs
 }
 
+type cachedQuoteEntry struct {
+	quote    Quote
+	cachedAt time.Time
+}
+
+func exchangeLocationForSymbol(symbol string) *time.Location {
+	u := strings.ToUpper(strings.TrimSpace(symbol))
+	switch {
+	case strings.HasSuffix(u, ".SS"), strings.HasSuffix(u, ".SZ"), strings.HasSuffix(u, ".HK"),
+		u == "^HSI", u == "^HSCE", u == "HSTECH.HK":
+		if loc, err := time.LoadLocation("Asia/Shanghai"); err == nil {
+			return loc
+		}
+		return time.FixedZone("CST", 8*3600)
+	case u == "^TWII", strings.HasSuffix(u, ".TW"):
+		if loc, err := time.LoadLocation("Asia/Taipei"); err == nil {
+			return loc
+		}
+		return time.FixedZone("CST", 8*3600)
+	case u == "^N225", strings.HasSuffix(u, ".T"):
+		if loc, err := time.LoadLocation("Asia/Tokyo"); err == nil {
+			return loc
+		}
+		return time.FixedZone("JST", 9*3600)
+	case u == "^KS11", strings.HasSuffix(u, ".KS"):
+		if loc, err := time.LoadLocation("Asia/Seoul"); err == nil {
+			return loc
+		}
+		return time.FixedZone("KST", 9*3600)
+	default:
+		if loc, err := time.LoadLocation("America/New_York"); err == nil {
+			return loc
+		}
+		return time.UTC
+	}
+}
+
+func computeSnapshotFreshness(q Quote, now time.Time) string {
+	if q.AssetClass == "crypto" || q.AssetClass == "perp" {
+		return "24h实时"
+	}
+	state := strings.ToUpper(strings.TrimSpace(q.MarketState))
+	if state == "PRE_OPEN" {
+		return "盘前未开盘"
+	}
+	loc := exchangeLocationForSymbol(q.Symbol)
+	if q.AsOf != "" {
+		if parsed, err := time.Parse(time.RFC3339, q.AsOf); err == nil {
+			asOfDate := parsed.In(loc).Format("2006-01-02")
+			todayDate := now.In(loc).Format("2006-01-02")
+			if asOfDate < todayDate {
+				return "非当日旧快照"
+			}
+		}
+	}
+	switch state {
+	case "CLOSED", "POST", "POSTPOST":
+		return "当日收盘"
+	}
+	if q.IsDelayed {
+		return "延迟"
+	}
+	return "当日实时"
+}
+
 func (s *Service) GetQuotes(ctx context.Context, queries []string) ([]Quote, []string) {
+	return s.GetQuotesWithOptions(ctx, queries, false)
+}
+
+func (s *Service) GetQuotesWithOptions(ctx context.Context, queries []string, forceRefresh bool) ([]Quote, []string) {
 	targets, resolveErrs := s.resolveAndDedupeQueries(ctx, queries, 30)
 	type item struct {
 		idx   int
@@ -197,7 +272,7 @@ func (s *Service) GetQuotes(ctx context.Context, queries []string) ([]Quote, []s
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			quote, err := s.getSingleQuoteResolved(ctx, tgt.symbol, tgt.class)
+			quote, err := s.getSingleQuoteResolved(ctx, tgt.symbol, tgt.class, forceRefresh)
 			if err != nil {
 				results[idx] = item{idx: idx, err: fmt.Sprintf("%s: %v", tgt.raw, err)}
 				return
@@ -219,10 +294,18 @@ func (s *Service) GetQuotes(ctx context.Context, queries []string) ([]Quote, []s
 	return quotes, errs
 }
 
-func (s *Service) getSingleQuoteResolved(ctx context.Context, symbol, class string) (Quote, error) {
+func (s *Service) getSingleQuoteResolved(ctx context.Context, symbol, class string, forceRefresh bool) (Quote, error) {
 	cacheKey := "quote:" + symbol
-	if cached, ok := s.cache.Get(cacheKey); ok {
-		return cached.(Quote), nil
+	if !forceRefresh {
+		if cached, ok := s.cache.Get(cacheKey); ok {
+			if entry, isEntry := cached.(cachedQuoteEntry); isEntry {
+				q := entry.quote
+				q.Cached = true
+				q.CachedAt = entry.cachedAt.UTC().Format(time.RFC3339)
+				q.SnapshotFreshness = computeSnapshotFreshness(q, s.now().UTC())
+				return q, nil
+			}
+		}
 	}
 
 	var q Quote
@@ -241,7 +324,30 @@ func (s *Service) getSingleQuoteResolved(ctx context.Context, symbol, class stri
 			}
 		}
 		q, fetchErr = s.fetchYahooQuote(ctx, symbol)
+		if strings.EqualFold(symbol, "^TWII") {
+			needTWSE := fetchErr != nil
+			loc := exchangeLocationForSymbol("^TWII")
+			todayDate := s.now().In(loc).Format("2006-01-02")
+			if !needTWSE {
+				if parsed, pErr := time.Parse(time.RFC3339, q.AsOf); pErr != nil || parsed.In(loc).Format("2006-01-02") < todayDate {
+					needTWSE = true
+				}
+			}
+			if needTWSE {
+				if twseQ, _, twseErr := s.fetchTWSEWeightedIndex(ctx); twseErr == nil {
+					if fetchErr != nil {
+						q, fetchErr = twseQ, nil
+					} else if twseQ.AsOf > q.AsOf {
+						q = twseQ
+					}
+				}
+			}
+		}
 	case "crypto":
+		q, fetchErr = s.fetchCoinbaseStats(ctx, symbol)
+		if fetchErr == nil {
+			break
+		}
 		q, fetchErr = s.fetchCoinbaseSpot(ctx, symbol)
 		if yq, yErr := s.fetchYahooQuote(ctx, symbol); yErr == nil {
 			if fetchErr != nil {
@@ -317,7 +423,11 @@ func (s *Service) getSingleQuoteResolved(ctx context.Context, symbol, class stri
 	if fetchErr != nil {
 		return Quote{}, fetchErr
 	}
-	s.cache.Set(cacheKey, q, 20*time.Second)
+	fetchedAt := s.now().UTC()
+	q.Cached = false
+	q.CachedAt = ""
+	q.SnapshotFreshness = computeSnapshotFreshness(q, fetchedAt)
+	s.cache.Set(cacheKey, cachedQuoteEntry{quote: q, cachedAt: fetchedAt}, 20*time.Second)
 	return q, nil
 }
 
@@ -665,6 +775,27 @@ func (s *Service) getHistoryResolved(ctx context.Context, symbol, class string, 
 		resp, err = s.fetchYahooChart(ctx, symbol, r, iv)
 	}
 	if err != nil {
+		if strings.EqualFold(symbol, "^TWII") && (iv == "1d" || strings.TrimSpace(interval) == "") {
+			if _, twseBar, twseErr := s.fetchTWSEWeightedIndex(ctx); twseErr == nil && twseBar.Date != "" {
+				low, high := twseBar.Low, twseBar.High
+				out := HistoryResult{
+					Symbol:      "^TWII",
+					Name:        "台湾加权指数",
+					AssetClass:  "index",
+					Currency:    "TWD",
+					Range:       r,
+					Interval:    "1d",
+					Source:      "twse",
+					PeriodStart: twseBar.Date,
+					PeriodEnd:   twseBar.Date,
+					PeriodHigh:  &high,
+					PeriodLow:   &low,
+					Bars:        []HistoryBar{twseBar},
+				}
+				s.cache.Set(cacheKey, out, 5*time.Minute)
+				return out, nil
+			}
+		}
 		return HistoryResult{}, err
 	}
 	res := resp.Chart.Result[0]
@@ -677,9 +808,9 @@ func (s *Service) getHistoryResolved(ctx context.Context, symbol, class string, 
 		adj = res.Indicators.AdjClose[0].AdjClose
 	}
 
+	exchLoc := resolveYahooExchangeLocation(res.Meta)
 	bars := make([]HistoryBar, 0, len(res.Timestamp))
 	intraday := iv == "5m" || iv == "15m" || iv == "1h"
-	var pHigh, pLow *float64
 	for i, ts := range res.Timestamp {
 		if i >= len(q.Close) || q.Close[i] == nil {
 			continue
@@ -704,25 +835,35 @@ func (s *Service) getHistoryResolved(ctx context.Context, symbol, class string, 
 		if i < len(q.Volume) && q.Volume[i] != nil {
 			vol = *q.Volume[i]
 		}
-		dateFmt := "2006-01-02"
+		dateStr := time.Unix(ts, 0).In(exchLoc).Format("2006-01-02")
 		if intraday {
-			dateFmt = "2006-01-02 15:04Z"
+			dateStr = time.Unix(ts, 0).UTC().Format("2006-01-02 15:04Z")
 		}
-		bars = append(bars, HistoryBar{
-			Date:   time.Unix(ts, 0).UTC().Format(dateFmt),
+		bar := HistoryBar{
+			Date:   dateStr,
 			Open:   round4(openVal),
 			High:   round4(highVal),
 			Low:    round4(lowVal),
 			Close:  round4(closeVal),
 			Volume: vol,
-		})
-		if pHigh == nil || highVal > *pHigh {
-			v := round4(highVal)
-			pHigh = &v
 		}
-		if pLow == nil || lowVal < *pLow {
-			v := round4(lowVal)
-			pLow = &v
+		if !intraday && len(bars) > 0 && bars[len(bars)-1].Date == dateStr {
+			bars[len(bars)-1] = bar
+		} else {
+			bars = append(bars, bar)
+		}
+	}
+	sourceName := "yahoo"
+	if strings.EqualFold(symbol, "^TWII") && !intraday {
+		loc := exchangeLocationForSymbol("^TWII")
+		todayDate := s.now().In(loc).Format("2006-01-02")
+		if len(bars) == 0 || bars[len(bars)-1].Date < todayDate {
+			if _, twseBar, twseErr := s.fetchTWSEWeightedIndex(ctx); twseErr == nil && twseBar.Date != "" {
+				if len(bars) == 0 || twseBar.Date > bars[len(bars)-1].Date {
+					bars = append(bars, twseBar)
+					sourceName = "yahoo+twse"
+				}
+			}
 		}
 	}
 	if len(bars) == 0 {
@@ -731,11 +872,26 @@ func (s *Service) getHistoryResolved(ctx context.Context, symbol, class string, 
 	if len(bars) > 60 {
 		bars = bars[len(bars)-60:]
 	}
+	var pHigh, pLow *float64
+	for _, bar := range bars {
+		if pHigh == nil || bar.High > *pHigh {
+			v := bar.High
+			pHigh = &v
+		}
+		if pLow == nil || bar.Low < *pLow {
+			v := bar.Low
+			pLow = &v
+		}
+	}
 	var prevClose float64
 	if len(bars) >= 2 {
 		prevClose = bars[len(bars)-2].Close
 	} else {
 		prevClose = resolveYahooPrevClose(res.Meta, r, res.Timestamp, q.Close)
+	}
+	volUnit := "股"
+	if class == "crypto" {
+		volUnit = ""
 	}
 	out := HistoryResult{
 		Symbol:      firstNonEmpty(res.Meta.Symbol, symbol),
@@ -745,7 +901,8 @@ func (s *Service) getHistoryResolved(ctx context.Context, symbol, class string, 
 		PrevClose:   prevClose,
 		Range:       r,
 		Interval:    iv,
-		Source:      "yahoo",
+		Source:      sourceName,
+		VolumeUnit:  volUnit,
 		PeriodStart: bars[0].Date,
 		PeriodEnd:   bars[len(bars)-1].Date,
 		PeriodHigh:  pHigh,

@@ -431,13 +431,43 @@ func capabilityExecuteResultToToolResult(result agent.CapabilityExecuteResult) a
 	return converted
 }
 
+func dedupeAgentItems(items []domain.Item) []domain.Item {
+	if len(items) <= 1 {
+		return items
+	}
+	seenURL := make(map[string]struct{}, len(items))
+	seenTitle := make(map[string]struct{}, len(items))
+	out := make([]domain.Item, 0, len(items))
+	for _, item := range items {
+		srcKey := strconv.FormatInt(item.SourceID, 10)
+		urlKey := canonicalSearchURLKey(item.URL)
+		if urlKey != "" {
+			k := srcKey + "|u:" + urlKey
+			if _, dup := seenURL[k]; dup {
+				continue
+			}
+			seenURL[k] = struct{}{}
+		}
+		normTitle := strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(item.Title)), " "))
+		if normTitle != "" {
+			k := srcKey + "|t:" + normTitle
+			if _, dup := seenTitle[k]; dup {
+				continue
+			}
+			seenTitle[k] = struct{}{}
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 func agentItemContextBlocks(items []domain.Item, capabilityKey string, generatedAt time.Time) []agent.ContextBlock {
 	if len(items) == 0 {
 		return []agent.ContextBlock{{Name: "最近条目", CapabilityKey: capabilityKey, Content: "暂无可用条目。", GeneratedAt: generatedAt, TrustLevel: "database"}}
 	}
 	blocks := make([]agent.ContextBlock, 0, len(items))
-	for _, item := range items {
-		blocks = append(blocks, agent.ContextBlock{Name: item.Title, CapabilityKey: capabilityKey, Content: formatRecentItemsBlock([]domain.Item{item}), ItemCount: 1, GeneratedAt: generatedAt, TrustLevel: "database"})
+	for idx, item := range items {
+		blocks = append(blocks, agent.ContextBlock{Name: item.Title, CapabilityKey: capabilityKey, Content: formatRecentItemsBlockWithOffset([]domain.Item{item}, idx+1), ItemCount: 1, GeneratedAt: generatedAt, TrustLevel: "database"})
 	}
 	return blocks
 }
@@ -469,7 +499,7 @@ func (e agentP0CapabilityExecutor) queryRecentItems(ctx context.Context, input a
 	if err != nil {
 		return agent.CapabilityExecuteResult{}, err
 	}
-	items := filterAgentItems(result.Items, query)
+	items := dedupeAgentItems(filterAgentItems(result.Items, query))
 	observation.Status = "succeeded"
 	if len(items) == 0 {
 		observation.Status = "empty"
@@ -519,7 +549,7 @@ func (e agentP0CapabilityExecutor) querySourceLatestItems(ctx context.Context, i
 	if err != nil {
 		return agent.CapabilityExecuteResult{}, err
 	}
-	items := filterAgentItems(result.Items, query)
+	items := dedupeAgentItems(filterAgentItems(result.Items, query))
 	observation.Status = "succeeded"
 	if len(items) == 0 {
 		observation.Status = "empty"
@@ -3368,15 +3398,22 @@ func compactNonEmptyStrings(values []string) []string {
 }
 
 func formatRecentItemsBlock(items []domain.Item) string {
+	return formatRecentItemsBlockWithOffset(items, 1)
+}
+
+func formatRecentItemsBlockWithOffset(items []domain.Item, startIndex int) string {
 	if len(items) == 0 {
 		return "暂无可用条目。"
+	}
+	if startIndex <= 0 {
+		startIndex = 1
 	}
 	var builder strings.Builder
 	for i, item := range items {
 		if i > 0 {
 			builder.WriteString("\n")
 		}
-		builder.WriteString(strconv.Itoa(i + 1))
+		builder.WriteString(strconv.Itoa(startIndex + i))
 		builder.WriteString(". ")
 		builder.WriteString(item.Title)
 		if item.SourceName != "" {

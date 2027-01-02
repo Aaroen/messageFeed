@@ -167,10 +167,10 @@ func TestSlackSettingsServiceDelegatesSlackOperatorMethods(t *testing.T) {
 	server := newSlackAPITestServer(t)
 	store := newFakeSlackSettingsStore(0)
 	svc := NewSlackSettingsService(store, config.Config{Slack: config.SlackConfig{
-		BotToken:   "xoxb-test-token",
-		AppToken:   "xapp-test-token",
+		BotToken:     "xoxb-test-token",
+		AppToken:     "xapp-test-token",
 		ConfigSecret: "test-slack-secret",
-		APIBaseURL: server.URL,
+		APIBaseURL:   server.URL,
 	}})
 	botCipher, err := svc.codec.Seal("xoxb-user-token")
 	if err != nil {

@@ -393,12 +393,13 @@ func TestHyperliquidPerpQuoteCacheAndPAXG(t *testing.T) {
 
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	svc := NewService(Options{
-		AllowLoopback:      true,
-		HyperliquidBaseURL: hlSrv.URL,
-		CoinbaseBaseURL:    coinbaseSrv.URL,
-		YahooBaseURL:       yahooSrv.URL,
-		YahooSearchURL:     yahooSrv.URL,
-		Now:                func() time.Time { return now },
+		AllowLoopback:           true,
+		HyperliquidBaseURL:      hlSrv.URL,
+		CoinbaseBaseURL:         coinbaseSrv.URL,
+		YahooBaseURL:            yahooSrv.URL,
+		YahooSearchURL:          yahooSrv.URL,
+		CoinbaseExchangeBaseURL: "http://127.0.0.1:1",
+		Now:                     func() time.Time { return now },
 	})
 
 	q, err := svc.fetchHyperliquidPerpQuote(context.Background(), "xyz:SP500")
@@ -698,5 +699,86 @@ func TestGetQuotesAndHistoriesDeduplicateAfterNormalization(t *testing.T) {
 	}
 	if tcQuoteHits.Load() != 2 {
 		t.Fatalf("expected only 1 additional upstream fetch for ^HSI (total 2), got %d", tcQuoteHits.Load())
+	}
+}
+
+func TestYahooSingleBaselineTWSECoinbase24hAndFreshness(t *testing.T) {
+	fixedNow := time.Date(2027, 1, 2, 2, 0, 0, 0, time.UTC)
+	var cbHits atomic.Int32
+	cbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cbHits.Add(1)
+		if r.URL.Path == "/products/BTC-USD/stats" {
+			_, _ = w.Write([]byte(`{"open":"50000","high":"52000","low":"49000","last":"51000","volume":"1234.5"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer cbSrv.Close()
+
+	twseSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/indicesReport/MI_INDEX" {
+			_, _ = w.Write([]byte(`[{"日期":"1160102","指數":"發行量加權股價指數","收盤指數":"39000.00","漲跌":"+","漲跌點數":"164.73","漲跌百分比":"0.42"}]`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer twseSrv.Close()
+
+	yhSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"chart": map[string]any{
+				"result": []map[string]any{{
+					"meta": map[string]any{
+						"currency": "TWD", "symbol": "^TWII", "exchangeName": "TAI",
+						"exchangeTimezoneName": "Asia/Taipei", "regularMarketPrice": 38835.27,
+						"regularMarketChangePercent": -0.616, "regularMarketTime": time.Date(2026, 12, 31, 5, 30, 0, 0, time.UTC).Unix(),
+					},
+					"timestamp": []int64{
+						time.Date(2026, 12, 30, 5, 30, 0, 0, time.UTC).Unix(),
+						time.Date(2026, 12, 31, 1, 0, 0, 0, time.UTC).Unix(),
+						time.Date(2026, 12, 31, 5, 30, 0, 0, time.UTC).Unix(),
+					},
+					"indicators": map[string]any{"quote": []map[string]any{{"close": []float64{39075.91, 38900.0, 38835.27}}}},
+				}},
+			},
+		})
+	}))
+	defer yhSrv.Close()
+
+	svc := NewService(Options{
+		AllowLoopback:           true,
+		CoinbaseExchangeBaseURL: cbSrv.URL,
+		TWSEBaseURL:             twseSrv.URL,
+		YahooBaseURL:            yhSrv.URL,
+		Now:                     func() time.Time { return fixedNow },
+	})
+
+	// 1. Coinbase 24h stats + cache flag + force_refresh
+	q1, errs := svc.GetQuotesWithOptions(context.Background(), []string{"BTC-USD"}, false)
+	if len(errs) != 0 || len(q1) != 1 || q1[0].Source != "coinbase_24h" || q1[0].PrevClose != 50000 || q1[0].ChangePct != 2 || q1[0].Cached || q1[0].SnapshotFreshness != "24h实时" {
+		t.Fatalf("unexpected BTC coinbase_24h quote: %+v errs=%v", q1, errs)
+	}
+	q2, _ := svc.GetQuotesWithOptions(context.Background(), []string{"BTC-USD"}, false)
+	if !q2[0].Cached || q2[0].CachedAt == "" || cbHits.Load() != 1 {
+		t.Fatalf("expected cached quote hit (cbHits=1), got q=%+v hits=%d", q2[0], cbHits.Load())
+	}
+	q3, _ := svc.GetQuotesWithOptions(context.Background(), []string{"BTC-USD"}, true)
+	if q3[0].Cached || cbHits.Load() != 2 {
+		t.Fatalf("expected force_refresh to bypass cache (cbHits=2), got q=%+v hits=%d", q3[0], cbHits.Load())
+	}
+
+	// 2. ^TWII falls forward to fresher TWSE OpenAPI quote
+	twQ, twErrs := svc.GetQuotes(context.Background(), []string{"^TWII"})
+	if len(twErrs) != 0 || len(twQ) != 1 || twQ[0].Source != "twse" || twQ[0].Price != 39000 || twQ[0].SnapshotFreshness != "当日收盘" {
+		t.Fatalf("expected fresher TWSE ^TWII quote, got %+v errs=%v", twQ, twErrs)
+	}
+
+	// 3. ^TWII history deduplicates same-day bars in Asia/Taipei and appends fresher TWSE bar
+	hist, err := svc.GetHistory(context.Background(), "^TWII", "5d", "1d")
+	if err != nil {
+		t.Fatalf("GetHistory ^TWII: %v", err)
+	}
+	if hist.Source != "yahoo+twse" || len(hist.Bars) != 3 || hist.Bars[2].Date != "2027-01-02" || hist.PrevClose != 38835.27 || hist.VolumeUnit != "股" {
+		t.Fatalf("unexpected ^TWII history: %+v", hist)
 	}
 }

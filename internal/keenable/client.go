@@ -327,7 +327,13 @@ func (c *Client) doJSON(ctx context.Context, path string, payload any, out any) 
 		return c.apiErrorFromResponse(response, code, message)
 	}
 	if err := json.Unmarshal(rawBody, out); err != nil {
-		return &APIError{Kind: ErrorKindInvalidResponse, StatusCode: response.StatusCode, Message: "failed to decode keenable response", Err: err}
+		preview := c.sanitize(truncateUTF8Preview(strings.TrimSpace(string(rawBody)), 200))
+		return &APIError{
+			Kind:       ErrorKindInvalidResponse,
+			StatusCode: response.StatusCode,
+			Message:    fmt.Sprintf("failed to decode keenable response: %v (body=%q)", err, preview),
+			Err:        err,
+		}
 	}
 	return nil
 }
@@ -358,7 +364,11 @@ func (c *Client) apiErrorFromResponse(response *http.Response, code, message str
 	case response.StatusCode == http.StatusUnauthorized:
 		kind = ErrorKindUnauthorized
 	case response.StatusCode == http.StatusForbidden:
-		kind = ErrorKindForbidden
+		if isTargetBlockedForbidden(normalizedCode, message) {
+			kind = ErrorKindTargetBlocked
+		} else {
+			kind = ErrorKindForbidden
+		}
 	case response.StatusCode >= http.StatusInternalServerError:
 		kind = ErrorKindServerError
 	}
@@ -460,4 +470,37 @@ func (c *Client) String() string {
 		return "keenable.Client(nil)"
 	}
 	return fmt.Sprintf("keenable.Client(baseURL=%s)", c.baseURL)
+}
+
+func isTargetBlockedForbidden(normalizedCode, message string) bool {
+	switch normalizedCode {
+	case "target_blocked", "blocked", "robots_blocked", "domain_blocked", "fetch_forbidden", "access_denied_by_target":
+		return true
+	}
+	lowerMsg := strings.ToLower(strings.TrimSpace(message))
+	for _, marker := range []string{
+		"target server denied",
+		"target blocked",
+		"blocked by target",
+		"denied access to this url",
+	} {
+		if strings.Contains(lowerMsg, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func truncateUTF8Preview(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if b.Len()+len(string(r)) > maxBytes {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }

@@ -129,18 +129,18 @@ type wechatTypingCacheEntry struct {
 }
 
 type WeChatUserStatus struct {
-	UserID              int64  `json:"user_id,omitempty"`
-	CanSave             bool   `json:"can_save"`
-	Configured          bool   `json:"configured"`
-	Enabled             bool   `json:"enabled"`
-	Status              string `json:"status"`
-	OwnerUserID         int64  `json:"owner_user_id,omitempty"`
-	OwnerExternalUserID string `json:"owner_external_user_id,omitempty"`
-	BotIDMasked         string `json:"bot_id_masked,omitempty"`
-	ExternalUserID      string `json:"external_user_id,omitempty"`
-	HasContextToken     bool   `json:"has_context_token"`
-	LoginAt             string `json:"login_at,omitempty"`
-	TokenExpiresAt      string `json:"token_expires_at,omitempty"`
+	UserID                  int64  `json:"user_id,omitempty"`
+	CanSave                 bool   `json:"can_save"`
+	Configured              bool   `json:"configured"`
+	Enabled                 bool   `json:"enabled"`
+	Status                  string `json:"status"`
+	OwnerUserID             int64  `json:"owner_user_id,omitempty"`
+	OwnerExternalUserID     string `json:"owner_external_user_id,omitempty"`
+	BotIDMasked             string `json:"bot_id_masked,omitempty"`
+	ExternalUserID          string `json:"external_user_id,omitempty"`
+	HasContextToken         bool   `json:"has_context_token"`
+	LoginAt                 string `json:"login_at,omitempty"`
+	TokenExpiresAt          string `json:"token_expires_at,omitempty"`
 	LastPollAt              string `json:"last_poll_at,omitempty"`
 	LastPollError           string `json:"last_poll_error,omitempty"`
 	LastSendError           string `json:"last_send_error,omitempty"`
@@ -148,8 +148,8 @@ type WeChatUserStatus struct {
 	ConsecutiveSendFailures int    `json:"consecutive_send_failures"`
 	SendHealthy             bool   `json:"send_healthy"`
 	BindWindowOpen          bool   `json:"bind_window_open"`
-	BindWindowExpiresAt string `json:"bind_window_expires_at,omitempty"`
-	Warning             string `json:"warning,omitempty"`
+	BindWindowExpiresAt     string `json:"bind_window_expires_at,omitempty"`
+	Warning                 string `json:"warning,omitempty"`
 }
 
 type WeChatSettingsStatus = WeChatUserStatus

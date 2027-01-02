@@ -68,12 +68,14 @@ const (
 
 // MarketAlertRuleState 记录规则评估的迟滞与阶梯档位状态，持久化在 last_state_json。
 type MarketAlertRuleState struct {
-	Active          bool       `json:"active,omitempty"`
-	Level           int        `json:"level,omitempty"`
-	TradingDay      string     `json:"trading_day,omitempty"`
-	LastPrice       float64    `json:"last_price,omitempty"`
-	LastChangePct   float64    `json:"last_change_pct,omitempty"`
-	LastEvaluatedAt *time.Time `json:"last_evaluated_at,omitempty"`
+	Active                 bool       `json:"active,omitempty"`
+	Level                  int        `json:"level,omitempty"`
+	TradingDay             string     `json:"trading_day,omitempty"`
+	LastPrice              float64    `json:"last_price,omitempty"`
+	LastChangePct          float64    `json:"last_change_pct,omitempty"`
+	LastQuoteAsOf          string     `json:"last_quote_as_of,omitempty"`
+	LastTriggeredQuoteAsOf string     `json:"last_triggered_quote_as_of,omitempty"`
+	LastEvaluatedAt        *time.Time `json:"last_evaluated_at,omitempty"`
 }
 
 type MarketAlertRule struct {

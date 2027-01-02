@@ -505,6 +505,7 @@ const TOOL_SPECS: Record<AllowedToolName, ToolSpec> = {
       ),
       query: Type.Optional(Type.String({ description: "单个代码/名称或 search 关键词。" })),
       limit: Type.Optional(Type.Integer({ description: "search 返回条数上限，默认 6。" })),
+      force_refresh: Type.Optional(Type.Boolean({ description: "是否绕过 20 秒行情缓存强制重新拉取最新快照。" })),
     }),
   },
   market_history: {

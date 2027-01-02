@@ -85,6 +85,7 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 			return slackManageFailure(action, "发送消息需要提供 text 或 blocks", "text or blocks is required"), nil
 		}
 		threadTS := strings.TrimSpace(args.ThreadTS)
+		tableRows, removedDupRows := sanitizeAndCountSlackTableBlocks(args.Blocks)
 		sendRes, err := operator.PostMessage(ctx, input.UserID, notifier.SlackMessage{
 			Channel:  channel,
 			ThreadTS: threadTS,
@@ -98,17 +99,25 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 		if resultChannel == "" {
 			resultChannel = channel
 		}
+		contentMsg := fmt.Sprintf("已发送 Slack 消息到频道 `%s`，时间戳 `%s`%s。", resultChannel, sendRes.TS, formatSlackTableSummary(tableRows, removedDupRows))
+		structured := map[string]any{
+			"channel":   resultChannel,
+			"ts":        sendRes.TS,
+			"thread_ts": threadTS,
+			"blocks":    len(args.Blocks),
+		}
+		if len(tableRows) > 0 {
+			structured["table_rows"] = tableRows
+		}
+		if removedDupRows > 0 {
+			structured["deduped_table_rows"] = removedDupRows
+		}
 		return ExecuteInternalToolResult{
-			OK:         true,
-			Tool:       PiToolSlackManage,
-			Capability: slackManageCapabilityKey,
-			Content:    fmt.Sprintf("已发送 Slack 消息到频道 `%s`，时间戳 `%s`。", resultChannel, sendRes.TS),
-			StructuredContent: map[string]any{
-				"channel":   resultChannel,
-				"ts":        sendRes.TS,
-				"thread_ts": threadTS,
-				"blocks":    len(args.Blocks),
-			},
+			OK:                true,
+			Tool:              PiToolSlackManage,
+			Capability:        slackManageCapabilityKey,
+			Content:           contentMsg,
+			StructuredContent: structured,
 		}, nil
 	case "update":
 		ts := strings.TrimSpace(args.TS)
@@ -118,6 +127,7 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 		if strings.TrimSpace(args.Text) == "" && len(args.Blocks) == 0 {
 			return slackManageFailure(action, "更新消息需要提供 text 或 blocks", "text or blocks is required"), nil
 		}
+		tableRows, removedDupRows := sanitizeAndCountSlackTableBlocks(args.Blocks)
 		updateRes, err := operator.UpdateMessage(ctx, input.UserID, notifier.SlackUpdateMessage{
 			Channel: channel,
 			TS:      ts,
@@ -135,16 +145,24 @@ func (s *AgentConversationService) executeSlackManage(ctx context.Context, input
 		if resultTS == "" {
 			resultTS = ts
 		}
+		contentMsg := fmt.Sprintf("已更新 Slack 消息（频道 `%s`，ts `%s`）%s。", resultChannel, resultTS, formatSlackTableSummary(tableRows, removedDupRows))
+		structured := map[string]any{
+			"channel": resultChannel,
+			"ts":      resultTS,
+			"blocks":  len(args.Blocks),
+		}
+		if len(tableRows) > 0 {
+			structured["table_rows"] = tableRows
+		}
+		if removedDupRows > 0 {
+			structured["deduped_table_rows"] = removedDupRows
+		}
 		return ExecuteInternalToolResult{
-			OK:         true,
-			Tool:       PiToolSlackManage,
-			Capability: slackManageCapabilityKey,
-			Content:    fmt.Sprintf("已更新 Slack 消息（频道 `%s`，ts `%s`）。", resultChannel, resultTS),
-			StructuredContent: map[string]any{
-				"channel": resultChannel,
-				"ts":      resultTS,
-				"blocks":  len(args.Blocks),
-			},
+			OK:                true,
+			Tool:              PiToolSlackManage,
+			Capability:        slackManageCapabilityKey,
+			Content:           contentMsg,
+			StructuredContent: structured,
 		}, nil
 	case "delete":
 		ts := strings.TrimSpace(args.TS)
@@ -532,4 +550,59 @@ func slackToolErrorMessage(action, prefix string, err error) string {
 		return fmt.Sprintf("%s：Slack API 返回 missing_scope。请到 Slack App 后台的 OAuth & Permissions 为 Bot Token 补全对应 Scope（例如 chat:write、reactions:write、files:write、channels:read、channels:history、im:history），然后重新安装应用到工作区（Reinstall to Workspace）后重试。详情：%s", prefix, err.Error())
 	}
 	return fmt.Sprintf("%s: %s", prefix, err.Error())
+}
+
+func sanitizeAndCountSlackTableBlocks(blocks []map[string]any) ([]int, int) {
+	var tableRows []int
+	removedDup := 0
+	for _, block := range blocks {
+		typeName, _ := block["type"].(string)
+		if !strings.EqualFold(strings.TrimSpace(typeName), "table") {
+			continue
+		}
+		rows, ok := block["rows"].([]any)
+		if !ok || len(rows) == 0 {
+			tableRows = append(tableRows, 0)
+			continue
+		}
+		deduped := make([]any, 0, len(rows))
+		var prevDataSig string
+		for i, row := range rows {
+			if i == 0 {
+				deduped = append(deduped, row)
+				continue
+			}
+			rawSig, err := json.Marshal(row)
+			sig := ""
+			if err == nil {
+				sig = string(rawSig)
+			}
+			if i >= 2 && sig != "" && sig == prevDataSig {
+				removedDup++
+				continue
+			}
+			deduped = append(deduped, row)
+			prevDataSig = sig
+		}
+		if len(deduped) != len(rows) {
+			block["rows"] = deduped
+		}
+		tableRows = append(tableRows, len(deduped))
+	}
+	return tableRows, removedDup
+}
+
+func formatSlackTableSummary(tableRows []int, removedDup int) string {
+	if len(tableRows) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(tableRows))
+	for _, n := range tableRows {
+		parts = append(parts, fmt.Sprintf("%d 行", n))
+	}
+	msg := fmt.Sprintf("，含 %d 个表格（%s", len(tableRows), strings.Join(parts, "、"))
+	if removedDup > 0 {
+		msg += fmt.Sprintf("，已自动去除 %d 条连续重复行", removedDup)
+	}
+	return msg + "）"
 }

@@ -1,34 +1,37 @@
 package market
 
 type Quote struct {
-	Symbol        string   `json:"symbol"`
-	Name          string   `json:"name,omitempty"`
-	AssetClass    string   `json:"asset_class"`
-	Exchange      string   `json:"exchange,omitempty"`
-	Currency      string   `json:"currency,omitempty"`
-	Price         float64  `json:"price"`
-	PrevClose     float64  `json:"prev_close,omitempty"`
-	Open          float64  `json:"open,omitempty"`
-	High          float64  `json:"high,omitempty"`
-	Low           float64  `json:"low,omitempty"`
-	Change        float64  `json:"change,omitempty"`
-	ChangePct     float64  `json:"change_pct,omitempty"`
-	Volume        int64    `json:"volume,omitempty"`
-	Turnover      float64  `json:"turnover,omitempty"`
-	MarketCap     *float64 `json:"market_cap,omitempty"`
-	PERatio       *float64 `json:"pe_ratio,omitempty"`
-	MarketState   string   `json:"market_state,omitempty"`
-	AsOf          string   `json:"as_of"`
-	Source        string   `json:"source"`
-	IsDelayed     bool     `json:"is_delayed"`
-	PostPrice     *float64 `json:"post_price,omitempty"`
-	PostChangePct *float64 `json:"post_change_pct,omitempty"`
-	PrePrice      *float64 `json:"pre_price,omitempty"`
-	PreChangePct  *float64 `json:"pre_change_pct,omitempty"`
-	FundingRate   *float64 `json:"funding_rate,omitempty"`
-	OpenInterest  *float64 `json:"open_interest,omitempty"`
-	OraclePrice   *float64 `json:"oracle_price,omitempty"`
-	Note          string   `json:"note,omitempty"`
+	Symbol            string   `json:"symbol"`
+	Name              string   `json:"name,omitempty"`
+	AssetClass        string   `json:"asset_class"`
+	Exchange          string   `json:"exchange,omitempty"`
+	Currency          string   `json:"currency,omitempty"`
+	Price             float64  `json:"price"`
+	PrevClose         float64  `json:"prev_close,omitempty"`
+	Open              float64  `json:"open,omitempty"`
+	High              float64  `json:"high,omitempty"`
+	Low               float64  `json:"low,omitempty"`
+	Change            float64  `json:"change,omitempty"`
+	ChangePct         float64  `json:"change_pct,omitempty"`
+	Volume            int64    `json:"volume,omitempty"`
+	Turnover          float64  `json:"turnover,omitempty"`
+	MarketCap         *float64 `json:"market_cap,omitempty"`
+	PERatio           *float64 `json:"pe_ratio,omitempty"`
+	MarketState       string   `json:"market_state,omitempty"`
+	AsOf              string   `json:"as_of"`
+	Source            string   `json:"source"`
+	IsDelayed         bool     `json:"is_delayed"`
+	Cached            bool     `json:"cached,omitempty"`
+	CachedAt          string   `json:"cached_at,omitempty"`
+	SnapshotFreshness string   `json:"snapshot_freshness,omitempty"`
+	PostPrice         *float64 `json:"post_price,omitempty"`
+	PostChangePct     *float64 `json:"post_change_pct,omitempty"`
+	PrePrice          *float64 `json:"pre_price,omitempty"`
+	PreChangePct      *float64 `json:"pre_change_pct,omitempty"`
+	FundingRate       *float64 `json:"funding_rate,omitempty"`
+	OpenInterest      *float64 `json:"open_interest,omitempty"`
+	OraclePrice       *float64 `json:"oracle_price,omitempty"`
+	Note              string   `json:"note,omitempty"`
 }
 
 type HistoryBar struct {
@@ -49,6 +52,7 @@ type HistoryResult struct {
 	Range           string       `json:"range"`
 	Interval        string       `json:"interval"`
 	Source          string       `json:"source"`
+	VolumeUnit      string       `json:"volume_unit,omitempty"`
 	PeriodStart     string       `json:"period_start,omitempty"`
 	PeriodEnd       string       `json:"period_end,omitempty"`
 	PeriodChangePct *float64     `json:"period_change_pct,omitempty"`

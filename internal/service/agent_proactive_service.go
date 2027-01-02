@@ -426,8 +426,12 @@ func (s *AgentProactiveService) executeRule(
 		shouldAlert := false
 		if rule.TriggerKind == domain.AgentProactiveTriggerSchedule && rule.Enabled && status != domain.AgentProactiveRunStatusDeferredQuietHours {
 			if status == domain.AgentProactiveRunStatusFailed && triggerKind != "manual" {
-				alreadyRetried := s.markProactiveRetryAttempt(rule.ID, prevStatus, prevRunAt, doneAt)
-				if !alreadyRetried {
+				if isNonRetryableProactiveChannelError(errMsg) {
+					shouldAlert = true
+					if nextAt, nextErr := NextProactiveRunTime(rule.ScheduleCron, rule.Timezone, doneAt); nextErr == nil {
+						rule.NextRunAt = &nextAt
+					}
+				} else if !s.markProactiveRetryAttempt(rule.ID, prevStatus, prevRunAt, doneAt) {
 					retryAt := doneAt.Add(2 * time.Minute)
 					rule.NextRunAt = &retryAt
 					if summary != "" {
@@ -1192,4 +1196,27 @@ func proactiveRunDurationMS(run AgentProactiveRunResponse) int64 {
 		return 0
 	}
 	return end.Sub(start).Milliseconds()
+}
+
+func isNonRetryableProactiveChannelError(errMsg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(errMsg))
+	if lower == "" {
+		return false
+	}
+	for _, marker := range []string{
+		"prepare failed",
+		"session timeout",
+		"ret=-2",
+		"ret=-14",
+		"未绑定",
+		"not configured",
+		"slack_unavailable",
+		"invalid_auth",
+		"token_revoked",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }

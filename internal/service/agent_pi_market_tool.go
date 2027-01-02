@@ -25,10 +25,11 @@ func (s *AgentConversationService) executeMarketQuote(ctx context.Context, rawAr
 		return s.marketUnavailableResult(PiToolMarketQuote, "market.get_quote"), nil
 	}
 	var args struct {
-		Action  string   `json:"action"`
-		Symbols []string `json:"symbols"`
-		Query   string   `json:"query"`
-		Limit   int      `json:"limit"`
+		Action       string   `json:"action"`
+		Symbols      []string `json:"symbols"`
+		Query        string   `json:"query"`
+		Limit        int      `json:"limit"`
+		ForceRefresh bool     `json:"force_refresh"`
 	}
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
 		return ExecuteInternalToolResult{
@@ -81,7 +82,7 @@ func (s *AgentConversationService) executeMarketQuote(ctx context.Context, rawAr
 		}, nil
 	}
 
-	quotes, errs := s.marketService.GetQuotes(ctx, queries)
+	quotes, errs := s.marketService.GetQuotesWithOptions(ctx, queries, args.ForceRefresh)
 	if len(quotes) == 0 {
 		errMsg := strings.Join(errs, "; ")
 		return ExecuteInternalToolResult{
@@ -96,24 +97,41 @@ func (s *AgentConversationService) executeMarketQuote(ctx context.Context, rawAr
 		if name == "" {
 			name = q.Symbol
 		}
-		delayTag := "实时"
-		if q.IsDelayed {
-			delayTag = "延迟"
+		freshnessTag := strings.TrimSpace(q.SnapshotFreshness)
+		if freshnessTag == "" {
+			if q.IsDelayed {
+				freshnessTag = "延迟"
+			} else {
+				freshnessTag = "实时"
+			}
+		}
+		if q.Cached && q.CachedAt != "" {
+			freshnessTag += ", 缓存于 " + q.CachedAt
 		}
 		if q.AssetClass == "perp" {
-			line := fmt.Sprintf("- **%s (%s)**: %s %s | 24h 涨跌 %+.2f%% (%s) | 24h 成交额 %s | 1h 资金费率 %.6f%% | 状态 %s | 时间 %s (%s, %s)\n",
-				name, q.Symbol, formatMarketNumber(q.Price), q.Currency, q.ChangePct, formatSignedNumber(q.Change),
-				formatMarketNumber(q.Turnover), fundingRatePct(q.FundingRate), q.MarketState, q.AsOf, q.Source, delayTag)
+			basePart := ""
+			if q.PrevClose > 0 {
+				basePart = fmt.Sprintf(" | 24h基准 %s", formatMarketNumber(q.PrevClose))
+			}
+			line := fmt.Sprintf("- **%s (%s)**: %s %s | 24h 涨跌 %+.2f%% (%s)%s | 24h 成交额 %s | 1h 资金费率 %.6f%% | 状态 %s | 来源 %s | 时间 %s (%s)\n",
+				name, q.Symbol, formatMarketNumber(q.Price), q.Currency, q.ChangePct, formatSignedNumber(q.Change), basePart,
+				formatMarketNumber(q.Turnover), fundingRatePct(q.FundingRate), q.MarketState, q.Source, q.AsOf, freshnessTag)
 			if q.Note != "" {
 				line += fmt.Sprintf("  - %s\n", q.Note)
 			}
 			b.WriteString(line)
 			continue
 		}
-		line := fmt.Sprintf("- **%s (%s)**: %s %s | 涨跌 %+.2f%% (%s)",
-			name, q.Symbol, formatMarketNumber(q.Price), q.Currency, q.ChangePct, formatSignedNumber(q.Change))
+		changeLabel := "涨跌"
+		baseLabel := "昨收"
+		if q.AssetClass == "crypto" && q.Source == "coinbase_24h" {
+			changeLabel = "24h 涨跌"
+			baseLabel = "24h基准"
+		}
+		line := fmt.Sprintf("- **%s (%s)**: %s %s | %s %+.2f%% (%s)",
+			name, q.Symbol, formatMarketNumber(q.Price), q.Currency, changeLabel, q.ChangePct, formatSignedNumber(q.Change))
 		if q.PrevClose > 0 {
-			line += fmt.Sprintf(" | 昨收 %s", formatMarketNumber(q.PrevClose))
+			line += fmt.Sprintf(" | %s %s", baseLabel, formatMarketNumber(q.PrevClose))
 		}
 		line += fmt.Sprintf(" | 最高 %s / 最低 %s", formatMarketNumber(q.High), formatMarketNumber(q.Low))
 		if q.MarketState != "" {
@@ -127,7 +145,10 @@ func (s *AgentConversationService) executeMarketQuote(ctx context.Context, rawAr
 		if q.PERatio != nil {
 			line += fmt.Sprintf(" | PE %.2f", *q.PERatio)
 		}
-		line += fmt.Sprintf(" | 来源 %s | 时间 %s (%s)\n", q.Source, q.AsOf, delayTag)
+		line += fmt.Sprintf(" | 来源 %s | 时间 %s (%s)\n", q.Source, q.AsOf, freshnessTag)
+		if q.Note != "" {
+			line += fmt.Sprintf("  - %s\n", q.Note)
+		}
 		b.WriteString(line)
 	}
 	if len(errs) > 0 {
@@ -150,6 +171,9 @@ func formatSingleMarketHistoryText(res market.HistoryResult) string {
 		firstNonEmpty(res.Name, res.Symbol), res.Symbol, res.Range, res.Interval, res.Currency, res.Source)
 	if res.PrevClose > 0 {
 		header += fmt.Sprintf(" | 昨收 %s", formatMarketNumber(res.PrevClose))
+	}
+	if res.VolumeUnit != "" {
+		header += fmt.Sprintf(" | 量额单位 %s", res.VolumeUnit)
 	}
 	b.WriteString(header + "\n")
 	if res.PeriodChangePct != nil && res.PeriodHigh != nil && res.PeriodLow != nil {

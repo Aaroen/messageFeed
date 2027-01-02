@@ -15,6 +15,7 @@ const (
 	ErrorKindRateLimited         ErrorKind = "rate_limited"
 	ErrorKindUnauthorized        ErrorKind = "unauthorized"
 	ErrorKindForbidden           ErrorKind = "forbidden"
+	ErrorKindTargetBlocked       ErrorKind = "target_blocked"
 	ErrorKindServerError         ErrorKind = "server_error"
 	ErrorKindNetworkError        ErrorKind = "network_error"
 	ErrorKindInvalidResponse     ErrorKind = "invalid_response"
@@ -72,6 +73,10 @@ func (e *APIError) IsForbidden() bool {
 	return e != nil && e.Kind == ErrorKindForbidden
 }
 
+func (e *APIError) IsTargetBlocked() bool {
+	return e != nil && e.Kind == ErrorKindTargetBlocked
+}
+
 func (e *APIError) IsServerError() bool {
 	return e != nil && e.Kind == ErrorKindServerError
 }
@@ -98,6 +103,11 @@ func IsUnauthorized(err error) bool {
 func IsForbidden(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.IsForbidden()
+}
+
+func IsTargetBlocked(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.IsTargetBlocked()
 }
 
 func IsServerError(err error) bool {

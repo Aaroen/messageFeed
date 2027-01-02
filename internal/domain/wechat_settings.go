@@ -15,17 +15,17 @@ const (
 )
 
 type WeChatUserSettings struct {
-	UserID                 int64
-	Enabled                bool
-	BotTokenCiphertext     string
-	BaseURL                string
-	BotID                  string
-	Status                 string
-	ExternalUserID         string
-	ContextTokenCiphertext string
-	PollCursor             string
-	LoginAt                *time.Time
-	TokenExpiresAt         *time.Time
+	UserID                  int64
+	Enabled                 bool
+	BotTokenCiphertext      string
+	BaseURL                 string
+	BotID                   string
+	Status                  string
+	ExternalUserID          string
+	ContextTokenCiphertext  string
+	PollCursor              string
+	LoginAt                 *time.Time
+	TokenExpiresAt          *time.Time
 	LastPollAt              *time.Time
 	LastPollError           string
 	LastSendError           string

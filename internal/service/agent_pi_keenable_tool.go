@@ -251,9 +251,27 @@ func keenableToolFailure(tool, capability, content, errCode string) ExecuteInter
 	}
 }
 
+func keenableCreditsChargedLabel(code string) any {
+	switch code {
+	case "keenable_secret_required", "keenable_disabled", "keenable_auth_error", "keenable_auth_failed",
+		"keenable_backoff_active", "keenable_insufficient_credits", "keenable_daily_limit_exceeded",
+		"keenable_rate_limited", "keenable_target_blocked", "keenable_invalid_request",
+		"keenable_invalid_user", "keenable_invalid_call_kind", "keenable_invalid_daily_limit",
+		"keenable_invalid_rps_limit", "keenable_invalid_enrichment_limit", "keenable_invalid_discovery_interval",
+		"keenable_invalid_discovery_results", "keenable_too_many_keywords":
+		return false
+	default:
+		return "unknown"
+	}
+}
+
 func keenableToolErrorResult(tool, capability string, err error) ExecuteInternalToolResult {
 	content, code := keenableToolErrorMessage(err)
 	res := keenableToolFailure(tool, capability, content, code)
+	structured := map[string]any{
+		"error_code":      code,
+		"credits_charged": keenableCreditsChargedLabel(code),
+	}
 	var backoffErr *keenableBackoffError
 	if errors.As(err, &backoffErr) && backoffErr.RetryAfterSec > 0 {
 		untilRFC3339 := backoffErr.BackoffUntil.UTC().Format(time.RFC3339)
@@ -262,11 +280,18 @@ func keenableToolErrorResult(tool, capability string, err error) ExecuteInternal
 		} else if code == "keenable_insufficient_credits" {
 			res.Content = fmt.Sprintf("当前用户 Keenable 余额或额度已用完（冷却剩余 %d 秒，预计至 %s 自动探活）；请直接改用 web_search / web_extract。", backoffErr.RetryAfterSec, untilRFC3339)
 		}
-		res.StructuredContent = map[string]any{
-			"retry_after_seconds": backoffErr.RetryAfterSec,
-			"backoff_until":       untilRFC3339,
-		}
+		structured["retry_after_seconds"] = backoffErr.RetryAfterSec
+		structured["backoff_until"] = untilRFC3339
 	}
+	metaParts := []string{fmt.Sprintf("error_code=%s", code)}
+	var apiErr *keenable.APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode > 0 {
+		structured["http_status"] = apiErr.StatusCode
+		metaParts = append(metaParts, fmt.Sprintf("http_status=%d", apiErr.StatusCode))
+	}
+	metaParts = append(metaParts, fmt.Sprintf("credits_charged=%v", structured["credits_charged"]))
+	res.Content = strings.TrimSpace(res.Content) + " [" + strings.Join(metaParts, ", ") + "]"
+	res.StructuredContent = structured
 	return res
 }
 
@@ -282,6 +307,8 @@ func keenableToolErrorMessage(err error) (string, string) {
 			return "服务端尚未配置 Keenable 加密密钥，Keenable 工具当前不可用；请改用 web_search / web_extract。", appErr.Code
 		case "keenable_disabled":
 			return "当前用户尚未配置或启用 Keenable，请到设置页（Keenable 设置）填写并启用 API Key" + fallback, appErr.Code
+		case "keenable_auth_error":
+			return "Keenable API Key 处于鉴权失败熔断状态，请在设置页更新 Key 后自动恢复" + fallback, appErr.Code
 		case "keenable_insufficient_credits":
 			return "当前用户 Keenable 余额或额度已用完，请到设置页（Keenable 设置）检查余额或充值" + fallback, appErr.Code
 		case "keenable_daily_limit_exceeded":
@@ -293,6 +320,9 @@ func keenableToolErrorMessage(err error) (string, string) {
 		case "keenable_invalid_user", "keenable_invalid_call_kind", "keenable_invalid_daily_limit", "keenable_invalid_rps_limit", "keenable_invalid_enrichment_limit", "keenable_invalid_discovery_interval", "keenable_invalid_discovery_results", "keenable_too_many_keywords":
 			return "Keenable 请求参数或设置无效，请检查设置页配置" + fallback, appErr.Code
 		}
+	}
+	if keenable.IsTargetBlocked(err) {
+		return "目标网站拒绝了 Keenable 抓取访问（并非 API Key 失效，也不会触发账号熔断）；请改用 web_search 搜索公开转载报道。", "keenable_target_blocked"
 	}
 	if keenable.IsInsufficientCredits(err) {
 		return "当前用户 Keenable 余额或额度已用完，请到设置页（Keenable 设置）检查余额或充值" + fallback, "keenable_insufficient_credits"
@@ -307,8 +337,13 @@ func keenableToolErrorMessage(err error) (string, string) {
 		return "Keenable 服务暂时不可用或网络请求失败，请稍后重试" + fallback, "keenable_unavailable"
 	}
 	var apiErr *keenable.APIError
-	if errors.As(err, &apiErr) && apiErr.Kind == keenable.ErrorKindInvalidRequest {
-		return "Keenable 请求参数或 URL 无效（仅支持公网 http/https 地址），请检查后重试" + fallback, "keenable_invalid_request"
+	if errors.As(err, &apiErr) {
+		switch apiErr.Kind {
+		case keenable.ErrorKindInvalidRequest:
+			return "Keenable 请求参数或 URL 无效（仅支持公网 http/https 地址），请检查后重试" + fallback, "keenable_invalid_request"
+		case keenable.ErrorKindInvalidResponse:
+			return fmt.Sprintf("Keenable 上游返回了无法解析的响应（HTTP %d）%s", apiErr.StatusCode, fallback), "keenable_invalid_response"
+		}
 	}
 	return "Keenable 调用失败，请稍后重试" + fallback, "keenable_error"
 }

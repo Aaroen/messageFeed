@@ -211,9 +211,18 @@ func extractAgentCalendarDates(text string, now time.Time, location *time.Locati
 		year, month, day := atoiAgentDatePart(match[1]), atoiAgentDatePart(match[2]), atoiAgentDatePart(match[3])
 		add(year, month, day, match[1]+match[2]+match[3], true)
 	}
+	startOfToday := agentStartOfLocalDay(now, location)
 	for _, match := range agentMonthDayPattern.FindAllStringSubmatch(text, -1) {
 		month, day := atoiAgentDatePart(match[1]), atoiAgentDatePart(match[2])
-		add(now.Year(), month, day, match[0], false)
+		year := now.Year()
+		cand := time.Date(year, time.Month(month), day, 0, 0, 0, 0, location)
+		if cand.Sub(startOfToday) > 7*24*time.Hour {
+			prevCand := time.Date(year-1, time.Month(month), day, 0, 0, 0, 0, location)
+			if age := startOfToday.Sub(prevCand); age >= 0 && age <= 180*24*time.Hour {
+				year = year - 1
+			}
+		}
+		add(year, month, day, match[0], false)
 	}
 	return compactAgentCalendarDates(dates)
 }
@@ -296,19 +305,18 @@ func agentDateAllowedByText(text string, target time.Time, now time.Time, locati
 	return false
 }
 
-func agentDateConflictsWithDesiredDates(evidenceDate agentCalendarDate, desiredDates []agentCalendarDate, location *time.Location) bool {
+func agentDateConflictsWithDesiredDates(evidenceDate agentCalendarDate, desiredDates []agentCalendarDate, _ *time.Location) bool {
 	if len(desiredDates) == 0 {
 		return false
 	}
 	for _, desired := range desiredDates {
-		desiredDay := desired.Time(location)
+		if !desired.HasYear {
+			continue
+		}
 		if desired.Month != evidenceDate.Month || desired.Day != evidenceDate.Day {
 			continue
 		}
-		if desired.HasYear && desired.Year != evidenceDate.Year {
-			return true
-		}
-		if !desired.HasYear && desiredDay.Year() != evidenceDate.Year {
+		if desired.Year != evidenceDate.Year {
 			return true
 		}
 	}

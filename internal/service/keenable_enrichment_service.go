@@ -238,6 +238,11 @@ func (s *KeenableEnrichmentService) runOnceUnlocked(ctx context.Context, input R
 			Content: &keenable.FetchContent{MaxChars: keenableEnrichmentFetchMaxChars},
 		})
 		if err != nil {
+			if keenable.IsTargetBlocked(err) {
+				result.ItemsFailed += len(validItems)
+				slog.Info("keenable enrichment target blocked", "user_id", settings.UserID, "urls", len(validURLs), "error", sanitizeKeenableError(err, ""))
+				continue
+			}
 			result.UsersStopped++
 			slog.Warn("keenable enrichment stopped for user", "user_id", settings.UserID, "error", sanitizeKeenableError(err, ""))
 			continue

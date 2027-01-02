@@ -400,7 +400,7 @@ func (s *AgentConversationService) ensureSlackOwnerAccount(ctx context.Context, 
 	account := domain.ExternalAccount{
 		UserID: ownerUserID, Provider: domain.AgentProviderSlack,
 		CorpID: input.CorpID, AgentID: input.AgentID, ExternalUserID: input.ExternalUserID,
-		DisplayName: "Slack:" + input.ExternalUserID,
+		DisplayName:   "Slack:" + input.ExternalUserID,
 		BindingStatus: domain.ExternalAccountBindingStatusActive, VerifiedAt: &now,
 	}
 	if ensurer, ok := s.repository.(slackExternalAccountEnsurer); ok {
